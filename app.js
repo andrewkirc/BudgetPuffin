@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 "use strict";
 
 // Keep the native page slugs in sync with the per-platform screenshot folders.
