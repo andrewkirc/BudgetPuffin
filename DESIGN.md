@@ -1,5 +1,5 @@
 ---
-name: Budget Prototype
+name: BudgetPuffin
 description: A macOS spending plan and checking forecast.
 typography:
   allowance:
@@ -20,7 +20,7 @@ components:
     height: "160px"
 ---
 
-# Budget Prototype
+# BudgetPuffin
 
 ## Overview
 

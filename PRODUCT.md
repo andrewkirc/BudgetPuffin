@@ -1,4 +1,4 @@
-# Budget prototype
+# BudgetPuffin
 ## Platform
 Native macOS first. Companion iOS app to follow.
 ## Stack

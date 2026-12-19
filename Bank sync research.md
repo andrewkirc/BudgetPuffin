@@ -1,4 +1,4 @@
-# Bank sync for a private Mac budget
+# Bank sync for BudgetPuffin
 
 Research snapshot · December 18, 2026 · US accounts · read-only
 
