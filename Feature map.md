@@ -1,4 +1,4 @@
-# BudgetPuffin for Mac and iPhone
+# BudgetPuffin for Mac, iPhone and iPad
 
 **Primary question**  How much can I spend, and will checking still cover the next bill? The two answers can disagree. Keep both visible.
 
@@ -32,7 +32,9 @@ Choose Receipt (⌘R) to drop, paste (⇧⌘V) or open a receipt image. Try the 
 - A forecasted reimbursement is not a deposit. The demo gives new shared amounts the same January card and settlement date. In production these dates must be independent.
 - Keep raw balances, spending since the plan opened, and statement amounts due separate. Paying down a card must not recreate the spending allowance.
 
-## Beyond the first version
+## Platform plans
+
+The macOS prototype is the first app in this repository. The iOS and iPadOS apps are planned. The iPad layout and feature priorities are still open.
 
 **Mac** owns planning, reconnecting accounts, matching exceptions, forecast scenarios and household settlement. **iPhone** should open to the daily and weekend figures, the next checking warning, and any charge needing a split. Start with a single private user across devices. Additional member logins, shared records and permissions need a separate decision.
 

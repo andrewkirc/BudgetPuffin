@@ -24,7 +24,7 @@ The local Mac prototype opens on Daily spending. Planning and Events are in the 
 | Future Savings | Investments and retirement accounts fund the opening portfolio. Monthly deposits come before growth. The 8.5% base return and 3% home appreciation follow the saved scenario. The 5.5% alternative, 2.5% inflation and stop-age behavior are editable examples. No withdrawals, taxes, return variability, or full future balance sheet. |
 | Family tab, wedding, trip and group meal sheets | Illustrative events exercise the recurring patterns without importing history. Each uses a USD budget and manual exchange rates. No linking to receipts, card imports, external settlement services or bank balances. |
 
-The app reads no workbook at runtime. It uses local sample data, simulated card activity and manual updates. There is no persistent store, online quote service, bank connection, synchronization, shared login or iOS build. No scenario schedules payments or moves money. Inventory, donations, PTO, rewards and travel history stay in Numbers.
+The app reads no workbook at runtime. It uses local sample data, simulated card activity and manual updates. There is no persistent store, online quote service, bank connection, synchronization, shared login, iOS build or iPadOS build. No scenario schedules payments or moves money. Inventory, donations, PTO, rewards and travel history stay in Numbers.
 
 ## Verification
 
