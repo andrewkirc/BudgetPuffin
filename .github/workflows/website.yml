@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: MPL-2.0
+name: Website
+
+on:
+  pull_request:
+    paths:
+      - site/**
+      # The site tests compare the tour with the app and check documentation links.
+      - Budget.swift
+      - README.md
+      - docs/screenshots.md
+      - docs/website.md
+      - Tests/test_site.py
+      - .github/workflows/website.yml
+  push:
+    branches: [main]
+    paths: ['site/**']
+
+permissions:
+  contents: read
+
+# Serialize production runs without interrupting an active deployment.
+concurrency:
+  group: website-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Check website, film and screenshot coverage
+        run: |
+          node --check site/app.js
+          python3 Tests/test_site.py
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          path: site
+          include-hidden-files: true
+
+  deploy:
+    needs: validate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

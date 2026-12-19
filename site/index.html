@@ -41,8 +41,11 @@
           <h1 id="question">What can I<br>spend <em>today?</em></h1>
           <p>See what you can spend on weekdays and weekends, and whether checking will cover the bills.</p>
           <div class="actions">
-            <a class="solid" href="#tour">Take the tour <svg class="icon" aria-hidden="true"><use href="#forward"/></svg></a>
-            <a class="text-link" href="#forecast">Try a forecast</a>
+            <a class="solid peek" id="peek" href="media/paper-coast.mp4" aria-haspopup="dialog" aria-controls="film">
+              <svg width="13" height="16" viewBox="0 0 13 16" aria-hidden="true"><path fill="currentColor" d="M1 1L12 8 1 15Z"/></svg>
+              Get a sneak peek <span>0:30</span>
+            </a>
+            <a class="text-link" href="#tour">Take the tour <svg class="icon" aria-hidden="true"><use href="#forward"/></svg></a>
           </div>
           <p class="platforms">For Mac, iPhone and iPad</p>
         </div>
@@ -203,7 +206,24 @@
     <a class="brand" href="#top"><img src="assets/mark.svg" alt="" width="38" height="29">BudgetPuffin</a>
     <a href="#top">Back to top <svg class="icon" aria-hidden="true"><use href="#forward"/></svg></a>
   </footer>
-  <dialog aria-labelledby="zoom-title">
+  <dialog id="film" aria-labelledby="film-title">
+    <div class="zoom-bar">
+      <strong id="film-title">Dinner Saturday?</strong>
+      <button class="round" aria-label="Close video" id="close-film" autofocus><svg class="icon" aria-hidden="true"><use href="#close"/></svg></button>
+    </div>
+    <video controls playsinline preload="none" width="1920" height="1080" aria-label="BudgetPuffin in 30 seconds">
+      <track kind="captions" src="media/paper-coast.vtt" srclang="en" label="English">
+    </video>
+    <p id="film-error" role="alert" hidden>Couldn’t play the film. <a href="media/paper-coast.mp4" download>Download the HD video</a>.</p>
+    <div class="film-tools">
+      <div class="device-switch" role="group" aria-label="Video quality">
+        <button data-quality="media/paper-coast.mp4" aria-pressed="true">HD · 7.8 MB</button>
+        <button data-quality="media/paper-coast-4k.mp4" aria-pressed="false">4K · 46 MB</button>
+      </div>
+      <a class="text-link" href="#forecast">Try a forecast <svg class="icon" aria-hidden="true"><use href="#forward"/></svg></a>
+    </div>
+  </dialog>
+  <dialog id="viewer" aria-labelledby="zoom-title">
     <div class="zoom-bar">
       <strong id="zoom-title"></strong>
       <a class="text-link" id="original" href="screens/mac/today.png" target="_blank" rel="noopener">Original <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>

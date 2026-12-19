@@ -3,8 +3,21 @@ name: BudgetPuffin
 
 on:
   pull_request:
+    paths: &app-inputs
+      - '*.swift'
+      - '*.plist'
+      - Art/**
+      - Sample receipt.png
+      - LICENSE
+      - build.sh
+      - launch.sh
+      - scripts/**
+      - Tests/**
+      - '!Tests/test_site.py'
   push:
     branches: [main]
+    paths: *app-inputs
+    # GitHub ignores path filters for tags, so every release still runs.
     tags: ['v*']
   workflow_dispatch:
 
@@ -16,14 +29,16 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      # Cone mode also includes the root files. Skip website media on Mac.
+      - &checkout-app
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          sparse-checkout: |
+            Art
+            Tests
+            scripts
       - run: xcodebuild -version
-      - name: Check marketing site and screenshot coverage
-        run: |
-          node --check site/app.js
-          python3 Tests/test_site.py
       - run: sh Tests/run.sh
       - run: python3 scripts/test_signing.py
       - name: Compile CloudKit variants without credentials
@@ -48,9 +63,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
+      - *checkout-app
       - name: Package release with configured Apple identities
         env:
           IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}

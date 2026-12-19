@@ -18,15 +18,24 @@ class Tour(HTMLParser):
         self.choices = []
         self.targets = set()
         self.links = []
+        self.videos = []
+        self.qualities = []
+        self.captions = []
         self.feed((SITE / "index.html").read_text(encoding="utf-8"))
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
         if tag == "option":
             self.choices.append(attrs["value"])
+        if tag == "video":
+            self.videos.append(attrs)
+        if "data-quality" in attrs:
+            self.qualities.append(attrs["data-quality"])
+        if tag == "track" and attrs.get("kind") == "captions":
+            self.captions.append((attrs["srclang"], attrs["src"]))
         if "id" in attrs:
             self.targets.add("#" + attrs["id"])
-        for key in ["href", "src"]:
+        for key in ["href", "src", "data-quality"]:
             if key in attrs:
                 self.links.append(attrs[key])
 
@@ -60,6 +69,7 @@ class MarketingSite(unittest.TestCase):
             "assets/fonts/OFL.txt", "screens/ipad/simplefin.png",
             "screens/iphone/activity-posted.png", "screens/iphone/receipt.png",
             "screens/iphone/receipt-preview.png",
+            "media/paper-coast.mp4", "media/paper-coast-4k.mp4", "media/paper-coast.vtt",
         }
         self.assertEqual((SITE / "CNAME").read_text().strip(), "budgetpuffin.com")
         tour = Tour()
@@ -74,6 +84,28 @@ class MarketingSite(unittest.TestCase):
             self.assertIn(url, files | tour.targets | {project})
         for url in re.findall(r'url\("([^"]+)"\)', (SITE / "styles.css").read_text()):
             self.assertIn(url, files)
+
+    def test_paper_coast(self):
+        tour = Tour()
+        video, = tour.videos
+        self.assertIn("controls", video)
+        self.assertIn("playsinline", video)
+        self.assertNotIn("autoplay", video)
+        self.assertNotIn("src", video)
+        self.assertEqual(video.get("preload"), "none")
+        self.assertEqual(tour.qualities, ["media/paper-coast.mp4", "media/paper-coast-4k.mp4"])
+        self.assertEqual(tour.captions, [("en", "media/paper-coast.vtt")])
+        self.assertTrue((SITE / tour.captions[0][1]).read_text().startswith("WEBVTT"))
+        hd, uhd = [SITE / name for name in tour.qualities]
+        self.assertLess(hd.stat().st_size, 10_000_000)
+        self.assertLess(hd.stat().st_size, uhd.stat().st_size)
+        for movie in (hd, uhd):
+            # Fast-start MP4 puts the movie metadata before the media payload.
+            with movie.open("rb") as stream:
+                header = stream.read(64 * 1024)
+            self.assertEqual(header[4:8], b"ftyp")
+            self.assertGreater(header.find(b"moov"), 0)
+            self.assertNotIn(b"mdat", header.split(b"moov", 1)[0])
 
     def test_documentation_links(self):
         for doc in [ROOT / "README.md", ROOT / "docs/screenshots.md", ROOT / "docs/website.md"]:
