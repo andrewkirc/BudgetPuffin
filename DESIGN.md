@@ -1,6 +1,6 @@
 ---
 name: BudgetPuffin
-description: A macOS spending plan and checking forecast.
+description: Design notes for the BudgetPuffin macOS prototype.
 typography:
   allowance:
     fontFamily: "ui-rounded, system-ui"

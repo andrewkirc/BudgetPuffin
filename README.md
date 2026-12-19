@@ -1,8 +1,10 @@
-# BudgetPuffin for Mac
+# BudgetPuffin
 
-A local SwiftUI prototype for planning personal and household spending. The demo starts on December 18, 2026. Changes live in memory and reset on quit. All bank activity is simulated.
+One repository for the Mac (macOS), iPhone (iOS) and iPad (iPadOS) apps. This branch contains the Mac prototype. The iPhone and iPad apps are planned.
 
-## Build and run
+The Mac prototype uses SwiftUI to help households plan their spending. The demo starts on December 18, 2026. Changes live in memory and reset on quit. All bank activity is simulated.
+
+## Build and run on macOS
 
 Use an Apple Silicon Mac with macOS 14 or later and Xcode installed. Run these commands at the project root.
 
