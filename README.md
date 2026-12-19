@@ -1,8 +1,17 @@
 # BudgetPuffin · Editorial
 
-A local, native SwiftUI prototype for Mac, iPhone and iPad. It starts on Friday, December 18, 2026 with the repository’s fictional household. Every launch starts fresh. Nothing is sent to a bank or another person.
+Native budgeting for Apple Silicon Mac, iPhone and iPad. See what you can spend and whether checking covers the bills. Track card purchases, itemize receipts, settle household balances, plan long-term goals and reuse group ledgers.
 
-[Mac](Editorial%20renders/Mac.png) · [iPhone](Editorial%20renders/iPhone.png) · [iPad](Editorial%20renders/iPad.png) · [Dark mode](Editorial%20renders/iPhone-dark.png)
+[Banking](Banking.md) · [Household statements](Sharing.md) · [Encrypted backups](Backup.md) · [Builds and releases](Distribution.md) · [Implementation plan](Implementation%20plan.md)
+
+## First launch
+
+- **Start my budget** creates a blank personal budget with the local calendar. Enter a monthly spending target, opening checking balance and household names. Add checking bills and income in **Cash flow → Schedules**. Select **Card payments** to set manual starting debt and payment dates.
+- **Activity → Connect accounts** connects directly to SimpleFIN Bridge. A Bridge account and supported institution are required. Paste a single-use token in the app and confirm which USD accounts to import. The access URL stays in Keychain. Apple Card CSV import and manual entry work without Bridge.
+- **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in the profile menu or **More** to leave it. Only sample edits reset on quit.
+- **Import encrypted backup** opens a separate copy on a device without an existing budget. **Open a household statement** lets a recipient review their own shares without setting up a budget.
+
+[First launch](Editorial%20renders/iPhone-start.png) · [SimpleFIN setup](Editorial%20renders/iPad-SimpleFIN.png) · [Mac](Editorial%20renders/Mac.png) · [iPhone](Editorial%20renders/iPhone.png) · [iPad](Editorial%20renders/iPad.png) · [Dark mode](Editorial%20renders/iPhone-dark.png)
 
 ## Run
 
@@ -17,7 +26,7 @@ sh Tests/run.sh
 ./launch.sh tablet
 ```
 
-The script compiles with Swift 5 language mode and ad hoc signs the local apps. Deployment targets are macOS 15 and iOS 18. Build products and module caches live in `.build/editorial/` inside this worktree. The build always uses the tracked sample seed. No Xcode project, DerivedData, external packages, network or developer account is required.
+The script uses Swift 5 language mode and ad hoc signs local apps. The minimum targets are macOS 15 and iOS/iPadOS 18. Products and caches live under `.build/editorial/`. No Xcode project, external packages or Apple Developer account are needed to run locally. `./build.sh device` cross-compiles the universal device app. A physical device requires provisioning. [GitHub Actions](.github/workflows/editorial.yml) checks each PR and produces a GitHub Release for version tags. See [installation, signing and notarization](Distribution.md).
 
 | Target | Bundle ID | Assigned simulator |
 | --- | --- | --- |
@@ -27,13 +36,13 @@ The script compiles with Swift 5 language mode and ad hoc signs the local apps. 
 
 The launch helper installs on the specified simulator only. On Xcode 27, select that device in Device Hub to view its screen. Use **Switch to compact window** for a separate window. To run on another machine, replace the two UDIDs in your local launch script with your own simulator IDs.
 
-## Three quick checks
+## Three quick checks in the sample
 
 1. **Today** shows $13.29 for Friday and $198 for a two-day weekend. The budget has $7,392 left. Checking still falls to −$510 on June 21 before closing at $1,415. Select **Try $510.00 transfer** to bring the low to zero. Undo restores the warning.
 2. Select **Simulate update** twice. The $80 Marriott AMEX Business hold becomes one $96 dinner, including tip. Each person’s share changes from $40 to $48. Open **Receipt → Try a sample receipt → Match Dinner → Update charge** to attach the six lines.
 3. Simulate one more update. Groceries replace a $200 reserve with $186.50, freeing $13.50. Replay to check for duplicates. After dinner and groceries the personal remainder is $7,357.50.
 
-On Mac, ⌘U simulates an update, ⌘N adds a charge, ⌘R opens a receipt, ⌘P plans an expense and ⌘1–9 switches pages in sidebar order. On iPhone, use the bottom tabs, **More**, and the plus menu. The profile menu on Mac and iPad or **More** on iPhone offers **Try a scenario**, **Reset demo** and appearance options. A scenario restarts the spending and bank sample while keeping members, card rules, planning and group events. Reset clears everything except the current appearance.
+On Mac, ⌘U opens or refreshes the bank connection in a personal budget and simulates an update in the sample, ⌘N adds a charge, ⌘R opens a receipt, ⌘P plans an expense and ⌘1–9 switches pages in sidebar order. On iPhone, use the bottom tabs, **More**, and the plus menu. The profile menu on Mac and iPad or **More** on iPhone offers **Try a scenario**, **Reset demo** and appearance options in the sample. A scenario restarts the spending and bank sample while keeping members, card rules, planning and group events. Reset clears everything except the current appearance.
 
 ## Feature checklist
 
@@ -41,23 +50,37 @@ On Mac, ⌘U simulates an update, ⌘N adds a charge, ⌘R opens a receipt, ⌘P
 | --- | --- |
 | Today → date range | Change the budget, opening checking, allowance start, cutoff or weekend weight. Today is included by default. Turn it off to count from tomorrow. The daily average is a separate equal-weight alternative. |
 | Cash flow | Scrub the chart or hover on Mac. See daily closes, first shortfall, causes and running balances. Filter around the low, change transfers and settlement timing. **Schedules** edits repeating income or bills. The row menu marks an occurrence cleared or skipped. **Monthly** compares the 30/70 allocation. |
-| Activity | **Connect accounts** previews read-only SimpleFIN mappings. Simulate an update, review card freshness and pending coverage, expire access in Manage, then reconnect. Import the sample Apple Card statement and choose whether to use the gift reserve. |
+| Activity | Link SimpleFIN, inspect source timestamps and pending coverage, match checking entries or import a Wallet CSV. Review possible duplicates, skipped entries and refunds. In the sample, expire access and reconnect or try the sample statement. |
 | Activity → transactions | Adjust, post or release a hold. Override shares, change a due date, apply a reserve or record a full refund. For uncertain matching, manually add a Marriott dinner before the first feed update and review the suggested match. |
 | Spending plan | Review suggestions from posted charges. Edit a repeat, pause a rule or record an occurrence from **By date**. A matched hold releases one reserve and dropping it restores that occurrence. |
-| Household → Set up | Choose solo, couple or family and edit names. Select shared or private access for each member and preview simulated sync across separate Apple Accounts. Configure default splits, carry December into January or record a partial settlement. |
-| Receipt or Activity → Itemize | Use a photo or email screenshot. On Mac, choose a file, drop it or paste with ⇧⌘V. Correct detected lines and assign individuals or groups. Tax, tips and discounts can follow each person’s subtotal. Saving requires balanced cents. |
+| Household → Set up | Choose solo, couple or family and edit names. Choose per-card splits, change due dates, carry overdue shares forward, record partial payments or pay back a credit. Use **Statements** to export a member’s share or invite one Apple Account in a provisioned CloudKit build. |
+| Receipt or Activity → Itemize | Take a photo on a camera-equipped phone or tablet, or choose an existing photo or email screenshot. On Mac, choose a file, drop it or paste with ⇧⌘V. Correct detected lines and assign individuals or groups. Tax, tips and discounts can follow each person’s subtotal. Saving requires balanced cents. |
 | Net worth and Savings goals | Switch ownership, change a holding’s units or price, lock cash, set targets and compare pooled versus separate funding over different horizons. |
 | Debt payoff and Emergency fund | Try extra payments, utilization, posted card debt, liquid card reserves, prepaid bills, benefits and runway. |
 | Mortgage and Retirement | Compare the second home, change ownership or extra payments and inspect annual amortization and equity. Compare returns, contributions, stop ages, inflation and one-off changes. |
 | Group ledgers | Reuse the travel, wedding and family examples. Edit guests, estimates, budgets, exchange rates, treats and split weights. Post a refund or record all or part of a suggested repayment. |
 
-## Boundaries and evidence
+## How the numbers work
 
-- All bank events, balance refresh times, statement imports, account permissions, household sharing, deposits and transfers are simulations. There is no live sync, persistent store, sign-in, payment, purchase, quote source, file-based statement import or workbook access. The sample clock does not roll at midnight.
-- The start date sets the first day sharing the remaining allowance. Opening balances, recorded purchases and reserves are anchored to the sample. The cutoff runs through June 30, 2027. The checking estimate spreads the greater of the budget and commitments over included January–June 21sts. A window ending before January 21 omits those payments. Other members’ shares are billed in January and reimbursed on their own dates. Partial payments apply oldest first. A forecast receipt is an assumption.
-- Repeats suggest the most recent personal share, using the gap between recent purchases on the same card where possible. Confirm dates and amounts. Matching consumes a whole reserve. Card refunds reverse a full charge. Group ledger refunds are manual. Group debts and long-term projections stay separate from daily spending.
-- Apple Vision runs locally. For the built-in receipt, reviewed sample lines are available if recognition fails. Real scans need review. No receipt image is persisted. Inventory, donations, PTO, rewards and travel history are excluded.
-- Four command-line suites cover the spending, planning, receipt, event, bank and forecast models. They include 500 weighted currency settlement cases. Mac UI checks exercised transfer and undo, the three feed events, six-line Vision receipt matching and a partial household settlement. Simulator checks covered transfer and undo on both devices, light and dark layouts, larger phone type, activity, and tablet projections and ledgers. No physical-device, exhaustive VoiceOver or real photo library tests were run.
-- The sample-only [render set](Editorial%20renders) uses native AppKit and simulator captures. For development, `REVIEW=1 ./build.sh mac` adds an opt-in snapshot harness in a separate build directory. Launch the review copy with `mkdir -p .build/review && open -n --env EDITORIAL_SNAPSHOTS="$PWD/.build/review" .build/editorial/mac-review/*.app --args dark`. It captures only its own content views and quits after the last one. Standard builds exclude this harness.
+- Purchases and credits in the selected period count once against personal spending. Unmatched planned expenses reserve money. A matched occurrence is fully replaced by the actual share. Releasing a hold restores the occurrence. A card payment reduces debt separately from spending. The weekend figure covers two days.
+- Monthly budgets renew on the first. Turn off automatic renewal in **Edit budget** to choose a custom purchase start and cutoff. A separate date controls which remaining days divide the allowance. The app refreshes the day when active and on return. A past custom cutoff requires a new period.
+- Checking looks ahead through the cutoff or at least 31 days. The forecast estimates one full payment per card including known holds on the chosen day, initially the 21st. The due day moves to the last day of shorter months when necessary. Disable that estimate before adding your own statement payment as a checking bill. The estimate does not know your statement closing date. Reserves and optional unspent money are spread over month ends and the cutoff.
+- A manual opening checking amount precedes activity on its opening date. Cleared schedules, recorded checking payments and settlements change it once. Late manual bills stay reserved. Overdue income and overdue household receipts are excluded until recorded or rescheduled. Linked checking uses the bank’s balance. Check for already-posted amounts before keeping a forecast occurrence. Select the available balance in **Cash flow** when the bank supplies it and it better represents your checking holds.
+- Receipt lines are allocated to the cent. Vision runs locally. Review the merchant, amount, line prices, tax, discounts and assignments. Only saved itemization is retained. Receipt images are discarded. Household payments apply oldest first. Full refunds reverse the original shares. A negative tab is a credit.
+- Event ledgers, manual security prices, exchange rates, return assumptions and planning projections remain independent of bank syncing. No payment, purchase, trade, reimbursement or savings transfer moves money. A what-if transfer disappears on relaunch. Inventory, donation tracking, PTO, rewards and travel history are outside scope.
 
-[Calculation background](Planning%20guide.md) · [Feature history](Feature%20map.md) · [Bank research](Bank%20sync%20research.md) · [Product](PRODUCT.md) · [Design](DESIGN.md)
+## Storage and sharing
+
+Each device stores one personal budget. CryptoKit encrypts it with AES-GCM using a local Keychain key. Atomic saves preserve one previous encrypted revision. If opening fails, the app offers retry and recovery where possible. It will not silently replace a budget. Export an [encrypted backup](Backup.md) before changing builds or devices. A signed sandboxed Mac build and the local development build can use different storage locations.
+
+Read-only household statements are private by default. A manually exported statement file is readable by anyone with a copy. [CloudKit invitations](Sharing.md) require signed builds and a configured container. Each participant sees only the statement for which they were invited. The full personal budget and bank connection are local to each device.
+
+## Verification
+
+`sh Tests/run.sh` runs eight offline Swift suites covering planning, allocations, receipt parsing, sample banking, forecasts, personal persistence, member privacy, encrypted backups, SimpleFIN and CSV import. `sh Tests/feed.sh --demo` additionally exercises the [public Bridge demo](https://beta-bridge.simplefin.org/info/developers) without a personal token. It requires network access and is excluded from CI.
+
+Native QA included Mac and simulator launches, encrypted save and reopen, and the synthetic $96 dinner and $186.50 grocery match. The [sample renders](Editorial%20renders) include the initial design, first launch and SimpleFIN setup with fictional data. The optional `REVIEW=1` builds use isolated temporary budget data. Launch with `storage-check` to verify Keychain storage, `live-check Activity` to review groceries, `live-check resolve` to match them or `live-check bridge` to see the connection form. Review hooks are excluded from normal builds.
+
+Personal bank coverage, physical-device camera capture, signed distribution, notarization and delivery between two Apple Accounts need separate verification with the relevant accounts and hardware. The [release guide](Distribution.md) lists the required configuration.
+
+[Historical calculation background](Planning%20guide.md) · [Feature history](Feature%20map.md) · [Bank research](Bank%20sync%20research.md) · [Product](PRODUCT.md) · [Design](DESIGN.md)
