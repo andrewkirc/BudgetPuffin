@@ -35,14 +35,14 @@ On a phone and a desktop, play the film, enable English captions, pause and swit
 
 Switch between Mac, iPhone and iPad on a narrow and a wide screen. Step through the pages, enlarge a screenshot, switch pages with the arrow keys and dismiss with Escape. Verify the sample transfer takes the June 21 low from −$510 to $0 and that resetting it restores the shortfall. The chart uses June balances from `Plan.demo.daily` and never reads a personal budget.
 
-## Publishing boundary
+## Publishing to GitHub Pages
 
 The [coming-soon site](https://budgetpuffin.com/) publishes only the contents of [site](../site). The GitHub link opens the app's source, while test packages and internal notes stay outside the site. Publishing the site does not create a version tag or release.
 
-Pages serves the root of the `gh-pages` branch. To refresh it from a reviewed, committed version, run the checks above, then run the following from the repository root.
+The [Website workflow](../.github/workflows/website.yml) runs the checks above on Linux for pull requests that change `site/`, the workflow, the site tests or their inputs in `Budget.swift`, the README and the two website guides. Pull requests only validate the changes.
 
-```sh
-git subtree push --prefix=site origin gh-pages
-```
+When a push to `main` changes `site/`, the workflow checks the merged files again and uploads just that directory to GitHub Pages. The deployment runs only after the checks pass. App-only and documentation-only changes leave the published site alone. To follow a deployment, open **Actions → Website**. If a check fails, fix the change in a pull request. For a temporary GitHub error, re-run the failed job on the latest website run for `main`.
+
+In **Settings → Pages**, keep the publishing source set to **GitHub Actions**. In **Settings → Environments → github-pages**, allow deployments only from the `main` branch. The old `gh-pages` branch is no longer used.
 
 The [custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site) is `budgetpuffin.com`. Keep [CNAME](../site/CNAME) in sync with GitHub Pages. Cloudflare serves four A records and four AAAA records for the root domain. The `www` CNAME points to `andrewkirc.github.io`. All nine records are DNS-only so GitHub Pages handles HTTPS and redirects. Keep the GitHub Pages domain configured while the DNS records point to GitHub.

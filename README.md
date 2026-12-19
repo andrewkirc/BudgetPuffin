@@ -44,7 +44,7 @@ sh Tests/run.sh
 ./launch.sh tablet
 ```
 
-The script uses Swift 5 language mode and ad hoc signs local apps. The minimum targets are macOS 15 and iOS/iPadOS 18. Products and caches live under `.build/budgetpuffin/`. No Xcode project, external packages or Apple Developer account are needed to run locally. `./build.sh device` cross-compiles the universal device app. A physical device requires provisioning. [GitHub Actions](.github/workflows/budgetpuffin.yml) checks each PR and produces a GitHub Release for version tags. See [installation, signing and notarization](Distribution.md).
+The script uses Swift 5 language mode and ad hoc signs local apps. The minimum targets are macOS 15 and iOS/iPadOS 18. Products and caches live under `.build/budgetpuffin/`. No Xcode project, external packages or Apple Developer account are needed to run locally. `./build.sh device` cross-compiles the universal device app. A physical device requires provisioning. The [app workflow](.github/workflows/budgetpuffin.yml) builds app changes and produces a GitHub Release for version tags. The [website workflow](.github/workflows/website.yml) publishes validated changes to `site/` on `main`. See [installation, signing and notarization](Distribution.md).
 
 | Target | Bundle ID | Assigned simulator |
 | --- | --- | --- |

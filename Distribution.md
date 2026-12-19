@@ -1,6 +1,8 @@
 # BudgetPuffin builds and releases
 
-The [BudgetPuffin workflow](.github/workflows/budgetpuffin.yml) runs on GitHub-hosted [Apple Silicon runners](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md). Pull requests, pushes to `main` and manual runs execute `sh Tests/run.sh`, check the signing rules with synthetic profiles, compile the Mac and iOS CloudKit code, and upload **BudgetPuffin-test-packages**. These builds need no Apple account. Download and unpack the workflow artifact to get the individual archives.
+The [BudgetPuffin workflow](.github/workflows/budgetpuffin.yml) runs on GitHub-hosted [Apple Silicon runners](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md). Pull requests and pushes to `main` trigger app builds when they change Swift sources, property lists, artwork, the sample receipt, the bundled license, app tests or build and packaging scripts. Website-only changes use the separate [Website workflow](.github/workflows/website.yml). A change to both runs both workflows.
+
+To build any revision on demand, select **Actions → BudgetPuffin → Run workflow** and choose a branch. Manual and automatic test builds run `sh Tests/run.sh`, check the signing rules with synthetic profiles, compile the Mac and iOS CloudKit code, and upload **BudgetPuffin-test-packages**. These builds need no Apple account. Download and unpack the artifact to get the individual archives. Version tags still run the release process regardless of the files changed.
 
 ## Install a build
 
