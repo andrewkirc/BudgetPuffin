@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 #if os(macOS)
   import AppKit
 #else
+  import AVFoundation
   import PhotosUI
   import UIKit
 #endif
@@ -75,6 +76,7 @@ struct ReceiptEditor: View {
   @Binding var notice: String
   @State var target: UUID?
   @State private var draft = Charge(name: "", amount: 0, card: .chase)
+  @State private var original: Charge?
   @State private var rows = [DraftItem]()
   @State private var loadedRows = [DraftItem]()
   @State private var amount = ""
@@ -82,6 +84,7 @@ struct ReceiptEditor: View {
   @State private var nextSample = false
   #if os(iOS)
     @State private var photo: PhotosPickerItem?
+    @State private var camera = false
   #endif
   @State private var sourceText = ""
   @State private var reading = false
@@ -117,7 +120,9 @@ struct ReceiptEditor: View {
     return eligible.filter { $0.amount == total }
   }
   var canSave: Bool {
-    !reading && (target == nil || existing.map { model.canItemize($0) } == true) && !invalidRows
+    !reading
+      && (target == nil || (existing == original && existing.map { model.canItemize($0) } == true))
+      && !invalidRows
       && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && charge.amount > 0 && sum == charge.amount
       && !charge.allocations.values.contains(where: { $0 < 0 })
@@ -157,6 +162,12 @@ struct ReceiptEditor: View {
         .onDrop(of: [UTType.fileURL, UTType.image], isTargeted: $overDrop, perform: drop)
       #else
         .scrollDismissesKeyboard(.interactively)
+        .fullScreenCover(isPresented: $camera) {
+          ReceiptCamera { data in
+            camera = false
+            if let data { offer(data) }
+          }.ignoresSafeArea()
+        }
         .task(id: photo) {
           guard let photo else { return }
           reading = true
@@ -223,19 +234,36 @@ struct ReceiptEditor: View {
             "Paste image ⇧⌘V")
         }
       #else
+        if UIImagePickerController.isSourceTypeAvailable(.camera) {
+          Button("Take receipt photo", systemImage: "camera") {
+            Task {
+              if await AVCaptureDevice.requestAccess(for: .video) {
+                camera = true
+              } else {
+                message = "Allow camera access in Settings, or choose an existing photo."
+              }
+            }
+          }.buttonStyle(.bordered).controlSize(.large)
+        }
         PhotosPicker(selection: $photo, matching: .images) {
           Label("Choose photo", systemImage: "photo")
         }.buttonStyle(.bordered).controlSize(.large)
       #endif
-      Button("Try a sample receipt") { offer(ReceiptScan.sample(), sample: true) }.buttonStyle(
-        .bordered)
+      if model.isDemo {
+        Button("Try a sample receipt") { offer(ReceiptScan.sample(), sample: true) }.buttonStyle(
+          .bordered)
+      }
+      if target != nil && (existing == nil || existing != original) {
+        Text("This purchase changed. Reopen it before saving your items.").foregroundStyle(
+          Color.coral)
+      }
       if reading {
         Text("Reading on this device…")
       } else if !message.isEmpty {
         Text(message).font(.callout)
       }
       Label(
-        "Vision reads images on this device. Only reviewed items stay in the demo.",
+        "Vision reads images on this device. Only reviewed items are saved.",
         systemImage: "lock"
       )
       .foregroundStyle(Color.subtle).font(.footnote)
@@ -334,8 +362,15 @@ struct ReceiptEditor: View {
             if target == nil {
               draft.cardShare = model.cardSplits[card]
               draft.overrideShare = nil
+              if !model.isDemo { draft.dueDate = model.nextPayment(for: card) }
             }
           }
+        if !model.isDemo && target == nil {
+          DatePicker(
+            "Purchased", selection: $draft.purchaseDate, in: ...model.today,
+            displayedComponents: .date)
+          Toggle("Pending", isOn: $draft.pending)
+        }
         LabeledContent("Total ($)") {
           TextField("0.00", text: $amount).frame(width: 115).multilineTextAlignment(.trailing)
             .monospacedDigit()
@@ -398,6 +433,7 @@ struct ReceiptEditor: View {
 
   func use(_ c: Charge) {
     target = c.id
+    original = c
     draft = c
     amount = raw(c.amount)
     if !imported && rows == loadedRows {
@@ -536,3 +572,33 @@ struct ReceiptEditor: View {
     dismiss()
   }
 }
+
+#if os(iOS)
+  private struct ReceiptCamera: UIViewControllerRepresentable {
+    let finish: (Data?) -> Void
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate,
+      UINavigationControllerDelegate
+    {
+      let finish: (Data?) -> Void
+      init(_ finish: @escaping (Data?) -> Void) { self.finish = finish }
+      func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
+      func imagePickerController(
+        _ picker: UIImagePickerController,
+        didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+      ) {
+        let image = info[.originalImage] as? UIImage
+        finish(image?.jpegData(compressionQuality: 0.9))
+      }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+      let camera = UIImagePickerController()
+      camera.sourceType = .camera
+      camera.delegate = context.coordinator
+      return camera
+    }
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+  }
+#endif

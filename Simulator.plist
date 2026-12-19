@@ -30,6 +30,8 @@
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>18.0</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Use the camera to scan receipt items and totals on this device.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

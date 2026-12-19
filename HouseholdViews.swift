@@ -4,19 +4,26 @@ struct HouseholdEditor: View {
   @Binding var model: Plan
   @State var people: [Member]
   @State var opening: Bool
+  var protectedMembers: Set<Int> = []
   @Environment(\.dismiss) private var dismiss
   @State private var shared = Set<Int>()
   @State private var sync = false
   @State private var loaded = false
   @State private var removedPeople = [Member]()
+  @State private var statements = false
 
   private func inUse(_ id: Int) -> Bool {
-    model.charges.contains { $0.involves(id) } || model.settlements.contains { $0.member == id }
+    protectedMembers.contains(id) || model.charges.contains { $0.involves(id) }
+      || model.settlements.contains { $0.member == id }
   }
 
   private var participants: [Member] { people.filter { shared.contains($0.id) && $0.id != 0 } }
   private var trimmed: [Member] {
-    people.map { Member(id: $0.id, name: $0.name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    people.map {
+      var person = $0
+      person.name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      return person
+    }
   }
   private var valid: Bool {
     let names = trimmed.map { $0.name.lowercased() }
@@ -70,7 +77,7 @@ struct HouseholdEditor: View {
                   }.labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40)
                 }
               }
-              if id != 0 {
+              if model.isDemo && id != 0 {
                 Picker(
                   "Access for \(person.name)",
                   selection: Binding(
@@ -90,20 +97,45 @@ struct HouseholdEditor: View {
               Text("Give each person a unique display name.").foregroundStyle(Color.coral)
             }
             if required > 1 {
-              Text("People with charges or settlements must stay in the household.").font(.callout)
-                .foregroundStyle(Color.subtle)
-            }
-            if model.members.contains(where: { prior in !people.contains { $0.id == prior.id } }) {
               Text(
-                "Saving removes absent members’ planning accounts, loans and assumptions. Event ledgers stay separate."
+                "Members with charges, settlements or linked accounts must stay in the household."
+              )
+              .font(.callout)
+              .foregroundStyle(Color.subtle)
+            }
+            if model.members.contains(where: { old in !people.contains { $0.id == old.id } }) {
+              Text(
+                model.isDemo
+                  ? "Saving clears the removed members’ sample accounts, loans and planning assumptions."
+                  : "Saving clears any planning assumptions for removed members."
               ).foregroundStyle(Color.coral)
             }
+            #if EDITORIAL_CLOUD
+              if !model.isDemo
+                && model.members.contains(where: { !trimmed.contains($0) && $0.id != 0 })
+              {
+                Text(
+                  "Removing or renaming a member pauses automatic updates. Stop sharing in Statements to revoke an existing invitation."
+                ).foregroundStyle(Color.coral)
+              }
+            #endif
           }.folio()
-          if people.count > 1 {
-            sharing
-          }
-          if let second = people.first(where: { $0.id == 1 }) {
-            Toggle("Include sample opening balances for \(second.name)", isOn: $opening)
+          if model.isDemo {
+            if people.count > 1 { sharing }
+            if let second = people.first(where: { $0.id == 1 }) {
+              Toggle("Include sample opening balances for \(second.name)", isOn: $opening)
+            }
+          } else {
+            VStack(alignment: .leading, spacing: 10) {
+              Button("Statements", systemImage: "person.2.badge.key") { statements = true }
+                .buttonStyle(.bordered).controlSize(.large).disabled(trimmed != model.members)
+              Text(
+                trimmed == model.members
+                  ? "Private by default. Review one member’s statement, share it or open one you received."
+                  : "Save your household before managing statements."
+              ).font(.callout)
+                .foregroundStyle(Color.subtle)
+            }.folio()
           }
         }.padding(.horizontal, 20).padding(.bottom, 20)
       }
@@ -112,10 +144,17 @@ struct HouseholdEditor: View {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("Save household") {
-          model.includeOpening = opening
+          if !model.isDemo {
+            for member in model.members where !trimmed.contains(member) {
+              HouseholdSharing.shared.pause(member.sharingID)
+            }
+          }
+          model.includeOpening = model.isDemo && opening
           model.setHousehold(trimmed)
-          model.sharedMembers = Set(participants.map(\.id))
-          model.householdSync = sync && !participants.isEmpty
+          if model.isDemo {
+            model.sharedMembers = Set(participants.map(\.id))
+            model.householdSync = sync && !participants.isEmpty
+          }
           dismiss()
         }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid)
       }.controlSize(.large).padding(18)
@@ -129,6 +168,7 @@ struct HouseholdEditor: View {
         shared = model.sharedMembers
         sync = model.householdSync
       }
+      .sheet(isPresented: $statements) { StatementCenter(plan: model) }
   }
 
   private var sharing: some View {
