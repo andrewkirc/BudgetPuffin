@@ -8,6 +8,8 @@ Pictures of BudgetPuffin · Harbor on each device. Every picture shows the sampl
 
 All are scaled down and saved as JPEG to keep the repository small.
 
+The Mac pictures are taken while the window is in the background, so switches and toolbar buttons look grey. They show their colors when the window is active.
+
 ## Mac
 
 | Picture | What it shows |

@@ -402,7 +402,7 @@ struct ReceiptStudio: View {
       if deck == .phone { saveButton(wide: true) }
     }
     .padding(.horizontal, 20).padding(.top, Space.m).padding(.bottom, Space.s)
-    .background(Palette.paper.opacity(0.97).ignoresSafeArea(edges: .bottom))
+    .background { Palette.paper.ignoresSafeArea(.all, edges: .bottom) }
     .overlay(alignment: .top) { Hairline() }
   }
   private func saveButton(wide: Bool) -> some View {

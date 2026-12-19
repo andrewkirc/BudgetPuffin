@@ -22,7 +22,7 @@ Start each one from **Today → Try a scenario**, or from **Field guide**. Each 
 |---|---|---|
 | Shared dinner | An $80.00 hold arrives on Marriott AMEX Business and splits 50/50. It then posts at $96.00 with the tip. It stays one charge: $48.00 each. | Activity (ticket with the POSTED stamp and "was $80.00"), Shared (the tab grows by $48.00), Today. |
 | Grocery plan | A $186.50 charge meets the $200.00 plan for Dec 20. The plan is used once and $13.50 returns to spending money. | Plan → Matched to plans ("Counted once"), Activity. |
-| Checking shortfall | Spending money is $7,392.00, yet checking reaches −$510.00 on Jun 21. Model a $510.00 transfer to cover it, then remove it. | Today → Two answers, Cash flow. |
+| Checking shortfall | Spending money is $7,392.00, yet checking reaches −$510.00 on Jun 21. Step one moves the future household payments to their real months, which deepens the gap. Step two models the smallest transfer that covers it. | Today → Two answers, Cash flow. |
 
 **Reset demo** is in the Mac sidebar and Demo menu, at the bottom of Today, in the Field guide and in Long view on iPhone.
 
@@ -51,7 +51,7 @@ Start each one from **Today → Try a scenario**, or from **Field guide**. Each 
 
 | Feature | Where to try | Status |
 |---|---|---|
-| Read-only onboarding in four steps, with no bank password | Activity → Connect accounts. Mac: Demo → Connect Accounts | Simulated SimpleFIN |
+| Read-only onboarding in four steps, with no bank password | Activity → Card balances → Review accounts (Connect accounts after a disconnect). Mac: Demo → Connect Accounts | Simulated SimpleFIN |
 | Freshness per account, "Pending unavailable", stale and reconnect states | Activity → Card balances. Run a few updates to reach the reconnect | Simulated |
 | Holds that post, change amount or drop. Refunds. Duplicates ignored | Activity → Simulate bank update, eight steps | Simulated |
 | Review of uncertain matches. Both sides stay counted until you decide | Activity → Needs a look, or Today | Simulated |
@@ -88,7 +88,7 @@ Start each one from **Today → Try a scenario**, or from **Field guide**. Each 
 |---|---|---|
 | Read a receipt photo or an email screenshot on the device | Receipt → Try the sample receipt | Works with Apple Vision. Sample lines are shown, with a notice, if recognition is unavailable |
 | Mac: choose a file (⌘O), drop an image, paste (⇧⌘V) | Receipt (⌘R) | Works |
-| iPhone and iPad: Photos, Files, paste. Camera on a real device | Receipt | Works. Camera needs a device |
+| iPhone and iPad: Photos, Files, paste, and the camera where the device has one | Receipt | Works. Taking a real photo was not tried |
 | Correct the merchant, total and every line. Add and remove lines | Receipt | Works |
 | Give each line to one person, some people, everyone or the card default | Receipt → tap a line. Mac and iPad can also drag a line onto a person | Works |
 | Discounts, tax and tips shared in proportion, exact to the cent | Receipt | Works |
@@ -128,6 +128,7 @@ Start each one from **Today → Try a scenario**, or from **Field guide**. Each 
 - Nothing is saved. Quitting or Reset returns to the sample.
 - There are no real connections, quotes or exchange rates.
 - One cardholder pays every shared charge. New shared charges all settle on the January date.
-- The camera needs a real iPhone or iPad. Simulator offers Photos, Files, paste and the sample.
-- UI tests run on iPhone and iPad. The Mac was checked by rendering each page and by hand, not by automated clicks.
+- The camera opens safely in Simulator, but taking a real photo was not tried.
+- UI tests run on iPhone and iPad. The Mac was checked by building, launching and rendering every page, not by automated clicks.
+- iPad landscape and larger text sizes were not reviewed.
 - Inventory, donations, PTO, rewards and travel history are out of scope.

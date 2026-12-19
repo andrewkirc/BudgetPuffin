@@ -44,7 +44,7 @@ Open **Today** and scroll to **Try a scenario**. Each demonstration takes two ta
 
 - **Shared dinner.** An $80.00 hold arrives and splits 50/50. It posts at $96.00 with the tip and stays one charge.
 - **Grocery plan.** A $186.50 charge meets the $200.00 plan. The $13.50 left over returns to spending money.
-- **Checking shortfall.** There is $7,392.00 to spend, yet checking reaches −$510.00 on June 21. Model a transfer to cover it.
+- **Checking shortfall.** There is $7,392.00 to spend, yet checking runs short in June. Step one moves the future household payments to their real months, which makes the gap deeper. Step two models the smallest transfer that covers it.
 
 Then open **Receipt** and choose **Try the sample receipt** to itemize the dinner. Use **Reset demo** to start over.
 
@@ -72,7 +72,7 @@ Scripts/uitest.sh pad       # UI flows on the iPad simulator
 
 The model checks cover the daily allowance, the checking forecast, the bank feed (holds, postings, duplicates, refunds, drops, review and reconnect), settlement with partial payments and carryover, recurring suggestions, sharing choices, receipts, planning and group ledgers. The original spending and planning checks run unchanged.
 
-The UI tests drive the three demonstrations, reset, a budget change, a partial settlement, a family household, the sample receipt and the Apple Card import, and open every page.
+The 19 UI tests drive the three demonstrations (from the bank feed and from the scenario buttons), the welcome flow, reset, a budget change, a partial settlement, a family household, the sample receipt, the camera button and the Apple Card import. They also open every page.
 
 ## Launch arguments
 
@@ -93,7 +93,8 @@ These put the app in a known sample state for renders and tests.
 - Sample data only. Nothing is saved between launches.
 - No real bank, card, SimpleFIN, Apple Card, iCloud or payment connection. See [bank sync research](Bank%20sync%20research.md) for the proposed pilot.
 - One cardholder pays every shared charge. New shared charges all settle on the January date.
-- The camera needs a real iPhone or iPad.
+- The camera button appears where the device reports a camera. Tests confirm that opening it is safe. Taking a real photo was not tried.
+- The Mac was verified by building, launching and rendering every page. Automated clicks ran on iPhone and iPad only. iPad landscape and larger text sizes were not reviewed.
 - Inventory, donations, PTO, rewards and travel history are out of scope.
 
 ## Notes

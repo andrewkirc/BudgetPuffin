@@ -138,7 +138,7 @@ enum GuideCatalog {
     "No real connections or quotes.",
     "One cardholder pays every shared charge.",
     "New shared charges all settle on the January date.",
-    "Camera capture needs a real device.",
+    "The camera opens where a device has one. Taking a real photo was not tried.",
     "Inventory, donations, PTO, rewards and travel history are out of scope.",
   ]
   static let keys: [(String, String)] = [

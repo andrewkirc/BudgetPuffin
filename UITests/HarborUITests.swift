@@ -120,6 +120,76 @@ final class HarborUITests: XCTestCase {
     see("Will checking cover the bills? Short, $510.00")
   }
 
+  // MARK: The scenario buttons on Today and in the Field guide
+
+  func testDinnerScenarioButtons() {
+    launch("-harborSection", "today")
+    tap("scenario.0.start")
+    tap("scenario.0.step")
+    see("Dinner · Market Street Cafe, $80.00, Marriott AMEX Business, pending hold")
+    tap("scenario.0.step")
+    see("Dinner · Market Street Cafe, $96.00, Marriott AMEX Business, posted")
+    see("your share $48.00, others $48.00")
+    XCTAssertEqual(tickets("Dinner · Market Street Cafe"), tickets("$96.00, Marriott"))
+  }
+
+  func testGroceryScenarioButtons() {
+    launch("-harborSection", "today")
+    tap("scenario.1.start")
+    tap("scenario.1.step")
+    see("$186.50")
+    see("Can I keep spending? Yes, $7,405.50")
+    let once = tickets("$186.50")
+    // The bank sends the same groceries again. Nothing changes.
+    tap("scenario.1.step")
+    see("Can I keep spending? Yes, $7,405.50")
+    XCTAssertEqual(tickets("$186.50"), once)
+  }
+
+  func testShortfallScenarioButtons() {
+    launch("-harborSection", "today")
+    tap("scenario.2.start")
+    tap("scenario.2.step")
+    see("Will checking cover the bills? Short")
+    see("Can I keep spending? Yes, $7,392.00")
+    tap("scenario.2.step")
+    see("Will checking cover the bills? Yes")
+    see("Can I keep spending? Yes, $7,392.00")
+  }
+
+  func testGuideStartsADemonstration() {
+    launch("-harborSection", "guide")
+    tap("guide.demo.0")
+    XCTAssertTrue(element("scenario.0.step").waitForExistence(timeout: 10))
+  }
+
+  // MARK: First run
+
+  // The one-minute setup: household, privacy, accounts, budget.
+  func testWelcomeFlowFinishes() {
+    app.launchArguments = ["-harborSheet", "welcome"]
+    app.launch()
+    XCTAssertTrue(element("welcome.progress").waitForExistence(timeout: 15))
+    for _ in 0..<4 { tap("sheet.primary") }
+    see("Can I keep spending? Yes, $7,392.00")
+    XCTAssertFalse(element("welcome.progress").exists)
+  }
+
+  // Where a camera exists, opening it must not end the app.
+  func testCameraButtonIsSafe() {
+    launch("-harborSection", "activity", "-harborSheet", "receipt")
+    XCTAssertTrue(element("receipt.sample").waitForExistence(timeout: 10))
+    let camera = element("receipt.camera")
+    guard camera.exists else { return }
+    camera.tap()
+    let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+    for label in ["Don’t Allow", "Don't Allow"] where board.buttons[label].waitForExistence(timeout: 3) {
+      board.buttons[label].tap()
+    }
+    sleep(2)
+    XCTAssertEqual(app.state, .runningForeground)
+  }
+
   // MARK: Reset
 
   func testResetReturnsToTheSample() {
@@ -170,10 +240,12 @@ final class HarborUITests: XCTestCase {
     keep("receipt-balanced")
   }
 
-  func testAppleCardImportAddsEachRowOnce() {
+  // The sample Apple Card file adds its purchases as posted charges.
+  func testAppleCardImportAddsCharges() {
     launch("-harborSection", "activity", "-harborSheet", "apple")
     tap("sheet.primary")
     XCTAssertTrue(element("toast").waitForExistence(timeout: 10))
+    see("Apple Card, posted")
   }
 
   // MARK: Every page opens
@@ -184,8 +256,8 @@ final class HarborUITests: XCTestCase {
       "retire", "events", "guide",
     ] {
       launch("-harborSection", place)
-      let anything = app.staticTexts.firstMatch
-      XCTAssertTrue(anything.waitForExistence(timeout: 15), "\(place) showed nothing")
+      XCTAssertTrue(
+        element("screen.\(place)").waitForExistence(timeout: 15), "\(place) did not open")
       keep("page-\(place)")
       app.terminate()
     }
