@@ -19,7 +19,7 @@ extension Workspace {
       .font(.callout).foregroundStyle(Color.subtle)
       line(
         "Your purchases today",
-        p.charges.filter { $0.purchaseDate == snapshot }.reduce(0) { $0 + $1.mine }.usd)
+        p.charges.filter { $0.purchaseDate == p.today }.reduce(0) { $0 + $1.mine }.usd)
     }
     let suggestions = p.suggestions
     if !suggestions.isEmpty {
@@ -148,12 +148,29 @@ extension Workspace {
         let balance = p.balance(for: m.id)
         HStack {
           line(m.name, balance.usd, true)
-          Button("Settle") { edit = .settlement(m) }.disabled(balance <= 0)
+          Button(balance < 0 ? "Pay back" : "Settle") { edit = .settlement(m) }.disabled(
+            balance == 0)
         }
         let byDate = Dictionary(grouping: bills.filter { $0.member == m.id }, by: \.date)
         ForEach(byDate.keys.sorted(), id: \.self) { date in
-          line(date.brief, byDate[date]!.reduce(0) { $0 + $1.amount }.usd).foregroundStyle(
-            Color.subtle)
+          let overdue = !p.isDemo && date < p.today
+          line(
+            (overdue ? "Overdue · " : "") + date.brief,
+            byDate[date]!.reduce(0) { $0 + $1.amount }.usd
+          )
+          .foregroundStyle(overdue ? Color.coral : Color.subtle)
+          if overdue {
+            Button("Carry to next month") {
+              var plan = p
+              for i in plan.charges.indices
+              where plan.charges[i].dueDate == date
+                && plan.charges[i].allocations[m.id, default: 0] > 0
+              {
+                plan.charges[i].dueDate = cal.date(byAdding: .month, value: 1, to: plan.today)!
+              }
+              p = plan
+            }.help("Moves the entire shared charge, including other members’ shares.")
+          }
         }
         Divider()
       }
@@ -167,7 +184,7 @@ extension Workspace {
       ForEach(p.settlements) { payment in
         HStack {
           Text(
-            "Received \(payment.amount.usd) · \(p.members.first { $0.id == payment.member }?.name ?? "Member")"
+            "\(payment.amount >= 0 ? "Received" : "Paid back") \(abs(payment.amount).usd) · \(p.members.first { $0.id == payment.member }?.name ?? "Member")"
           )
           Spacer()
           Button("Undo") { p.settlements.removeAll { $0.id == payment.id } }
@@ -233,18 +250,29 @@ struct SettleForm: View {
   var body: some View {
     let owed = p.balance(for: member.id)
     let cents = parse(amount) ?? 0
-    DraftSheet(title: "Payment from " + member.name, valid: cents > 0 && cents <= owed) {
-      p.settlements.append(Settlement(member: member.id, amount: cents))
+    let signed = owed < 0 ? -cents : cents
+    DraftSheet(
+      title: (owed < 0 ? "Payment to " : "Payment from ") + member.name,
+      valid: cents > 0 && cents <= abs(owed)
+    ) {
+      p.settlements.append(
+        Settlement(
+          date: p.today, toChecking: !p.feed.checkingLinked, member: member.id, amount: signed))
     } content: {
       Section {
         LabeledContent("Outstanding", value: owed.usd)
-        TextField("Received ($)", text: $amount)
-        LabeledContent("Remaining", value: (owed - cents).usd)
+        TextField(owed < 0 ? "Paid back ($)" : "Received ($)", text: $amount)
+        LabeledContent("Remaining", value: (owed - signed).usd)
       } footer: {
         Text(
-          "Record a full or partial payment today. Oldest shares are paid first. No money moves.")
+          owed < 0
+            ? "Record a repayment you already made. No money moves."
+            : p.feed.checkingLinked
+              ? "Mark a payment received. Your linked balance supplies the deposit."
+              : "Record a full or partial payment into checking today. Oldest shares are paid first. No money moves."
+        )
       }
-    }.onAppear { amount = raw(owed) }
+    }.onAppear { amount = raw(abs(owed)) }
   }
 }
 
@@ -252,39 +280,91 @@ struct BudgetForm: View {
   @Binding var model: Plan
   @State private var cap = ""
   @State private var checking = ""
-  @State private var first = snapshot
-  @State private var end = horizon
+  @State private var opening = Date()
+  @State private var period = Date()
+  @State private var monthly = false
+  @State private var first = Date()
+  @State private var end = Date()
   @State private var percent = 75.0
+  @State private var exclude = false
+  @State private var ready = false
+
   var body: some View {
     let budget = parse(cap) ?? 0
-    let valid = budget > 0 && parse(checking) != nil && first <= end
+    let valid =
+      ready && budget > 0 && parse(checking) != nil && period <= end
+      && end >= model.today && (first <= end || (exclude && end == model.today))
     DraftSheet(title: "Spending plan", valid: valid) {
-      model.cap = budget
-      model.checking = parse(checking) ?? 0
-      model.allowanceStart = first
-      model.end = end
-      model.weekendPercent = Int(percent)
+      var copy = model
+      copy.cap = budget
+      if !model.feed.checkingLinked {
+        copy.checking = parse(checking) ?? 0
+        copy.checkingDate = opening
+      }
+      copy.periodStart = period
+      copy.allowanceStart = max(first, period)
+      copy.end = end
+      copy.monthly = monthly
+      copy.excludeToday = exclude
+      copy.weekendPercent = Int(percent)
+      model = copy
     } content: {
       Section {
         TextField("Budget ($)", text: $cap)
-        TextField("Opening checking ($)", text: $checking)
+        if model.feed.checkingLinked {
+          LabeledContent("SimpleFIN checking", value: model.checking.usd)
+        } else {
+          TextField("Opening checking ($)", text: $checking)
+          if !model.isDemo {
+            DatePicker(
+              "Opening date", selection: $opening, in: ...model.today, displayedComponents: .date)
+            Text(
+              "Enter the balance before that day’s activity. Cleared bills, payments and receipts from that date count once."
+            ).font(.callout)
+          }
+        }
       } header: {
         Text("Opening balances")
       }
-      Section {
-        DatePicker(
-          "Count days from", selection: $first, in: snapshot...end, displayedComponents: .date)
-        DatePicker(
-          "Through", selection: $end, in: max(first, snapshot.plus(1))...horizon,
-          displayedComponents: .date)
-        Toggle(
-          "Include today",
-          isOn: Binding(
-            get: { first == snapshot }, set: { first = $0 ? snapshot : snapshot.plus(1) }))
-      } footer: {
-        Text(
-          "The start controls which days share the allowance. Purchases, reserves and checking still start on Dec 18. The first budget payment is due Jan 21."
-        )
+      if ready {
+        Section {
+          if !model.isDemo {
+            Toggle("Renew on the first of each month", isOn: $monthly)
+              .onChange(of: monthly) { _, auto in
+                if auto {
+                  let month = cal.dateInterval(of: .month, for: model.today)!
+                  period = month.start
+                  end = month.end.plus(-1)
+                  first = model.today.plus(exclude ? 1 : 0)
+                }
+              }
+            DatePicker(
+              "Count purchases from", selection: $period, in: ...model.today,
+              displayedComponents: .date
+            )
+            .disabled(monthly)
+          }
+          DatePicker(
+            "Through", selection: $end, in: model.today...model.limit, displayedComponents: .date
+          )
+          .disabled(monthly)
+          DatePicker(
+            "Share allowance from", selection: $first, in: model.today...max(model.today, end),
+            displayedComponents: .date)
+          Toggle(
+            "Include today",
+            isOn: Binding(
+              get: { first == model.today },
+              set: { first = $0 ? model.today : model.today.plus(1) }))
+        } footer: {
+          Text(
+            model.isDemo
+              ? "Purchases and checking begin Dec 18. The first budget payment is due Jan 21."
+              : "Purchase dates determine what counts against the budget. Only remaining days share the allowance. Past activity and outstanding debts are kept."
+          )
+        }
+        .onChange(of: first) { _, date in exclude = date == model.today.plus(1) }
+        .onChange(of: end) { _, date in first = min(first, date) }
       }
       Section {
         LabeledContent("Weekdays", value: "\(100-Int(percent))%")
@@ -294,11 +374,17 @@ struct BudgetForm: View {
         Text("Spending split")
       }
     }.onAppear {
+      guard !ready else { return }
       cap = raw(model.cap)
       checking = model.checking == 0 ? "0" : raw(model.checking)
-      end = model.end
-      first = model.allowanceStart
+      opening = model.checkingDate
+      period = model.periodStart
+      monthly = model.monthly
+      exclude = model.excludeToday
+      end = max(model.end, model.today)
+      first = max(model.today, model.allowanceStart)
       percent = Double(model.weekendPercent)
+      ready = true
     }
   }
 }
@@ -319,9 +405,11 @@ struct RuleForm: View {
     let price = parse(amount) ?? 0
     let cents = cash && !income ? -price : price
     let taken = Set(model.charges.compactMap(\.match))
-    let count = rule.dates(through: model.end).filter { date in
+    let count = rule.dates(through: cash ? model.forecastEnd : model.end).filter { date in
+      guard date >= (cash ? model.today : model.periodStart) else { return false }
       if let s = schedule {
         return !s.exceptions.contains(date) && !model.skipped.contains(s.key(date))
+          && !model.cleared.contains(s.key(date))
       }
       return !taken.contains(Booking(id: rule.id, date: date, name: rule.name, amount: cents).key)
     }.count
@@ -335,7 +423,7 @@ struct RuleForm: View {
       && rule.until >= rule.start
     DraftSheet(title: cash ? "Income or bill" : "Planned expense", valid: valid) {
       rule.amount = cents
-      if rule.frequency == .once { rule.until = horizon }
+      if rule.frequency == .once { rule.until = model.limit }
       if var schedule {
         schedule.rule = rule
         if let i = model.schedules.firstIndex(where: { $0.id == rule.id }) {
@@ -365,10 +453,12 @@ struct RuleForm: View {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
         }
         DatePicker(
-          "First date", selection: $rule.start, in: snapshot...horizon, displayedComponents: .date)
+          "First date", selection: $rule.start,
+          in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)
         if rule.frequency != .once {
           DatePicker(
-            "Last date", selection: $rule.until, in: snapshot...horizon, displayedComponents: .date)
+            "Last date", selection: $rule.until,
+            in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)
         }
         Toggle("Include", isOn: $rule.active)
       } footer: {

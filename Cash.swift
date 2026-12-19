@@ -30,7 +30,7 @@ extension Workspace {
         Text(charges.isEmpty ? "Checking opens below zero." : "First shortfall after \(charges).")
           .foregroundStyle(Color.subtle).font(.callout)
       }
-      BalanceChart(rows: rows, low: floor, end: p.end, selected: $activeDay)
+      BalanceChart(rows: rows, low: floor, start: p.today, end: p.forecastEnd, selected: $activeDay)
         .frame(height: full ? (compact ? 174 : 222) : (compact ? 123 : 146))
       HStack(alignment: .firstTextBaseline) {
         if let selected {
@@ -94,6 +94,25 @@ extension Workspace {
       forecast
       assumptions
     }
+    if !p.overdueCash.isEmpty {
+      VStack(alignment: .leading, spacing: 12) {
+        Text("Overdue payments").font(.editorial(22))
+        Text(
+          "Bills stay reserved until cleared or skipped. Late income is excluded until received."
+        ).font(.callout)
+        ForEach(p.overdueCash, id: \.key) { row in
+          if let schedule = p.schedules.first(where: { $0.id == row.id }) {
+            HStack {
+              line(row.date.brief + " · " + row.name, row.amount.usd)
+              Menu("Resolve") {
+                Button("Mark cleared") { p.clearCash(schedule, date: row.date) }
+                Button("Skip") { p.skipped.insert(schedule.key(row.date)) }
+              }
+            }
+          }
+        }
+      }.folio()
+    }
     Picker("View", selection: $cashMode) {
       Text("Balances").tag(0)
       Text("Schedules").tag(1)
@@ -109,7 +128,17 @@ extension Workspace {
   var assumptions: some View {
     VStack(alignment: .leading, spacing: 16) {
       heading("What if?", "Add bill") { newSchedule() }
-      Toggle("Include \(BudgetSeed.savingsTransfer.usd) from savings", isOn: $p.transfer)
+      if p.isDemo {
+        Toggle("Include \(BudgetSeed.savingsTransfer.usd) from savings", isOn: $p.transfer)
+      } else {
+        Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
+        Toggle("Reserve unspent budget", isOn: $p.includeUnspent)
+        if let amount = p.feed.account(for: .checking)?.available {
+          Toggle("Use available balance · \(amount.usd)", isOn: $p.useAvailable)
+        }
+        line("Checking", p.currentChecking.usd)
+        line("Forecast through", p.forecastEnd.brief)
+      }
       if p.includeOpening {
         Toggle("Collect future shares in February", isOn: $p.early)
       }
@@ -117,7 +146,9 @@ extension Workspace {
       line("Extra transfer", p.buffer.usd, true)
       Stepper("Adjust by $100", value: $p.buffer, in: 0...max(10_000_000, p.buffer), step: 10000)
       Text(
-        "Transfers are simulations. The full budget or committed spending, whichever is higher, is divided across the 21sts from January. Shared card spending is due in January."
+        p.isDemo
+          ? "Transfers are simulations. The full budget or committed spending, whichever is higher, is divided across the 21sts from January. Shared card spending is due in January."
+          : "Transfers are estimates. Each card’s posted balance and holds are due on its selected day. Unmatched reserves and optional unspent funds are set aside at month end or your cutoff. Overdue reimbursements are excluded."
       ).font(.callout).foregroundStyle(Color.subtle)
     }.toggleStyle(.switch).folio()
   }
@@ -129,8 +160,12 @@ extension Workspace {
     }
     return VStack(alignment: .leading, spacing: 10) {
       heading("Running balance", focusLow ? "Show all" : "Around low") { focusLow.toggle() }
-      Text("Select a scheduled entry to edit, clear or skip it. Cleared entries still count once.")
-        .foregroundStyle(Color.subtle).font(.callout)
+      Text(
+        p.isDemo
+          ? "Select a scheduled entry to edit, clear or skip it. Cleared entries still count once."
+          : "Clearing applies an entry to manual checking today. Linked checking uses the bank balance. Undo in Schedules."
+      )
+      .foregroundStyle(Color.subtle).font(.callout)
       LazyVStack(spacing: 0) {
         ForEach(entries) { row in
           Divider()
@@ -163,7 +198,7 @@ extension Workspace {
               Menu {
                 Button("Edit schedule") { edit = .schedule(schedule) }
                 Button(row.cleared ? "Mark expected" : "Mark cleared") {
-                  if row.cleared { p.cleared.remove(key) } else { p.cleared.insert(key) }
+                  if row.cleared { p.undoCash(key) } else { p.clearCash(schedule, date: row.date) }
                 }
                 Button("Skip this payment") {
                   p.skipped.insert(key)
@@ -191,6 +226,16 @@ extension Workspace {
     VStack(alignment: .leading, spacing: 12) {
       heading("Income & bills", "Add schedule") { newSchedule() }
       if !p.skipped.isEmpty { Button("Restore all skipped payments") { p.skipped.removeAll() } }
+      if !p.cashHistory.isEmpty {
+        DisclosureGroup("Cleared payments") {
+          ForEach(p.cashHistory.reversed()) { entry in
+            HStack {
+              line(entry.date.brief + " · " + entry.name, entry.amount.usd)
+              Button("Undo") { p.undoCash(entry.id) }
+            }
+          }
+        }
+      }
       ForEach($p.schedules) { $schedule in
         Divider()
         HStack {
@@ -241,7 +286,14 @@ extension Workspace {
 struct BalanceChart: View {
   let rows: [Flow]
   let low: Flow
+  let start: Date
   let end: Date
+  private var points: [Flow] {
+    guard var last = rows.last, last.date < end else { return rows }
+    last.id = -1
+    last.date = end
+    return rows + [last]
+  }
   @Binding var selected: Date?
   @Environment(\.compactCanvas) private var compact
   var body: some View {
@@ -254,7 +306,7 @@ struct BalanceChart: View {
       colors: [Color.inkAccent.opacity(0.32), Color.inkAccent.opacity(0.05)], startPoint: .top,
       endPoint: .bottom)
     Chart {
-      ForEach(rows) { r in
+      ForEach(points) { r in
         AreaMark(
           x: .value("Day", r.date), yStart: .value("Zero", 0),
           yEnd: .value("Balance", Double(r.balance) / 100)
@@ -273,15 +325,21 @@ struct BalanceChart: View {
       PointMark(x: .value("Point", active.date), y: .value("Balance", Double(active.balance) / 100))
         .symbolSize(54).foregroundStyle(color)
     }
-    .chartXScale(domain: snapshot...end)
+    .chartXScale(domain: start...max(start.plus(1), end))
     .chartYScale(domain: lower...upper)
     .chartXAxis {
-      if end < snapshot.plus(60) {
+      if end < start.plus(60) {
         AxisMarks(values: .automatic(desiredCount: 4)) {
           AxisValueLabel(format: .dateTime.month(.abbreviated).day()).foregroundStyle(Color.subtle)
         }
       } else {
-        AxisMarks(values: .stride(by: .month, count: compact && end > day(4, 1) ? 2 : 1)) {
+        AxisMarks(
+          values: .stride(
+            by: .month,
+            count: max(
+              1, (cal.dateComponents([.month], from: start, to: end).month ?? 0) / (compact ? 3 : 6)
+            ))
+        ) {
           AxisValueLabel(format: .dateTime.month(.abbreviated)).foregroundStyle(Color.subtle)
         }
       }

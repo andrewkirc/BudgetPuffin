@@ -1,8 +1,14 @@
 import SwiftUI
 
 extension Workspace {
+  func refreshBank(automatic: Bool) {
+    connection.refresh(plan: $p, notice: $note, automatic: automatic)
+  }
+
   var activity: some View {
-    ActivityJournal(plan: $p, bank: $bank, notice: $note, refresh: sync) { edit = $0 }
+    ActivityJournal(plan: $p, bank: $bank, notice: $note, connection: connection, refresh: sync) {
+      edit = $0
+    }
   }
 }
 
@@ -10,6 +16,7 @@ private struct ActivityJournal: View {
   @Binding var plan: Plan
   @Binding var bank: BankDemo
   @Binding var notice: String
+  @ObservedObject var connection: BankConnection
   let refresh: () -> Void
   let open: (Editor) -> Void
   @Environment(\.compactCanvas) private var compact
@@ -27,17 +34,38 @@ private struct ActivityJournal: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 22) {
       summary
-      if let event = bank.review {
+      if !plan.isDemo {
+        if let record = plan.feed.reviews.first {
+          BankReview(plan: $plan, notice: $notice, record: record).id(record.id)
+        }
+        CheckingActivity(plan: $plan)
+      } else if let event = bank.review {
         ImportReview(plan: $plan, bank: $bank, notice: $notice, event: event).id(event)
       }
       transactions
       accounts
+      if !plan.isDemo && !plan.feed.skippedEntries.isEmpty {
+        DisclosureGroup("Skipped imports") {
+          LazyVStack(alignment: .leading, spacing: 12) {
+            ForEach(plan.feed.skippedEntries) { entry in
+              Divider()
+              LabeledContent(entry.transaction.name, value: (-entry.transaction.amount).usd)
+              Text("\(entry.destination.name) · \(entry.transaction.date.brief)")
+                .font(.callout).foregroundStyle(Color.subtle)
+              Button("Review again") {
+                plan.feed.records[entry.id]?.status = .review
+                notice = "Returned to review at the top of Activity."
+              }
+            }
+          }
+        }.folio()
+      }
     }
     #if os(iOS)
       .controlSize(.large)
     #endif
     .sheet(isPresented: $managing) {
-      ConnectionSheet(plan: plan, bank: $bank, notice: $notice)
+      if plan.isDemo { ConnectionSheet(plan: plan, bank: $bank, notice: $notice) }
     }
     .onChange(of: plan.charges.map(\.id)) { prior, current in
       if let first = current.first, !prior.contains(first) { filter = nil }
@@ -70,40 +98,51 @@ private struct ActivityJournal: View {
           .font(.editorial(compact ? 34 : 42)).foregroundStyle(Color.inkAccent)
           .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
         Text("\(posted.usd) posted · \(held.usd) pending").monospacedDigit()
-        Text("Your share \(plan.spent.usd) · Others \(plan.split.usd)")
-          .font(.callout).foregroundStyle(Color.subtle).monospacedDigit()
+        Text(
+          "Your share \(plan.spent.usd) · Others \(plan.periodCharges.reduce(0) { $0 + $1.owed }.usd)"
+        )
+        .font(.callout).foregroundStyle(Color.subtle).monospacedDigit()
       }.frame(maxWidth: .infinity, alignment: .leading)
       if compact { Divider() }
-      VStack(alignment: .leading, spacing: 10) {
-        Label("SimpleFIN · Read-only demo", systemImage: "lock")
-          .font(.headline).foregroundStyle(Color.inkAccent)
-        if let card = bank.expired {
-          Text("\(card.rawValue) needs renewed access.").foregroundStyle(Color.coral)
-        } else if bank.connection == .linked {
-          Text(nextUpdate).foregroundStyle(Color.subtle)
-        } else {
-          Text("Try sample accounts on this device. No sign-in or real transfers.")
-            .foregroundStyle(Color.subtle)
-        }
-        if bank.connection == .linked && bank.expired == nil {
-          HStack(spacing: 12) {
-            if compact {
-              Button("Simulate update", systemImage: "arrow.clockwise") { refresh() }
-                .buttonStyle(.borderedProminent).disabled(bank.review != nil)
-            }
-            Button(compact ? "Manage" : "Manage connection") { managing = true }
-              .buttonStyle(.bordered)
-          }
-        } else {
-          Button(bank.connection == .preview ? "Connect accounts" : "Reconnect accounts") {
-            managing = true
-          }.buttonStyle(.borderedProminent).controlSize(.large)
-        }
-        Button("Import sample Apple Card statement", systemImage: "doc.badge.plus") {
-          notice = bank.importApple()
-        }.font(.callout).buttonStyle(.borderless).disabled(bank.review != nil)
-      }.frame(maxWidth: .infinity, alignment: .leading)
+      if !plan.isDemo {
+        BankPanel(plan: $plan, notice: $notice, connection: connection) { open(.cardPayments) }
+          .frame(maxWidth: .infinity, alignment: .leading)
+      } else {
+        demoControls
+      }
     }.folio()
+  }
+
+  private var demoControls: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label("SimpleFIN · Read-only demo", systemImage: "lock")
+        .font(.headline).foregroundStyle(Color.inkAccent)
+      if let card = bank.expired {
+        Text("\(card.rawValue) needs renewed access.").foregroundStyle(Color.coral)
+      } else if bank.connection == .linked {
+        Text(nextUpdate).foregroundStyle(Color.subtle)
+      } else {
+        Text("Try sample accounts on this device. No sign-in or real transfers.")
+          .foregroundStyle(Color.subtle)
+      }
+      if bank.connection == .linked && bank.expired == nil {
+        HStack(spacing: 12) {
+          if compact {
+            Button("Simulate update", systemImage: "arrow.clockwise") { refresh() }
+              .buttonStyle(.borderedProminent).disabled(bank.review != nil)
+          }
+          Button(compact ? "Manage" : "Manage connection") { managing = true }
+            .buttonStyle(.bordered)
+        }
+      } else {
+        Button(bank.connection == .preview ? "Connect accounts" : "Reconnect accounts") {
+          managing = true
+        }.buttonStyle(.borderedProminent).controlSize(.large)
+      }
+      Button("Import sample Apple Card statement", systemImage: "doc.badge.plus") {
+        notice = bank.importApple()
+      }.font(.callout).buttonStyle(.borderless).disabled(bank.review != nil)
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   private var nextUpdate: String {
@@ -117,7 +156,7 @@ private struct ActivityJournal: View {
   }
 
   private var transactions: some View {
-    VStack(alignment: .leading, spacing: 14) {
+    LazyVStack(alignment: .leading, spacing: 14) {
       HStack {
         Text("Transactions").font(.editorial(23))
         Spacer()
@@ -181,10 +220,10 @@ private struct ActivityJournal: View {
           Text(details.joined(separator: " · ")).font(.caption).foregroundStyle(Color.subtle)
         }
       }.frame(maxWidth: .infinity, alignment: .leading)
-      if charge.reversalOf != nil {
-        Button("Undo refund") {
+      if charge.amount < 0 {
+        Button(charge.reversalOf == nil ? "Remove credit" : "Undo refund") {
           plan.removeActivity(charge.id)
-          notice = "Removed the refund. Original shares restored."
+          notice = "Credit removed. Original shares restored."
         }.buttonStyle(.bordered)
       } else if !refunded {
         HStack(spacing: 10) {
@@ -205,10 +244,15 @@ private struct ActivityJournal: View {
       HStack {
         Text("Accounts").font(.editorial(23))
         Spacer()
-        Text("Dec 18, 2026").font(.callout).foregroundStyle(Color.subtle)
+        Text(plan.today.formatted(date: .abbreviated, time: .omitted)).font(.callout)
+          .foregroundStyle(Color.subtle)
       }
-      Text("Opening balances plus new activity. Only known holds count toward the total.")
-        .font(.callout).foregroundStyle(Color.subtle)
+      Text(
+        plan.isDemo
+          ? "Opening balances plus new activity. Only known holds count toward the total."
+          : "Linked balances come from your bank. The total adds known holds. Check issuer coverage before relying on it."
+      )
+      .font(.callout).foregroundStyle(Color.subtle)
       if compact {
         ForEach(Card.allCases) { card in
           Divider()
@@ -234,8 +278,11 @@ private struct ActivityJournal: View {
         }.monospacedDigit()
       }
       Divider()
-      LabeledContent("Opening checking", value: plan.checking.usd).font(.headline).monospacedDigit()
-      Text(source(bank.checkingUpdated)).font(.callout).foregroundStyle(Color.subtle)
+      LabeledContent(plan.isDemo ? "Opening checking" : "Checking", value: plan.currentChecking.usd)
+        .font(.headline).monospacedDigit()
+      Text(plan.isDemo ? source(bank.checkingUpdated) : bankSource(plan, target: .checking)).font(
+        .callout
+      ).foregroundStyle(Color.subtle)
     }.folio()
   }
 
@@ -248,7 +295,9 @@ private struct ActivityJournal: View {
 
   private func account(_ card: Card) -> some View {
     let live = bank.connection == .linked && bank.expired != card && card != .apple
-    let coversHolds = live && card != .capitalOne
+    let coversHolds =
+      plan.isDemo
+      ? live && card != .capitalOne : plan.feed.account(for: .card(card))?.observedPending == true
     let update = bank.updated[card]
     let caption =
       card == .apple
@@ -267,8 +316,12 @@ private struct ActivityJournal: View {
             Text((plan.posted(card) + plan.pending(card)).usd).font(.headline).monospacedDigit()
           }
         }
-        Text("\(caption) · \(coversHolds ? "Pending included" : "Pending unavailable")")
-          .font(.callout).foregroundStyle(Color.subtle)
+        Text(
+          !plan.isDemo
+            ? bankSource(plan, target: .card(card))
+            : "\(caption) · \(coversHolds ? "Pending included" : "Pending unavailable")"
+        )
+        .font(.callout).foregroundStyle(Color.subtle)
         if compact {
           HStack {
             Text("Posted \(plan.posted(card).usd)")
@@ -276,7 +329,7 @@ private struct ActivityJournal: View {
             Text("\(coversHolds ? "Pending" : "Known holds") \(plan.pending(card).usd)")
           }.font(.callout).monospacedDigit()
         }
-        if bank.expired == card {
+        if plan.isDemo && bank.expired == card {
           Button("Reconnect \(card.rawValue)") { managing = true }.foregroundStyle(Color.coral)
         }
       }
@@ -291,6 +344,8 @@ private struct ActivityJournal: View {
       case .amex: 0x6A8062
       case .capitalOne: 0xA94430
       case .apple: 0x687384
+      case .discover: 0xA54B0C
+      case .other: 0x4D5382
       }
     return ZStack(alignment: .topLeading) {
       Color(rgb: ink)
@@ -443,9 +498,11 @@ struct ChargeForm: View {
   @State private var amount: String
   @State private var removing = false
   @State private var saveDuplicate = false
+  @State private var original: Charge?
 
   init(model: Binding<Plan>, charge: Charge, notice: Binding<String>) {
     _model = model
+    _original = State(initialValue: model.wrappedValue.charges.first { $0.id == charge.id })
     _charge = State(initialValue: charge)
     _notice = notice
     _amount = State(initialValue: raw(charge.amount))
@@ -453,7 +510,8 @@ struct ChargeForm: View {
 
   private var current: Charge? { model.charges.first { $0.id == charge.id } }
   private var hold: Bool { current?.pending == true }
-  private var locked: Bool { !model.canItemize(charge) && current != nil }
+  private var stale: Bool { current != original }
+  private var locked: Bool { stale || (!model.canItemize(charge) && current != nil) }
   private var cents: Int { parse(amount) ?? 0 }
   private var merchant: String { charge.name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -478,17 +536,34 @@ struct ChargeForm: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text(current == nil ? "Add charge" : hold ? "Review hold" : "Edit charge")
-        .font(.editorial(28)).padding(20)
+      Text(
+        charge.amount < 0
+          ? "Credit" : current == nil ? "Add charge" : hold ? "Review hold" : "Edit charge"
+      )
+      .font(.editorial(28)).padding(20)
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-          if locked {
+          if stale {
+            Text(
+              "This transaction has changed. Close this editor and reopen the current transaction."
+            )
+            .foregroundStyle(Color.coral)
+          } else if charge.amount < 0 {
+            LabeledContent(charge.name, value: charge.amount.usd).font(.headline)
+            Text(
+              "\(charge.card.rawValue) · \(charge.purchaseDate.formatted(date: .abbreviated, time: .omitted))"
+            )
+            Text("You \(charge.mine.usd) · Others \(charge.owed.usd)").monospacedDigit()
+            Text("Open Activity to remove this credit.").foregroundStyle(Color.subtle)
+          } else if locked {
             Text("Undo the refund in Card activity before editing this purchase.")
               .foregroundStyle(Color.coral)
           }
-          details
-          planMatch
-          allocation
+          if charge.amount >= 0 {
+            details
+            planMatch
+            allocation
+          }
           if current != nil && !locked {
             Button(hold ? "Release hold" : "Remove charge", role: .destructive) {
               removing = true
@@ -497,6 +572,7 @@ struct ChargeForm: View {
               isPresented: $removing, titleVisibility: .visible
             ) {
               Button(hold ? "Release hold" : "Remove charge", role: .destructive) {
+                guard current == original else { return }
                 notice = hold ? "Hold released." : "Charge removed."
                 model.removeActivity(charge.id)
                 dismiss()
@@ -560,6 +636,9 @@ struct ChargeForm: View {
         .onChange(of: charge.card) { _, card in
           charge.cardShare = model.cardSplits[card]
           charge.overrideShare = nil
+          if current == nil && !model.isDemo {
+            charge.dueDate = max(charge.purchaseDate, model.nextPayment(for: card))
+          }
         }
       if charge.source == nil || hold {
         Picker("Status", selection: $charge.pending) {
@@ -575,14 +654,16 @@ struct ChargeForm: View {
       }
       Divider()
       DatePicker(
-        "Purchase", selection: $charge.purchaseDate, in: snapshot...horizon,
+        "Purchase", selection: $charge.purchaseDate,
+        in: min(model.periodStart, charge.purchaseDate)...max(model.limit, charge.purchaseDate),
         displayedComponents: .date
       )
       .onChange(of: charge.purchaseDate) { _, date in
         if charge.dueDate < date { charge.dueDate = date }
       }
       DatePicker(
-        "Shares due", selection: $charge.dueDate, in: charge.purchaseDate...horizon,
+        "Shares due", selection: $charge.dueDate,
+        in: charge.purchaseDate...max(model.limit, charge.purchaseDate),
         displayedComponents: .date)
     }.textFieldStyle(.roundedBorder).folio()
   }
@@ -641,6 +722,7 @@ struct ChargeForm: View {
   }
 
   private func save() {
+    guard !locked else { return }
     let entry = draft
     if let index = model.charges.firstIndex(where: { $0.id == entry.id }) {
       model.charges[index] = entry

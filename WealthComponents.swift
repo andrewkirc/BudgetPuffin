@@ -118,12 +118,13 @@ struct WealthChart: View {
   let values: [Int]
   var comparison: [Int] = []
   var monthly = false
+  var year = cal.component(.year, from: Date())
   @State private var selected: Int?
   @Environment(\.compactCanvas) private var compact
 
   private func label(_ index: Int) -> String {
     if monthly { return index == 0 ? "Now" : "\(index) mo" }
-    return String(2026 + index)
+    return String(year + index)
   }
 
   private var ticks: [Int] {
@@ -191,7 +192,8 @@ struct WealthChart: View {
             if let y = tick.as(Double.self) {
               Text(
                 y.formatted(
-                  .currency(code: "USD").notation(.compactName).precision(.fractionLength(0...1)))).foregroundStyle(Color.subtle)
+                  .currency(code: "USD").notation(.compactName).precision(.fractionLength(0...1)))
+              ).foregroundStyle(Color.subtle)
             }
           }
         }

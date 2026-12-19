@@ -341,7 +341,7 @@ extension Workspace {
           line(kind.rawValue, (rows.reduce(checking ? s.checking : 0) { $0 + $1.value }).usd, true)
             .foregroundStyle(Color.inkAccent).padding(.bottom, 5)
           if checking {
-            accountRow("Opening checking", person(0), s.checking, .budget)
+            accountRow(p.isDemo ? "Opening checking" : "Checking", person(0), s.checking, .budget)
           }
           ForEach(rows) { a in
             let detail = ([person(a.owner)] + a.holdings.map(\.symbol)).joined(separator: " · ")
@@ -677,7 +677,7 @@ extension Workspace {
           ),
           (total.usd, "Total interest", "\(rows.count) payments left"), warning: h.equity < 0)
         Text("Projected equity").font(.headline)
-        WealthChart(values: equity)
+        WealthChart(values: equity, year: p.year)
         if h.loan.extra > 0 {
           Text(
             "Extra payments save \(base.count - rows.count) months and \((base.reduce(0) { $0 + $1.interest } - total).usd) in interest."
@@ -733,7 +733,7 @@ extension Workspace {
           let principal = slice.reduce(0) { $0 + $1.principal }
           let interest = slice.reduce(0) { $0 + $1.interest }
           return [
-            String(2026 + y), String(slice.count), principal.usd, interest.usd,
+            String(p.year + y), String(slice.count), principal.usd, interest.usd,
             (slice.last?.left ?? 0).usd, equity[y].usd,
           ]
         })
@@ -750,13 +750,13 @@ extension Workspace {
         Divider()
         WealthMetrics(
           (
-            last.portfolio.usd, "Portfolio in \(String(2026 + last.id))",
+            last.portfolio.usd, "Portfolio in \(String(p.year + last.id))",
             "At \(decimalText(finances.rate))%"
           ),
           (last.real.usd, "Today’s dollars", "After inflation"),
           (alt[last.id].portfolio.usd, "Alternative", "At \(decimalText(finances.alternative))%"),
           warning: last.portfolio < 0)
-        WealthChart(values: main.map(\.portfolio), comparison: alt.map(\.portfolio))
+        WealthChart(values: main.map(\.portfolio), comparison: alt.map(\.portfolio), year: p.year)
         hint(
           "Starts with \(statement.invested.usd) invested. Deposits occur at the start of each month until the stop age. Returns compound monthly. Excludes withdrawals and taxes."
         )
@@ -794,7 +794,7 @@ extension Workspace {
         hint(
           finances.eventYear > finances.years
             ? "This adjustment falls outside the projection."
-            : "Split equally at the start of \(String(2026 + finances.eventYear)).")
+            : "Split equally at the start of \(String(p.year + finances.eventYear)).")
       }.folio()
     }
     VStack(alignment: .leading, spacing: 14) {
@@ -815,7 +815,8 @@ extension Workspace {
     }.folio()
     VStack(alignment: .leading, spacing: 14) {
       Text("Portfolio and home equity").font(.editorial(21))
-      line("Base plus home in \(String(2026 + last.id))", (last.portfolio + last.equity).usd, true)
+      line(
+        "Base plus home in \(String(p.year + last.id))", (last.portfolio + last.equity).usd, true)
       hint(
         "Nominal value including future equity in the current home. Excludes cash, vehicles, other debts and the second home."
       )
@@ -823,7 +824,7 @@ extension Workspace {
         headings: ["Year", "Base", "Alternative", "Home equity", "Base + home"],
         rows: main.map { pt in
           [
-            String(2026 + pt.id), pt.portfolio.usd, alt[pt.id].portfolio.usd,
+            String(p.year + pt.id), pt.portfolio.usd, alt[pt.id].portfolio.usd,
             pt.equity.usd, (pt.portfolio + pt.equity).usd,
           ]
         })

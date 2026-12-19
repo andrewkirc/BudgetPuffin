@@ -227,7 +227,11 @@ extension Workspace {
         "Event entries stay separate from daily spending, household tabs and bank balances. Repayments are local records only."
       )
       wealthColumns {
-        heading("Entries", "Add entry") { edit = .entry(l.id, l.newEntry()) }
+        heading("Entries", "Add entry") {
+          var entry = l.newEntry()
+          entry.date = p.today
+          edit = .entry(l.id, entry)
+        }
         VStack(alignment: .leading, spacing: 10) {
           if l.entries.isEmpty { hint("Add a purchase, estimate, refund or repayment to begin.") }
           ForEach(l.entries) { e in
@@ -344,7 +348,11 @@ extension Workspace {
         ForEach(suggestions) { t in
           WealthPair {
             line("\(l.person(t.payer)) → \(l.person(t.recipient))", t.amount.usd, true)
-            Button("Record repayment") { edit = .entry(l.id, t) }
+            Button("Record repayment") {
+              var payment = t
+              payment.date = p.today
+              edit = .entry(l.id, payment)
+            }
           }
         }
       }

@@ -1,20 +1,34 @@
 import SwiftUI
 
 @main struct BudgetPuffinApp: App {
+  #if EDITORIAL_CLOUD && os(macOS)
+    @NSApplicationDelegateAdaptor(HouseholdAppDelegate.self) private var householdDelegate
+  #elseif EDITORIAL_CLOUD && os(iOS)
+    @UIApplicationDelegateAdaptor(HouseholdAppDelegate.self) private var householdDelegate
+  #endif
+  @StateObject private var session = BudgetSession()
+  #if EDITORIAL_REVIEW && os(macOS)
+    init() {
+      if ProcessInfo.processInfo.arguments.contains("storage-check") {
+        exit(Workspace.checkStorage() ? 0 : 1)
+      }
+    }
+  #endif
   var body: some Scene {
     #if os(macOS)
       Window("BudgetPuffin · Editorial", id: "editorial") {
-        Root().frame(minWidth: 940, minHeight: 640)
+        Root(session: session).frame(minWidth: 940, minHeight: 640)
       }.defaultSize(width: 1310, height: 875)
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
     #else
-      WindowGroup { Root() }
+      WindowGroup { Root(session: session) }
     #endif
   }
 }
 
 struct Root: View {
+  @ObservedObject var session: BudgetSession
   @Environment(\.dynamicTypeSize) var type
   var body: some View {
     GeometryReader { geo in
@@ -23,8 +37,16 @@ struct Root: View {
       let rail: CGFloat = phone ? 0 : (width < 1050 ? 82 : 224)
       let gutter: CGFloat = phone ? 16 : (width < 1100 ? 22 : 34)
       let content = width - rail - gutter * 2
-      Workspace(rail: rail, gutter: gutter, width: content)
+      if session.screen == .book {
+        Workspace(
+          p: $session.book.plan, finances: $session.book.finances, ledgers: $session.book.ledgers,
+          session: session, rail: rail, gutter: gutter, width: content
+        )
         .environment(\.compactCanvas, content < 660 || type.isAccessibilitySize)
+        .id(session.book.plan.isDemo)
+      } else {
+        StartBudget(session: session)
+      }
     }
     .background(Color.paper.ignoresSafeArea())
     .tint(Color.inkAccent)
@@ -67,7 +89,7 @@ enum Editor: Identifiable {
   case charge(Charge)
   case split(Card)
   case rule(Rule)
-  case budget, reset, household, examples
+  case budget, reset, household, examples, cardPayments, backup, bridge
   case settlement(Member)
   case schedule(CashSchedule)
   case receipt(UUID?)
@@ -91,15 +113,21 @@ enum Editor: Identifiable {
     case .settlement: 11
     case .schedule: 12
     case .examples: 14
+    case .cardPayments: 15
+    case .backup: 16
+    case .bridge: 17
     }
   }
 }
 struct Workspace: View {
-  @State var p = Plan.demo
-  @State var finances = Finances()
+  @Binding var p: Plan
+  @Binding var finances: Finances
   @State var owner: Int?
   @State var secondHome = false
-  @State var ledgers = Ledger.samples()
+  @Binding var ledgers: [Ledger]
+  @ObservedObject var session: BudgetSession
+  @Environment(\.scenePhase) var scenePhase
+  @StateObject var connection = BankConnection()
   @State var eventID: UUID?
   @State var page: Page? = .today
   @State var edit: Editor?
@@ -110,7 +138,13 @@ struct Workspace: View {
   @State var planMode = 0
   @State var activeDay: Date?
   @State var showMore = false
-  @State var scheme: ColorScheme?
+  @AppStorage("appearance") private var appearance = "system"
+  var scheme: ColorScheme? {
+    get { appearance == "dark" ? .dark : appearance == "light" ? .light : nil }
+    nonmutating set {
+      appearance = newValue == .dark ? "dark" : newValue == .light ? "light" : "system"
+    }
+  }
   @Environment(\.compactCanvas) var compact
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   let rail: CGFloat
@@ -133,6 +167,25 @@ struct Workspace: View {
       .task { await runReview() }
     #endif
     .preferredColorScheme(scheme)
+    .task(id: scenePhase) {
+      guard !p.isDemo, scenePhase == .active else { return }
+      if session.failure != nil { session.save() }
+      while !Task.isCancelled {
+        if p.today != cal.startOfDay(for: Date()) { p.advance(to: .now) }
+        if session.failure == nil && p.feed.linked && !connection.busy && edit == nil {
+          refreshBank(automatic: true)
+        }
+        do { try await Task.sleep(for: .seconds(60)) } catch { return }
+      }
+    }
+    .safeAreaInset(edge: .top) {
+      if let issue = session.failure {
+        HStack {
+          Label(issue, systemImage: "exclamationmark.triangle.fill")
+          Button("Retry") { session.save() }
+        }.padding().background(Color.coral.opacity(0.14))
+      }
+    }
     .onChange(of: p.members.map(\.id)) { _, ids in
       finances.reconcile(ids)
       if let owner, !ids.contains(owner) { self.owner = nil }
@@ -144,6 +197,7 @@ struct Workspace: View {
     .sheet(item: $edit) { e in
       editor(e).tint(Color.inkAccent)
     }
+    .householdInvitations(plan: session.failure == nil ? p : nil)
     .overlay(alignment: .top) {
       if !note.isEmpty {
         HStack(spacing: 12) {
@@ -261,10 +315,24 @@ struct Workspace: View {
       }.scrollIndicators(.hidden)
       Divider().padding(.vertical, 14)
       if full {
-        Button("Try a scenario", systemImage: "play.circle") { edit = .examples }
-          .buttonStyle(.plain).font(.headline).foregroundStyle(Color.inkAccent)
+        Group {
+          if p.isDemo {
+            Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
+          } else {
+            Button(
+              p.feed.linked ? "Manage accounts" : "Connect accounts",
+              systemImage: "building.columns"
+            ) { manageBank() }
+          }
+        }.buttonStyle(.plain).font(.headline).foregroundStyle(Color.inkAccent)
           .padding(.horizontal, 8).padding(.bottom, 12)
-        Text("Local sample · Simulated bank").font(.caption).foregroundStyle(Color.subtle)
+        Text(
+          p.isDemo
+            ? "Local sample · Simulated bank"
+            : session.failure == nil ? "Personal · Saved on device" : "Unsaved changes"
+        ).font(
+          .caption
+        ).foregroundStyle(Color.subtle)
           .padding(.horizontal, 8).padding(.bottom, 12)
       }
       Menu {
@@ -284,17 +352,33 @@ struct Workspace: View {
     .padding(.horizontal, 14).frame(width: rail).background(Color.rail.ignoresSafeArea())
   }
 
+  var leaveSampleLabel: String {
+    session.hasPersonalBook ? "Return to my budget" : "Start my budget"
+  }
+
+  @ViewBuilder var dataOptions: some View {
+    if p.isDemo {
+      Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
+      Button("Try a scenario", systemImage: "play.circle") { edit = .examples }
+      Button("Reset demo", systemImage: "arrow.counterclockwise") { edit = .reset }
+    } else {
+      Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
+      Button("Export encrypted backup", systemImage: "square.and.arrow.up") { edit = .backup }
+      Button("Explore sample household", systemImage: "play.circle") { session.demo() }
+        .disabled(session.failure != nil || connection.busy)
+    }
+  }
+
   @ViewBuilder var options: some View {
     Button("Manage household", systemImage: "person.2") { edit = .household }
     Button("Edit budget", systemImage: "slider.horizontal.3") { edit = .budget }
-    Picker("Appearance", selection: $scheme) {
+    Picker("Appearance", selection: Binding(get: { scheme }, set: { scheme = $0 })) {
       Text("System").tag(ColorScheme?.none)
       Text("Light").tag(Optional(ColorScheme.light))
       Text("Dark").tag(Optional(ColorScheme.dark))
     }
     Divider()
-    Button("Try a scenario", systemImage: "play.circle") { edit = .examples }
-    Button("Reset demo", systemImage: "arrow.counterclockwise") { edit = .reset }
+    dataOptions
   }
 
   var directory: some View {
@@ -318,9 +402,12 @@ struct Workspace: View {
       }
       Divider()
       Button("Manage household", systemImage: "person.2") { edit = .household }
-      Button("Try a scenario", systemImage: "play.circle") { edit = .examples }
-      Button("Reset demo", systemImage: "arrow.counterclockwise") { edit = .reset }
-      Text("BudgetPuffin · Editorial\nLocal sample. All changes reset on quit.").font(.callout)
+      dataOptions
+      Text(
+        p.isDemo
+          ? "BudgetPuffin · Editorial\nLocal sample. Demo edits reset on quit."
+          : "BudgetPuffin · Editorial\nPersonal budget · Saved on this device"
+      ).font(.callout)
         .foregroundStyle(Color.subtle)
     }.buttonStyle(.plain)
   }
@@ -358,8 +445,12 @@ struct Workspace: View {
         Text(item.rawValue).font(.editorial(phone ? 34 : 38)).tracking(-0.9)
           .lineLimit(2).minimumScaleFactor(0.68).accessibilityAddTraits(.isHeader)
         if item == .today {
-          Text(phone ? "Fri, Dec 18 · Demo" : "Friday, December 18, 2026")
-            .font(.callout).foregroundStyle(Color.subtle)
+          Text(
+            p.isDemo
+              ? (phone ? "Fri, Dec 18 · Demo" : "Friday, December 18, 2026 · Demo")
+              : p.today.formatted(date: phone ? .abbreviated : .complete, time: .omitted)
+          )
+          .font(.callout).foregroundStyle(Color.subtle)
         }
       }
       Spacer(minLength: 0)
@@ -372,7 +463,7 @@ struct Workspace: View {
           Button("Add charge", systemImage: "creditcard") { edit = .charge(p.newCharge()) }
           Button("Plan expense", systemImage: "calendar.badge.plus") { newRule() }
           Button("Income or bill", systemImage: "banknote") { newSchedule() }
-          Button("Simulate bank update", systemImage: "arrow.clockwise") { sync() }
+          Button(updateTitle, systemImage: "arrow.clockwise") { sync() }
           Divider()
           options
         }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent).font(
@@ -380,9 +471,9 @@ struct Workspace: View {
         ).frame(minWidth: 44, minHeight: 44)
       } else {
         if item.everyday {
-          Button("Simulate update", systemImage: "arrow.triangle.2.circlepath") { sync() }
-            .accessibilityLabel("Simulate bank update")
-            .keyboardShortcut("u").help("Run the next sample bank event")
+          Button(updateTitle, systemImage: "arrow.triangle.2.circlepath") { sync() }
+            .accessibilityLabel(updateTitle)
+            .keyboardShortcut("u").help(updateTitle)
           Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
             .accessibilityLabel("Itemize receipt").keyboardShortcut("r")
           Button("Plan expense", systemImage: "calendar.badge.plus") { newRule() }
@@ -405,7 +496,16 @@ struct Workspace: View {
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
         EntryEditor(l: $ledgers[index], e: e)
       }
-    case .household: HouseholdEditor(model: $p, people: p.members, opening: p.includeOpening)
+    case .bridge: BridgeSettings(plan: $p, notice: $note, connection: connection)
+    case .backup: BackupExportView(book: session.book)
+    case .cardPayments: CardPaymentsEditor(model: $p)
+    case .household:
+      HouseholdEditor(
+        model: $p, people: p.members, opening: p.includeOpening,
+        protectedMembers: p.isDemo
+          ? []
+          : Set(finances.accounts.map(\.owner) + finances.debts.map(\.owner)).union(
+            p.feed.protectedMembers))
     case .receipt(let id): ReceiptEditor(model: $p, notice: $note, target: id)
     case .charge(let c): ChargeForm(model: $p, charge: c, notice: $note)
     case .split(let card):
@@ -444,13 +544,37 @@ struct Workspace: View {
     }
   }
 
-  func sync() { note = bank.sync(&p) }
+  var updateTitle: String {
+    if p.isDemo { return "Simulate update" }
+    if connection.busy { return "Refreshing…" }
+    if p.feed.needsToken { return "Manage access" }
+    if p.feed.linked && p.feed.mapping.isEmpty { return "Choose accounts" }
+    return p.feed.linked ? "Refresh bank" : "Connect accounts"
+  }
+
+  func manageBank() {
+    page = .bank
+    edit = .bridge
+  }
+
+  func sync() {
+    if p.isDemo {
+      note = bank.sync(&p)
+    } else if !p.feed.linked || p.feed.needsToken || p.feed.mapping.isEmpty {
+      manageBank()
+    } else if !connection.busy {
+      refreshBank(automatic: false)
+    }
+  }
   func newRule() {
-    edit = .rule(Rule(name: "", amount: 0, start: snapshot.plus(1), frequency: .monthly))
+    edit = .rule(
+      Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit))
   }
   func newSchedule() {
     edit = .schedule(
-      CashSchedule(rule: Rule(name: "", amount: 0, start: snapshot.plus(1), frequency: .monthly)))
+      CashSchedule(
+        rule: Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit)
+      ))
   }
   func heading(_ name: String, _ action: String, _ work: @escaping () -> Void) -> some View {
     HStack {

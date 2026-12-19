@@ -6,6 +6,21 @@ extension Workspace {
   var sideWidth: CGFloat { min(440, max(300, width * 0.333)) }
 
   @ViewBuilder var today: some View {
+    if !p.isDemo {
+      if p.end < p.today {
+        Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
+          .buttonStyle(.borderedProminent)
+      } else if p.feed.reviewCount > 0 || p.feed.issue != nil {
+        Button {
+          page = .bank
+        } label: {
+          Label(
+            p.feed.reviewCount > 0
+              ? "Review \(p.feed.reviewCount) bank entries before relying on this budget"
+              : "Check your bank connection in Activity", systemImage: "exclamationmark.circle")
+        }.foregroundStyle(Color.coral)
+      }
+    }
     if twoColumns {
       HStack(alignment: .top, spacing: 22) {
         VStack(alignment: .leading, spacing: 22) {
@@ -47,7 +62,7 @@ extension Workspace {
   }
 
   var planSummary: some View {
-    let holds = p.charges.filter(\.pending).reduce(0) { $0 + $1.mine }
+    let holds = p.periodCharges.filter(\.pending).reduce(0) { $0 + $1.mine }
     let spent = p.spent - holds
     let reserve = p.planned
     let available = p.cap - spent - holds - reserve
@@ -63,7 +78,7 @@ extension Workspace {
         HStack(spacing: 0) {
           Color.inkAccent.frame(width: proxy.size.width * CGFloat(max(0, available)) / scale)
           Color.amber.frame(width: proxy.size.width * CGFloat(max(0, reserve)) / scale)
-          Color.coral.frame(width: proxy.size.width * CGFloat(holds) / scale)
+          Color.coral.frame(width: proxy.size.width * CGFloat(max(0, holds)) / scale)
           Color.secondary.opacity(0.46)
         }.clipShape(Capsule())
       }.frame(height: 11).accessibilityHidden(true)
@@ -99,7 +114,9 @@ extension Workspace {
     }
   }
   var nextBills: some View {
-    let rows = p.flows.filter { $0.date > snapshot && !$0.cleared }.prefix(compact ? 4 : 5)
+    let rows = p.flows.filter {
+      ($0.date > p.today || (!p.isDemo && $0.date == p.today)) && !$0.cleared
+    }.prefix(compact ? 4 : 5)
     return VStack(alignment: .leading, spacing: twoColumns ? 13 : 15) {
       jump("Up next", .cash)
       ForEach(rows) { r in
@@ -158,19 +175,34 @@ extension Workspace {
       }
     }.folio()
   }
-  var updateHint: some View {
-    Label(
-      [
-        "$80 dinner hold · 50/50 by default", "$96 dinner with tip", "$186.50 grocery match",
-        "Check for duplicates",
-      ][p.phase], systemImage: "creditcard"
-    )
-    .foregroundStyle(Color.subtle)
+  @ViewBuilder var updateHint: some View {
+    if !p.isDemo {
+      Label(
+        p.feed.lastSync.map { "Updated " + $0.formatted(.relative(presentation: .named)) }
+          ?? (p.feed.linked ? "Review linked accounts" : "Manual entry · Bank optional"),
+        systemImage: "creditcard"
+      )
+      .foregroundStyle(Color.subtle)
+    } else {
+      Label(
+        [
+          "$80 dinner hold · 50/50 by default", "$96 dinner with tip", "$186.50 grocery match",
+          "Check for duplicates",
+        ][p.phase], systemImage: "creditcard"
+      )
+      .foregroundStyle(Color.subtle)
+    }
   }
-  var runUpdate: some View {
-    Button(bank.review == nil ? "Simulate update" : "Review match") {
-      if bank.review != nil { page = .bank } else { sync() }
-    }.buttonStyle(.bordered)
+  @ViewBuilder var runUpdate: some View {
+    if !p.isDemo {
+      Button(p.feed.reviewCount > 0 ? "Review entries" : updateTitle) {
+        if p.feed.reviewCount > 0 { page = .bank } else { sync() }
+      }.buttonStyle(.bordered).disabled(connection.busy)
+    } else {
+      Button(bank.review == nil ? "Simulate update" : "Review match") {
+        if bank.review != nil { page = .bank } else { sync() }
+      }.buttonStyle(.bordered)
+    }
   }
 
   var examples: some View {
@@ -235,8 +267,12 @@ struct Allowance: View {
     VStack(alignment: .leading, spacing: small ? 13 : 15) {
       HStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 3) {
-          Text(p.allowanceStart == snapshot ? "To spend today" : "From \(p.allowanceStart.brief)")
-            .font(.headline)
+          Text(
+            p.days.isEmpty
+              ? "No days left"
+              : p.allowanceStart == p.today ? "To spend today" : "From \(p.allowanceStart.brief)"
+          )
+          .font(.headline)
           let rate = p.allowanceStart.weekend ? (p.weekend + 1) / 2 : p.weekday
           Text(rate.usd).font(.editorial(small ? 55 : 74)).tracking(-1.75)
             .lineLimit(1).minimumScaleFactor(0.32).frame(
