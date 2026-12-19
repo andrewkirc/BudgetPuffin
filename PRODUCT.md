@@ -1,6 +1,6 @@
 # BudgetPuffin · Editorial
+
 ## Platform
-ios
 
 Native SwiftUI on iPhone, iPad and macOS. This branch builds a Mac app and a universal iOS Simulator app.
 
