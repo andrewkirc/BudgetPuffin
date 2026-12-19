@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 760" preserveAspectRatio="none">
+  <!-- The inlet stretches under the phone, from the lighthouse to the headland. -->
+  <defs>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#93d4c8"/><stop offset="1" stop-color="#379888"/>
+    </linearGradient>
+    <g id="sprig">
+      <path fill="#74ad70" d="M0 0Q-3-39-24-48Q-8-26 0 0M1 2Q-1-59 12-69Q6-49 1 2M2-2Q17-41 32-33Q18-30 2-2"/>
+      <circle fill="#ffbd4b" cx="12" cy="-67" r="6"/>
+    </g>
+    <g id="gull" fill="#386e60">
+      <path d="M0 6Q18 1 28 13Q37-1 59 0Q38 5 29 21Q17 8 0 6"/>
+    </g>
+  </defs>
+  <!-- Seabirds and cloud banks -->
+  <use href="#gull" transform="translate(766 112) rotate(-12) scale(.87)"/>
+  <use href="#gull" transform="translate(823 74) rotate(11) scale(.54)"/>
+  <use href="#gull" transform="translate(789 165) rotate(4) scale(.48)"/>
+  <use href="#gull" transform="translate(1445 160) rotate(-5) scale(.76)"/>
+  <use href="#gull" transform="translate(1510 125) scale(.46)"/>
+  <path fill="#fffdf5" d="M496 552q15-19 58-20 53-49 132-14 38-6 58 12 63 1 90 22Zm835-223q24-17 66-18 22-42 84-23 55-36 93-4l26-1v46Z"/>
+  <path fill="#d2e9dc" d="M0 495q38 5 79 30l86 39 62 6 101 24q57-29 152-21l73-9 60-23 44 4 89-38 64 5 69-22 174-37 65-43 166 20 83-32 89-17 79-40 65-6v327H0Z"/>
+  <path fill="#a6d5bd" d="M0 505l40 9 56 41 47 2 65 29 89 4 64 20 141-17 39 2 89-23 62-23 70-2 136-41 164-7 112-27 156-10 100-49 55-7 39-38 76-12v324H0Z"/>
+  <path fill="#75baa6" d="M0 560l196 31 42-2 162 37 257-42 58-17 61-4 114-27 103-5 147-10 108-11 95-49 73-6 99-56 85-15v289H0Z"/>
+  <path fill="#428f80" d="M1100 592v-42l137-53 81-4 65-9 48-21 48-4 57-34 64-7v174Z"/>
+  <path fill="url(#water)" d="M0 599l710-4 153-15 353-33 384-1v214H0Z"/>
+  <path fill="#d3f1df" d="M462 614l238 1-177 4Zm186-10 175-6-125 7Zm76-14 195-11-93 9Zm-73 47 195-2-46 4Zm-167-9 91 3-132 2Zm-35 32 251-5-89 6Zm-236-32 105 2-87 2Zm845-36 340-11-96 9Zm-220 25 355-9-70 8Zm-255 69 97-3-36 6Z"/>
+  <path fill="#ffdfa3" d="M1080 553l399-4-136 7Zm33 11 250-6-90 8Zm33 8 139-2-17 4Zm24 11 122-4-84 6Z"/>
+  <!-- The farther shore and striped lighthouse -->
+  <path fill="#589c83" d="M0 541l103 24 36 22 66 3 34 15 109 16H0Z"/>
+  <path fill="#318274" d="M0 582l128-3 72 17 48 14 149 19-83 11-314-6Z"/>
+  <g transform="translate(53 515)">
+    <path fill="#183f3c" d="M-10 15h20v5h-20zm1-2V3h18v10zm-3-10L0-5l12 8ZM-2-5v-5h3v5"/>
+    <path fill="#ffcc6c" d="M-6 5H6v7H-6Z"/>
+    <path fill="#fff9de" d="M-7 20H7l6 48h-26Z"/>
+    <path fill="#df6233" d="M-8 29H8l1.5 12h-19ZM-11 52h22l2 16h-26Z"/>
+    <path fill="#163c3d" d="M-2 68v-7h4v7ZM11 52l16-10 17 10Z"/>
+    <path fill="#fff9de" d="M14 52h26v13H14Z"/><path fill="#0e4e43" d="M26 54h4v5h-4Z"/>
+  </g>
+  <path fill="#205f59" d="M0 591l77-7 17-5 70 1 28 18 21 2 32 15 33 2 13 9-291 1Z"/>
+  <path fill="#75ac69" d="M0 589l81-14 61 2 35 5 30 21-48-12-69-7-90 16Z"/>
+  <path fill="#27695f" d="M0 634l166 3 54 7 70-2 26-9 29 4 85 17 60 3 95 31 71 13 87 24 141 17v18H0Z"/>
+  <path fill="#4e976b" d="M0 614l62 9 59 22 73 1 67 18 80 2 85 21 114 11 111 25 59 33H0Z"/>
+  <path fill="#134f45" d="M0 660q46-15 111-1l122 21 52-3 83 23 111 11 71 24 117 25H0Z"/>
+  <path fill="#103d38" d="M0 667l91 41 74-4 56 5 95 18 74-4 146 37H0Z"/>
+  <!-- Headland under the puffin -->
+  <path fill="#1a6558" d="M700 760l175-43 120-1 33-30 134-28 78-34 104-10 82-41 75 6 99-53v234Z"/>
+  <path fill="#0d433b" d="M860 760l178-55 107-14 92-19 39-53 55-12 115-13 96-42 58-2v210Z"/>
+  <path fill="#76a75c" d="M1200 654l80-47 46-7 21-3 44 1 38-9 62 3 73-33 36-3v40l-90 16-85-8-99 18-71-1Z"/>
+  <path fill="#388568" d="M1124 718l82-54 59-51 47-6 48 9 70-12 25-5 45 3 100-39v62l-111 3-50-6-98 28-100-12-50 32Z"/>
+  <path fill="#133733" d="M1020 760l161-30 76-42 88-9 90 7 165-49v123Z"/>
+  <g>
+    <use href="#sprig" transform="translate(1515 590) scale(1.3)"/>
+    <use href="#sprig" transform="translate(1557 584) rotate(24) scale(.85)"/>
+    <use href="#sprig" transform="translate(1274 625) scale(.68)"/>
+    <use href="#sprig" transform="translate(1330 672) rotate(-16) scale(.7)"/>
+    <use href="#sprig" transform="translate(101 717) rotate(5) scale(1.1)"/>
+    <use href="#sprig" transform="translate(158 723) rotate(22) scale(.64)"/>
+    <use href="#sprig" transform="translate(46 708) rotate(-20) scale(.77)"/>
+    <use href="#sprig" transform="translate(292 731) scale(.48)"/>
+  </g>
+</svg>

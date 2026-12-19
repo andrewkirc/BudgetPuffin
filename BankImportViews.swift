@@ -1,0 +1,467 @@
+// SPDX-License-Identifier: MPL-2.0
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct BankPanel: View {
+  @Binding var plan: Plan
+  @Binding var notice: String
+  @ObservedObject var connection: BankConnection
+  let payments: () -> Void
+  @State private var manage = false
+  @State private var filePicker = false
+  @State private var reading = false
+  @State private var statement: AppleStatement?
+  @State private var problem: String?
+
+  var body: some View {
+    let feed = plan.feed
+    VStack(alignment: .leading, spacing: 10) {
+      Label("SimpleFIN · Read only", systemImage: "lock")
+        .font(.headline).foregroundStyle(Color.inkAccent)
+      if let error = feed.issue {
+        Text(error).font(.callout).foregroundStyle(Color.coral).lineLimit(4)
+      } else if feed.mapping.isEmpty {
+        Text(
+          feed.linked
+            ? "Choose accounts to start importing."
+            : "Connect checking and cards, or keep entering purchases by hand."
+        )
+        .foregroundStyle(Color.subtle)
+      } else if let date = feed.lastSync {
+        Text("Last refresh \(date.formatted(date: .abbreviated, time: .shortened))")
+          .font(.callout).foregroundStyle(Color.subtle)
+      }
+      HStack {
+        if connection.busy {
+          ProgressView().controlSize(.small)
+          Text("Updating…")
+        } else if feed.linked && !feed.mapping.isEmpty && !feed.needsToken {
+          Button("Refresh", systemImage: "arrow.clockwise") {
+            connection.refresh(plan: $plan, notice: $notice)
+          }.buttonStyle(.borderedProminent)
+          Button("Manage") { manage = true }.buttonStyle(.bordered)
+        } else {
+          Button(
+            feed.needsToken ? "Manage access" : feed.linked ? "Choose accounts" : "Connect accounts"
+          ) {
+            manage = true
+          }.buttonStyle(.borderedProminent)
+        }
+      }
+      Button(reading ? "Reading file…" : "Import Apple Card CSV", systemImage: "doc.badge.plus") {
+        filePicker = true
+      }.disabled(reading || connection.busy).font(.callout).buttonStyle(.borderless)
+      Button("Card payments", systemImage: "creditcard", action: payments)
+        .font(.callout).buttonStyle(.borderless)
+    }
+    .sheet(isPresented: $manage) {
+      BridgeSettings(plan: $plan, notice: $notice, connection: connection)
+    }
+    .fileImporter(isPresented: $filePicker, allowedContentTypes: [.commaSeparatedText, .plainText])
+    { result in
+      let id = plan.feed.id
+      reading = true
+      Task { @MainActor in
+        defer { reading = false }
+        do {
+          let preview = try await AppleStatement.read(result.get())
+          if !plan.isDemo, plan.feed.id == id { statement = preview }
+        } catch {
+          problem =
+            (error as? BankFailure)?.localizedDescription
+            ?? "Couldn't read the file. Choose a CSV from Apple Card."
+        }
+      }
+    }
+    .sheet(item: $statement) { file in
+      BankStatementPreview(plan: $plan, notice: $notice, file: file)
+    }
+    .alert(
+      "Apple Card import",
+      isPresented: Binding(get: { problem != nil }, set: { if !$0 { problem = nil } })
+    ) {
+      Button("OK") { problem = nil }
+    } message: {
+      Text(problem ?? "")
+    }
+  }
+}
+
+struct BridgeSettings: View {
+  @Binding var plan: Plan
+  @Binding var notice: String
+  @ObservedObject var connection: BankConnection
+  @Environment(\.dismiss) private var dismiss
+  @State private var token = ""
+  @State private var mapping = [String: BankDestination]()
+  @State private var disconnect = false
+  @State private var invalidMapping = false
+
+  private var feed: BankFeed { plan.feed }
+  private var duplicates: Bool { Set(mapping.values).count != mapping.count }
+  var body: some View {
+    VStack(spacing: 0) {
+      HStack {
+        Text("SimpleFIN Bridge").font(.editorial(26))
+        Spacer()
+        Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+      }.padding(20)
+      Form {
+        if connection.busy {
+          Section { ProgressView("Contacting SimpleFIN…") }
+        } else if let issue = feed.issue {
+          Section {
+            Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(Color.coral)
+          }
+        }
+        if !feed.linked {
+          Section {
+            Text(
+              "Sign in to SimpleFIN Bridge in your browser. Choose your banks and create a one-time setup token. Bridge may require a subscription."
+            )
+            Link("Get a setup token", destination: SimpleFIN.create)
+            SecureField("Paste setup token", text: $token)
+              .autocorrectionDisabled()
+              #if os(iOS)
+                .textInputAutocapitalization(.never)
+              #endif
+            Button("Connect read only") {
+              connection.refresh(plan: $plan, notice: $notice, token: token)
+              token = ""
+            }.buttonStyle(.borderedProminent).disabled(token.isEmpty)
+          } header: {
+            Text("Connect accounts")
+          } footer: {
+            Text(
+              "Never paste a bank password. The access key stays in Keychain on this device. You'll choose which balances and activity to import next."
+            )
+          }
+        } else if !feed.needsToken {
+          mappings
+        }
+        Section {
+          Link("Manage or revoke access at Bridge", destination: SimpleFIN.manage)
+          if feed.linked {
+            Button("Disconnect this device", role: .destructive) { disconnect = true }
+          }
+        } footer: {
+          Text(
+            "To revoke access, sign in to Bridge and disable the token for this app. Disconnect removes the local key and keeps saved activity and balances."
+          )
+        }
+      }.formStyle(.grouped).disabled(connection.busy)
+      if feed.linked && !feed.needsToken && !feed.accounts.isEmpty {
+        Divider()
+        HStack {
+          Text("\(mapping.count) selected").foregroundStyle(Color.subtle)
+          Spacer()
+          Button(mapping.isEmpty ? "Stop imports" : "Save & refresh") {
+            guard plan.mapBank(mapping) else {
+              invalidMapping = true
+              return
+            }
+            if !mapping.isEmpty { connection.refresh(plan: $plan, notice: $notice) }
+            dismiss()
+          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            .disabled(connection.busy || duplicates || (mapping.isEmpty && feed.mapping.isEmpty))
+        }.controlSize(.large).padding(18)
+      }
+    }
+    .onAppear { mapping = feed.mapping }
+    .onChange(of: feed.linked) { _, _ in mapping = feed.mapping }
+    .confirmationDialog(
+      "Disconnect this device?", isPresented: $disconnect, titleVisibility: .visible
+    ) {
+      Button("Disconnect", role: .destructive) {
+        connection.disconnect(plan: $plan, notice: $notice)
+      }
+    } message: {
+      Text("Refreshes stop. To revoke the token too, disable it at SimpleFIN Bridge.")
+    }
+    .interactiveDismissDisabled(connection.busy)
+    #if os(macOS)
+      .frame(width: 530, height: 630)
+    #endif
+  }
+
+  private var mappings: some View {
+    Group {
+      Section {
+        Toggle("Refresh automatically", isOn: $plan.feed.automatic)
+        Button("Refresh accounts now") { connection.refresh(plan: $plan, notice: $notice) }
+      } footer: {
+        Text(
+          "Checks about every six hours while open. Your bank may update less often. Pending transactions depend on the issuer."
+        )
+      }
+      Section {
+        Text(
+          "Match one account to each card or checking. Saving replaces its balance and imports activity from \(plan.periodStart.formatted(date: .abbreviated, time: .omitted))."
+        )
+        if feed.accounts.isEmpty {
+          Text("No accounts available. Check access at Bridge and refresh.")
+        }
+        ForEach(feed.accounts) { account in
+          VStack(alignment: .leading, spacing: 8) {
+            Text(account.name).font(.headline)
+            if account.currency != "USD" {
+              Text("Only USD accounts are supported.").foregroundStyle(Color.subtle)
+            } else {
+              if let error = account.issue {
+                Text(error).foregroundStyle(Color.coral)
+              } else {
+                Text(
+                  "Bank balance \(account.balance.usd) · \(account.updated.formatted(date: .abbreviated, time: .shortened))"
+                )
+                .foregroundStyle(Color.subtle).monospacedDigit()
+              }
+              Picker(
+                "Use as",
+                selection: Binding(
+                  get: { mapping[account.id] },
+                  set: {
+                    mapping[account.id] = $0
+                    invalidMapping = false
+                  }
+                )
+              ) {
+                Text("Skip").tag(BankDestination?.none)
+                Text("Checking").tag(Optional(BankDestination.checking))
+                ForEach(Card.allCases) { card in
+                  Text(card.rawValue).tag(Optional(BankDestination.card(card)))
+                }
+              }.disabled(account.issue != nil && feed.mapping[account.id] == nil)
+              if case .card(let card) = mapping[account.id], account.issue == nil {
+                let split = plan.cardSplits[card]?.title(plan.members) ?? "Personal"
+                Text("Card debt \((-account.balance).usd) · \(split)").font(.callout)
+              }
+            }
+          }
+        }
+        if duplicates {
+          Text("Each destination can only be selected once.").foregroundStyle(Color.coral)
+        }
+        if invalidMapping {
+          Text("Keep each account's previous assignment or skip it. Check for connection errors.")
+            .foregroundStyle(Color.coral)
+        }
+      } header: {
+        Text("Account matches")
+      } footer: {
+        Text(
+          "Check the debt sign before saving. Card debt uses the negative of the bank balance. Available credit is separate. Historical activity keeps its original card."
+        )
+      }
+    }
+  }
+}
+
+private struct BankStatementPreview: View {
+  @Binding var plan: Plan
+  @Binding var notice: String
+  let file: AppleStatement
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    let rows = file.newRows(in: plan)
+    let payments = rows.filter(\.payment).count
+    let credits = rows.filter { !$0.payment && $0.amount > 0 }.count
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Apple Card statement").font(.editorial(26))
+      Text(
+        "\(rows.count - payments - credits) purchases · \(credits) credits · \(payments) payments"
+      ).font(.headline)
+      if rows.count != file.rows.count {
+        Text("\(file.rows.count - rows.count) already imported or after today.").foregroundStyle(
+          Color.subtle)
+      }
+      Text(
+        "All dates shown will be saved. Only this period's spending counts against your budget. Payments lower card debt. Checking stays unchanged."
+      )
+      .font(.callout)
+      if plan.feed.linkedCards.contains(.apple) {
+        Label(
+          "Apple Card is linked. Check possible duplicates in Activity.",
+          systemImage: "exclamationmark.triangle"
+        )
+        .foregroundStyle(Color.coral)
+      }
+      ScrollView {
+        LazyVStack(alignment: .leading, spacing: 10) {
+          ForEach(rows) { row in
+            Divider()
+            LabeledContent(row.name, value: (-row.amount).usd).monospacedDigit()
+            Text(
+              "\(row.date.formatted(date: .abbreviated, time: .omitted)) · \(row.payment ? "Payment" : row.amount > 0 ? "Credit" : "Charge")"
+            )
+            .font(.caption).foregroundStyle(Color.subtle)
+          }
+        }
+      }
+      HStack {
+        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Spacer()
+        Button("Import \(rows.count)") {
+          notice = file.apply(to: &plan)
+          dismiss()
+        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(rows.isEmpty)
+      }.controlSize(.large)
+    }.padding(20)
+      #if os(macOS)
+        .frame(width: 490, height: 560)
+      #endif
+  }
+}
+
+struct BankReview: View {
+  @Binding var plan: Plan
+  @Binding var notice: String
+  let record: BankRecord
+  @State private var reserve: String?
+  @State private var reason: String?
+
+  var body: some View {
+    let row = record.transaction
+    let matches = plan.bankMatches(record)
+    VStack(alignment: .leading, spacing: 12) {
+      Label("Review · \(plan.feed.reviewCount) remaining", systemImage: "arrow.triangle.merge")
+        .font(.headline).foregroundStyle(Color.coral)
+      LabeledContent(row.name, value: (-row.amount).usd).font(.headline).monospacedDigit()
+      Text(
+        "\(record.destination.name) · \(row.source) · \(row.date.formatted(date: .abbreviated, time: .omitted))"
+      )
+      .foregroundStyle(Color.subtle)
+      if row.amount < 0 {
+        if !matches.isEmpty {
+          Text(
+            row.pending
+              ? "Pending hold. Link an entry to keep its current split."
+              : "Link the original to keep its receipt and split. Posting uses the new amount.")
+        }
+        if !plan.bookings.isEmpty {
+          Picker("Planned expense", selection: $reserve) {
+            Text("Keep existing plan").tag(String?.none)
+            ForEach(plan.bookings, id: \.key) { item in
+              Text("\(item.name) · \(item.date.brief) · \(item.amount.usd)").tag(Optional(item.key))
+            }
+          }
+          if let item = plan.bookings.first(where: { $0.key == reserve }) {
+            let share = apportion(
+              -row.amount, weights: (record.splitAtArrival ?? .personal).weights)[
+                Member.owner, default: 0]
+            Text("Adding this purchase replaces \(item.amount.usd) with your \(share.usd) share.")
+              .font(.callout).foregroundStyle(Color.subtle)
+          } else {
+            Text("Choose a reserve to replace it with your share.").font(.callout).foregroundStyle(
+              Color.subtle)
+          }
+        }
+      } else if row.pending {
+        Text("Pending credit. Review when it posts. Your spending is unchanged.")
+      } else {
+        Text(
+          row.payment
+            ? "Already entered this payment?"
+            : "Payments lower card debt. Credits also reduce spending. A full refund reverses the original split."
+        )
+      }
+      if !row.payment && (row.amount < 0 || !row.pending) {
+        ForEach(matches) { charge in
+          let title = row.amount > 0 && charge.amount > 0 ? "Refund" : "Link"
+          Button("\(title) \(charge.name) · \(charge.purchaseDate.brief) · \(charge.amount.usd)") {
+            resolve(.link(charge.id))
+          }.buttonStyle(.bordered)
+        }
+      }
+      if row.amount > 0 && !row.pending, case .card(let card) = record.destination {
+        ForEach(plan.payments.filter { $0.card == card && $0.amount == row.amount }) { payment in
+          Button("Link payment · \(payment.date.brief) · \(payment.amount.usd)") {
+            resolve(.payment(payment.id))
+          }.buttonStyle(.bordered)
+        }
+        Button("Record card payment") { resolve(.payment(nil)) }.buttonStyle(.bordered)
+      }
+      if !row.payment && (row.amount < 0 || !row.pending) {
+        let title =
+          row.amount < 0 ? (matches.isEmpty ? "Add purchase" : "Add separately") : "Record credit"
+        Button(title) { resolve(.add) }.buttonStyle(.borderedProminent)
+      }
+      Button("Skip this entry") { resolve(.ignore) }.buttonStyle(.borderless)
+      if let reason { Text(reason).foregroundStyle(Color.coral) }
+    }.folio().onAppear {
+      guard reserve == nil && row.amount < 0 else { return }
+      let likely = plan.bookings.filter {
+        $0.amount > 0 && $0.name.localizedCaseInsensitiveCompare(row.name) == .orderedSame
+          && abs(cal.dateComponents([.day], from: $0.date, to: row.date).day ?? 99) <= 7
+      }
+      if likely.count == 1 { reserve = likely[0].key }
+    }
+  }
+
+  private func resolve(_ decision: Plan.BankDecision) {
+    if plan.resolveBank(record.id, as: decision, reserve: reserve) {
+      notice = "Review saved."
+    } else {
+      reason = "This entry changed. Check the selection and try again."
+    }
+  }
+}
+
+struct CheckingActivity: View {
+  @Binding var plan: Plan
+  @State private var expanded = false
+
+  var body: some View {
+    let rows = plan.feed.checkingTransactions
+    if !rows.isEmpty {
+      DisclosureGroup(isExpanded: $expanded) {
+        LazyVStack(alignment: .leading, spacing: 12) {
+          Text(
+            "The posted balance already includes these transactions. Match a bill or deposit to clear the scheduled amount once."
+          )
+          .font(.callout).foregroundStyle(Color.subtle)
+          ForEach(rows) { row in
+            Divider()
+            LabeledContent(row.name, value: row.amount.usd).font(.headline).monospacedDigit()
+            Text(
+              "\(row.date.formatted(date: .abbreviated, time: .omitted)) · \(row.pending ? "Pending" : "Posted")"
+            )
+            .font(.callout).foregroundStyle(Color.subtle)
+            if plan.feed.checkingMatches[row.id] != nil {
+              Button("Undo schedule match") { plan.matchChecking(row.id, occurrence: nil) }
+            } else if !row.pending {
+              let options = plan.bankOccurrences(for: row)
+              if !options.isEmpty {
+                Menu("Match to schedule") {
+                  ForEach(options, id: \.key) { item in
+                    Button("\(item.name) · \(item.date.brief) · \(item.amount.usd)") {
+                      plan.matchChecking(row.id, occurrence: item)
+                    }
+                  }
+                }.fixedSize()
+              }
+            }
+          }
+        }.padding(.top, 12)
+      } label: {
+        Text("Checking activity (\(rows.count))").font(.headline)
+      }.folio()
+    }
+  }
+}
+
+func bankSource(_ plan: Plan, target: BankDestination) -> String {
+  guard let account = plan.feed.account(for: target) else {
+    if target == .card(.apple), let last = plan.feed.statementDate {
+      return "CSV imported \(last.formatted(date: .abbreviated, time: .shortened)) · Manual holds"
+    }
+    if target == .checking {
+      return "Manual · \(plan.checkingDate.formatted(date: .abbreviated, time: .omitted))"
+    }
+    return "Manual · Enter holds by hand"
+  }
+  let time = account.updated.formatted(date: .abbreviated, time: .shortened)
+  let pending = account.observedPending ? "Pending reported" : "Pending coverage unknown"
+  let available = account.available.map { " · Available \($0.usd)" } ?? ""
+  return "\(account.name) · \(time)\(available) · \(account.issue ?? pending)"
+}

@@ -1,0 +1,84 @@
+---
+name: BudgetPuffin
+description: An illustrated personal ledger with a live checking forecast.
+colors:
+  primary: "#00664F"
+  paper: "#F8F8F2"
+  surface: "#FFFFFF"
+  rail: "#E8EFE8"
+  tide: "#CCECDD"
+  ink: "#0C392F"
+  subtle: "#4B5E57"
+  shortfall: "#B54225"
+  reserved: "#B47623"
+  primary-dark: "#80E4BC"
+  paper-dark: "#101B1A"
+  surface-dark: "#192927"
+  rail-dark: "#142421"
+  tide-dark: "#15463C"
+  ink-dark: "#E1FAEA"
+  subtle-dark: "#BFD0C9"
+  shortfall-dark: "#FF9777"
+  reserved-dark: "#F9C574"
+typography:
+  allowance:
+    fontFamily: "New York, ui-serif"
+    fontSize: "74px"
+    fontWeight: 500
+  allowance-compact:
+    fontFamily: "New York, ui-serif"
+    fontSize: "55px"
+    fontWeight: 500
+  section:
+    fontFamily: "New York, ui-serif"
+    fontSize: "23px"
+    fontWeight: 500
+  body:
+    fontFamily: "SF Pro, system-ui"
+    fontSize: "17px"
+    fontWeight: 400
+rounded:
+  panel: "18px"
+  allowance: "20px"
+spacing:
+  gutter: "34px"
+  page: "22px"
+  compact: "16px"
+  panel: "18px"
+components:
+  allowance:
+    backgroundColor: "{colors.tide}"
+    textColor: "{colors.ink}"
+    typography: "{typography.allowance}"
+    rounded: "{rounded.allowance}"
+  panel:
+    backgroundColor: "{colors.surface}"
+    padding: "{spacing.panel}"
+    rounded: "{rounded.panel}"
+---
+
+# BudgetPuffin
+
+## Overview
+
+A coastal field guide for a daily money decision. The first spread pairs a spendable amount with the first checking shortfall. The original puffin on the headland anchors the allowance, sidebar and app icon. The figure stays visible as new charges arrive.
+
+## Colors
+
+Green marks spendable money and actions. Amber means reserved, coral signals a hold or shortfall. Pair every state with words, amounts or symbols. Use the adaptive colors in Coast.swift for both appearances. A second series uses a dashed line for distinction without color.
+
+## Typography
+
+Use the system serif for section headings and the lead figure. Set rows, dates and controls in the system sans. Use tabular digits in financial columns. The allowance gets the strongest size change across devices. Measurements above map to Apple points and body text follows platform defaults.
+
+## Layout
+
+The full sidebar groups everyday work, shared expenses and planning. At narrower tablet widths it contracts into a rail. A wide canvas puts upcoming bills beside the forecast and assumptions beside projections. On phones the first scroll shows the spending rate and coverage together with bottom navigation. Keep the action for undoing a transfer where it was modeled.
+
+## Elevation & Depth
+
+Use a fine inset border for a ledger panel. Reserve the offset shadow for transient confirmation. Let native sheets handle the depth of editors.
+
+## Components
+
+The date control opens the budget editor. The allowance strip distinguishes a two-day weekend from a daily average. The checking chart steps on dates with activity, marks the minimum, and reveals balances with pointer or touch. The bank feed, receipt and settlement controls update a single in-memory plan.

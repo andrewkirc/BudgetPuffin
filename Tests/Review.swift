@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: MPL-2.0
+// Opt-in, local QA only. A standard build does not compile this file.
+import SwiftUI
+
+extension BudgetBook {
+  static var reviewFixture: BudgetBook {
+    var sample = BudgetBook.personal()
+    var p = sample.plan
+    p.setHousehold(p.members + [Member(id: 1, name: "Member 2")])
+    p.cap = 150000
+    p.checking = 120000
+    p.rules = [Rule(name: "Groceries", amount: 20000, start: p.today, until: p.limit)]
+    let hold = BankTransaction(
+      id: "dinner", account: "test", date: p.today, name: "Dinner", amount: -8000, pending: true)
+    p.receiveTransactions([hold], for: .card(.marriott))
+    let final = BankTransaction(
+      id: "dinner", account: "test", date: p.today, name: "Dinner", amount: -9600, pending: false)
+    p.receiveTransactions([final], for: .card(.marriott))
+    let grocery = BankTransaction(
+      id: "grocery", account: "test2", date: p.today, name: "Groceries", amount: -18650,
+      pending: false)
+    p.receiveTransactions([grocery], for: .card(.chase))
+    precondition(p.charges.count == 1 && p.charges[0].mine == 4800 && p.feed.reviewCount == 1)
+    sample.plan = p
+    sample.finances.reconcile(p.members.map(\.id))
+    return sample
+  }
+}
+
+extension Workspace {
+  @MainActor static func checkStorage() -> Bool {
+    let output = ProcessInfo.processInfo.environment["BUDGETPUFFIN_TEST_OUTPUT"].map {
+      URL(fileURLWithPath: $0)
+    }
+    let marker = (output ?? URL.temporaryDirectory).appendingPathComponent(
+      "budget-storage-check.txt")
+    let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let account = "BudgetPuffin-test-" + UUID().uuidString
+    let service = Bundle.main.bundleIdentifier! + ".storage"
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      SecItemDelete(
+        [
+          kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+          kSecAttrAccount as String: account,
+        ] as CFDictionary)
+    }
+    do {
+      func newStore() -> BudgetStore {
+        BudgetStore(folder: directory) { try LocalKey.load(create: $0, account: account) }
+      }
+      try "started".write(to: marker, atomically: true, encoding: .utf8)
+      let store = newStore()
+      var book = BudgetBook.personal()
+      book.plan.cap = 100000
+      book.plan.checking = 132000
+      book.plan.charges = [book.plan.newCharge(name: "Market", amount: 1003)]
+      let test = BudgetSession(store: store)
+      test.start(book)
+      test.book.plan.cap += 100
+      guard test.failure == nil else { throw StoreError.invalidData }
+      try "saved".write(to: marker, atomically: true, encoding: .utf8)
+      let reopened = try newStore().open()
+      guard reopened.plan.remaining == 99097 else { throw StoreError.invalidData }
+      try "passed".write(to: marker, atomically: true, encoding: .utf8)
+      return true
+    } catch {
+      try? "failed".write(to: marker, atomically: true, encoding: .utf8)
+      return false
+    }
+  }
+  @MainActor func runReview() async {
+    let args = ProcessInfo.processInfo.arguments
+    if args.contains("storage-check") {
+      note = Self.checkStorage() ? "Encrypted storage and Keychain verified" : "Storage test failed"
+      return
+    }
+    if args.contains("live-check") && args.contains("resolve") && !p.isDemo {
+      precondition(p.resolveBank("grocery", as: .add, reserve: p.bookings.first?.key))
+      precondition(p.remaining == 126550 && p.planned == 0 && p.tab == 4800)
+    }
+    if !p.isDemo && args.contains("bridge") { sync() }
+    if args.contains("dark") { scheme = .dark }
+    if args.contains("light") { scheme = .light }
+    if args.contains("post") {
+      for _ in 1...3 { sync() }
+      note = ""
+      precondition(p.charges.count == 2 && p.remaining == 735750)
+    }
+    for item in Page.allCases where args.contains(item.rawValue) {
+      page = item
+    }
+    #if os(macOS)
+      if let path = ProcessInfo.processInfo.environment["BUDGETPUFFIN_SNAPSHOTS"] {
+        // Render only the prototype's own content view. Never capture the desktop.
+        do {
+          try await Task.sleep(for: .milliseconds(750))
+          guard let window = NSApp.windows.first(where: { $0.title.contains("BudgetPuffin") }),
+            let content = window.contentView
+          else { fatalError("BudgetPuffin window not found") }
+          window.setContentSize(.init(width: 1310, height: 845))
+          for item in Page.allCases {
+            page = item
+            try await Task.sleep(for: .milliseconds(480))
+            let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds)!
+            content.cacheDisplay(in: content.bounds, to: rep)
+            let data = rep.representation(using: .png, properties: [:])!
+            try data.write(
+              to: URL(fileURLWithPath: path).appendingPathComponent("Mac-" + item.rawValue + ".png")
+            )
+          }
+          NSApp.terminate(nil)
+        } catch { fatalError(error.localizedDescription) }
+      }
+    #endif
+  }
+}
