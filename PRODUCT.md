@@ -1,5 +1,7 @@
 # BudgetPuffin
+
 ## Platform
+
 One repository for macOS, iOS and iPadOS. The Mac prototype is available today. The iPhone and iPad apps are planned.
 ## Stack
 SwiftUI and shared Swift calculation code are implementation choices for this local prototype.
