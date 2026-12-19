@@ -1,0 +1,28 @@
+# Local data, workbook exports and review artifacts
+.private/
+*.numbers
+*.numbers/**
+*.csv
+*.ofx
+*.qfx
+*.qbo
+.env*
+*.p12
+*.pem
+*.key
+Budget guide.md
+Budget screenshots.*
+Screenshots/
+review.py
+.impeccable/
+
+# Tooling and builds
+.DS_Store
+.venv/
+__pycache__/
+.swift-cache/
+.build/
+*.app/
+*.dSYM/
+DerivedData/
+xcuserdata/
