@@ -1,6 +1,13 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+#if os(macOS)
+  import AppKit
+#else
+  import PhotosUI
+  import UIKit
+#endif
+
 struct DraftItem: Identifiable, Equatable {
   let id: UUID
   var name: String
@@ -58,7 +65,7 @@ struct Assignment: View {
       }
     } label: {
       Text(title).lineLimit(1)
-    }.help(title)
+    }.help(title).accessibilityValue(title)
   }
 }
 
@@ -71,7 +78,11 @@ struct ReceiptEditor: View {
   @State private var rows = [DraftItem]()
   @State private var loadedRows = [DraftItem]()
   @State private var amount = ""
-  @State private var image: NSImage?
+  @State private var image: Image?
+  @State private var nextSample = false
+  #if os(iOS)
+    @State private var photo: PhotosPickerItem?
+  #endif
   @State private var sourceText = ""
   @State private var reading = false
   @State private var message = ""
@@ -85,6 +96,7 @@ struct ReceiptEditor: View {
   @State private var nextData: Data?
   @State private var overDrop = false
 
+  var eligible: [Charge] { model.charges.filter { model.canItemize($0) } }
   var existing: Charge? { model.charges.first { $0.id == target } }
   var sum: Int { rows.reduce(0) { $0 + ($1.item.cents) } }
   var charge: Charge {
@@ -102,73 +114,71 @@ struct ReceiptEditor: View {
   }
   var matches: [Charge] {
     guard target == nil, let total = parse(amount), total > 0 else { return [] }
-    return model.charges.filter { $0.amount == total }
+    return eligible.filter { $0.amount == total }
   }
   var canSave: Bool {
-    !reading && !invalidRows && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !reading && (target == nil || existing.map { model.canItemize($0) } == true) && !invalidRows
+      && !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && charge.amount > 0 && sum == charge.amount
       && !charge.allocations.values.contains(where: { $0 < 0 })
       && (matches.isEmpty || confirmedNew)
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 14) {
-      HStack {
-        Text("Itemize receipt").font(.title2.bold())
-        Spacer()
-        if image != nil || !rows.isEmpty { Button("Sample") { offer(ReceiptScan.sample()) } }
-        Button("Paste image", systemImage: "doc.on.clipboard") { paste() }.keyboardShortcut(
-          "v", modifiers: [.command, .shift])
-        Button("Choose image…", systemImage: "photo") { choose() }.keyboardShortcut("o")
-      }.disabled(reading)
-      Divider()
-      HStack(alignment: .top, spacing: 18) {
-        preview.frame(width: 255)
-        Divider()
-        VStack(alignment: .leading, spacing: 10) {
-          destination
-          Divider()
-          HStack {
-            Text("Items").font(.headline)
-            Spacer()
-            Menu("Assign all") {
-              Button("Charge default") { assignAll(.original) }
-              Button("Everyone equally") { assignAll(.group(Set(model.members.map(\.id)))) }
-              ForEach(model.members) { m in Button(m.name) { assignAll(.group([m.id])) } }
-            }.fixedSize().disabled(rows.isEmpty)
-            Button("Add item", systemImage: "plus") {
-              rows.append(DraftItem(ReceiptItem(name: "", cents: 0)))
-            }
+    VStack(spacing: 0) {
+      Text("Itemize receipt").font(.editorial(29)).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(18)
+      GeometryReader { geo in
+        if geo.size.width >= 760 {
+          HStack(alignment: .top, spacing: 0) {
+            ScrollView { preview.padding(.leading, 18).padding(.bottom, 18) }.frame(width: 302)
+            ScrollView { review(wide: true).padding(.horizontal, 18).padding(.bottom, 18) }
           }
-          itemTable
-          summary
-        }.frame(maxWidth: .infinity)
+        } else {
+          ScrollView {
+            VStack(spacing: 16) {
+              preview
+              review(wide: false)
+            }.padding(.horizontal, 14).padding(.bottom, 18)
+          }
+        }
       }.disabled(reading)
       Divider()
       HStack {
-        if reading {
-          ProgressView().controlSize(.small)
-          Text("Reading image on this Mac…")
-        } else {
-          Text(message).foregroundStyle(.secondary).lineLimit(2)
-        }
-        Spacer()
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Button(existing == nil ? "Save charge" : "Update charge") { save() }.keyboardShortcut(
-          .defaultAction
-        ).disabled(!canSave)
-      }
-    }.padding(20).frame(width: 900, height: 640)
+        Spacer()
+        if reading { ProgressView().controlSize(.small) }
+        Button(existing == nil ? "Save charge" : "Update charge") { save() }
+          .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!canSave)
+      }.controlSize(.large).padding(16)
+    }.background(Color.paper).textFieldStyle(.roundedBorder)
+      #if os(macOS)
+        .frame(width: 900, height: 640)
+        .onDrop(of: [UTType.fileURL, UTType.image], isTargeted: $overDrop, perform: drop)
+      #else
+        .scrollDismissesKeyboard(.interactively)
+        .task(id: photo) {
+          guard let photo else { return }
+          reading = true
+          let data = try? await photo.loadTransferable(type: Data.self)
+          reading = false
+          self.photo = nil
+          if let data {
+            offer(data)
+          } else {
+            message = "Couldn’t open this photo. Try another image."
+          }
+        }
+      #endif
       .onAppear {
         guard !hasStarted else { return }
         hasStarted = true
         if let existing { use(existing) } else { draft = model.newCharge() }
       }
-      .onDrop(of: [UTType.fileURL, UTType.image], isTargeted: $overDrop, perform: drop)
       .alert("Replace the current items?", isPresented: $askReplace) {
         Button("Cancel", role: .cancel) { nextData = nil }
         Button("Read new image") {
-          if let data = nextData { read(data) }
+          if let data = nextData { read(data, sample: nextSample) }
           nextData = nil
         }
       } message: {
@@ -177,7 +187,7 @@ struct ReceiptEditor: View {
   }
 
   var preview: some View {
-    VStack(alignment: .leading, spacing: 10) {
+    VStack(alignment: .leading, spacing: 12) {
       if let image {
         HStack {
           Picker("Preview", selection: $showText) {
@@ -188,36 +198,101 @@ struct ReceiptEditor: View {
             Button(
               large ? "Zoom out" : "Zoom in",
               systemImage: large ? "minus.magnifyingglass" : "plus.magnifyingglass"
-            ) { large.toggle() }.labelStyle(.iconOnly)
+            ) { large.toggle() }.labelStyle(.iconOnly).frame(minHeight: 40)
           }
         }
         if showText {
-          ScrollView {
-            Text(sourceText.isEmpty ? "No text recognized." : sourceText).textSelection(.enabled)
-              .frame(maxWidth: .infinity, alignment: .leading)
-          }
+          Text(sourceText.isEmpty ? "No text recognized." : sourceText).textSelection(.enabled)
+            .font(.callout.monospaced())
         } else {
           ScrollView([.vertical, .horizontal]) {
-            Image(nsImage: image).resizable().scaledToFit().frame(width: large ? 540 : 250)
-          }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            image.resizable().scaledToFit().frame(width: large ? 540 : 245)
+          }.frame(height: large ? 350 : 252)
         }
       } else {
-        VStack(spacing: 14) {
-          Image(systemName: "doc.viewfinder").font(.system(size: 37)).foregroundStyle(.teal)
+        Image(systemName: "doc.viewfinder").font(.largeTitle).foregroundStyle(Color.inkAccent)
+        #if os(macOS)
           Text("Drop a receipt here").font(.headline)
-          Text("Use a photo or an email screenshot. You can also paste an image with ⇧⌘V.")
-            .multilineTextAlignment(.center).foregroundStyle(.secondary)
-          if rows.isEmpty { Button("Try a sample receipt") { offer(ReceiptScan.sample()) } }
-        }.padding(18).frame(maxWidth: .infinity, maxHeight: .infinity)
-          .overlay(
-            RoundedRectangle(cornerRadius: 12).stroke(
-              overDrop ? Color.teal : Color.secondary.opacity(0.55),
-              style: StrokeStyle(lineWidth: 1, dash: [5])))
+        #endif
+        Text("Use a photo or an email screenshot.").foregroundStyle(Color.subtle)
+      }
+      #if os(macOS)
+        HStack {
+          Button("Choose image…") { choose() }.keyboardShortcut("o")
+          Button("Paste") { paste() }.keyboardShortcut("v", modifiers: [.command, .shift]).help(
+            "Paste image ⇧⌘V")
+        }
+      #else
+        PhotosPicker(selection: $photo, matching: .images) {
+          Label("Choose photo", systemImage: "photo")
+        }.buttonStyle(.bordered).controlSize(.large)
+      #endif
+      Button("Try a sample receipt") { offer(ReceiptScan.sample(), sample: true) }.buttonStyle(
+        .bordered)
+      if reading {
+        Text("Reading on this device…")
+      } else if !message.isEmpty {
+        Text(message).font(.callout)
       }
       Label(
-        "Apple Vision runs on this Mac. Only the reviewed items stay in the demo.",
+        "Vision reads images on this device. Only reviewed items stay in the demo.",
         systemImage: "lock"
-      ).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      )
+      .foregroundStyle(Color.subtle).font(.footnote)
+    }.frame(maxWidth: .infinity, alignment: .leading).folio()
+      .overlay {
+        if overDrop { RoundedRectangle(cornerRadius: 18).stroke(Color.inkAccent, lineWidth: 2) }
+      }
+  }
+
+  func review(wide: Bool) -> some View {
+    let layout = wide ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 4))
+    return VStack(alignment: .leading, spacing: 16) {
+      destination.folio()
+      VStack(alignment: .leading, spacing: 10) {
+        HStack {
+          Text("Items").font(.editorial(22))
+          Spacer()
+          if !model.isSolo {
+            Menu("Assign all") {
+              Button("Charge default") { assignAll(.original) }
+              Button("Everyone equally") { assignAll(.group(Set(model.members.map(\.id)))) }
+              ForEach(model.members) { m in Button(m.name) { assignAll(.group([m.id])) } }
+            }.fixedSize().disabled(rows.isEmpty)
+          }
+        }
+        if rows.isEmpty {
+          Text("Scan an image or add a line manually.").foregroundStyle(Color.subtle)
+        }
+        ForEach($rows) { $row in
+          Divider()
+          layout {
+            HStack {
+              TextField("Item", text: $row.name)
+              TextField("0.00", text: $row.price).multilineTextAlignment(.trailing)
+                .monospacedDigit().frame(width: 84).accessibilityLabel(
+                  "Price in dollars for \(row.name)"
+                )
+                #if os(iOS)
+                  .keyboardType(.numbersAndPunctuation)
+                #endif
+            }
+            HStack {
+              Assignment(members: model.members, original: draft.defaultSplit, choice: $row.split)
+                .accessibilityLabel("Assign \(row.name)")
+              if !wide { Spacer() }
+              Button("Remove \(row.name)", systemImage: "minus.circle", role: .destructive) {
+                let id = row.id
+                rows.removeAll { $0.id == id }
+              }.labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40)
+            }.frame(width: wide ? 190 : nil)
+          }
+        }
+        Button("Add item", systemImage: "plus") {
+          rows.append(DraftItem(ReceiptItem(name: "", cents: 0)))
+        }.buttonStyle(.bordered)
+      }.folio()
+      summary.folio()
     }
   }
 
@@ -244,27 +319,34 @@ struct ReceiptEditor: View {
           })
       ) {
         Text("New card charge").tag(UUID?.none)
-        ForEach(model.charges) { c in
+        ForEach(eligible) { c in
           Text("\(c.name) · \(c.amount.usd) · \(c.card.rawValue)\(c.pending ? " · Pending":"")")
             .tag(Optional(c.id))
         }
       }
-      HStack {
+      .pickerStyle(.menu)
+      VStack(alignment: .leading) {
         TextField("Merchant", text: $draft.name)
         Picker("Card", selection: $draft.card) {
           ForEach(Card.allCases) { card in Text(card.rawValue).tag(card) }
-        }.labelsHidden().frame(width: 202).disabled(target != nil)
+        }.pickerStyle(.menu).disabled(target != nil)
           .onChange(of: draft.card) { _, card in
             if target == nil {
               draft.cardShare = model.cardSplits[card]
               draft.overrideShare = nil
             }
           }
-        TextField("Total ($)", text: $amount).frame(width: 90).multilineTextAlignment(.trailing)
-          .disabled(target != nil).onChange(of: amount) { _, _ in confirmedNew = false }
+        LabeledContent("Total ($)") {
+          TextField("0.00", text: $amount).frame(width: 115).multilineTextAlignment(.trailing)
+            .monospacedDigit()
+            #if os(iOS)
+              .keyboardType(.numbersAndPunctuation)
+            #endif
+        }
+        .disabled(target != nil).onChange(of: amount) { _, _ in confirmedNew = false }
       }
       if !matches.isEmpty {
-        HStack {
+        VStack(alignment: .leading) {
           if matches.count == 1, let match = matches.first {
             Button("Match \(match.name) · \(match.amount.usd)") { use(match) }
               .lineLimit(1).help(match.card.rawValue)
@@ -275,69 +357,29 @@ struct ReceiptEditor: View {
               }
             }.fixedSize()
           }
-          Spacer()
           Toggle("Save as separate purchase", isOn: $confirmedNew)
         }
       } else if let existing, !existing.items.isEmpty && (imported || rows != loadedRows) {
-        Text("Saving replaces the previous itemization.").foregroundStyle(.secondary)
+        Text("Saving replaces the previous itemization.").foregroundStyle(Color.subtle)
       } else {
         Text(
-          "Default · \(draft.defaultSplit.title(model.members))     Tax and tip follow each person’s items."
-        ).font(.callout).foregroundStyle(.secondary).lineLimit(2)
-      }
-    }
-  }
-
-  var itemTable: some View {
-    VStack(spacing: 6) {
-      HStack {
-        Text("Description").frame(maxWidth: .infinity, alignment: .leading)
-        Text("Amount ($)").frame(width: 90, alignment: .trailing)
-        Text("Share with").frame(width: 149, alignment: .leading)
-        Spacer().frame(width: 22)
-      }.font(.callout).foregroundStyle(.secondary)
-      ScrollViewReader { proxy in
-        ScrollView {
-          VStack(spacing: 9) {
-            ForEach($rows) { $row in
-              HStack {
-                TextField("Item", text: $row.name)
-                TextField("0.00", text: $row.price).multilineTextAlignment(.trailing)
-                  .monospacedDigit().frame(width: 90)
-                Assignment(members: model.members, original: draft.defaultSplit, choice: $row.split)
-                  .frame(width: 149)
-                Button("Remove item", systemImage: "minus.circle") {
-                  let id = row.id
-                  rows.removeAll { $0.id == id }
-                }.labelStyle(.iconOnly).buttonStyle(.plain).frame(width: 22)
-              }.id(row.id)
-            }
-            if rows.isEmpty {
-              Text("Scan an image or add a line manually.").foregroundStyle(.secondary).padding(
-                .top, 30)
-            }
-          }.padding(3)
-        }.onChange(of: rows.count) { old, n in
-          if n == old + 1, let last = rows.last { proxy.scrollTo(last.id, anchor: .bottom) }
-        }
+          "Default · \(draft.defaultSplit.title(model.members))\nTax and tip follow each person’s items."
+        ).font(.callout).foregroundStyle(Color.subtle)
       }
     }
   }
 
   var summary: some View {
-    VStack(alignment: .leading, spacing: 8) {
-      Divider()
-      HStack {
-        Text("Items \(sum.usd)").bold()
-        Spacer()
-        if target == nil {
-          Button("Use item total") { amount = raw(sum) }.disabled(invalidRows || sum <= 0)
-        }
-        Text("Charge \(charge.amount.usd)").bold()
-      }.monospacedDigit()
+    VStack(alignment: .leading, spacing: 10) {
+      LabeledContent("Items", value: sum.usd)
+      LabeledContent("Charge", value: charge.amount.usd).bold()
+      if target == nil && charge.amount != sum {
+        Button("Use item total") { amount = raw(sum) }.disabled(invalidRows || sum <= 0)
+      }
       if !rows.isEmpty {
+        Divider()
         if invalidRows {
-          Text("Check item names and amounts. Enter discounts as negative amounts.")
+          Text("Check item names and prices. Enter discounts as negative amounts.")
         } else if charge.amount != sum {
           Label(
             "Difference \((charge.amount-sum).usd). Check the lines and charge total.",
@@ -346,17 +388,12 @@ struct ReceiptEditor: View {
           Text("A discount exceeds someone’s share. Check the assignments.")
         } else {
           let balances = charge.allocations
-          ScrollView(.horizontal) {
-            HStack(spacing: 18) {
-              ForEach(model.members) { m in
-                Text("\(m.name)  \((balances[m.id] ?? 0).usd)").monospacedDigit().fontWeight(
-                  .semibold)
-              }
-            }
-          }.fixedSize(horizontal: false, vertical: true)
+          ForEach(model.members) { m in
+            LabeledContent(m.name, value: (balances[m.id] ?? 0).usd)
+          }
         }
       }
-    }
+    }.monospacedDigit()
   }
 
   func use(_ c: Charge) {
@@ -373,86 +410,114 @@ struct ReceiptEditor: View {
   func assignAll(_ split: ItemSplit) {
     for i in rows.indices where rows[i].split != .proportional { rows[i].split = split }
   }
-  func choose() {
-    let panel = NSOpenPanel()
-    panel.allowedContentTypes = [.image]
-    panel.allowsMultipleSelection = false
-    if panel.runModal() == .OK, let url = panel.url { openFile(url) }
-  }
-  func paste() {
-    if let image = NSImage(pasteboard: .general), let data = image.tiffRepresentation {
+  #if os(macOS)
+    func choose() {
+      let panel = NSOpenPanel()
+      panel.allowedContentTypes = [.image]
+      panel.allowsMultipleSelection = false
+      if panel.runModal() == .OK, let url = panel.url { openFile(url) }
+    }
+    func paste() {
+      if let image = NSImage(pasteboard: .general), let data = image.tiffRepresentation {
+        offer(data)
+      } else {
+        message = "Copy a receipt image first, or choose a photo."
+      }
+    }
+    func openFile(_ url: URL) {
+      guard url.isFileURL, let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+        message = "Couldn’t open the file. Choose a local image."
+        return
+      }
       offer(data)
-    } else {
-      message = "Copy a receipt image first, or choose a photo."
     }
-  }
-  func openFile(_ url: URL) {
-    guard url.isFileURL, let data = try? Data(contentsOf: url, options: .mappedIfSafe) else {
-      message = "Couldn’t open the file. Choose a local image."
-      return
-    }
-    offer(data)
-  }
-  func drop(_ providers: [NSItemProvider]) -> Bool {
-    guard !reading, let provider = providers.first else { return false }
-    if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-      provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
-        DispatchQueue.main.async {
-          if let data, let url = URL(dataRepresentation: data, relativeTo: nil) {
-            openFile(url)
-          } else {
-            message = "Couldn’t read that file. Try Choose image."
+    func drop(_ providers: [NSItemProvider]) -> Bool {
+      guard !reading, let provider = providers.first else { return false }
+      if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.fileURL.identifier) { data, _ in
+          DispatchQueue.main.async {
+            if let data, let url = URL(dataRepresentation: data, relativeTo: nil) {
+              openFile(url)
+            } else {
+              message = "Couldn’t read that file. Try Choose image."
+            }
+          }
+        }
+      } else {
+        provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+          DispatchQueue.main.async {
+            if let data { offer(data) } else { message = "Try a PNG, JPEG or HEIC image." }
           }
         }
       }
-    } else {
-      provider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-        DispatchQueue.main.async {
-          if let data { offer(data) } else { message = "Try a PNG, JPEG or HEIC image." }
-        }
-      }
+      return true
     }
-    return true
-  }
-  func offer(_ data: Data) {
+  #endif
+  func offer(_ data: Data, sample: Bool = false) {
     guard !reading else { return }
     if !rows.isEmpty {
+      nextSample = sample
       nextData = data
       askReplace = true
     } else {
-      read(data)
+      read(data, sample: sample)
     }
   }
-  func read(_ data: Data) {
-    guard let preview = NSImage(data: data) else {
+  func read(_ data: Data, sample: Bool) {
+    #if os(macOS)
+      let preview = NSImage(data: data).map { Image(nsImage: $0) }
+    #else
+      let preview = UIImage(data: data).map { Image(uiImage: $0) }
+    #endif
+    guard let preview else {
       message = "Try a PNG, JPEG or HEIC image."
       return
     }
     reading = true
     Task { @MainActor in
       defer { reading = false }
+      if rows.isEmpty {
+        image = preview
+        sourceText = ""
+        showText = false
+        large = false
+      }
       do {
-        let scan = try await Task.detached(priority: .userInitiated) { try ReceiptScan.read(data) }
+        let result = await Task.detached(priority: .userInitiated) { try? ReceiptScan.read(data) }
           .value
+        let fallback =
+          sample
+          && (result?.total != 9600
+            || result?.items.map(\.cents) != ReceiptScan.sampleResult.items.map(\.cents))
+        guard let scan = fallback ? ReceiptScan.sampleResult : result else {
+          throw ReceiptScan.Failure.invalidImage
+        }
+        guard !scan.items.isEmpty else {
+          if rows.isEmpty { sourceText = scan.text }
+          message =
+            rows.isEmpty
+            ? "No prices found. Try a closer crop or enter the items manually."
+            : "No prices found. Your draft is unchanged."
+          return
+        }
         image = preview
         sourceText = scan.text
         large = false
         showText = false
-        guard !scan.items.isEmpty else {
-          message = "No prices found. Try a closer crop or enter the items manually."
-          return
-        }
         imported = true
         rows = scan.items.map(DraftItem.init)
         receiptTotal = scan.total
         if target == nil {
+          if sample { draft = model.newCharge(on: BankDemo.Import.dinner.card) }
           draft.name = scan.merchant
           amount = raw(scan.total ?? 0)
         }
         confirmedNew = false
         message =
-          scan.total.map { "Detected total \($0.usd). Review the lines before saving." }
-          ?? "No total found. Confirm the charge amount before saving."
+          fallback
+          ? "Loaded sample lines. Review before saving."
+          : scan.total.map { "Detected total \($0.usd). Review the lines before saving." }
+            ?? "No total found. Confirm the charge amount before saving."
       } catch {
         message =
           "Vision couldn’t read this image. Try a different crop or enter the items manually."

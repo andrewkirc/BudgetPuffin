@@ -1,6 +1,11 @@
-import AppKit
 import ImageIO
 import Vision
+
+#if os(macOS)
+  import AppKit
+#else
+  import UIKit
+#endif
 
 struct ScanResult {
   var merchant = ""
@@ -100,36 +105,68 @@ enum ReceiptScan {
     return result
   }
 
+  private static let entries = [
+    ("Mushroom pasta", "24.00"), ("Salmon", "32.00"), ("Garlic bread", "8.00"),
+    ("Lemonade", "10.00"), ("Subtotal", "74.00"), ("Sales tax", "6.00"), ("Tip", "16.00"),
+    ("Total", "96.00"),
+  ]
+
+  static var sampleResult: ScanResult {
+    parseLines(["Market Street Cafe", "Order #184"] + entries.map { $0.0 + " $" + $0.1 })
+  }
+
   // Exercise the same local OCR path without requiring a private receipt.
   @MainActor static func sample() -> Data {
-    let rep = NSBitmapImageRep(
-      bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 824, bitsPerSample: 8, samplesPerPixel: 4,
-      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    NSColor.white.setFill()
-    NSRect(x: 0, y: 0, width: 800, height: 824).fill()
-    func write(_ text: String, _ y: Int, _ size: Int, _ right: Bool = false, _ bold: Bool = false) {
-      let attrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: CGFloat(size), weight: bold ? .bold : .regular),
-        .foregroundColor: NSColor.black,
-      ]
-      let x = right ? 744 - (text as NSString).size(withAttributes: attrs).width : 56
-      (text as NSString).draw(at: NSPoint(x: x, y: CGFloat(y)), withAttributes: attrs)
-    }
+    #if os(macOS)
+      let rep = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 824, bitsPerSample: 8,
+        samplesPerPixel: 4,
+        hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+      )!
+      NSGraphicsContext.saveGraphicsState()
+      NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+      NSColor.white.setFill()
+      NSRect(x: 0, y: 0, width: 800, height: 824).fill()
+      func write(_ text: String, _ y: Int, _ size: Int, _ right: Bool = false, _ bold: Bool = false)
+      {
+        let attrs: [NSAttributedString.Key: Any] = [
+          .font: NSFont.systemFont(ofSize: CGFloat(size), weight: bold ? .bold : .regular),
+          .foregroundColor: NSColor.black,
+        ]
+        let x = right ? 744 - (text as NSString).size(withAttributes: attrs).width : 56
+        (text as NSString).draw(at: NSPoint(x: x, y: CGFloat(y)), withAttributes: attrs)
+      }
+      drawSample(write)
+      NSGraphicsContext.restoreGraphicsState()
+      return rep.representation(using: .png, properties: [:])!
+    #else
+      let format = UIGraphicsImageRendererFormat()
+      format.scale = 1
+      let renderer = UIGraphicsImageRenderer(size: CGSize(width: 800, height: 824), format: format)
+      return renderer.pngData { context in
+        UIColor.white.setFill()
+        context.fill(CGRect(x: 0, y: 0, width: 800, height: 824))
+        drawSample { text, y, size, right, bold in
+          let attrs: [NSAttributedString.Key: Any] = [
+            .font: UIFont.systemFont(ofSize: CGFloat(size), weight: bold ? .bold : .regular),
+            .foregroundColor: UIColor.black,
+          ]
+          let bounds = (text as NSString).size(withAttributes: attrs)
+          let x = right ? 744 - bounds.width : 56
+          (text as NSString).draw(
+            at: CGPoint(x: x, y: 824 - CGFloat(y) - bounds.height), withAttributes: attrs)
+        }
+      }
+    #endif
+  }
+
+  @MainActor private static func drawSample(_ write: (String, Int, Int, Bool, Bool) -> Void) {
     write("Market Street Cafe", 706, 47, false, true)
-    write("Order #184", 646, 28)
-    let entries = [
-      ("Mushroom pasta", "24.00"), ("Salmon", "32.00"), ("Garlic bread", "8.00"),
-      ("Lemonade", "10.00"), ("Subtotal", "74.00"), ("Sales tax", "6.00"), ("Tip", "16.00"),
-      ("Total", "96.00"),
-    ]
+    write("Order #184", 646, 28, false, false)
     for (index, row) in entries.enumerated() {
       let y = 548 - index * 64 - (index >= 4 ? 20 : 0)
       write(row.0, y, 32, false, index == 7)
       write("$" + row.1, y, 32, true, index == 7)
     }
-    NSGraphicsContext.restoreGraphicsState()
-    return rep.representation(using: .png, properties: [:])!
   }
 }

@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.budget.daily.prototype</string>
-<key>CFBundleName</key><string>BudgetPuffin</string>
-<key>CFBundleExecutable</key><string>BudgetPuffin</string>
+<key>CFBundleIdentifier</key><string>local.budgetpuffin.astra.mac</string>
+<key>CFBundleIconFile</key><string>Astra.icns</string>
+<key>CFBundleName</key><string>BudgetPuffin · Astra</string>
+<key>CFBundleDisplayName</key><string>BudgetPuffin · Astra</string>
+<key>CFBundleExecutable</key><string>Astra</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
-<key>CFBundleShortVersionString</key><string>0.1</string>
-<key>NSPrincipalClass</key><string>NSApplication</string>
+<key>CFBundleShortVersionString</key><string>1.0</string>
 </dict></plist>

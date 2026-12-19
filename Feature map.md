@@ -1,5 +1,7 @@
 # BudgetPuffin for Mac, iPhone and iPad
 
+> **Historical reference.** This guide describes the original Mac prototype. For Astra’s implemented Mac, iPhone and iPad workflows, sample totals, simulations and limits, see the [current checklist](README.md).
+
 **Primary question**  How much can I spend, and will checking still cover the next bill? The two answers can disagree. Keep both visible.
 
 ## What replaces each spreadsheet task
