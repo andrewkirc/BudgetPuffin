@@ -1,9 +1,35 @@
-# Budget
+# Budget for Mac
 
-A native Mac app for daily spending, household purchases, cash flow and long-term planning.
+A local SwiftUI prototype for planning personal and household spending. The demo starts on December 18, 2026. Changes live in memory and reset on quit. All bank activity is simulated.
 
-The working prototype, build instructions and tests are on the [prototype/mac-app branch](https://github.com/andrewkirc/budget/tree/prototype/mac-app).
+## Build and run
+
+Use an Apple Silicon Mac with macOS 14 or later and Xcode installed. Run these commands at the project root.
 
 ```sh
-git switch prototype/mac-app
+./build.sh
+open "Budget Prototype.app"
 ```
+
+The script builds and ad hoc signs the app locally. No external packages, bank credentials or workbook are required.
+
+## Try the prototype
+
+- **Daily spending** shows weekday and weekend allowances, upcoming expenses and checking shortfalls.
+- **Card activity** simulates a pending dinner and the final charge with a tip. Run the update twice, then use Receipt to itemize the sample. Apple Vision processes images on the Mac.
+- **Shared tab** supports editable household members, automatic card splits and line-item exceptions.
+- **Planning** covers goals, debt, net worth, emergency runway, home equity and retirement projections.
+- **Group ledgers** track travel, wedding and family expenses, including weighted splits, refunds and repayments.
+
+## Tests and data
+
+Run `sh Tests/run.sh` to exercise the spending, receipt, planning and settlement models with the sample data in `BudgetSeed.swift`.
+
+For a private local build, create a copy of the sample file at `.private/BudgetSeed.swift` and edit the copy. The build script uses this file when present. Keep the resulting app bundle, screenshots and private inputs off GitHub.
+
+## Notes
+
+- [Feature map](Feature%20map.md)
+- [Planning guide](Planning%20guide.md)
+- [Bank sync research](Bank%20sync%20research.md)
+- [Product brief](PRODUCT.md) and [design notes](DESIGN.md)
