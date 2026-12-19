@@ -13,7 +13,7 @@ Requires an Apple Silicon Mac with Xcode installed (verified with Xcode 27.3, ma
 ./build.sh
 open "BudgetPuffin · Coastal.app"
 ```
-Bundle ID: `local.budgetpuffin.coastal.macos` · Window/App name: `BudgetPuffin · Coastal`.  
+Bundle ID: `local.budgetpuffin.coastal.macos` · Window/App name: `BudgetPuffin · Coastal`.
 If `.private/BudgetSeed.swift` exists locally, `build.sh` uses it automatically (keep private builds off GitHub).
 
 ### iPhone and iPad Simulator (`BudgetPuffinCoastal.app`)
@@ -59,11 +59,11 @@ Runs all three test executables:
 
 ## Sample-Only Comparison Screenshots
 
-Retained sample-only renders across macOS, iPhone 18 Pro, and iPad Pro 11-inch (M5) in Light and Dark appearances live under [docs/coastal-previews](docs/coastal-previews):
+Retained sample-only renders across macOS, iPhone and iPad in Light and Dark appearances live under [docs/coastal-previews](docs/coastal-previews):
 
 - macOS: `mac-today-light.png`, `mac-cashflow-dark.png`, `mac-receipt-light.png`, `mac-ledgers-light.png`, `mac-retire-dark.png`
-- iPhone 18 Pro: `iphone-today-light.png`, `iphone-cashflow-dark.png`, `iphone-shared-light.png`, `iphone-receipt-light.png`, `iphone-worth-light.png`
-- iPad Pro 11-inch (M5): `ipad-today-light.png`, `ipad-activity-dark.png`, `ipad-ledgers-light.png`
+- iPhone 17 (Today) and iPhone 18 Pro (remaining screens): `iphone-today-light.png`, `iphone-cashflow-dark.png`, `iphone-shared-light.png`, `iphone-receipt-light.png`, `iphone-worth-light.png`
+- iPad Air 11-inch (M4): `ipad-today-light.png`, `ipad-activity-dark.png`, `ipad-ledgers-light.png`
 
 ## Notes
 
