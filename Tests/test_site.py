@@ -53,7 +53,7 @@ class MarketingSite(unittest.TestCase):
     def test_public_files(self):
         # An unexpected file should prompt review before the site is published.
         files = {
-            ".nojekyll", "index.html", "app.js", "styles.css",
+            ".nojekyll", "CNAME", "index.html", "app.js", "styles.css",
             "assets/coast.svg", "assets/mark.svg", "assets/puffin.svg",
             "assets/fonts/fraunces-latin-standard-italic.woff2",
             "assets/fonts/fraunces-latin-standard-normal.woff2",
@@ -61,6 +61,7 @@ class MarketingSite(unittest.TestCase):
             "screens/iphone/activity-posted.png", "screens/iphone/receipt.png",
             "screens/iphone/receipt-preview.png",
         }
+        self.assertEqual((SITE / "CNAME").read_text().strip(), "budgetpuffin.com")
         tour = Tour()
         for platform in SIZES:
             files.update(f"screens/{platform}/{slug}.png" for slug in tour.choices)

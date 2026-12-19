@@ -28,7 +28,7 @@ Switch between Mac, iPhone and iPad on a narrow and a wide screen. Step through 
 
 ## Publishing boundary
 
-The [coming-soon site](https://andrewkirc.github.io/BudgetPuffin/) publishes only the contents of [site](../site). The GitHub link opens the app's source, while test packages and internal notes stay outside the site. Publishing the site does not create a version tag or release.
+The [coming-soon site](https://budgetpuffin.com/) publishes only the contents of [site](../site). The GitHub link opens the app's source, while test packages and internal notes stay outside the site. Publishing the site does not create a version tag or release.
 
 Pages serves the root of the `gh-pages` branch. To refresh it from a reviewed, committed version, run the checks above, then run the following from the repository root.
 
@@ -36,4 +36,4 @@ Pages serves the root of the `gh-pages` branch. To refresh it from a reviewed, c
 git subtree push --prefix=site origin gh-pages
 ```
 
-For a [custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site), set the domain in GitHub Pages before pointing DNS at GitHub. Keep the matching `CNAME` in the site source so later deployments preserve the domain. Verify HTTPS before advertising the custom address.
+The [custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site) is `budgetpuffin.com`. Keep [CNAME](../site/CNAME) in sync with GitHub Pages. Cloudflare serves four A records and four AAAA records for the root domain. The `www` CNAME points to `andrewkirc.github.io`. All nine records are DNS-only so GitHub Pages handles HTTPS and redirects. Keep the GitHub Pages domain configured while the DNS records point to GitHub.
