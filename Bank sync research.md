@@ -1,5 +1,7 @@
 # Bank sync for BudgetPuffin
 
+> Historical research before integration. See [Banking](Banking.md) for current behavior and verification.
+
 Research snapshot · December 18, 2026 · US accounts · read-only
 
 ## Recommendation
