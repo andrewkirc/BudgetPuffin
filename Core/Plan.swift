@@ -5,6 +5,7 @@ let cal = Calendar(identifier: .gregorian)
 func day(_ m: Int, _ d: Int) -> Date {
   cal.date(from: DateComponents(year: m == 12 ? 2026 : 2027, month: m, day: d))!
 }
+// The demo clock is fixed. Never read the system clock in the model or the UI.
 let snapshot = day(12, 18)
 let horizon = day(6, 30)
 extension Date {
@@ -66,6 +67,13 @@ enum Card: String, CaseIterable, Identifiable {
   var id: Self { self }
   var opening: Int { BudgetSeed.cardBalances[self, default: 0] }
 }
+// Where a charge came from. Every bank source in this prototype is simulated.
+enum Source: String, CaseIterable {
+  case manual = "Entered by hand"
+  case simplefin = "SimpleFIN (simulated)"
+  case appleCard = "Apple Card import (sample)"
+  case receipt = "Receipt"
+}
 struct Charge: Identifiable {
   var id = UUID()
   var name: String
@@ -77,9 +85,23 @@ struct Charge: Identifiable {
   var pending = false
   var match: String?
   var items = [ReceiptItem]()
-  var autoSplit: Bool { items.isEmpty && cardShare != nil && overrideShare == nil }
+  var date = snapshot
+  var source = Source.manual
+  // The provider's transaction ID. A replayed ID never creates a second charge.
+  var bankID: String?
+  // The hold amount before the final charge posted.
+  var held: Int?
+  // A refund follows the split of the purchase it reverses.
+  var refundOf: UUID?
+  var fixedWeights: Amounts?
+  var autoSplit: Bool {
+    items.isEmpty && cardShare != nil && overrideShare == nil && fixedWeights == nil
+  }
   var mine: Int { allocations[Member.owner] ?? 0 }
   var owed: Int { amount - mine }
+}
+enum FlowKind: String {
+  case opening, income, bill, cardPayment, household, shared, transfer, whatIf
 }
 struct Flow: Identifiable {
   var id: Int
@@ -87,11 +109,13 @@ struct Flow: Identifiable {
   var name: String
   var amount: Int
   var balance: Int = 0
+  var kind = FlowKind.bill
+  var schedule: UUID?
 }
 struct Plan {
   var cap = BudgetSeed.cap, end = horizon, weekendPercent = 75, checking = BudgetSeed.checking,
     buffer = 0
-  var transfer = true, early = true, received = false, phase = 0
+  var transfer = true, early = true, phase = 0
   var charges = [Charge]()
   var members = Member.sample
   var includeOpening = true
@@ -105,6 +129,19 @@ struct Plan {
       pending: pending, match: match)
   }
   var rules = BudgetSeed.rules
+  // Income, bills and transfers that move checking. See Schedule.swift.
+  var schedules = Schedule.sample
+  // Money received from household members, applied to the oldest balance first.
+  var payments = [Payment]()
+  var dueDates = [String: Date]()
+  var bufferDate = snapshot
+  // Simulated bank feed state. See Feed.swift.
+  var feed = BankFeed()
+  // Merchant names the user has confirmed belong to a planned expense.
+  var aliases = BudgetSeed.aliases
+  var dismissed = Set<String>()
+  // Household accounts, privacy choices and simulated sync. See Sharing.swift.
+  var sharing = Sharing()
   var days: [Date] {
     (1...max(1, cal.dateComponents([.day], from: snapshot, to: end).day!)).map { snapshot.plus($0) }
   }
@@ -123,8 +160,6 @@ struct Plan {
   }
   var remaining: Int { cap - planned - spent }
   var split: Int { charges.reduce(0) { $0 + $1.owed } }
-  var due: Int { !includeOpening || received ? 0 : BudgetSeed.december }
-  var tab: Int { due + january + future + split }
   var weekendPool: Int {
     weekdays == 0 ? max(0, remaining) : weekends == 0 ? 0 : share(max(0, remaining), weekendPercent)
   }
@@ -142,6 +177,8 @@ struct Plan {
     charges.filter { $0.card == card && $0.pending }.reduce(0) { $0 + $1.amount }
   }
   var meal = UUID(), grocery = UUID()
+  // The original three-step sample feed. The app uses the event engine in
+  // Feed.swift, and the checks prove both paths reach the same totals.
   mutating func sync() -> String {
     switch phase {
     case 0:
@@ -174,55 +211,45 @@ struct Plan {
   // matching card outflow and a receipt, so it never creates free cash.
   var flows: [Flow] {
     var rows = [Flow]()
-    func add(_ date: Date, _ name: String, _ amount: Int) {
+    func add(
+      _ date: Date, _ name: String, _ amount: Int, _ kind: FlowKind, _ schedule: UUID? = nil
+    ) {
       if date <= end && amount != 0 {
-        rows.append(Flow(id: rows.count, date: date, name: name, amount: amount))
+        rows.append(
+          Flow(
+            id: rows.count, date: date, name: name, amount: amount, kind: kind, schedule: schedule))
       }
     }
-    add(snapshot, "Opening checking", checking)
-    if transfer { add(snapshot, "From savings", BudgetSeed.savingsTransfer) }
-    if includeOpening {
-      add(
-        received ? snapshot : day(12, 21), received ? "Household · received" : "Household · due",
-        BudgetSeed.december)
+    add(snapshot, "Opening checking", checking, .opening)
+    if transfer { add(snapshot, "From savings", BudgetSeed.savingsTransfer, .transfer) }
+    for payment in payments {
+      add(payment.date, "\(name(of: payment.member)) · payment received", payment.amount, .household)
     }
-    add(day(12, 25), "Chase payment", -BudgetSeed.chasePayment)
-    add(day(12, 21), "Amex payments (grouped)", -BudgetSeed.amexPayment)
-    add(day(12, 23), "U.S. Bank payment", -BudgetSeed.bankPayment)
-    add(day(12, 31), "Apple Card payment", -BudgetSeed.applePayment)
-    add(day(12, 26), "Electricity", -BudgetSeed.electricity)
-    var pay = day(12, 26)
-    while pay <= end {
-      add(pay, "Paycheck", BudgetSeed.paycheck)
-      add(pay, "Investments", -BudgetSeed.investment)
-      pay = pay.plus(14)
+    for member in members.dropFirst() {
+      for bucket in buckets(for: member.id) where bucket.left != 0 {
+        add(bucket.date, "\(member.name) · \(bucket.flowLabel)", bucket.left, .household)
+      }
     }
-    add(day(1, 21), "Household · next settlement", january + split)
-    add(day(1, 21), "Shared card spending", -split)
-    if early {
-      add(day(2, 21), "Household · future balance", future)
-    } else {
-      for m in 3...5 { add(day(m, 21), "Household · monthly settlement", future / 3) }
+    add(day(1, 21), "Shared card spending", -split, .shared)
+    for item in schedules {
+      for date in item.dates(through: end) {
+        add(date, item.name, item.amount, item.amount < 0 ? .bill : .income, item.id)
+      }
     }
-    if buffer > 0 { add(snapshot, "Extra transfer from savings", buffer) }
+    if buffer > 0 { add(bufferDate, "Extra transfer from savings", buffer, .whatIf) }
     let count = (1...6).filter { day($0, 21) <= end }.count
     let payments = max(cap, spent + planned)
-    for m in 1...6 {
-      add(day(m, 1), "Mortgage", -BudgetSeed.mortgage)
-      add(day(m, 3), "Reimbursements", BudgetSeed.reimbursements)
-      if m != 4 { add(day(m, 5), "HOA", -BudgetSeed.association) }
-      add(day(m, 7), "Auto loan 1", -BudgetSeed.auto1)
-      add(day(m, 9), "Gas and water", -BudgetSeed.utilities)
-      add(day(m, 10), "Student loan", -BudgetSeed.student)
-      add(day(m, 13), "Auto loan 2", -BudgetSeed.auto2)
-      if m <= count {
-        add(day(m, 21), "Card payment", -(payments / count) - (m == count ? payments % count : 0))
+    if count > 0 {
+      for m in 1...count {
+        add(
+          day(m, 21), "Card payment", -(payments / count) - (m == count ? payments % count : 0),
+          .cardPayment)
       }
-      add(day(m, 26), "Electricity", -BudgetSeed.electricity)
     }
     rows.sort { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
     var cash = 0
     for i in rows.indices {
+      rows[i].id = i
       cash += rows[i].amount
       rows[i].balance = cash
     }

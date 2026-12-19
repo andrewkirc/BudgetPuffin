@@ -29,6 +29,8 @@ enum BudgetSeed {
       Rule(name: "Festival", amount: 145000, start: day(4, 7)),
     ]
   }
+  // A merchant name the household has already confirmed for a planned expense.
+  static let aliases = ["fresh fields": "Groceries"]
   static let savingsTransfer = 30000
   static let chasePayment = 32500
   static let amexPayment = 213000

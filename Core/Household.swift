@@ -71,6 +71,7 @@ struct ReceiptItem: Identifiable {
 extension Charge {
   var defaultSplit: Split { overrideShare ?? cardShare ?? .personal }
   var allocations: Amounts {
+    if let fixedWeights { return apportion(amount, weights: fixedWeights) }
     if items.isEmpty { return apportion(amount, weights: defaultSplit.weights) }
     var result = Amounts()
     var extras = 0
@@ -97,6 +98,12 @@ extension Charge {
     amount = finalAmount
     pending = false
   }
+  // A hold can change before it posts. The split and any items are kept.
+  mutating func adjust(to newAmount: Int) {
+    let wasPending = pending
+    post(newAmount)
+    pending = wasPending
+  }
   func involves(_ member: Int) -> Bool {
     if [cardShare, overrideShare].contains(where: { $0?.people.contains(member) == true }) {
       return true
@@ -113,10 +120,6 @@ extension Plan {
   var everyone: Split { Split(people: Set(members.map(\.id))) }
   var january: Int { includeOpening ? BudgetSeed.january : 0 }
   var future: Int { includeOpening ? BudgetSeed.future : 0 }
-  func balance(for member: Int) -> Int {
-    let opening = member == 1 ? due + january + future : 0
-    return opening + charges.reduce(0) { $0 + ($1.allocations[member] ?? 0) }
-  }
   mutating func setHousehold(_ people: [Member]) {
     let ids = Set(people.map(\.id))
     guard people.first?.id == Member.owner,
@@ -125,10 +128,9 @@ extension Plan {
       })
     else { return }
     members = people
-    if !ids.contains(1) {
-      includeOpening = false
-      received = false
-    }
+    if !ids.contains(1) { includeOpening = false }
+    payments.removeAll { !ids.contains($0.member) }
+    dueDates = dueDates.filter { key, _ in ids.contains(Int(key.split(separator: "-")[0]) ?? -1) }
     cardSplits = cardSplits.compactMapValues { rule in
       var updated = rule
       updated.people.formIntersection(ids)
