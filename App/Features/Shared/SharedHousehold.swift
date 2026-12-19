@@ -28,7 +28,7 @@ struct HouseholdEditor: View {
       if let index = draft.members.firstIndex(where: { $0.id == 1 }) {
         SharedToggle(
           "Include sample opening balances for \(draft.members[index].name)",
-          subtitle: "\(BudgetSeed.december.usd) due Dec 21, \(BudgetSeed.january.usd) on Jan 21 and \(BudgetSeed.future.usd) later, carried over from the workbook.",
+          subtitle: "\(BudgetSeed.december.usd) due Dec 21, \(BudgetSeed.january.usd) on Jan 21 and \(BudgetSeed.future.usd) later, owed from before the plan began.",
           isOn: $draft.includeOpening, tone: .sea
         )
         .well()

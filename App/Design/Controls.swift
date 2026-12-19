@@ -177,6 +177,18 @@ func rawCents(_ n: Int) -> String { n == 0 ? "" : String(format: "%.2f", Double(
 func decimalText(_ n: Int, _ places: Int = 2) -> String {
   String(format: "%.*f", places, Double(n) / pow(10, Double(places)))
 }
+// The same value with thousands separators, for money at rest: 1,650.00.
+func groupedText(_ n: Int, _ places: Int = 2) -> String {
+  let plain = decimalText(abs(n), places)
+  let parts = plain.split(separator: ".", omittingEmptySubsequences: false)
+  var whole = ""
+  for (i, digit) in (parts.first ?? "0").reversed().enumerated() {
+    if i > 0 && i % 3 == 0 { whole.append(",") }
+    whole.append(digit)
+  }
+  let head = (n < 0 ? "-" : "") + String(whole.reversed())
+  return parts.count > 1 ? head + "." + parts[1] : head
+}
 
 // A labeled value in a soft well. The base for every form control.
 struct Field<Content: View>: View {
@@ -265,7 +277,10 @@ struct NumberField: View {
         TextField(
           label,
           text: Binding(
-            get: { draft ?? decimalText(value, places) },
+            get: {
+              draft ?? (prefix == "$" && !focused
+                ? groupedText(value, places) : decimalText(value, places))
+            },
             set: { typed in
               let clean = typed.replacingOccurrences(of: ",", with: "")
                 .replacingOccurrences(of: "$", with: "").replacingOccurrences(of: "−", with: "-")
@@ -329,8 +344,9 @@ struct ToggleRow: View {
     _isOn = isOn
     self.tone = tone
   }
+  // The switch always sits at the trailing edge, on the Mac as on iPhone.
   var body: some View {
-    Toggle(isOn: $isOn) {
+    HStack(alignment: .center, spacing: 12) {
       VStack(alignment: .leading, spacing: 2) {
         Text(title).font(.body).foregroundStyle(Palette.ink)
         if let subtitle {
@@ -338,8 +354,13 @@ struct ToggleRow: View {
             .fixedSize(horizontal: false, vertical: true)
         }
       }
+      .accessibilityHidden(true)
+      Spacer(minLength: 8)
+      Toggle(title, isOn: $isOn).labelsHidden().toggleStyle(.switch).tint(tone.fill)
+        .accessibilityLabel(title).accessibilityHint(subtitle ?? "")
     }
-    .toggleStyle(.switch).tint(tone.fill).frame(minHeight: FieldMetrics.height - 8)
+    .frame(minHeight: FieldMetrics.height - 8)
+    .contentShape(Rectangle())
   }
 }
 
@@ -462,6 +483,9 @@ struct SheetScaffold<Content: View>: View {
     .background(Palette.paper.ignoresSafeArea())
     .presentationBackground(Palette.paper)
     .presentationDragIndicator(.visible)
+    // A container, so a sheet's own identifier names the sheet and leaves the
+    // identifiers of its buttons alone.
+    .accessibilityElement(children: .contain)
   }
   private var pad: CGFloat { deck == .desk ? 24 : 20 }
   private var stack: some View {
@@ -481,7 +505,7 @@ struct SheetScaffold<Content: View>: View {
       }
       Spacer(minLength: Space.s)
       if deck != .desk {
-        IconButton("xmark", label: cancel) { dismiss() }
+        IconButton("xmark", label: cancel) { dismiss() }.accessibilityIdentifier("sheet.cancel")
       }
     }
   }
@@ -490,14 +514,15 @@ struct SheetScaffold<Content: View>: View {
       HStack(spacing: Space.s) {
         if let destructive {
           Button(destructive.title) { run(destructive) }.buttonStyle(.puffin(.danger))
-            .disabled(!destructive.enabled)
+            .disabled(!destructive.enabled).accessibilityIdentifier("sheet.destructive")
         }
         Spacer()
         Button(primary == nil ? "Done" : cancel) { dismiss() }.buttonStyle(.puffin(.secondary))
-          .keyboardShortcut(.cancelAction)
+          .keyboardShortcut(.cancelAction).accessibilityIdentifier("sheet.cancel")
         if let primary {
           Button(primary.title) { run(primary) }.buttonStyle(.puffin(.primary))
             .keyboardShortcut(.defaultAction).disabled(!primary.enabled)
+            .accessibilityIdentifier("sheet.primary")
         }
       }
       .padding(.horizontal, pad).padding(.vertical, Space.m + 2)
@@ -507,11 +532,12 @@ struct SheetScaffold<Content: View>: View {
       VStack(spacing: Space.s) {
         if let primary {
           Button(primary.title) { run(primary) }.buttonStyle(.puffin(.primary, wide: true))
-            .disabled(!primary.enabled)
+            .disabled(!primary.enabled).accessibilityIdentifier("sheet.primary")
         }
         if let destructive {
           Button(destructive.title) { run(destructive) }
             .buttonStyle(.puffin(.danger, compact: true, wide: true)).disabled(!destructive.enabled)
+            .accessibilityIdentifier("sheet.destructive")
         }
       }
       .padding(.horizontal, pad).padding(.top, Space.m).padding(.bottom, Space.s)

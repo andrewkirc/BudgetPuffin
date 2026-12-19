@@ -236,7 +236,7 @@ private struct ActivityUnlinked: View {
   }
 }
 
-// The three totals the old workbook kept beside the card table.
+// The three totals kept beside the card table.
 struct ActivityTotals: View {
   var vertical = false
   @Environment(AppModel.self) private var model

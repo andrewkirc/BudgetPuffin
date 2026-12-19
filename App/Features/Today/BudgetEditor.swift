@@ -54,7 +54,7 @@ struct BudgetEditor: View {
       AmountField("Total budget", cents: $cap, hint: "Covers your share of card charges and every planned expense in the window.")
         .accessibilityIdentifier("budget.cap")
       DateRow("Plan through", date: $end, range: day(1, 21)...horizon)
-      Text("The plan counts from tomorrow, as the workbook did. A shorter window keeps the total and spreads card payments across fewer 21sts.")
+      Text("The plan counts from tomorrow. A shorter window keeps the total and spreads card payments across fewer 21sts.")
         .font(Typo.small).foregroundStyle(Palette.ink2).fixedSize(horizontal: false, vertical: true)
 
       VStack(alignment: .leading, spacing: 6) {

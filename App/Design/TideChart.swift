@@ -74,13 +74,19 @@ struct TideChart: View {
       if let first = view.first {
         PointMark(x: .value("Date", first.date), y: .value("Balance", Double(first.balance) / 100))
           .symbolSize(90).foregroundStyle(Tone.coral.fill)
-          .annotation(position: .top, alignment: .trailing, spacing: 6) {
+          .annotation(
+            position: .top, alignment: .trailing, spacing: 6,
+            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+          ) {
             flag("First short · \(first.date.monthDay)", first.balance.dollars, .coral)
           }
       } else {
         PointMark(x: .value("Date", view.low.date), y: .value("Balance", Double(view.low.balance) / 100))
           .symbolSize(80).foregroundStyle(Tone.kelp.fill)
-          .annotation(position: .top, alignment: .center, spacing: 6) {
+          .annotation(
+            position: .top, alignment: .center, spacing: 6,
+            overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))
+          ) {
             flag("Lowest · \(view.low.date.monthDay)", view.low.balance.dollars, .kelp)
           }
       }
@@ -98,6 +104,7 @@ struct TideChart: View {
       }
     }
     .chartXScale(domain: snapshot...max(plan.end, snapshot.plus(1)))
+    .chartYScale(domain: span(rows + before))
     .chartLegend(.hidden)
     .chartYAxis {
       AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
@@ -123,6 +130,14 @@ struct TideChart: View {
     .accessibilityElement(children: .ignore)
     .accessibilityLabel("Checking forecast chart")
     .accessibilityValue(summary(view))
+  }
+  // The scale hugs the data. A dip below zero gets room to show, without a
+  // wide empty band under the line.
+  private func span(_ rows: [Point]) -> ClosedRange<Double> {
+    let low = Double(min(0, rows.map(\.balance).min() ?? 0)) / 100
+    let high = Double(max(100_00, rows.map(\.balance).max() ?? 0)) / 100
+    let room = high - low
+    return (low < 0 ? low - room * 0.14 : 0)...(high + room * 0.08)
   }
   private func flag(_ title: String, _ value: String, _ tone: Tone) -> some View {
     VStack(alignment: .leading, spacing: 0) {

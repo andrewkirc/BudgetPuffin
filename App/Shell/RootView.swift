@@ -76,7 +76,7 @@ struct SheetHost: View {
   var body: some View {
     switch sheet {
     case .charge(let c): ChargeEditor(charge: c)
-    case .receipt(let id): ReceiptStudio(target: id)
+    case .receipt(let id): ReceiptStudio(target: id, preset: Launch.receiptPreset)
     case .rule(let r): RuleEditor(rule: r)
     case .budget: BudgetEditor()
     case .schedule(let s): ScheduleEditor(schedule: s)
@@ -336,50 +336,86 @@ struct AppearanceMenu: View {
 
 // MARK: Mac
 
+// The Mac shell draws its own sidebar so the brand, the page tones and the
+// household footer look the same in every appearance, and so the window can
+// be rendered to a picture exactly as it appears.
 struct DeskShell: View {
   @Environment(AppModel.self) private var model
+  @State private var sidebar = true
   var body: some View {
     @Bindable var model = model
-    NavigationSplitView {
-      List(selection: Binding(get: { Optional(model.place) }, set: { if let s = $0 { model.go(s) } })) {
-        Section { SidebarBrand().padding(.vertical, 4) }
-        ForEach(Place.Group.allCases, id: \.self) { group in
-          Section(group.rawValue) {
-            ForEach(Place.members(of: group)) { item in
-              Label(item.title, systemImage: item.icon).tag(item)
-                .badge(badge(item)).accessibilityIdentifier("nav.\(item.rawValue)")
-            }
-          }
-        }
+    HStack(spacing: 0) {
+      if sidebar {
+        DeskSidebar().frame(width: 238).transition(.move(edge: .leading))
       }
-      .navigationSplitViewColumnWidth(min: 205, ideal: 228, max: 280)
-      .safeAreaInset(edge: .bottom) { SidebarFooter().padding(14) }
-    } detail: {
-      PlaceView(place: model.place)
-        .navigationTitle("BudgetPuffin · Harbor")
-        #if os(macOS)
-          .navigationSubtitle(model.place.title)
-        #endif
-        .toolbar {
-          ToolbarItemGroup {
-            Button("Sync", systemImage: "arrow.triangle.2.circlepath") { model.syncBank() }
-              .help("Run the next simulated bank update").accessibilityIdentifier("toolbar.sync")
-            Button("Receipt", systemImage: "doc.viewfinder") { model.present(.receipt(nil)) }
-              .help("Itemize a receipt photo or screenshot")
-            Button("Add charge", systemImage: "plus") {
-              model.present(.charge(model.plan.newCharge()))
+      PlaceView(place: model.place).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    .navigationTitle("BudgetPuffin · Harbor")
+    #if os(macOS)
+      .navigationSubtitle(model.place.title)
+    #endif
+    .toolbar {
+      ToolbarItem(placement: .navigation) {
+        Button("Sidebar", systemImage: "sidebar.leading") {
+          withAnimation(.snappy(duration: 0.25)) { sidebar.toggle() }
+        }
+        .help(sidebar ? "Hide the sidebar" : "Show the sidebar")
+        .accessibilityIdentifier("toolbar.sidebar")
+      }
+      ToolbarItemGroup {
+        Button("Sync", systemImage: "arrow.triangle.2.circlepath") { model.syncBank() }
+          .help("Run the next simulated bank update").accessibilityIdentifier("toolbar.sync")
+        Button("Receipt", systemImage: "doc.viewfinder") { model.present(.receipt(nil)) }
+          .help("Itemize a receipt photo or screenshot")
+        Button("Add charge", systemImage: "plus") {
+          model.present(.charge(model.plan.newCharge()))
+        }
+        .help("Add a card charge").accessibilityIdentifier("toolbar.add")
+        Menu {
+          Picker("Appearance", selection: $model.appearance) {
+            ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
+          }.pickerStyle(.inline)
+        } label: {
+          Label("Appearance", systemImage: "circle.lefthalf.filled")
+        }.help("Light or dark appearance")
+      }
+    }
+  }
+}
+
+struct DeskSidebar: View {
+  @Environment(AppModel.self) private var model
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      SidebarBrand().padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 12)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          ForEach(Place.Group.allCases, id: \.self) { group in
+            VStack(alignment: .leading, spacing: 2) {
+              Overline(group.rawValue).padding(.horizontal, 10).padding(.bottom, 4)
+              ForEach(Place.members(of: group)) { item in
+                DeskSidebarRow(item: item, selected: model.place == item, badge: badge(item)) {
+                  model.go(item)
+                }
+              }
             }
-            .help("Add a card charge").accessibilityIdentifier("toolbar.add")
-            Menu {
-              Picker("Appearance", selection: $model.appearance) {
-                ForEach(Appearance.allCases) { Text($0.rawValue).tag($0) }
-              }.pickerStyle(.inline)
-            } label: {
-              Label("Appearance", systemImage: "circle.lefthalf.filled")
-            }.help("Light or dark appearance")
           }
         }
+        .padding(.horizontal, 10).padding(.bottom, 12)
+      }
+      .scrollIndicators(.never)
+      Hairline()
+      SidebarFooter().padding(14)
     }
+    .background(alignment: .trailing) {
+      ZStack(alignment: .trailing) {
+        LinearGradient(
+          colors: [Palette.paperDeep, Palette.paper], startPoint: .top, endPoint: .bottom)
+        Rectangle().fill(Palette.line).frame(width: 1)
+      }
+      .ignoresSafeArea()
+    }
+    .accessibilityElement(children: .contain).accessibilityLabel("Sidebar")
   }
   private func badge(_ item: Place) -> Int {
     switch item {
@@ -387,6 +423,52 @@ struct DeskShell: View {
     case .plan: model.plan.suggestions.count
     default: 0
     }
+  }
+}
+
+private struct DeskSidebarRow: View {
+  let item: Place
+  let selected: Bool
+  let badge: Int
+  let action: () -> Void
+  @State private var hover = false
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 9) {
+        Image(systemName: item.icon).font(.system(size: 13, weight: .semibold))
+          .foregroundStyle(selected ? item.tone.onFill : item.tone.ink)
+          .frame(width: 24, height: 24)
+          .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+              .fill(selected ? item.tone.fill : item.tone.wash))
+        Text(item.title)
+          .font(.system(.body, design: .rounded).weight(selected ? .semibold : .medium))
+          .foregroundStyle(Palette.ink)
+        Spacer(minLength: 4)
+        if badge > 0 {
+          Text("\(badge)").font(.system(.caption, design: .rounded).weight(.bold)).monospacedDigit()
+            .foregroundStyle(Tone.beak.onFill).padding(.horizontal, 7).padding(.vertical, 2)
+            .background(Capsule().fill(Tone.beak.fill))
+        }
+      }
+      .padding(.horizontal, 8).padding(.vertical, 5)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .fill(selected ? Palette.card : hover ? Palette.card.opacity(0.55) : .clear)
+          .shadow(color: Palette.shadow.opacity(selected ? 0.10 : 0), radius: 3, y: 1)
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 10, style: .continuous)
+          .strokeBorder(selected ? Palette.line : .clear))
+      .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+    .buttonStyle(.plain)
+    .onHover { hover = $0 }
+    .accessibilityLabel(badge > 0 ? "\(item.title), \(badge) to review" : item.title)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .accessibilityIdentifier("nav.\(item.rawValue)")
+    .help(item.blurb)
   }
 }
 
