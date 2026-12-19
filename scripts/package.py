@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
 """Build fresh, versioned Editorial archives using only Xcode and the standard library."""
 import argparse
 import os
@@ -23,6 +24,13 @@ def build(target, signed):
     contents = app / "Contents" if mac else app
     with (contents / "Info.plist").open("rb") as file:
         info = plistlib.load(file)
+    resources = contents / "Resources" if mac else contents
+    if (resources / "LICENSE.txt").read_bytes() != (ROOT / "LICENSE").read_bytes():
+        raise SystemExit(f"Wrong license in {target} package")
+    if "GITHUB_SHA" in os.environ:
+        source = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/tree/{os.environ['GITHUB_SHA']}"
+        if info.get("BudgetPuffinSource") != source:
+            raise SystemExit(f"Source link does not match the packaged revision for {target}")
     executable = contents / "MacOS/Editorial" if mac else app / "Editorial"
     platform = {"mac": "MACOS", "sim": "IOSSIMULATOR", "device": "IOS"}[target]
     binary = subprocess.check_output(["xcrun", "vtool", "-show-build", executable], text=True)

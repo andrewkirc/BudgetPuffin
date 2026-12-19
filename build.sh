@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
 # Local apps use an ad hoc signature. Distribution signing runs separately.
 set -eu
 cd "$(dirname "$0")"
@@ -59,6 +60,11 @@ fi
 if [ -n "${EDITORIAL_VERSION:-}" ]; then plutil -replace CFBundleShortVersionString -string "$EDITORIAL_VERSION" "$info"; fi
 if [ -n "${EDITORIAL_BUILD_NUMBER:-}" ]; then plutil -replace CFBundleVersion -string "$EDITORIAL_BUILD_NUMBER" "$info"; fi
 cp "Sample receipt.png" "$assets/"
+cp LICENSE "$assets/LICENSE.txt"
+# Release builds point to the exact source revision that was packaged.
+repository=${GITHUB_REPOSITORY:-andrewkirc/BudgetPuffin}
+revision=${GITHUB_SHA:-$(git rev-parse --verify HEAD 2>/dev/null || echo feature/personal-budget)}
+plutil -insert BudgetPuffinSource -string "https://github.com/$repository/tree/$revision" "$info"
 if [ ! -e "$base/icon-stamp" ] || [ Art/Puffin.png -nt "$base/icon-stamp" ] || [ Art/icons.sh -nt "$base/icon-stamp" ]; then
   sh Art/icons.sh "$base" "$platform"
   touch "$base/icon-stamp"

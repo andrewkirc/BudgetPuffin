@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
 # Make scaled resources from the checked-in 1024px SwiftUI illustration.
 set -eu
 out=$1

@@ -2,6 +2,8 @@
 
 **Coming soon to Mac, iPhone and iPad.** BudgetPuffin shows what you can spend today alongside the bills your checking account needs to cover.
 
+[Explore the website](https://andrewkirc.github.io/BudgetPuffin/) · [Mozilla Public License 2.0](LICENSE) · [Redistribution and contributions](LICENSING.md)
+
 [Browse all 46 screenshots](docs/screenshots.md) · [Run the apps](#run) · [Try the sample](#three-quick-checks-in-the-sample) · [Feature checklist](#feature-checklist)
 
 [![Today on Mac shows a $13.29 Friday allowance, $198 per weekend and a $510 checking shortfall on June 21](site/screens/mac/today.png)](site/screens/mac/today.png)

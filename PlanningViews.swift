@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
 func decimalText(_ n: Int, _ places: Int = 2) -> String {

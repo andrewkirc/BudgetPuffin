@@ -46,6 +46,8 @@ Each platform can be configured independently. With no secrets, the release cont
 | iPhone and iPad | `IOS_P12_BASE64`, `IOS_P12_PASSWORD` | Apple Distribution identity and its export password |
 | iPhone and iPad | `IOS_PROFILE_BASE64` | [Ad Hoc distribution profile](https://developer.apple.com/help/account/provisioning-profiles/create-an-ad-hoc-provisioning-profile) for the mobile app and all intended devices |
 
-**Device privacy.** The IPA includes its profile and registered device IDs. Use a private repository with trusted readers. Public repositories with iOS signing configured fail before packaging unless the environment variable `ALLOW_PUBLIC_IPA` is explicitly set to `true` under GitHub Actions **Variables**. Doing so makes these IDs public in both workflow artifacts and releases.
+**Device privacy.** The IPA includes its profile and registered device IDs. Configure ad hoc iOS signing only in a private repository with trusted readers. The public workflow refuses to package an ad hoc IPA. Leave the iOS signing values unset to produce an unsigned device build.
+
+**Source availability.** Each bundle contains the [MPL 2.0 license](LICENSE) and a link to the source in the Settings menu. Release notes point to the exact commit. If you redistribute modified builds, provide the matching covered source to recipients and update the source location. See [licensing](LICENSING.md).
 
 The signing script uses a temporary keychain, selects a valid certificate listed in the profile and generates minimal production entitlements. The Mac app permits outbound networking and user-selected file access. The job enables hardened runtime, submits the Mac archive for notarization and verifies the stapled ticket before packaging. The iPhone and iPad build is one universal IPA for registered devices. This workflow does not submit to TestFlight or the App Store.

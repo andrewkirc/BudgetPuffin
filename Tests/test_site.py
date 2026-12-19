@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Check the sample tour and the exact set of files intended for GitHub Pages."""
 from html.parser import HTMLParser
 from pathlib import Path
@@ -66,8 +67,10 @@ class MarketingSite(unittest.TestCase):
         paths = list(SITE.rglob("*"))
         self.assertFalse(any(path.is_symlink() for path in paths))
         self.assertEqual(files, {p.relative_to(SITE).as_posix() for p in paths if p.is_file()})
+        project = "https://github.com/andrewkirc/BudgetPuffin/tree/main"
+        self.assertIn(project, tour.links)
         for url in tour.links:
-            self.assertIn(url, files | tour.targets)
+            self.assertIn(url, files | tour.targets | {project})
         for url in re.findall(r'url\("([^"]+)"\)', (SITE / "styles.css").read_text()):
             self.assertIn(url, files)
 

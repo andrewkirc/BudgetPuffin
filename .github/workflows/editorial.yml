@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 name: Editorial
 
 on:
@@ -55,7 +56,7 @@ jobs:
           IOS_P12_BASE64: ${{ secrets.IOS_P12_BASE64 }}
           IOS_P12_PASSWORD: ${{ secrets.IOS_P12_PASSWORD }}
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
-          ALLOW_IPA: ${{ github.event.repository.private || vars.ALLOW_PUBLIC_IPA == 'true' }}
+          ALLOW_IPA: ${{ github.event.repository.private }}
           MAC_P12_BASE64: ${{ secrets.MAC_P12_BASE64 }}
           MAC_P12_PASSWORD: ${{ secrets.MAC_P12_PASSWORD }}
           MAC_PROFILE_BASE64: ${{ secrets.MAC_PROFILE_BASE64 }}
@@ -94,4 +95,4 @@ jobs:
           gh release create "$GITHUB_REF_NAME" Editorial-* SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --title "BudgetPuffin · Editorial $GITHUB_REF_NAME" \
-            --notes "See [installation and signing](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/Distribution.md). Device ZIPs are build checks only. Ad Hoc IPAs require a registered device."
+            --notes "[Source for this build](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA) · [MPL 2.0](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/LICENSE) · [Installation](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/Distribution.md). Device ZIPs are build checks only."

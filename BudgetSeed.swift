@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import Foundation
 
 // The demo uses cents, basis points and millionths of a share.

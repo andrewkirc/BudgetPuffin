@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import Foundation
 
 // Money is in cents. Rates are in basis points and quantities in millionths.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Exercise release policy with synthetic profiles, without accessing keychains."""
 import datetime
 import os

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MPL-2.0
 """Distribution signing on a disposable macOS runner. Never pass secrets to the compiler."""
 import base64
 import datetime

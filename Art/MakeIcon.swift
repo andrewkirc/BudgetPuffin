@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Compile with Coast.swift on macOS to regenerate the app icon from the masthead.
 import SwiftUI
 

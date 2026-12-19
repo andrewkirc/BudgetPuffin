@@ -28,12 +28,12 @@ Switch between Mac, iPhone and iPad on a narrow and a wide screen. Step through 
 
 ## Publishing boundary
 
-Only the contents of [site](../site) belong on the web. This excludes the Swift source, app build output, private repository history and internal docs. The public site has no download links while the app is in private testing. Publishing the site does not create a version tag or release.
+The [coming-soon site](https://andrewkirc.github.io/BudgetPuffin/) publishes only the contents of [site](../site). The GitHub link opens the app's source, while test packages and internal notes stay outside the site. Publishing the site does not create a version tag or release.
 
-The private app repo has a separate `gh-pages` branch containing the static files only. To refresh that branch from a reviewed, committed version, run the checks above, then run the following from the repository root.
+Pages serves the root of the `gh-pages` branch. To refresh it from a reviewed, committed version, run the checks above, then run the following from the repository root.
 
 ```sh
 git subtree push --prefix=site origin gh-pages
 ```
 
-The branch is a snapshot. It does not enable hosting on its own. [GitHub Pages for a private repository](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site) requires a supported plan. Keep the BudgetPuffin app repository private.
+For a [custom domain](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site), set the domain in GitHub Pages before pointing DNS at GitHub. Keep the matching `CNAME` in the site source so later deployments preserve the domain. Verify HTTPS before advertising the custom address.

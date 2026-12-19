@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
 @main struct BudgetPuffinApp: App {
@@ -379,6 +380,12 @@ struct Workspace: View {
     }
     Divider()
     dataOptions
+    if let source = Bundle.main.object(forInfoDictionaryKey: "BudgetPuffinSource") as? String,
+      let url = URL(string: source)
+    {
+      Divider()
+      Link(destination: url) { Label("Source code · MPL 2.0", systemImage: "chevron.left.forwardslash.chevron.right") }
+    }
   }
 
   var directory: some View {

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 import Foundation
 
 // A revision belongs to one member and one invited CloudKit participant. Never

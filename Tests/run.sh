@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p .swift-cache

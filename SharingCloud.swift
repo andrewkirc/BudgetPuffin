@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 #if EDITORIAL_CLOUD
   import CloudKit
   import Foundation

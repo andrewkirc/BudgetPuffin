@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MPL-2.0
 // Opt-in, local QA only. A standard build does not compile this file.
 import SwiftUI
 
