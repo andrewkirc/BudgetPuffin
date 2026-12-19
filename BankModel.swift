@@ -25,13 +25,18 @@ extension Plan {
     credit.refundShares = original.allocations.mapValues { -$0 }
     credit.items = []
     credit.match = nil
-    credit.purchaseDate = max(snapshot, original.purchaseDate)
+    credit.purchaseDate = max(today, original.purchaseDate)
     charges.insert(credit, at: 0)
     return true
   }
 
   mutating func removeActivity(_ id: UUID) {
     guard let charge = charges.first(where: { $0.id == id }), !hasRefund(charge) else { return }
+    if !isDemo {
+      for record in feed.records.values where record.chargeID == id {
+        feed.records[record.id]?.status = .ignored
+      }
+    }
     charges.removeAll { $0.id == id }
     // The next scripted event settles this hold. Don't re-create a released hold.
     if phase == 1 && id == meal { phase = 2 }

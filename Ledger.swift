@@ -1,6 +1,6 @@
 import Foundation
 
-enum EventKind: String, CaseIterable {
+enum EventKind: String, CaseIterable, Codable {
   case travel = "Travel"
   case wedding = "Wedding"
   case family = "Family"
@@ -12,13 +12,13 @@ enum EventKind: String, CaseIterable {
     }
   }
 }
-enum EntryKind: String, CaseIterable {
+enum EntryKind: String, CaseIterable, Codable {
   case charge = "Expense"
   case estimate = "Planned"
   case refund = "Refund"
   case transfer = "Repayment"
 }
-struct Entry: Identifiable {
+struct Entry: Identifiable, Codable {
   var id = UUID()
   var date = snapshot
   var name: String
@@ -53,7 +53,7 @@ struct Entry: Identifiable {
       && weights.keys.allSatisfy(ids.contains) && weights.values.contains(where: { $0 > 0 })
   }
 }
-struct Ledger: Identifiable {
+struct Ledger: Identifiable, Codable {
   var id = UUID()
   var name: String
   var kind: EventKind

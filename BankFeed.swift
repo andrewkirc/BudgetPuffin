@@ -1,0 +1,562 @@
+import Foundation
+
+enum BankDestination: Hashable, Codable {
+  case checking
+  case card(Card)
+
+  var name: String {
+    switch self {
+    case .checking: "Checking"
+    case .card(let card): card.rawValue
+    }
+  }
+}
+
+struct BankAccount: Identifiable, Codable {
+  let id: String
+  let name: String
+  let currency: String
+  let balance: Int
+  let available: Int?
+  let updated: Date
+  var issue: String?
+  var observedPending = false
+  // Contiguous range queried successfully, independent of the issuer's balance timestamp.
+  var since: Date?
+  var through: Date?
+}
+
+struct BankTransaction: Identifiable, Codable {
+  let id: String
+  let account: String
+  let date: Date
+  let name: String
+  let amount: Int  // Positive is money into the account, including credits to cards.
+  let pending: Bool
+  var payment = false
+
+  static let statement = "apple-csv"
+  var source: String { account == Self.statement ? "Apple Card CSV" : "SimpleFIN" }
+}
+
+struct BankRecord: Identifiable, Codable {
+  enum Status: Codable, Equatable {
+    case review
+    case charge(UUID)
+    case payment(UUID)
+    case ignored, superseded, expired, awaitingCredit, checking
+  }
+  var transaction: BankTransaction
+  let destination: BankDestination
+  var status: Status = .review
+  var missingSince: Date?
+  // Nil is an explicit personal allocation, including when a rule is added later.
+  var splitAtArrival: Split?
+  var splitIdentities: [Int: UUID]?
+  var id: String { transaction.id }
+  var chargeID: UUID? {
+    if case .charge(let id) = status { return id }
+    return nil
+  }
+}
+
+struct BankFeed: Codable {
+  var id = UUID()
+  var linked = false
+  var automatic = true
+  var needsToken = false
+  var issue: String?
+  var lastSync: Date?
+  var statementDate: Date?
+  var attempts = [Date]()
+  var accounts = [BankAccount]()
+  var mapping = [String: BankDestination]()
+  // This survives disconnect alongside the records. Older saved feeds have no
+  // explicit lower bound, so use their earliest successful query if available.
+  private var importStarts: [String: Date]? = [:]
+  var records = [String: BankRecord]()
+  var checkingMatches = [String: String]()
+
+  var checkingLinked: Bool { linked && mapping.values.contains(.checking) }
+  var linkedCards: Set<Card> {
+    guard linked else { return [] }
+    return Set(
+      mapping.values.compactMap {
+        if case .card(let card) = $0 { return card }
+        return nil
+      })
+  }
+  func account(for target: BankDestination) -> BankAccount? {
+    guard linked else { return nil }
+    return accounts.first { mapping[$0.id] == target }
+  }
+  var reviewCount: Int { records.values.filter { $0.status == .review }.count }
+  var protectedMembers: Set<Int> {
+    records.values.reduce(into: Set<Int>()) { result, record in
+      if record.status == .review || record.status == .awaitingCredit,
+        let split = record.splitAtArrival
+      {
+        result.formUnion(split.people)
+      }
+    }
+  }
+  fileprivate func importStart(for id: String, period: Date) -> Date {
+    let saved = importStarts?[id] ?? accounts.first(where: { $0.id == id })?.since
+    return min(saved ?? period, period)
+  }
+
+  fileprivate mutating func rememberStart(for id: String, period: Date) {
+    let start = importStart(for: id, period: period)
+    if importStarts == nil { importStarts = [:] }
+    importStarts?[id] = start
+  }
+  var reviews: [BankRecord] {
+    records.values.filter { $0.status == .review }
+      .sorted { ($0.transaction.date, $0.id) < ($1.transaction.date, $1.id) }
+  }
+  var skippedEntries: [BankRecord] {
+    records.values.filter { $0.status == .ignored }
+      .sorted { $0.transaction.date > $1.transaction.date }
+  }
+  var checkingTransactions: [BankTransaction] {
+    records.values.filter { $0.status == .checking }.map(\.transaction)
+      .sorted { $0.date > $1.date }
+  }
+
+  mutating func disconnect() {
+    linked = false
+    needsToken = false
+    lastSync = nil
+    issue = nil
+    mapping.removeAll()
+    accounts.removeAll()
+  }
+
+  mutating func setMapping(_ proposed: [String: BankDestination]) -> Bool {
+    guard linked, Set(proposed.values).count == proposed.count else { return false }
+    for (id, target) in proposed where mapping[id] != target {
+      guard accounts.contains(where: { $0.id == id && $0.currency == "USD" && $0.issue == nil })
+      else { return false }
+      // Existing purchases keep their original card and allocation after disconnect.
+      if records.values.contains(where: {
+        $0.transaction.account == id && $0.destination != target && $0.status != .ignored
+      }) {
+        return false
+      }
+    }
+    for i in accounts.indices where mapping[accounts[i].id] != proposed[accounts[i].id] {
+      accounts[i].since = nil
+      accounts[i].through = nil
+    }
+    mapping = proposed
+    return true
+  }
+
+  func canRefresh(automatically: Bool, now: Date) -> Bool {
+    guard linked, !needsToken, !automatically || (automatic && !mapping.isEmpty) else {
+      return false
+    }
+    guard !automatically || attempts.last.map({ now.timeIntervalSince($0) >= 6 * 3600 }) != false
+    else { return false }
+    return attempts.filter { now.timeIntervalSince($0) < 86400 }.count < 24
+  }
+
+  // Each request spans fewer than 90 days, including daylight saving changes.
+  // Always refresh recent activity first, then fill older gaps newest to oldest.
+  func window(start: Date, now: Date, history: Bool = false) -> DateInterval? {
+    let active = accounts.filter { mapping[$0.id] != nil }
+    guard let start = active.map({ importStart(for: $0.id, period: start) }).min() else {
+      return nil
+    }
+    if history {
+      guard
+        let edge = active.filter({ $0.issue == nil }).compactMap(\.since)
+          .filter({ $0 > start }).max()
+      else { return nil }
+      return DateInterval(start: max(start, edge.plus(-84)), end: min(now, edge.plus(5)))
+    }
+    let earliestHold =
+      records.values.filter {
+        $0.transaction.pending && mapping[$0.transaction.account] != nil
+          && ([.checking, .review, .awaitingCredit].contains($0.status) || $0.chargeID != nil)
+      }.map(\.transaction.date).min() ?? now
+    let cursor = active.map { $0.through ?? start }.min() ?? start
+    let from = min(cursor.plus(-5), earliestHold, now.plus(-5))
+    return DateInterval(start: max(now.plus(-89), from), end: now)
+  }
+}
+
+struct BankBatch {
+  var accounts: [BankAccount]
+  var transactions: [BankTransaction]
+  var issue: String?
+}
+
+extension Plan {
+  // Discovery gets balances only. No imported value changes a budget before mapping.
+  mutating func receiveBank(_ batch: BankBatch, window: DateInterval?, now: Date) {
+    guard !isDemo, feed.linked else { return }
+    let existing = Dictionary(uniqueKeysWithValues: feed.accounts.map { ($0.id, $0) })
+    let grouped = Dictionary(grouping: batch.transactions, by: \.account)
+    var updated = [BankAccount]()
+    for var account in batch.accounts {
+      let old = existing[account.id]
+      if let old {
+        if feed.mapping[account.id] != nil && account.currency != old.currency {
+          account.issue = "Account currency changed. Review the mapping before importing."
+        }
+        if account.updated < old.updated && account.issue == nil {
+          account.issue = "Older balance received. Keeping the last update."
+        }
+        if let issue = account.issue {
+          account = old
+          account.issue = issue
+        }
+        account.since = old.since
+        account.through = old.through
+        account.observedPending = old.observedPending
+      }
+      if let window, let target = feed.mapping[account.id], account.issue == nil,
+        account.currency == "USD"
+      {
+        feed.rememberStart(for: account.id, period: periodStart)
+        let rows = grouped[account.id] ?? []
+        account.observedPending = account.observedPending || rows.contains(where: \.pending)
+        if let through = account.through, through >= window.start, let since = account.since,
+          since <= window.end
+        {
+          account.since = min(since, window.start)
+          account.through = max(through, window.end)
+        } else {
+          account.since = window.start
+          account.through = window.end
+        }
+        switch target {
+        case .checking:
+          checking = account.balance
+          checkingDate = cal.startOfDay(for: account.updated)
+        case .card(let card):
+          cardBalances[card] = -account.balance
+        }
+        receiveTransactions(rows, for: target)
+        if window.end >= now, account.updated >= now.plus(-2) {
+          expireHolds(account: account, rows: rows, window: window, now: now)
+        }
+      }
+      updated.append(account)
+    }
+    for var missing in existing.values
+    where feed.mapping[missing.id] != nil
+      && !updated.contains(where: { $0.id == missing.id })
+    {
+      missing.issue = "Account missing. Check access in SimpleFIN."
+      updated.append(missing)
+    }
+    feed.accounts = updated
+    feed.issue = batch.issue ?? updated.first(where: { $0.issue != nil })?.issue
+    if window != nil
+      && updated.contains(where: {
+        feed.mapping[$0.id] != nil && $0.issue == nil
+      })
+    {
+      feed.lastSync = now
+    }
+  }
+
+  mutating func receiveTransactions(_ rows: [BankTransaction], for target: BankDestination) {
+    guard !isDemo else { return }
+    let planned = bookings
+    for row in rows.sorted(by: { $0.date < $1.date }) where row.amount != 0 && row.date <= today {
+      if var record = feed.records[row.id] {
+        guard record.destination == target else { continue }
+        let old = record.transaction
+        guard old.pending || !row.pending else { continue }  // Never regress a posted charge.
+        record.missingSince = nil
+        record.transaction = row
+        if record.status == .awaitingCredit && !row.pending {
+          record.status = .review
+        }
+        if record.status == .expired && !row.pending {
+          record.status = target == .checking ? .checking : .review
+        }
+        if let id = record.chargeID, let index = charges.firstIndex(where: { $0.id == id }),
+          old.pending != row.pending || old.amount != row.amount
+        {
+          if row.amount < 0 && canItemize(charges[index]) {
+            if !row.pending || (charges[index].pending && charges[index].amount == -old.amount) {
+              charges[index].post(-row.amount)
+              charges[index].pending = row.pending
+            }
+          } else if old.amount != row.amount {
+            // Avoid silently changing a linked refund or crossing from debit to credit.
+            record.status = .review
+          }
+        }
+        feed.records[row.id] = record
+        continue
+      }
+      var record = BankRecord(transaction: row, destination: target)
+      // An issuer can first report a purchase after the budget rolls over.
+      // Keep late activity for household and checking history. Only the
+      // original import boundary excludes overlap from before the first sync.
+      if row.account != BankTransaction.statement
+        && row.date < feed.importStart(for: row.account, period: periodStart)
+      {
+        guard !row.pending, bankMatches(record).contains(where: \.pending) else { continue }
+      }
+      switch target {
+      case .checking:
+        record.status = .checking
+      case .card(let card):
+        if !row.payment, let split = cardSplits[card] {
+          record.splitAtArrival = split
+          record.splitIdentities = Dictionary(
+            uniqueKeysWithValues:
+              members.filter { split.people.contains($0.id) }.map { ($0.id, $0.sharingID) })
+        }
+        if row.pending && row.amount > 0 {
+          record.status = .awaitingCredit
+        } else if row.payment && row.amount > 0 {
+          if !payments.contains(where: {
+            $0.card == card && $0.amount == row.amount
+              && abs($0.date.timeIntervalSince(row.date)) <= 7 * 86400
+          }) {
+            let payment = CardPayment(
+              card: card, amount: row.amount, date: row.date, source: row.source)
+            payments.append(payment)
+            record.status = .payment(payment.id)
+          }
+        } else if row.amount < 0 && bankMatches(record).isEmpty
+          && !hasBankReserve(record, in: planned)
+        {
+          record.status = .charge(addBankCharge(record, card: card))
+        }
+      }
+      feed.records[row.id] = record
+    }
+  }
+
+  private mutating func addBankCharge(_ record: BankRecord, card: Card, reserve: String? = nil)
+    -> UUID
+  {
+    let row = record.transaction
+    var charge = newCharge(
+      on: card, name: row.name, amount: -row.amount, pending: row.pending, match: reserve)
+    charge.cardShare = record.splitAtArrival
+    charge.purchaseDate = row.date
+    charge.source = row.source
+    charges.insert(charge, at: 0)
+    return charge.id
+  }
+
+  private func hasBankReserve(_ record: BankRecord, in planned: [Booking]) -> Bool {
+    let row = record.transaction
+    return planned.contains {
+      abs($0.date.timeIntervalSince(row.date)) < 8 * 86400
+        && ($0.amount == -row.amount
+          || $0.name.localizedCaseInsensitiveCompare(row.name) == .orderedSame)
+    }
+  }
+
+  // A new bank ID is never enough to replace a manual charge or a different hold.
+  func bankMatches(_ record: BankRecord) -> [Charge] {
+    guard case .card(let card) = record.destination else { return [] }
+    let row = record.transaction
+    return charges.filter {
+      guard $0.card == card else { return false }
+      if row.amount > 0 {
+        return $0.amount == -row.amount
+          || ($0.amount == row.amount && !$0.pending && canItemize($0))
+      }
+      guard $0.amount > 0, abs($0.purchaseDate.timeIntervalSince(row.date)) < 15 * 86400 else {
+        return false
+      }
+      if $0.amount == -row.amount { return true }
+      guard $0.pending || $0.source == nil, canItemize($0) else { return false }
+      let name = $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      return name.localizedCaseInsensitiveCompare(row.name) == .orderedSame
+        || (min(name.count, row.name.count) >= 4
+          && (name.localizedCaseInsensitiveContains(row.name)
+            || row.name.localizedCaseInsensitiveContains(name)))
+    }
+  }
+
+  enum BankDecision {
+    case add
+    case link(UUID)
+    case payment(UUID?)
+    case ignore
+  }
+
+  @discardableResult
+  mutating func resolveBank(_ id: String, as decision: BankDecision, reserve: String? = nil) -> Bool
+  {
+    guard !isDemo, var record = feed.records[id], record.status == .review,
+      case .card(let card) = record.destination
+    else { return false }
+    let row = record.transaction
+    if let reserve, row.amount > 0 || !bookings.contains(where: { $0.key == reserve }) {
+      return false
+    }
+    switch decision {
+    case .ignore: record.status = .ignored
+    case .payment(let existing):
+      guard row.amount > 0 && !row.pending else { return false }
+      if let existing {
+        guard
+          payments.contains(where: {
+            $0.id == existing && $0.card == card && $0.amount == row.amount
+          })
+        else { return false }
+        record.status = .payment(existing)
+      } else {
+        let payment = CardPayment(
+          card: card, amount: row.amount, date: row.date, source: row.source)
+        payments.append(payment)
+        record.status = .payment(payment.id)
+      }
+    case .add:
+      guard !row.payment, row.amount < 0 || !row.pending else { return false }
+      // A skipped or expired review can be reopened after a member left.
+      // Never charge a new person who happens to have the same numeric ID.
+      if let split = record.splitAtArrival {
+        guard
+          split.people.allSatisfy({ id in
+            members.contains { $0.id == id && $0.sharingID == record.splitIdentities?[id] }
+          })
+        else { return false }
+      }
+      record.status = .charge(addBankCharge(record, card: card, reserve: reserve))
+    case .link(let existing):
+      guard !row.payment, let index = charges.firstIndex(where: { $0.id == existing }),
+        bankMatches(record).contains(where: { $0.id == existing })
+      else { return false }
+      if row.amount > 0 && charges[index].amount > 0 {
+        guard !row.pending, refund(existing) else { return false }
+        charges[0].source = row.source
+        charges[0].purchaseDate = row.date
+        record.status = .charge(charges[0].id)
+      } else {
+        let prior = feed.records.values.filter { $0.chargeID == existing }
+        // A local "posted" entry is just an estimate on a linked card. Keep
+        // it in the payment forecast until the bank confirms the posting.
+        if row.pending && (prior.contains { !$0.transaction.pending } || hasRefund(charges[index]))
+        {
+          record.status = .superseded
+          break
+        }
+        if row.pending {
+          charges[index].pending = true
+        } else if row.amount < 0 && canItemize(charges[index]) {
+          charges[index].post(-row.amount)
+        }
+        for old in prior where old.transaction.pending {
+          feed.records[old.id]?.status = .superseded
+        }
+        if charges[index].match == nil { charges[index].match = reserve }
+        charges[index].source = row.source
+        record.status = .charge(existing)
+      }
+    }
+    feed.records[id] = record
+    return true
+  }
+
+  private mutating func expireHolds(
+    account: BankAccount, rows: [BankTransaction], window: DateInterval, now: Date
+  ) {
+    let present = Set(rows.map(\.id))
+    let unresolved = Set(feed.reviews.flatMap { bankMatches($0).map(\.id) })
+    for var record in feed.records.values
+    where record.transaction.account == account.id
+      && record.transaction.pending && !present.contains(record.id)
+      && record.status != .ignored && record.status != .superseded && record.status != .expired
+      && record.transaction.date >= cal.startOfDay(for: window.start)
+    {
+      guard let since = record.missingSince else {
+        feed.records[record.id]?.missingSince = now
+        continue
+      }
+      guard account.updated >= since.plus(7) else { continue }
+      if let id = record.chargeID, let charge = charges.first(where: { $0.id == id }) {
+        guard charge.pending, !unresolved.contains(id), charge.items.isEmpty,
+          charge.amount == -record.transaction.amount,
+          charge.overrideShare == nil, charge.name == record.transaction.name
+        else { continue }
+        removeActivity(id)
+      }
+      record.status = .expired
+      feed.records[record.id] = record
+    }
+  }
+
+  func bankOccurrences(for row: BankTransaction) -> [Booking] {
+    guard !row.pending else { return [] }
+    let taken = Set(feed.checkingMatches.values)
+    return schedules.flatMap { schedule in
+      schedule.dates(through: min(forecastEnd, row.date.plus(14))).compactMap { date -> Booking? in
+        let key = schedule.key(date)
+        guard date >= row.date.plus(-14), schedule.rule.amount.signum() == row.amount.signum(),
+          !taken.contains(key), !skipped.contains(key), !cleared.contains(key)
+        else { return nil }
+        return Booking(
+          id: schedule.id, date: date, name: schedule.rule.name, amount: schedule.rule.amount)
+      }
+    }.sorted { abs($0.amount - row.amount) < abs($1.amount - row.amount) }
+  }
+
+  @discardableResult
+  mutating func matchChecking(_ id: String, occurrence: Booking?) -> Bool {
+    guard !isDemo, let row = feed.records[id], row.status == .checking, !row.transaction.pending
+    else { return false }
+    if let occurrence {
+      guard feed.checkingMatches[id] == nil,
+        bankOccurrences(for: row.transaction).contains(where: { $0.key == occurrence.key }),
+        let schedule = schedules.first(where: { $0.id == occurrence.id })
+      else { return false }
+      let key = schedule.key(occurrence.date)
+      cleared.insert(key)
+      feed.checkingMatches[id] = key
+    } else if let key = feed.checkingMatches.removeValue(forKey: id) {
+      cleared.remove(key)
+    }
+    return true
+  }
+}
+
+extension Plan {
+  // Preserve today's totals when switching from a reported posted balance
+  // to the manual opening + activity model. Subsequent manual edits still work.
+  @discardableResult
+  mutating func mapBank(_ next: [String: BankDestination]) -> Bool {
+    let prior = feed.mapping
+    let cards = feed.linkedCards
+    let checkingWasLinked = feed.checkingLinked
+    guard !isDemo, feed.setMapping(next) else { return false }
+    for id in next.keys { feed.rememberStart(for: id, period: periodStart) }
+    for card in cards.subtracting(feed.linkedCards) {
+      if let balance = cardBalances.removeValue(forKey: card) {
+        manualOpening[card, default: 0] += balance - posted(card)
+      }
+    }
+    if checkingWasLinked && !feed.checkingLinked {
+      checkingDate = today
+      checking += checking - currentChecking
+    }
+    // Saving the mapping confirms the preview, even if the history request fails.
+    for account in feed.accounts {
+      guard let target = next[account.id], prior[account.id] != target else { continue }
+      switch target {
+      case .checking:
+        checking = account.balance
+        checkingDate = cal.startOfDay(for: account.updated)
+      case .card(let card): cardBalances[card] = -account.balance
+      }
+    }
+    return true
+  }
+
+  mutating func unlinkBank() {
+    if mapBank([:]) { feed.disconnect() }
+  }
+}

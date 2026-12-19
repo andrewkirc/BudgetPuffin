@@ -1,14 +1,14 @@
 import Foundation
 
 // Money is in cents. Rates are in basis points and quantities in millionths.
-struct Holding: Identifiable {
+struct Holding: Identifiable, Codable {
   var id = UUID()
   var symbol: String
   var units: Int
   var price: Int
   var value: Int { Int((Double(units) / 1e6 * Double(price)).rounded()) }
 }
-enum AssetKind: String, CaseIterable {
+enum AssetKind: String, CaseIterable, Codable {
   case cash = "Cash"
   case market = "Investments"
   case retirement = "Retirement"
@@ -16,7 +16,7 @@ enum AssetKind: String, CaseIterable {
   case other = "Other assets"
   var invested: Bool { self == .market || self == .retirement }
 }
-struct Account: Identifiable {
+struct Account: Identifiable, Codable {
   var id = UUID()
   var name: String
   var owner: Int
@@ -31,7 +31,7 @@ struct Account: Identifiable {
   func pace(_ months: Int) -> Int { (gap + months - 1) / months }
 }
 
-struct Debt: Identifiable {
+struct Debt: Identifiable, Codable {
   var id = UUID()
   var name: String
   var owner: Int
@@ -73,7 +73,7 @@ struct Debt: Identifiable {
   }
 }
 
-struct Home {
+struct Home: Codable {
   var value = BudgetSeed.homeValue, appreciation = 300, months = 315
   var loan = Debt(
     name: "Townhome", owner: 0, amount: BudgetSeed.homePrincipal, apr: 325, payment: 0)
@@ -89,7 +89,7 @@ struct Home {
   }
 }
 
-struct Profile {
+struct Profile: Codable {
   var bills = 0, weekly = 0, weeks = 0, prepaid = 0, prepaidMonths = 0
   var homeCredit = 0, homeMonths = 0
   var age = 35, stop = 62, monthly = 0, raise = 0
@@ -133,7 +133,7 @@ struct FuturePoint: Identifiable {
   let overflow: Bool
 }
 
-struct Finances {
+struct Finances: Codable {
   var accounts = BudgetSeed.accounts
   var debts = BudgetSeed.debts
   var cardPlans = Dictionary(
@@ -182,7 +182,8 @@ struct Finances {
     let primary = owner == nil || owner == 0
     return Statement(
       accounts: accounts.filter { owner == nil || $0.owner == owner },
-      debts: debts.filter { owner == nil || $0.owner == owner }, checking: primary ? p.checking : 0,
+      debts: debts.filter { owner == nil || $0.owner == owner },
+      checking: primary ? p.currentChecking : 0,
       cards: primary ? Card.allCases.map(p.posted).reduce(0, +) : 0,
       pending: primary ? Card.allCases.map(p.pending).reduce(0, +) : 0,
       property: part(home.value, owner), mortgage: part(home.loan.amount, owner))

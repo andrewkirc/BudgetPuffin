@@ -1,0 +1,251 @@
+import CryptoKit
+import Foundation
+
+// Portable archives have a separate format and a new key for every export.
+// Only the authenticated ciphertext goes to the file picker.
+struct BudgetBackup {
+  let file: Data
+  let code: String
+  static let limit = 32 * 1024 * 1024
+  private static let header = Data("BudgetPuffin/1\n".utf8)
+
+  enum Problem: LocalizedError {
+    case tooLarge, invalid, wrongCode, unsupported
+    var errorDescription: String? {
+      switch self {
+      case .tooLarge: "Backups are limited to 32 MB."
+      case .invalid: "This budget contains invalid or unsupported data."
+      case .wrongCode: "Check the recovery code and make sure the backup file is intact."
+      case .unsupported: "Choose a supported encrypted BudgetPuffin backup."
+      }
+    }
+  }
+
+  init(book: BudgetBook) throws {
+    guard !book.plan.isDemo else { throw Problem.invalid }
+    var copy = book
+    if copy.plan.feed.linked { copy.plan.unlinkBank() }
+    Self.detach(&copy)
+    try Self.validate(copy)
+    let key = SymmetricKey(size: .bits256)
+    let bytes = try JSONEncoder().encode(copy)
+    guard bytes.count <= Self.limit else { throw Problem.tooLarge }
+    let box = try AES.GCM.seal(bytes, using: key, authenticating: Self.header)
+    guard let combined = box.combined else { throw Problem.invalid }
+    guard combined.count + Self.header.count <= Self.limit else { throw Problem.tooLarge }
+    file = Self.header + combined
+    code = key.withUnsafeBytes { Data($0).base64EncodedString() }
+  }
+
+  static func open(_ file: Data, code: String) throws -> BudgetBook {
+    guard file.count <= limit else { throw Problem.tooLarge }
+    guard file.starts(with: header) else { throw Problem.unsupported }
+    let text = code.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard text.utf8.count == 44, let key = Data(base64Encoded: text), key.count == 32,
+      key.base64EncodedString() == text,
+      let box = try? AES.GCM.SealedBox(combined: file.dropFirst(header.count)),
+      let bytes = try? AES.GCM.open(box, using: SymmetricKey(data: key), authenticating: header)
+    else { throw Problem.wrongCode }
+    guard var book = try? JSONDecoder().decode(BudgetBook.self, from: bytes) else {
+      throw Problem.invalid
+    }
+    try validate(book)
+    // Restoring the same file twice must never reuse permission or Keychain IDs.
+    detach(&book)
+    return book
+  }
+
+  private static func detach(_ book: inout BudgetBook) {
+    func fresh(_ member: Member) -> Member { Member(id: member.id, name: member.name) }
+    let previous = book.plan.members
+    book.plan.members = book.plan.members.map(fresh)
+    // Preserve the identity of each split captured at import, including a stale
+    // reference to someone who has since left the household.
+    let replacements = Dictionary(
+      zip(previous, book.plan.members).map {
+        ($0.sharingID, $1.sharingID)
+      }, uniquingKeysWith: { first, _ in first })
+    for key in book.plan.feed.records.keys {
+      if let identities = book.plan.feed.records[key]?.splitIdentities {
+        book.plan.feed.records[key]?.splitIdentities = identities.mapValues {
+          replacements[$0] ?? UUID()
+        }
+      }
+    }
+    for i in book.ledgers.indices { book.ledgers[i].people = book.ledgers[i].people.map(fresh) }
+    book.plan.sharedMembers = []
+    book.plan.householdSync = false
+    book.plan.buffer = 0
+    // Keep imported transaction IDs and their matches for replay after reconnection.
+    book.plan.feed.id = UUID()
+    book.plan.feed.attempts = []
+    book.plan.feed.disconnect()
+  }
+}
+
+// Authentication proves possession of the recovery code, not that the sender
+// created a valid book. Bound inputs before calling any derived model arithmetic.
+extension BudgetBackup {
+  fileprivate static func distinct<T: Identifiable>(_ rows: [T]) -> Bool {
+    rows.count <= 100_000 && Set(rows.map(\.id)).count == rows.count
+  }
+
+  fileprivate static func date(_ value: Date) -> Bool {
+    (-2_208_988_800...7_258_118_400).contains(value.timeIntervalSince1970)  // 1900–2200
+  }
+
+  fileprivate static func people(_ members: [Member]) -> Bool {
+    let names = members.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    return members.count <= 512 && distinct(members)
+      && members.allSatisfy { (0...1_000_000).contains($0.id) }
+      && !names.contains("") && Set(names).count == names.count
+  }
+
+  fileprivate static let amount = -100_000_000_000...100_000_000_000
+  fileprivate static let input = 0...999_999_999
+
+  fileprivate static func validate(_ book: BudgetBook) throws {
+    let p = book.plan
+    let ids = Set(p.members.map(\.id))
+    func valid(_ split: Split) -> Bool {
+      !split.people.isEmpty && split.people.isSubset(of: ids)
+        && (1...100).contains(split.otherPercent ?? 100)
+    }
+    guard book.version == 1, !p.isDemo, !p.includeOpening, p.members.first?.id == Member.owner,
+      people(p.members), Set(p.members.map(\.sharingID)).count == ids.count,
+      p.sharedMembers.isEmpty, !p.householdSync, p.buffer == 0,
+      !p.feed.linked, !p.feed.needsToken, p.feed.accounts.isEmpty, p.feed.mapping.isEmpty,
+      p.feed.statementDate.map(date) != false, p.cardBalances.isEmpty,
+      p.cardSplits.values.allSatisfy(valid),
+      [p.today, p.periodStart, p.end, p.checkingDate, p.allowanceStart].allSatisfy(date),
+      p.periodStart <= p.end, p.end <= p.limit.plus(1), input.contains(p.cap),
+      amount.contains(p.checking), (0...100).contains(p.weekendPercent),
+      p.paymentDay.values.allSatisfy({ (1...31).contains($0) }),
+      p.manualOpening.values.allSatisfy(amount.contains),
+      distinct(p.settlements),
+      p.settlements.allSatisfy({
+        date($0.date) && ids.contains($0.member) && $0.member != Member.owner
+          && amount.contains($0.amount) && $0.amount != 0
+      }),
+      distinct(p.cashHistory),
+      p.cashHistory.allSatisfy({ date($0.date) && amount.contains($0.amount) }),
+      distinct(p.payments),
+      p.payments.allSatisfy({
+        date($0.date) && amount.contains($0.amount) && $0.amount > 0
+      }),
+      distinct(p.charges), distinct(p.rules), distinct(p.schedules),
+      p.rules.count + p.schedules.count <= 1024,
+      (p.rules + p.schedules.map(\.rule)).allSatisfy({
+        date($0.start) && date($0.until) && (-999_999_999...999_999_999).contains($0.amount)
+      }), p.schedules.allSatisfy({ $0.exceptions.allSatisfy(date) })
+    else { throw Problem.invalid }
+
+    let charges = Dictionary(uniqueKeysWithValues: p.charges.map { ($0.id, $0) })
+    for c in p.charges {
+      guard amount.contains(c.amount), c.amount != 0, date(c.purchaseDate), date(c.dueDate),
+        [c.cardShare, c.overrideShare].compactMap({ $0 }).allSatisfy(valid),
+        distinct(c.items),
+        c.items.allSatisfy({ item in
+          guard amount.contains(item.cents) else { return false }
+          if case .group(let group) = item.split {
+            return !group.isEmpty && group.isSubset(of: ids)
+          }
+          return true
+        }), c.items.isEmpty || c.items.reduce(0, { $0 + $1.cents }) == c.amount,
+        (c.refundShares == nil) == (c.reversalOf == nil)
+      else { throw Problem.invalid }
+    }
+    let refunds = p.charges.compactMap(\.reversalOf)
+    guard Set(refunds).count == refunds.count else { throw Problem.invalid }
+    for c in p.charges {
+      if let id = c.reversalOf {
+        guard let original = charges[id], original.amount > 0, original.card == c.card,
+          original.reversalOf == nil,
+          c.amount == -original.amount, c.refundShares == original.allocations.mapValues({ -$0 })
+        else { throw Problem.invalid }
+      }
+    }
+    // Leave headroom for card utilization in basis points, even with a one-cent limit.
+    guard
+      Card.allCases.allSatisfy({
+        (-100_000_000_000_000...100_000_000_000_000).contains(p.posted($0))
+      })
+    else { throw Problem.invalid }
+    let payments = Dictionary(uniqueKeysWithValues: p.payments.map { ($0.id, $0.card) })
+    for (id, record) in p.feed.records {
+      let row = record.transaction
+      if let split = record.splitAtArrival {
+        guard !split.people.isEmpty, split.people.count <= 512,
+          (1...100).contains(split.otherPercent ?? 100),
+          Set((record.splitIdentities ?? [:]).keys) == split.people
+        else { throw Problem.invalid }
+      }
+      guard !id.isEmpty, id == row.id, date(row.date), amount.contains(row.amount), row.amount != 0,
+        record.missingSince.map(date) != false
+      else { throw Problem.invalid }
+      switch record.status {
+      case .charge(let key):
+        guard let charge = charges[key], record.destination == .card(charge.card) else {
+          throw Problem.invalid
+        }
+      case .payment(let key):
+        guard let card = payments[key], record.destination == .card(card) else {
+          throw Problem.invalid
+        }
+      case .checking:
+        guard record.destination == .checking else { throw Problem.invalid }
+      default: break
+      }
+    }
+    guard
+      p.feed.checkingMatches.allSatisfy({
+        p.feed.records[$0.key]?.status == .checking && p.cleared.contains($0.value)
+      }), distinct(book.ledgers), book.ledgers.allSatisfy(validLedger),
+      validFinances(book.finances, ids: ids)
+    else { throw Problem.invalid }
+  }
+
+  fileprivate static func validLedger(_ ledger: Ledger) -> Bool {
+    people(ledger.people) && input.contains(ledger.budget) && (0...9999).contains(ledger.guests)
+      && distinct(ledger.entries)
+      && ledger.entries.allSatisfy {
+        date($0.date) && input.contains($0.amount) && input.contains($0.treat)
+          && (1...9_999_999).contains($0.exchange)
+          && $0.weights.values.allSatisfy { (0...100_000).contains($0) }
+      } && ledger.valid
+  }
+
+  fileprivate static func validFinances(_ f: Finances, ids: Set<Int>) -> Bool {
+    func debt(_ d: Debt) -> Bool {
+      ids.contains(d.owner) && (0...10_000).contains(d.apr)
+        && [d.amount, d.payment, d.extra, d.limit].allSatisfy(input.contains)
+    }
+    let rates = -2000...2000
+    return (1...60).contains(f.years) && (1...60).contains(f.eventYear)
+      && rates.contains(f.rate) && rates.contains(f.alternative) && (0...2000).contains(f.inflation)
+      && (0...100).contains(f.ownership) && f.coOwner.map(ids.contains) != false
+      && (1...120).contains(f.goalMonths) && (0...120).contains(f.mortgageMonths)
+      && [f.mortgagePrepaid, f.windfall, f.cost].allSatisfy(input.contains)
+      && [f.home, f.second].allSatisfy {
+        (1...600).contains($0.months) && rates.contains($0.appreciation)
+          && input.contains($0.value) && debt($0.loan)
+      }
+      && distinct(f.debts + f.cardPlans.values) && f.debts.allSatisfy(debt)
+      && f.cardPlans.allSatisfy { $0.key == $0.value.card && debt($0.value) }
+      && Set(f.profiles.keys) == ids
+      && f.profiles.values.allSatisfy {
+        [$0.bills, $0.weekly, $0.prepaid, $0.homeCredit, $0.monthly].allSatisfy(input.contains)
+          && (0...104).contains($0.weeks) && (0...120).contains($0.prepaidMonths)
+          && (0...120).contains($0.homeMonths) && (0...110).contains($0.age)
+          && (0...110).contains($0.stop) && (-10_000...1000).contains($0.raise)
+      }
+      && distinct(f.accounts) && f.accounts.reduce(0, { $0 + $1.holdings.count }) <= 10_000
+      && f.accounts.allSatisfy {
+        ids.contains($0.owner) && [$0.balance, $0.target, $0.locked].allSatisfy(input.contains)
+          && distinct($0.holdings)
+          && $0.holdings.allSatisfy {
+            (1...999_999_999_999).contains($0.units) && (0...99_999_999).contains($0.price)
+          }
+      }
+  }
+}

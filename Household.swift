@@ -1,8 +1,9 @@
 import Foundation
 
-struct Member: Identifiable, Equatable {
+struct Member: Identifiable, Equatable, Codable {
   let id: Int
   var name: String
+  var sharingID = UUID()
   static let owner = 0
   static let sample = [Member(id: 0, name: "You"), Member(id: 1, name: "Member 2")]
 }
@@ -11,7 +12,7 @@ typealias Amounts = [Int: Int]
 
 // An equal split can include any group. A custom percentage goes to the
 // selected recipients collectively, with the balance going to the cardholder.
-struct Split: Equatable {
+struct Split: Equatable, Codable {
   var people: Set<Int>
   var otherPercent: Int?
   static let personal = Split(people: [Member.owner])
@@ -56,12 +57,12 @@ func apportion(_ cents: Int, weights: Amounts) -> Amounts {
   return cents < 0 ? amounts.mapValues { -$0 } : amounts
 }
 
-enum ItemSplit: Equatable {
+enum ItemSplit: Equatable, Codable {
   case original
   case group(Set<Int>)
   case proportional
 }
-struct ReceiptItem: Identifiable {
+struct ReceiptItem: Identifiable, Codable, Equatable {
   var id = UUID()
   var name: String
   var cents: Int
@@ -121,11 +122,15 @@ extension Plan {
   }
   mutating func setHousehold(_ people: [Member]) {
     let ids = Set(people.map(\.id))
-    guard people.first?.id == Member.owner, settlements.allSatisfy({ ids.contains($0.member) }),
+    guard people.first?.id == Member.owner, feed.protectedMembers.isSubset(of: ids),
+      settlements.allSatisfy({ ids.contains($0.member) }),
       !charges.contains(where: { charge in
         members.contains { !ids.contains($0.id) && charge.involves($0.id) }
       })
     else { return }
+    if !isDemo && isSolo && people.count >= 2 && cardSplits[.marriott] == nil {
+      cardSplits[.marriott] = Split(people: [Member.owner, people[1].id])
+    }
     sharedMembers.formIntersection(ids)
     members = people
     if !ids.contains(1) {
