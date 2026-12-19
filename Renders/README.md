@@ -4,11 +4,11 @@ Pictures of BudgetPuffin · Harbor on each device. Every picture shows the sampl
 
 - **Mac** pictures are drawn by the app itself with `Scripts/macshot.sh`. The window is 1440 × 920 points.
 - **iPhone** pictures are Simulator screenshots of iPhone 18 Pro Max, taken with `Scripts/sim.sh shot phone`.
-- **iPad** pictures are Simulator screenshots of iPad Pro 13-inch (M5), taken with `Scripts/sim.sh shot pad`.
+- **iPad** pictures are Simulator screenshots of iPad Air 11-inch (M4) using the sample launch arguments.
 
 All are scaled down and saved as JPEG to keep the repository small.
 
-The Mac pictures are taken while the window is in the background, so switches and toolbar buttons look grey. They show their colors when the window is active.
+In background window captures, macOS draws the inactive toolbar controls in grey.
 
 ## Mac
 

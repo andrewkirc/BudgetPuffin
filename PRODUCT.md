@@ -1,5 +1,7 @@
 # BudgetPuffin
+
 ## Platform
+
 One repository for macOS, iOS and iPadOS. The Harbor design on this branch is a working prototype for all three, built from one SwiftUI target.
 ## Stack
 SwiftUI and shared Swift calculation code are implementation choices for this local prototype.
