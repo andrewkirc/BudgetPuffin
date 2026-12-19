@@ -71,6 +71,7 @@ struct ReceiptItem: Identifiable {
 extension Charge {
   var defaultSplit: Split { overrideShare ?? cardShare ?? .personal }
   var allocations: Amounts {
+    if let refundShares { return refundShares }
     if items.isEmpty { return apportion(amount, weights: defaultSplit.weights) }
     var result = Amounts()
     var extras = 0
@@ -115,15 +116,17 @@ extension Plan {
   var future: Int { includeOpening ? BudgetSeed.future : 0 }
   func balance(for member: Int) -> Int {
     let opening = member == 1 ? due + january + future : 0
-    return opening + charges.reduce(0) { $0 + ($1.allocations[member] ?? 0) }
+    return opening - settlements.filter { $0.member == member }.reduce(0) { $0 + $1.amount }
+      + charges.reduce(0) { $0 + ($1.allocations[member] ?? 0) }
   }
   mutating func setHousehold(_ people: [Member]) {
     let ids = Set(people.map(\.id))
-    guard people.first?.id == Member.owner,
+    guard people.first?.id == Member.owner, settlements.allSatisfy({ ids.contains($0.member) }),
       !charges.contains(where: { charge in
         members.contains { !ids.contains($0.id) && charge.involves($0.id) }
       })
     else { return }
+    sharedMembers.formIntersection(ids)
     members = people
     if !ids.contains(1) {
       includeOpening = false

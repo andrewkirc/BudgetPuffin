@@ -1,5 +1,7 @@
 # BudgetPuffin planning and events
 
+> **Historical reference.** This guide describes the original Mac prototype. For Editorial’s implemented Mac, iPhone and iPad workflows, sample totals, simulations and limits, see the [current checklist](README.md).
+
 The local Mac prototype opens on Daily spending. Planning and Events are in the sidebar. Everything uses the December 18, 2026 demo clock. The repository uses fictional amounts. Keep any build made with private inputs on your own Mac. Quitting or resetting the demo discards changes. Starting a daily spending scenario resets the spending and checking model, including linked checking and card values, while preserving the separate planning inputs and events.
 
 ## Try a few changes

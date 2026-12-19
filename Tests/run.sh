@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p .swift-cache
-for test in PlanningChecks SpendingChecks; do
-  swiftc -module-cache-path "$PWD/.swift-cache" BudgetSeed.swift Plan.swift Household.swift ReceiptScan.swift Planning.swift Ledger.swift "Tests/$test.swift" -o ".swift-cache/$test"
+for test in PlanningChecks SpendingChecks BankChecks ForecastChecks; do
+  swiftc -module-cache-path "$PWD/.swift-cache" BudgetSeed.swift Plan.swift BankModel.swift Household.swift ReceiptScan.swift Planning.swift Ledger.swift "Tests/$test.swift" -o ".swift-cache/$test"
   ".swift-cache/$test"
 done
