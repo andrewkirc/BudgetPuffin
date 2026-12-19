@@ -11,7 +11,7 @@ The coming-soon page is a self-contained static site. Open `site/index.html` in 
 | [site/app.js](../site/app.js) | Device switching, screen descriptions, zoom, swipe, keyboard navigation and the June forecast |
 | [site/screens](../site/screens) | Native sample screenshots shared by the tour, gallery and README |
 | [site/assets](../site/assets) | Coastal illustration and puffin paths adapted from [Coast.swift](../Coast.swift), plus [Fraunces](https://fontsource.org/fonts/fraunces) from Fontsource 5.3.2 under the [SIL Open Font License](../site/assets/fonts/OFL.txt) |
-| [Editorial renders](../Editorial%20renders) | Original prototype images kept for comparison, outside the website |
+| [Prototype captures](../prototype-renders) | Original prototype images kept for comparison, outside the website |
 
 ## Check a change
 

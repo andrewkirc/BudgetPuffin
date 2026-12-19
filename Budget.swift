@@ -2,13 +2,13 @@
 import SwiftUI
 
 @main struct BudgetPuffinApp: App {
-  #if EDITORIAL_CLOUD && os(macOS)
+  #if BUDGETPUFFIN_CLOUD && os(macOS)
     @NSApplicationDelegateAdaptor(HouseholdAppDelegate.self) private var householdDelegate
-  #elseif EDITORIAL_CLOUD && os(iOS)
+  #elseif BUDGETPUFFIN_CLOUD && os(iOS)
     @UIApplicationDelegateAdaptor(HouseholdAppDelegate.self) private var householdDelegate
   #endif
   @StateObject private var session = BudgetSession()
-  #if EDITORIAL_REVIEW && os(macOS)
+  #if BUDGETPUFFIN_REVIEW && os(macOS)
     init() {
       if ProcessInfo.processInfo.arguments.contains("storage-check") {
         exit(Workspace.checkStorage() ? 0 : 1)
@@ -17,7 +17,7 @@ import SwiftUI
   #endif
   var body: some Scene {
     #if os(macOS)
-      Window("BudgetPuffin · Editorial", id: "editorial") {
+      Window("BudgetPuffin", id: "budgetpuffin") {
         Root(session: session).frame(minWidth: 940, minHeight: 640)
       }.defaultSize(width: 1310, height: 875)
         .defaultLaunchBehavior(.presented)
@@ -164,7 +164,7 @@ struct Workspace: View {
         desktop
       #endif
     }
-    #if EDITORIAL_REVIEW
+    #if BUDGETPUFFIN_REVIEW
       .task { await runReview() }
     #endif
     .preferredColorScheme(scheme)
@@ -412,8 +412,8 @@ struct Workspace: View {
       dataOptions
       Text(
         p.isDemo
-          ? "BudgetPuffin · Editorial\nLocal sample. Demo edits reset on quit."
-          : "BudgetPuffin · Editorial\nPersonal budget · Saved on this device"
+          ? "BudgetPuffin\nLocal sample. Demo edits reset on quit."
+          : "BudgetPuffin\nPersonal budget · Saved on this device"
       ).font(.callout)
         .foregroundStyle(Color.subtle)
     }.buttonStyle(.plain)

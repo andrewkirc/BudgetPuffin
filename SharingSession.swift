@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-#if EDITORIAL_CLOUD
+#if BUDGETPUFFIN_CLOUD
   import CloudKit
 
   #if os(macOS)
@@ -46,19 +46,19 @@ import SwiftUI
   static let shared = HouseholdSharing()
 
   static func pauseUpdates() {
-    #if EDITORIAL_CLOUD
+    #if BUDGETPUFFIN_CLOUD
       shared.automatic.removeAll()
       shared.warning = nil
     #endif
   }
 
   func pause(_ id: UUID) {
-    #if EDITORIAL_CLOUD
+    #if BUDGETPUFFIN_CLOUD
       automatic[id] = nil
     #endif
   }
 
-  #if EDITORIAL_CLOUD
+  #if BUDGETPUFFIN_CLOUD
     @Published var pending: CKShare.Metadata?
     @Published var warning: String?
     // This device remembers only opaque participant IDs and revision tags.
@@ -120,7 +120,7 @@ import SwiftUI
 
 extension View {
   @ViewBuilder func householdInvitations(plan: Plan?) -> some View {
-    #if EDITORIAL_CLOUD
+    #if BUDGETPUFFIN_CLOUD
       modifier(HouseholdInvitations(plan: plan))
     #else
       self
@@ -128,7 +128,7 @@ extension View {
   }
 }
 
-#if EDITORIAL_CLOUD
+#if BUDGETPUFFIN_CLOUD
   private struct HouseholdInvitations: ViewModifier {
     let plan: Plan?
     @ObservedObject private var sharing = HouseholdSharing.shared

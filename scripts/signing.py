@@ -8,7 +8,7 @@ import plistlib
 import secrets
 import subprocess
 
-CONTAINER = "iCloud.local.budgetpuffin.editorial"
+CONTAINER = "iCloud.local.budgetpuffin"
 ICLOUD = "com.apple.developer.icloud-"
 TEAM = "com.apple.developer.team-identifier"
 
@@ -47,7 +47,7 @@ def entitlements(profile, bundle_id, mac):
         raise SystemExit("Expected Ad Hoc distribution profile for registered devices")
     if (CONTAINER not in grants.get(ICLOUD + "container-identifiers", [])
             or "CloudKit" not in grants.get(ICLOUD + "services", [])):
-        raise SystemExit("Missing CloudKit service or Editorial container in profile")
+        raise SystemExit("Missing CloudKit service or BudgetPuffin container in profile")
 
     result = {
         app_key: app_id,
@@ -83,7 +83,7 @@ def sign(target, app, values, work):
     claims = entitlements(profile, info["CFBundleIdentifier"], mac)
     path = work / "app.entitlements"
     path.write_bytes(plistlib.dumps(claims))
-    keychain = work / "editorial.keychain-db"
+    keychain = work / "budgetpuffin.keychain-db"
     password = secrets.token_hex(32)
     p12 = work / "distribution.p12"
     p12.write_bytes(base64.b64decode(values["P12_BASE64"]))

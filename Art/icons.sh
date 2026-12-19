@@ -5,16 +5,16 @@ set -eu
 out=$1
 case "$2" in
   mac)
-    setdir="$out/Editorial.iconset"
+    setdir="$out/BudgetPuffin.iconset"
     mkdir -p "$setdir"
     for size in 16 32 128 256 512; do
       sips -Z "$size" Art/Puffin.png --out "$setdir/icon_${size}x${size}.png" >/dev/null
       sips -Z "$((size*2))" Art/Puffin.png --out "$setdir/icon_${size}x${size}@2x.png" >/dev/null
     done
-    iconutil -c icns "$setdir" -o "$out/Editorial.icns";;
+    iconutil -c icns "$setdir" -o "$out/BudgetPuffin.icns";;
   sim|device)
-    sips -Z 120 Art/Puffin.png --out "$out/Editorial60@2x.png" >/dev/null
-    sips -Z 180 Art/Puffin.png --out "$out/Editorial60@3x.png" >/dev/null
-    sips -Z 152 Art/Puffin.png --out "$out/Editorial76@2x.png" >/dev/null
-    sips -Z 167 Art/Puffin.png --out "$out/Editorial83.5@2x.png" >/dev/null;;
+    sips -Z 120 Art/Puffin.png --out "$out/BudgetPuffin60@2x.png" >/dev/null
+    sips -Z 180 Art/Puffin.png --out "$out/BudgetPuffin60@3x.png" >/dev/null
+    sips -Z 152 Art/Puffin.png --out "$out/BudgetPuffin76@2x.png" >/dev/null
+    sips -Z 167 Art/Puffin.png --out "$out/BudgetPuffin83.5@2x.png" >/dev/null;;
 esac

@@ -1,4 +1,4 @@
-# BudgetPuffin · Editorial
+# BudgetPuffin
 
 **Coming soon to Mac, iPhone and iPad.** BudgetPuffin shows what you can spend today alongside the bills your checking account needs to cover.
 
@@ -22,6 +22,8 @@ On **iPhone**, check today's allowance or split a dinner receipt by item. On **i
 
 ## First launch
 
+**Upgrading from an earlier preview?** The new app and iCloud container IDs keep this installation separate. [Export an encrypted backup](Backup.md) in the old app and save its recovery code. Import it on the new welcome screen before starting a budget. Keep the old app until you verify your balances and review any existing shares.
+
 - **Start my budget** creates a blank personal budget with the local calendar. Enter a monthly spending target, opening checking balance and household names. Add checking bills and income in **Cash flow → Schedules**. Select **Card payments** to set manual starting debt and payment dates.
 - **Activity → Connect accounts** connects directly to SimpleFIN Bridge. A Bridge account and supported institution are required. Paste a single-use token in the app and confirm which USD accounts to import. The access URL stays in Keychain. Apple Card CSV import and manual entry work without Bridge.
 - **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in the profile menu or **More** to leave it. Only sample edits reset on quit.
@@ -42,13 +44,13 @@ sh Tests/run.sh
 ./launch.sh tablet
 ```
 
-The script uses Swift 5 language mode and ad hoc signs local apps. The minimum targets are macOS 15 and iOS/iPadOS 18. Products and caches live under `.build/editorial/`. No Xcode project, external packages or Apple Developer account are needed to run locally. `./build.sh device` cross-compiles the universal device app. A physical device requires provisioning. [GitHub Actions](.github/workflows/editorial.yml) checks each PR and produces a GitHub Release for version tags. See [installation, signing and notarization](Distribution.md).
+The script uses Swift 5 language mode and ad hoc signs local apps. The minimum targets are macOS 15 and iOS/iPadOS 18. Products and caches live under `.build/budgetpuffin/`. No Xcode project, external packages or Apple Developer account are needed to run locally. `./build.sh device` cross-compiles the universal device app. A physical device requires provisioning. [GitHub Actions](.github/workflows/budgetpuffin.yml) checks each PR and produces a GitHub Release for version tags. See [installation, signing and notarization](Distribution.md).
 
 | Target | Bundle ID | Assigned simulator |
 | --- | --- | --- |
-| Mac | local.budgetpuffin.editorial.mac | Native |
-| iPhone 17 | local.budgetpuffin.editorial.mobile | 2E54381E-7DE2-48B1-A440-D5AC808EA89E |
-| iPad Air 11-inch (M4) | local.budgetpuffin.editorial.mobile | 519F7058-8788-4C81-A548-9E078206CF07 |
+| Mac | local.budgetpuffin.mac | Native |
+| iPhone 17 | local.budgetpuffin.mobile | 2E54381E-7DE2-48B1-A440-D5AC808EA89E |
+| iPad Air 11-inch (M4) | local.budgetpuffin.mobile | 519F7058-8788-4C81-A548-9E078206CF07 |
 
 The launch helper installs on the specified simulator only. On Xcode 27, select that device in Device Hub to view its screen. Use **Switch to compact window** for a separate window. To run on another machine, replace the two UDIDs in your local launch script with your own simulator IDs.
 
@@ -95,7 +97,7 @@ Read-only household statements are private by default. A manually exported state
 
 `sh Tests/run.sh` runs eight offline Swift suites covering planning, allocations, receipt parsing, sample banking, forecasts, personal persistence, member privacy, encrypted backups, SimpleFIN and CSV import. `sh Tests/feed.sh --demo` additionally exercises the [public Bridge demo](https://beta-bridge.simplefin.org/info/developers) without a personal token. It requires network access and is excluded from CI.
 
-Native QA included Mac and simulator launches, encrypted save and reopen, and the synthetic $96 dinner and $186.50 grocery match. Compare the [current screenshot gallery](docs/screenshots.md) with the [original prototype captures](Editorial%20renders). The optional `REVIEW=1` builds use isolated temporary budget data. Launch with `storage-check` to verify Keychain storage, `live-check Activity` to review groceries, `live-check resolve` to match them or `live-check bridge` to see the connection form. Review hooks are excluded from normal builds.
+Native QA included Mac and simulator launches, encrypted save and reopen, and the synthetic $96 dinner and $186.50 grocery match. Compare the [current screenshot gallery](docs/screenshots.md) with the [original prototype captures](prototype-renders). The optional `REVIEW=1` builds use isolated temporary budget data. Launch with `storage-check` to verify Keychain storage, `live-check Activity` to review groceries, `live-check resolve` to match them or `live-check bridge` to see the connection form. Review hooks are excluded from normal builds.
 
 Personal bank coverage, physical-device camera capture, signed distribution, notarization and delivery between two Apple Accounts need separate verification with the relevant accounts and hardware. The [release guide](Distribution.md) lists the required configuration.
 

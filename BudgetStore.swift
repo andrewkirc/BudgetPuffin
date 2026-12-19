@@ -43,13 +43,13 @@ enum StoreError: Error {
 // budget that already exists. Losing the key must not overwrite that budget.
 enum LocalKey {
   static func load(create: Bool, account: String = "budget-v1") throws -> SymmetricKey {
-    let service = (Bundle.main.bundleIdentifier ?? "local.budgetpuffin.editorial") + ".storage"
+    let service = (Bundle.main.bundleIdentifier ?? "local.budgetpuffin") + ".storage"
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
       kSecAttrAccount as String: account,
     ]
-    #if os(macOS) && EDITORIAL_CLOUD
+    #if os(macOS) && BUDGETPUFFIN_CLOUD
       query[kSecUseDataProtectionKeychain as String] = true
     #endif
     var result: CFTypeRef?
@@ -62,7 +62,7 @@ enum LocalKey {
     guard create && status == errSecItemNotFound else { throw StoreError.cannotUnlock }
     let key = SymmetricKey(size: .bits256)
     query[kSecValueData as String] = key.withUnsafeBytes { Data($0) }
-    #if os(iOS) || EDITORIAL_CLOUD
+    #if os(iOS) || BUDGETPUFFIN_CLOUD
       query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     #endif
     let added = SecItemAdd(query as CFDictionary, nil)
@@ -84,7 +84,7 @@ final class BudgetStore {
 
   init(
     folder: URL = URL.applicationSupportDirectory.appendingPathComponent(
-      "BudgetPuffin-Editorial", isDirectory: true),
+      "BudgetPuffin", isDirectory: true),
     keyProvider: @escaping (Bool) throws -> SymmetricKey = { try LocalKey.load(create: $0) }
   ) {
     self.folder = folder

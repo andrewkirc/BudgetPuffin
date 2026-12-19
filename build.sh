@@ -4,17 +4,17 @@
 set -eu
 cd "$(dirname "$0")"
 platform=${1:-mac}
-base="${EDITORIAL_BUILD_DIR:-$PWD/.build/editorial}/$platform"
+base="${BUDGETPUFFIN_BUILD_DIR:-$PWD/.build/budgetpuffin}/$platform"
 set -- ./*.swift
 if [ "${REVIEW:-0}" = 1 ]; then
-  set -- "$@" -D EDITORIAL_REVIEW Tests/Review.swift
+  set -- "$@" -D BUDGETPUFFIN_REVIEW Tests/Review.swift
   base="$base-review"
 fi
-if [ "${EDITORIAL_CLOUD:-0}" = 1 ]; then
-  set -- "$@" -D EDITORIAL_CLOUD
+if [ "${BUDGETPUFFIN_CLOUD:-0}" = 1 ]; then
+  set -- "$@" -D BUDGETPUFFIN_CLOUD
   base="$base-cloud"
 fi
-if [ "${EDITORIAL_RELEASE:-0}" = 1 ]; then set -- "$@" -O; fi
+if [ "${BUDGETPUFFIN_RELEASE:-0}" = 1 ]; then set -- "$@" -O; fi
 
 case "$platform" in
   mac) sdk=macosx; triple=arm64-apple-macosx15.0;;
@@ -27,7 +27,7 @@ esac
 mkdir -p "$base/cache"
 stage=$(mktemp -d "$base/stage.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
-name='BudgetPuffin · Editorial.app'
+name='BudgetPuffin.app'
 app="$stage/$name"
 if [ "$platform" = mac ]; then
   root="$app/Contents"; bin="$root/MacOS"; assets="$root/Resources"
@@ -52,28 +52,28 @@ elif [ "$platform" = sim ]; then
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$stage/sim.plist" \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$stage/sim.der"
 elif [ "$platform" = mac ] && [ "${REVIEW:-0}" = 1 ]; then
-  plutil -replace CFBundleIdentifier -string local.budgetpuffin.editorial.review "$info"
+  plutil -replace CFBundleIdentifier -string local.budgetpuffin.review "$info"
 fi
-if [ "${EDITORIAL_CLOUD:-0}" = 1 ]; then
+if [ "${BUDGETPUFFIN_CLOUD:-0}" = 1 ]; then
   plutil -insert CKSharingSupported -bool YES "$info"
 fi
-if [ -n "${EDITORIAL_VERSION:-}" ]; then plutil -replace CFBundleShortVersionString -string "$EDITORIAL_VERSION" "$info"; fi
-if [ -n "${EDITORIAL_BUILD_NUMBER:-}" ]; then plutil -replace CFBundleVersion -string "$EDITORIAL_BUILD_NUMBER" "$info"; fi
+if [ -n "${BUDGETPUFFIN_VERSION:-}" ]; then plutil -replace CFBundleShortVersionString -string "$BUDGETPUFFIN_VERSION" "$info"; fi
+if [ -n "${BUDGETPUFFIN_BUILD_NUMBER:-}" ]; then plutil -replace CFBundleVersion -string "$BUDGETPUFFIN_BUILD_NUMBER" "$info"; fi
 cp "Sample receipt.png" "$assets/"
 cp LICENSE "$assets/LICENSE.txt"
 # Release builds point to the exact source revision that was packaged.
 repository=${GITHUB_REPOSITORY:-andrewkirc/BudgetPuffin}
-revision=${GITHUB_SHA:-$(git rev-parse --verify HEAD 2>/dev/null || echo feature/personal-budget)}
+revision=${GITHUB_SHA:-$(git rev-parse --verify HEAD 2>/dev/null || echo main)}
 plutil -insert BudgetPuffinSource -string "https://github.com/$repository/tree/$revision" "$info"
 if [ ! -e "$base/icon-stamp" ] || [ Art/Puffin.png -nt "$base/icon-stamp" ] || [ Art/icons.sh -nt "$base/icon-stamp" ]; then
   sh Art/icons.sh "$base" "$platform"
   touch "$base/icon-stamp"
 fi
-if [ "$platform" = mac ]; then cp "$base/Editorial.icns" "$assets/"
-else cp "$base"/Editorial*.png "$assets/"
+if [ "$platform" = mac ]; then cp "$base/BudgetPuffin.icns" "$assets/"
+else cp "$base"/BudgetPuffin*.png "$assets/"
 fi
-xcrun --sdk "$sdk" swiftc -module-name Editorial -module-cache-path "$base/cache" -swift-version 5 -j 4 \
-  -target "$triple" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" "$@" -o "$bin/Editorial"
+xcrun --sdk "$sdk" swiftc -module-name BudgetPuffin -module-cache-path "$base/cache" -swift-version 5 -j 4 \
+  -target "$triple" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" "$@" -o "$bin/BudgetPuffin"
 codesign -s - -f "$app"
 codesign --verify --strict "$app"
 if [ -e "$base/$name" ]; then mv "$base/$name" "$stage/previous.app"; fi

@@ -29,13 +29,13 @@ extension BudgetBook {
 
 extension Workspace {
   @MainActor static func checkStorage() -> Bool {
-    let output = ProcessInfo.processInfo.environment["EDITORIAL_TEST_OUTPUT"].map {
+    let output = ProcessInfo.processInfo.environment["BUDGETPUFFIN_TEST_OUTPUT"].map {
       URL(fileURLWithPath: $0)
     }
     let marker = (output ?? URL.temporaryDirectory).appendingPathComponent(
       "budget-storage-check.txt")
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-    let account = "Editorial-test-" + UUID().uuidString
+    let account = "BudgetPuffin-test-" + UUID().uuidString
     let service = Bundle.main.bundleIdentifier! + ".storage"
     defer {
       try? FileManager.default.removeItem(at: directory)
@@ -91,13 +91,13 @@ extension Workspace {
       page = item
     }
     #if os(macOS)
-      if let path = ProcessInfo.processInfo.environment["EDITORIAL_SNAPSHOTS"] {
+      if let path = ProcessInfo.processInfo.environment["BUDGETPUFFIN_SNAPSHOTS"] {
         // Render only the prototype's own content view. Never capture the desktop.
         do {
           try await Task.sleep(for: .milliseconds(750))
           guard let window = NSApp.windows.first(where: { $0.title.contains("BudgetPuffin") }),
             let content = window.contentView
-          else { fatalError("Editorial window not found") }
+          else { fatalError("BudgetPuffin window not found") }
           window.setContentSize(.init(width: 1310, height: 845))
           for item in Page.allCases {
             page = item

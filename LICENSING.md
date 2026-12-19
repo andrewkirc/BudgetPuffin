@@ -8,11 +8,11 @@ BudgetPuffin’s source code in this repository, including the app, tests, build
 
 ## Source and redistribution
 
-The [Mac, iPhone and iPad implementation](https://github.com/andrewkirc/BudgetPuffin/tree/main) includes instructions for building and testing without a personal bank account. For a release, use the matching source link in its release notes.
+The [Mac, iPhone and iPad implementation](https://github.com/andrewkirc/BudgetPuffin) includes instructions for building and testing without a personal bank account. For a release, use the matching source link in its release notes.
 
 You may build, modify and sell copies under the MPL. When distributing builds, tell recipients how to get the matching covered source, including your changes. Preserve required notices and keep the covered source available under the MPL. Follow [Mozilla’s guidance](https://www.mozilla.org/en-US/MPL/2.0/FAQ/) for larger works and new files.
 
-Use `SPDX-License-Identifier: MPL-2.0` in new source files. Keep existing third-party notices. The Fraunces website font uses the [SIL Open Font License](https://github.com/andrewkirc/BudgetPuffin/blob/gh-pages/assets/fonts/OFL.txt). The MPL does not grant general trademark rights to the BudgetPuffin name or logo.
+Use `SPDX-License-Identifier: MPL-2.0` in new source files. Keep existing third-party notices. The Fraunces website font uses the [SIL Open Font License](site/assets/fonts/OFL.txt). The MPL does not grant general trademark rights to the BudgetPuffin name or logo.
 
 ## Reporting problems
 

@@ -1,16 +1,18 @@
-# Editorial builds and releases
+# BudgetPuffin builds and releases
 
-The [Editorial workflow](.github/workflows/editorial.yml) runs on GitHub-hosted [Apple Silicon runners](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md). Pull requests, pushes to `main` and manual runs execute `sh Tests/run.sh`, check the signing rules with synthetic profiles, compile the Mac and iOS CloudKit code, and upload **Editorial-test-packages**. These builds need no Apple account. Download and unpack the workflow artifact to get the individual archives.
+The [BudgetPuffin workflow](.github/workflows/budgetpuffin.yml) runs on GitHub-hosted [Apple Silicon runners](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md). Pull requests, pushes to `main` and manual runs execute `sh Tests/run.sh`, check the signing rules with synthetic profiles, compile the Mac and iOS CloudKit code, and upload **BudgetPuffin-test-packages**. These builds need no Apple account. Download and unpack the workflow artifact to get the individual archives.
 
 ## Install a build
 
+**Earlier preview builds use different app and CloudKit identifiers.** Follow the [encrypted backup instructions](Backup.md) before removing the old app. Reconnect SimpleFIN and set up sharing again after import. To revoke an existing invitation, use **Stop sharing** in the old app.
+
 | Download | How to use it |
 | --- | --- |
-| `Editorial-Mac-arm64-notarized.zip` | Unzip, move the app to Applications and open it on an Apple Silicon Mac running macOS 15 or later. |
-| `Editorial-Mac-arm64-adhoc.zip` | Local testing on Apple Silicon. Gatekeeper may block this unnotarized download. Build from reviewed source with `./build.sh mac` and `./launch.sh mac` if necessary. |
-| `Editorial-Simulator-arm64.zip` | Unzip and drag the app onto a booted iPhone or iPad simulator on an Apple Silicon Mac. Use iOS or iPadOS 18 or later. |
-| `Editorial-iPhone-iPad-AdHoc.ipa` | Install with Apple Configurator on a registered iPhone or iPad running version 18 or later. Follow Apple's [Developer Mode guidance](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) if prompted. The profile limits installations to the selected devices and expires. |
-| `Editorial-iPhone-iPad-unsigned.zip` | Device SDK compilation check only. This app lacks an Apple distribution signature and cannot be installed on a device. |
+| `BudgetPuffin-Mac-arm64-notarized.zip` | Unzip, move the app to Applications and open it on an Apple Silicon Mac running macOS 15 or later. |
+| `BudgetPuffin-Mac-arm64-adhoc.zip` | Local testing on Apple Silicon. Gatekeeper may block this unnotarized download. Build from reviewed source with `./build.sh mac` and `./launch.sh mac` if necessary. |
+| `BudgetPuffin-Simulator-arm64.zip` | Unzip and drag the app onto a booted iPhone or iPad simulator on an Apple Silicon Mac. Use iOS or iPadOS 18 or later. |
+| `BudgetPuffin-iPhone-iPad-AdHoc.ipa` | Install with Apple Configurator on a registered iPhone or iPad running version 18 or later. Follow Apple's [Developer Mode guidance](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device) if prompted. The profile limits installations to the selected devices and expires. |
+| `BudgetPuffin-iPhone-iPad-unsigned.zip` | Device SDK compilation check only. This app lacks an Apple distribution signature and cannot be installed on a device. |
 
 Only the notarized Mac app and the distribution-signed IPA include production CloudKit sharing. The signed Mac app uses App Sandbox and has its own Application Support directory. A budget saved by a local unsandboxed build may be absent in that app. Keep backups before changing builds.
 
@@ -18,13 +20,13 @@ For a local package check, use Xcode and Python 3 on Apple Silicon. The followin
 
 ```sh
 mkdir -p .build
-export EDITORIAL_BUILD_DIR="$(mktemp -d "$PWD/.build/editorial-check.XXXXXXXX")"
+export BUDGETPUFFIN_BUILD_DIR="$(mktemp -d "$PWD/.build/budgetpuffin-check.XXXXXXXX")"
 python3 scripts/test_signing.py
 python3 scripts/package.py
-ls "$EDITORIAL_BUILD_DIR/packages"
+ls "$BUDGETPUFFIN_BUILD_DIR/packages"
 ```
 
-The packager compiles all top-level Swift files with optimization, verifies code signatures, checks each executable's platform and validates the phone and tablet device families. `./build.sh device` also works independently. Use `EDITORIAL_CLOUD=1 ./build.sh mac` or `EDITORIAL_CLOUD=1 ./build.sh device` for compile checks only. Those builds lack the entitlements needed to use iCloud.
+The packager compiles all top-level Swift files with optimization, verifies code signatures, checks each executable's platform and validates the phone and tablet device families. `./build.sh device` also works independently. Use `BUDGETPUFFIN_CLOUD=1 ./build.sh mac` or `BUDGETPUFFIN_CLOUD=1 ./build.sh device` for compile checks only. Those builds lack the entitlements needed to use iCloud.
 
 ## Release a version
 
@@ -35,7 +37,7 @@ Each platform can be configured independently. With no secrets, the release cont
 ## Configure signed releases
 
 1. Protect the repository's `v*` tags. Create a GitHub Actions environment called `apple-release`, limit deployment to trusted version tags and restrict who can authorize the environment. Store signing values there as [environment secrets](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications). Tagged code runs with these credentials, so review the entire tagged revision. Only the final publish job has repository write permission.
-2. In Apple Developer, register explicit app IDs for `local.budgetpuffin.editorial.mac` and `local.budgetpuffin.editorial.mobile`. [Enable CloudKit](https://developer.apple.com/documentation/cloudkit/enabling-cloudkit-in-your-app) on both and assign the same container, `iCloud.local.budgetpuffin.editorial`. In the CloudKit console create record type `MemberStatement` with a Bytes field named `statement`. No custom indexes are needed. [Deploy the schema to production](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema) before distribution.
+2. In Apple Developer, register explicit app IDs for `local.budgetpuffin.mac` and `local.budgetpuffin.mobile`. [Enable CloudKit](https://developer.apple.com/documentation/cloudkit/enabling-cloudkit-in-your-app) on both and assign the same container, `iCloud.local.budgetpuffin`. In the CloudKit console create record type `MemberStatement` with a Bytes field named `statement`. No custom indexes are needed. [Deploy the schema to production](https://developer.apple.com/documentation/cloudkit/deploying-an-icloud-container-s-schema) before distribution.
 3. Generate fresh [profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles) for these identifiers and their matching distribution certificates. Export each certificate and private key together as a password-protected PKCS#12 file. Encode the files as single-line base64, for example `base64 -i profile.mobileprovision | pbcopy` on Mac. Keep the files, passwords and encoded values out of Git, issue reports and logs.
 
 | Platform | Environment secrets | Contents |

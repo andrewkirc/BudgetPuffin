@@ -1,5 +1,5 @@
 ---
-name: BudgetPuffin · Editorial
+name: BudgetPuffin
 description: An illustrated personal ledger with a live checking forecast.
 colors:
   primary: "#00664F"
@@ -57,7 +57,7 @@ components:
     rounded: "{rounded.panel}"
 ---
 
-# BudgetPuffin · Editorial
+# BudgetPuffin
 
 ## Overview
 

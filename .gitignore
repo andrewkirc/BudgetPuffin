@@ -21,10 +21,11 @@ Budget guide.md
 Budget screenshots.*
 Screenshots/
 review.py
-/.*/
-!/.github/
 
 # Tooling and builds
+# Keep local tool directories private while tracking project workflows.
+/.*/
+!/.github/
 .DS_Store
 .venv/
 __pycache__/

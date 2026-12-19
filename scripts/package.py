@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MPL-2.0
-"""Build fresh, versioned Editorial archives using only Xcode and the standard library."""
+"""Build fresh, versioned BudgetPuffin archives using only Xcode and the standard library."""
 import argparse
 import os
 import plistlib
@@ -12,12 +12,12 @@ from pathlib import Path
 from signing import configuration, sign
 
 ROOT = Path(__file__).resolve().parents[1]
-BUILD = Path(os.environ.get("EDITORIAL_BUILD_DIR", ROOT / ".build/distribution")).resolve()
+BUILD = Path(os.environ.get("BUDGETPUFFIN_BUILD_DIR", ROOT / ".build/distribution")).resolve()
 
 
 def build(target, signed):
-    env = dict(os.environ, EDITORIAL_BUILD_DIR=str(BUILD), EDITORIAL_CLOUD=str(int(signed)),
-               EDITORIAL_RELEASE="1", REVIEW="0")
+    env = dict(os.environ, BUDGETPUFFIN_BUILD_DIR=str(BUILD), BUDGETPUFFIN_CLOUD=str(int(signed)),
+               BUDGETPUFFIN_RELEASE="1", REVIEW="0")
     result = subprocess.check_output([ROOT / "build.sh", target], env=env, text=True)
     app = Path(result.strip())
     mac = target == "mac"
@@ -31,7 +31,7 @@ def build(target, signed):
         source = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/tree/{os.environ['GITHUB_SHA']}"
         if info.get("BudgetPuffinSource") != source:
             raise SystemExit(f"Source link does not match the packaged revision for {target}")
-    executable = contents / "MacOS/Editorial" if mac else app / "Editorial"
+    executable = (contents / "MacOS" if mac else app) / info["CFBundleExecutable"]
     platform = {"mac": "MACOS", "sim": "IOSSIMULATOR", "device": "IOS"}[target]
     binary = subprocess.check_output(["xcrun", "vtool", "-show-build", executable], text=True)
     if not re.search(rf"platform\s+{platform}\b", binary):
@@ -62,16 +62,16 @@ def main():
     if args.tag:
         if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.tag):
             parser.error("Expected a version tag like v1.2.3")
-        os.environ["EDITORIAL_VERSION"] = args.tag[1:]
+        os.environ["BUDGETPUFFIN_VERSION"] = args.tag[1:]
         credentials = configuration()
     if "GITHUB_RUN_NUMBER" in os.environ:
-        os.environ["EDITORIAL_BUILD_NUMBER"] = os.environ["GITHUB_RUN_NUMBER"]
+        os.environ["BUDGETPUFFIN_BUILD_NUMBER"] = os.environ["GITHUB_RUN_NUMBER"]
 
     # Refuse to mix a previous release's files into a new upload.
     output = BUILD / "packages"
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
-        raise SystemExit(f"Choose a fresh EDITORIAL_BUILD_DIR to avoid mixing files from {output}")
+        raise SystemExit(f"Choose a fresh BUDGETPUFFIN_BUILD_DIR to avoid mixing files from {output}")
     for target, label in (("mac", "Mac-arm64-adhoc"), ("sim", "Simulator-arm64"),
                           ("device", "iPhone-iPad-unsigned")):
         signed = target in credentials
@@ -86,10 +86,10 @@ def main():
                     payload.mkdir()
                     subprocess.run(["ditto", app, payload / app.name], check=True)
                     subprocess.run(["ditto", "-c", "-k", "--keepParent", "--norsrc",
-                                    payload, output / "Editorial-iPhone-iPad-AdHoc.ipa"], check=True)
+                                    payload, output / "BudgetPuffin-iPhone-iPad-AdHoc.ipa"], check=True)
                     continue
                 label = "Mac-arm64-notarized"
-        archive(app, output / f"Editorial-{label}.zip")
+        archive(app, output / f"BudgetPuffin-{label}.zip")
     print(output)
 
 

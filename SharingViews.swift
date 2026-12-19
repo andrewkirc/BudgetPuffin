@@ -93,7 +93,7 @@ struct StatementCenter: View {
                   .font(.footnote).foregroundStyle(Color.subtle)
               }.folio()
             }
-            #if EDITORIAL_CLOUD
+            #if BUDGETPUFFIN_CLOUD
               CloudStatements(member: member, statement: statement)
             #endif
             VStack(alignment: .leading, spacing: 10) {
@@ -180,7 +180,7 @@ struct StatementPreview: View {
   }
 }
 
-#if EDITORIAL_CLOUD
+#if BUDGETPUFFIN_CLOUD
   import CloudKit
 
   private struct CloudStatements: View {

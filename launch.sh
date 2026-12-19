@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MPL-2.0
 set -eu
 cd "$(dirname "$0")"
+base=${BUDGETPUFFIN_BUILD_DIR:-$PWD/.build/budgetpuffin}
 case "${1:-mac}" in
-  mac) open "$PWD/.build/editorial/mac/BudgetPuffin · Editorial.app"; exit;;
+  mac) open "$base/mac/BudgetPuffin.app"; exit;;
   phone) id=2E54381E-7DE2-48B1-A440-D5AC808EA89E;;
   tablet) id=519F7058-8788-4C81-A548-9E078206CF07;;
   *) echo "Usage: ./launch.sh mac|phone|tablet"; exit 2;;
@@ -16,5 +17,7 @@ if [ -d "$developer/../Applications/DeviceHub.app" ]; then
 else
   open "$developer/Applications/Simulator.app" --args -CurrentDeviceUDID "$id"
 fi
-xcrun simctl install "$id" "$PWD/.build/editorial/sim/BudgetPuffin · Editorial.app"
-xcrun simctl launch --terminate-running-process "$id" local.budgetpuffin.editorial.mobile "$@"
+app="$base/sim/BudgetPuffin.app"
+bundle=$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")
+xcrun simctl install "$id" "$app"
+xcrun simctl launch --terminate-running-process "$id" "$bundle" "$@"

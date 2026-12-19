@@ -18,7 +18,7 @@ private actor BankKeychain: BankCredentials {
       kSecAttrService as String: service,
       kSecAttrAccount as String: id.uuidString,
     ]
-    #if os(macOS) && EDITORIAL_CLOUD
+    #if os(macOS) && BUDGETPUFFIN_CLOUD
       attributes[kSecUseDataProtectionKeychain as String] = true
     #endif
     return attributes
@@ -27,7 +27,7 @@ private actor BankKeychain: BankCredentials {
   func save(_ access: String, for id: UUID) throws {
     var item = query(id)
     item[kSecValueData as String] = Data(access.utf8)
-    #if os(iOS) || EDITORIAL_CLOUD
+    #if os(iOS) || BUDGETPUFFIN_CLOUD
       item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
     #endif
     item[kSecAttrLabel as String] = "BudgetPuffin · SimpleFIN"

@@ -111,7 +111,7 @@ struct HouseholdEditor: View {
                   : "Saving clears any planning assumptions for removed members."
               ).foregroundStyle(Color.coral)
             }
-            #if EDITORIAL_CLOUD
+            #if BUDGETPUFFIN_CLOUD
               if !model.isDemo
                 && model.members.contains(where: { !trimmed.contains($0) && $0.id != 0 })
               {

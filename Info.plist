@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>local.budgetpuffin.editorial.mac</string>
-<key>CFBundleIconFile</key><string>Editorial.icns</string>
-<key>CFBundleName</key><string>BudgetPuffin · Editorial</string>
-<key>CFBundleDisplayName</key><string>BudgetPuffin · Editorial</string>
-<key>CFBundleExecutable</key><string>Editorial</string>
+<key>CFBundleIdentifier</key><string>local.budgetpuffin.mac</string>
+<key>CFBundleIconFile</key><string>BudgetPuffin.icns</string>
+<key>CFBundleName</key><string>BudgetPuffin</string>
+<key>CFBundleDisplayName</key><string>BudgetPuffin</string>
+<key>CFBundleExecutable</key><string>BudgetPuffin</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundleVersion</key><string>1</string>

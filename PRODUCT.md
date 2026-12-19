@@ -1,8 +1,8 @@
-# BudgetPuffin · Editorial
-## Platform
-ios
+# BudgetPuffin
 
-Native SwiftUI on iPhone, iPad and macOS. This branch builds a Mac app and a universal iPhone and iPad app for both Simulator and devices.
+## Platform
+
+BudgetPuffin uses native SwiftUI on iPhone, iPad and macOS. It builds a Mac app and a universal iPhone and iPad app for both Simulator and devices.
 
 ## Stack
 SwiftUI, Swift Charts, Foundation and Vision. A local Swift model holds cents, split snapshots, household tabs, cash schedules and long-term scenarios in a device-local encrypted store.

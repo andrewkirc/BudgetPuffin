@@ -21,10 +21,10 @@ def profile(mac):
         "Entitlements": grants,
     }
     if mac:
-        grants["com.apple.application-identifier"] = "EXAMPLE.example.editorial"
+        grants["com.apple.application-identifier"] = "EXAMPLE.example.budgetpuffin"
         values["ProvisionsAllDevices"] = True
     else:
-        grants["application-identifier"] = "EXAMPLE.example.editorial"
+        grants["application-identifier"] = "EXAMPLE.example.budgetpuffin"
         values["ProvisionedDevices"] = ["test"]
     return values
 
@@ -44,7 +44,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_production_entitlements(self):
         for mac in (False, True):
-            claims = signing.entitlements(profile(mac), "example.editorial", mac)
+            claims = signing.entitlements(profile(mac), "example.budgetpuffin", mac)
             self.assertEqual(claims[signing.ICLOUD + "container-environment"], "Production")
             self.assertEqual(claims.get("com.apple.security.network.client", False), mac)
             self.assertNotIn("get-task-allow", claims)
@@ -54,12 +54,12 @@ class ReleaseTests(unittest.TestCase):
             values = profile(mac)
             self.assertRaises(SystemExit, signing.entitlements, values, "other.app", mac)
             values["Entitlements"][signing.ICLOUD + "container-identifiers"] = ["other.container"]
-            self.assertRaises(SystemExit, signing.entitlements, values, "example.editorial", mac)
+            self.assertRaises(SystemExit, signing.entitlements, values, "example.budgetpuffin", mac)
             for key, invalid in (("ExpirationDate", datetime.datetime(2000, 1, 1)),
                                  ("ProvisionsAllDevices" if mac else "ProvisionedDevices", False)):
                 values = profile(mac)
                 values[key] = invalid
-                self.assertRaises(SystemExit, signing.entitlements, values, "example.editorial", mac)
+                self.assertRaises(SystemExit, signing.entitlements, values, "example.budgetpuffin", mac)
 
 
 if __name__ == "__main__":

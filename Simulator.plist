@@ -3,19 +3,19 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>BudgetPuffin · Editorial</string>
+	<string>BudgetPuffin</string>
 	<key>CFBundleExecutable</key>
-	<string>Editorial</string>
+	<string>BudgetPuffin</string>
 	<key>CFBundleIdentifier</key>
-	<string>local.budgetpuffin.editorial.mobile</string>
+	<string>local.budgetpuffin.mobile</string>
 	<key>CFBundleIcons</key>
     <dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key>
-    <array><string>Editorial60</string></array></dict></dict>
+    <array><string>BudgetPuffin60</string></array></dict></dict>
     <key>CFBundleIcons~ipad</key>
     <dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key>
-    <array><string>Editorial76</string><string>Editorial83.5</string></array></dict></dict>
+    <array><string>BudgetPuffin76</string><string>BudgetPuffin83.5</string></array></dict></dict>
     <key>CFBundleName</key>
-	<string>BudgetPuffin · Editorial</string>
+	<string>BudgetPuffin</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

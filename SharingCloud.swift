@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
-#if EDITORIAL_CLOUD
+#if BUDGETPUFFIN_CLOUD
   import CloudKit
   import Foundation
 
   // An invitation has its own zone. A zone can contain only a single statement and
   // its private CKShare. Never put the app's private store in one of these zones.
   struct CloudStatement: Identifiable {
-    static let containerID = "iCloud.local.budgetpuffin.editorial"
+    static let containerID = "iCloud.local.budgetpuffin"
     private static let prefix = "Statement-"
     private static let type = "MemberStatement"
     private static var container: CKContainer { CKContainer(identifier: containerID) }

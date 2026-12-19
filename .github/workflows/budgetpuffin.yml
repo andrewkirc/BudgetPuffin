@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MPL-2.0
-name: Editorial
+name: BudgetPuffin
 
 on:
   pull_request:
@@ -28,16 +28,16 @@ jobs:
       - run: python3 scripts/test_signing.py
       - name: Compile CloudKit variants without credentials
         run: |
-          EDITORIAL_CLOUD=1 ./build.sh mac
-          EDITORIAL_CLOUD=1 ./build.sh device
+          BUDGETPUFFIN_CLOUD=1 ./build.sh mac
+          BUDGETPUFFIN_CLOUD=1 ./build.sh device
       - name: Build Apple Silicon, Simulator and device packages
         if: github.event_name != 'push' || github.ref_type != 'tag'
         run: python3 scripts/package.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name != 'push' || github.ref_type != 'tag'
         with:
-          name: Editorial-test-packages
-          path: .build/distribution/packages/Editorial-*.zip
+          name: BudgetPuffin-test-packages
+          path: .build/distribution/packages/BudgetPuffin-*.zip
           include-hidden-files: true
           if-no-files-found: error
 
@@ -65,12 +65,12 @@ jobs:
         run: python3 scripts/package.py --tag "$GITHUB_REF_NAME"
       - name: Checksum packaged files
         working-directory: .build/distribution/packages
-        run: shasum -a 256 Editorial-* > SHA256SUMS
+        run: shasum -a 256 BudgetPuffin-* > SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: Editorial-release
+          name: BudgetPuffin-release
           path: |
-            .build/distribution/packages/Editorial-*
+            .build/distribution/packages/BudgetPuffin-*
             .build/distribution/packages/SHA256SUMS
           include-hidden-files: true
           if-no-files-found: error
@@ -84,7 +84,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: Editorial-release
+          name: BudgetPuffin-release
           path: packages
       - name: Publish verified archives to the existing tag
         env:
@@ -92,7 +92,7 @@ jobs:
         working-directory: packages
         run: |
           sha256sum --check SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" Editorial-* SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" BudgetPuffin-* SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "BudgetPuffin · Editorial $GITHUB_REF_NAME" \
+            --title "BudgetPuffin $GITHUB_REF_NAME" \
             --notes "[Source for this build](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA) · [MPL 2.0](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/LICENSE) · [Installation](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/Distribution.md). Device ZIPs are build checks only."

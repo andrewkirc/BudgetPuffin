@@ -68,7 +68,7 @@ class MarketingSite(unittest.TestCase):
         paths = list(SITE.rglob("*"))
         self.assertFalse(any(path.is_symlink() for path in paths))
         self.assertEqual(files, {p.relative_to(SITE).as_posix() for p in paths if p.is_file()})
-        project = "https://github.com/andrewkirc/BudgetPuffin/tree/main"
+        project = "https://github.com/andrewkirc/BudgetPuffin"
         self.assertIn(project, tour.links)
         for url in tour.links:
             self.assertIn(url, files | tour.targets | {project})

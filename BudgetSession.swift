@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-#if EDITORIAL_REVIEW
+#if BUDGETPUFFIN_REVIEW
   import CryptoKit
 #endif
 
@@ -18,7 +18,7 @@ import SwiftUI
   private let store: BudgetStore
 
   init(store: BudgetStore? = nil) {
-    #if EDITORIAL_REVIEW
+    #if BUDGETPUFFIN_REVIEW
       let transientKey = SymmetricKey(size: .bits256)
       self.store =
         store
@@ -28,7 +28,7 @@ import SwiftUI
     #else
       self.store = store ?? BudgetStore()
     #endif
-    #if EDITORIAL_REVIEW
+    #if BUDGETPUFFIN_REVIEW
       if ProcessInfo.processInfo.arguments.contains("live-check") && store == nil {
         start(.reviewFixture)
       } else if !ProcessInfo.processInfo.arguments.contains("welcome") {
