@@ -1,5 +1,8 @@
-import AppKit
+import CoreGraphics
+import CoreText
+import Foundation
 import ImageIO
+import UniformTypeIdentifiers
 import Vision
 
 struct ScanResult {
@@ -8,8 +11,10 @@ struct ScanResult {
   var items = [ReceiptItem]()
   var text = ""
 }
+
 enum ReceiptScan {
   enum Failure: Error { case invalidImage }
+
   static func read(_ data: Data) throws -> ScanResult {
     guard let src = CGImageSourceCreateWithData(data as CFData, nil),
       let image = CGImageSourceCreateThumbnailAtIndex(
@@ -88,9 +93,9 @@ enum ReceiptScan {
         continue
       }
       let extra = matches(
-        #"^(estimated tax|sales tax|tax|total tax|tip|gratuity|shipping|delivery|service fee|service charge|fees?|discount|coupon|promo|order discount)\b"#
+        #"^(estimated tax|sales tax|tax|total tax|tip|delivery tip|gratuity|shipping|delivery|service fee|service charge|fees?|discount|member discount|loyalty discount|coupon|promo|order discount)\b"#
       )
-      let credit = negative || matches(#"^(discount|coupon|promo|order discount)\b"#)
+      let credit = negative || matches(#"^(discount|member discount|loyalty discount|coupon|promo|order discount)\b"#)
       guard amount > 0 else { continue }
       result.items.append(
         ReceiptItem(
@@ -102,34 +107,130 @@ enum ReceiptScan {
 
   // Exercise the same local OCR path without requiring a private receipt.
   @MainActor static func sample() -> Data {
-    let rep = NSBitmapImageRep(
-      bitmapDataPlanes: nil, pixelsWide: 800, pixelsHigh: 824, bitsPerSample: 8, samplesPerPixel: 4,
-      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
-    NSGraphicsContext.saveGraphicsState()
-    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-    NSColor.white.setFill()
-    NSRect(x: 0, y: 0, width: 800, height: 824).fill()
-    func write(_ text: String, _ y: Int, _ size: Int, _ right: Bool = false, _ bold: Bool = false) {
-      let attrs: [NSAttributedString.Key: Any] = [
-        .font: NSFont.systemFont(ofSize: CGFloat(size), weight: bold ? .bold : .regular),
-        .foregroundColor: NSColor.black,
+    renderReceipt(
+      width: 800,
+      height: 824,
+      title: "Market Street Cafe",
+      subtitle: "Order #184",
+      entries: [
+        ("Mushroom pasta", "$24.00", false),
+        ("Salmon", "$32.00", false),
+        ("Garlic bread", "$8.00", false),
+        ("Lemonade", "$10.00", false),
+        ("Subtotal", "$74.00", false),
+        ("Sales tax", "$6.00", false),
+        ("Tip", "$16.00", false),
+        ("Total", "$96.00", true),
+      ],
+      dividerBeforeIndex: 4
+    )
+  }
+
+  // Realistic email order confirmation screenshot exercising discounts, tax, and delivery tip.
+  @MainActor static func emailSample() -> Data {
+    renderReceipt(
+      width: 800,
+      height: 952,
+      title: "Harbor Market Delivery",
+      subtitle: "Order #4821",
+      entries: [
+        ("Organic produce", "$34.50", false),
+        ("Sourdough & cheese", "$18.00", false),
+        ("Coffee beans", "$22.00", false),
+        ("Member discount", "-$6.50", false),
+        ("Subtotal", "$68.00", false),
+        ("Sales tax", "$5.44", false),
+        ("Delivery tip", "$8.56", false),
+        ("Order total", "$82.00", true),
+      ],
+      dividerBeforeIndex: 4
+    )
+  }
+
+  private static func renderReceipt(
+    width: Int,
+    height: Int,
+    title: String,
+    subtitle: String,
+    entries: [(label: String, price: String, bold: Bool)],
+    dividerBeforeIndex: Int
+  ) -> Data {
+    let colorSpace = CGColorSpaceCreateDeviceRGB()
+    let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+    guard let ctx = CGContext(
+      data: nil,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: 0,
+      space: colorSpace,
+      bitmapInfo: bitmapInfo
+    ) else {
+      return Data()
+    }
+
+    let white = CGColor(colorSpace: colorSpace, components: [1, 1, 1, 1])!
+    let black = CGColor(colorSpace: colorSpace, components: [0.06, 0.06, 0.08, 1])!
+    let subtle = CGColor(colorSpace: colorSpace, components: [0.35, 0.37, 0.42, 1])!
+    let ruleColor = CGColor(colorSpace: colorSpace, components: [0.82, 0.84, 0.87, 1])!
+
+    ctx.setFillColor(white)
+    ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    ctx.textMatrix = .identity
+
+    func drawText(
+      _ text: String,
+      y: CGFloat,
+      size: CGFloat,
+      rightAligned: Bool = false,
+      bold: Bool = false,
+      color: CGColor = black
+    ) {
+      let fontName = (bold ? "HelveticaNeue-Bold" : "HelveticaNeue") as CFString
+      let font = CTFontCreateWithName(fontName, size, nil)
+      let attributes: [CFString: Any] = [
+        kCTFontAttributeName: font,
+        kCTForegroundColorAttributeName: color,
       ]
-      let x = right ? 744 - (text as NSString).size(withAttributes: attrs).width : 56
-      (text as NSString).draw(at: NSPoint(x: x, y: CGFloat(y)), withAttributes: attrs)
+      let attributed = CFAttributedStringCreate(
+        kCFAllocatorDefault, text as CFString, attributes as CFDictionary)!
+      let line = CTLineCreateWithAttributedString(attributed)
+      let widthPoints = CTLineGetTypographicBounds(line, nil, nil, nil)
+      let x: CGFloat = rightAligned ? CGFloat(width - 56) - CGFloat(widthPoints) : 56
+      ctx.textPosition = CGPoint(x: x, y: y)
+      CTLineDraw(line, ctx)
     }
-    write("Market Street Cafe", 706, 47, false, true)
-    write("Order #184", 646, 28)
-    let entries = [
-      ("Mushroom pasta", "24.00"), ("Salmon", "32.00"), ("Garlic bread", "8.00"),
-      ("Lemonade", "10.00"), ("Subtotal", "74.00"), ("Sales tax", "6.00"), ("Tip", "16.00"),
-      ("Total", "96.00"),
-    ]
+
+    let topY = CGFloat(height - 110)
+    drawText(title, y: topY, size: 44, bold: true)
+    drawText(subtitle, y: topY - 56, size: 28, color: subtle)
+
+    let firstRowY = topY - 148
+    let rowStep: CGFloat = 68
     for (index, row) in entries.enumerated() {
-      let y = 548 - index * 64 - (index >= 4 ? 20 : 0)
-      write(row.0, y, 32, false, index == 7)
-      write("$" + row.1, y, 32, true, index == 7)
+      let extraGap: CGFloat = index >= dividerBeforeIndex ? 28 : 0
+      let y = firstRowY - CGFloat(index) * rowStep - extraGap
+      if index == dividerBeforeIndex {
+        let lineY = y + 48
+        ctx.setStrokeColor(ruleColor)
+        ctx.setLineWidth(2)
+        ctx.move(to: CGPoint(x: 56, y: lineY))
+        ctx.addLine(to: CGPoint(x: CGFloat(width - 56), y: lineY))
+        ctx.strokePath()
+      }
+      drawText(row.label, y: y, size: 32, rightAligned: false, bold: row.bold)
+      drawText(row.price, y: y, size: 32, rightAligned: true, bold: row.bold)
     }
-    NSGraphicsContext.restoreGraphicsState()
-    return rep.representation(using: .png, properties: [:])!
+
+    guard let image = ctx.makeImage(),
+      let mutableData = CFDataCreateMutable(kCFAllocatorDefault, 0),
+      let destination = CGImageDestinationCreateWithData(
+        mutableData, UTType.png.identifier as CFString, 1, nil)
+    else {
+      return Data()
+    }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else { return Data() }
+    return mutableData as Data
   }
 }
