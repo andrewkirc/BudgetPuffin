@@ -1,40 +1,75 @@
 #!/bin/sh
-# Native, sample-only prototype. No project generator or provisioning needed.
+# Local apps use an ad hoc signature. Distribution signing runs separately.
 set -eu
 cd "$(dirname "$0")"
 platform=${1:-mac}
-base="$PWD/.build/editorial/$platform"
+base="${EDITORIAL_BUILD_DIR:-$PWD/.build/editorial}/$platform"
 set -- ./*.swift
 if [ "${REVIEW:-0}" = 1 ]; then
   set -- "$@" -D EDITORIAL_REVIEW Tests/Review.swift
   base="$base-review"
 fi
-app="$base/BudgetPuffin · Editorial.app"
+if [ "${EDITORIAL_CLOUD:-0}" = 1 ]; then
+  set -- "$@" -D EDITORIAL_CLOUD
+  base="$base-cloud"
+fi
+if [ "${EDITORIAL_RELEASE:-0}" = 1 ]; then set -- "$@" -O; fi
+
 case "$platform" in
-  mac) sdk=macosx; triple=arm64-apple-macosx15.0
-    root="$app/Contents"; bin="$root/MacOS"; assets="$root/Resources";;
-  sim) sdk=iphonesimulator; triple=arm64-apple-ios18.0-simulator
-    root="$app"; bin="$app"; assets="$app";;
-  *) echo 'Usage: ./build.sh mac|sim' >&2; exit 2;;
+  mac) sdk=macosx; triple=arm64-apple-macosx15.0;;
+  sim) sdk=iphonesimulator; triple=arm64-apple-ios18.0-simulator;;
+  device) sdk=iphoneos; triple=arm64-apple-ios18.0;;
+  *) echo 'Usage: ./build.sh mac|sim|device' >&2; exit 2;;
 esac
-mkdir -p "$base/cache" "$bin" "$assets"
-cp Info.plist "$root/Info.plist"
-if [ "$platform" = sim ]; then
-  cp Simulator.plist "$root/Info.plist"
+
+# Always assemble a fresh bundle, including when rebuilding after signing.
+mkdir -p "$base/cache"
+stage=$(mktemp -d "$base/stage.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+name='BudgetPuffin · Editorial.app'
+app="$stage/$name"
+if [ "$platform" = mac ]; then
+  root="$app/Contents"; bin="$root/MacOS"; assets="$root/Resources"
+  plist=Info.plist
+else
+  root="$app"; bin="$app"; assets="$app"
+  plist=Simulator.plist
 fi
-if [ "$platform" = mac ] && [ "${REVIEW:-0}" = 1 ]; then
-  plutil -replace CFBundleIdentifier -string local.budgetpuffin.editorial.review "$root/Info.plist"
+mkdir -p "$bin" "$assets"
+info="$root/Info.plist"
+cp "$plist" "$info"
+if [ "$platform" = device ]; then
+  plutil -replace CFBundleSupportedPlatforms -json '["iPhoneOS"]' "$info"
+elif [ "$platform" = sim ]; then
+  # Simulator reads entitlements from Mach-O sections. Its local Keychain
+  # needs an application identifier even when no Apple team is configured.
+  id=$(plutil -extract CFBundleIdentifier raw "$info")
+  plutil -create xml1 "$stage/sim.plist"
+  plutil -insert application-identifier -string "FAKETEAMID.$id" "$stage/sim.plist"
+  derq query -f xml -i "$stage/sim.plist" -o "$stage/sim.der" --raw
+  set -- "$@" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$stage/sim.plist" \
+    -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __ents_der -Xlinker "$stage/sim.der"
+elif [ "$platform" = mac ] && [ "${REVIEW:-0}" = 1 ]; then
+  plutil -replace CFBundleIdentifier -string local.budgetpuffin.editorial.review "$info"
 fi
+if [ "${EDITORIAL_CLOUD:-0}" = 1 ]; then
+  plutil -insert CKSharingSupported -bool YES "$info"
+fi
+if [ -n "${EDITORIAL_VERSION:-}" ]; then plutil -replace CFBundleShortVersionString -string "$EDITORIAL_VERSION" "$info"; fi
+if [ -n "${EDITORIAL_BUILD_NUMBER:-}" ]; then plutil -replace CFBundleVersion -string "$EDITORIAL_BUILD_NUMBER" "$info"; fi
 cp "Sample receipt.png" "$assets/"
 if [ ! -e "$base/icon-stamp" ] || [ Art/Puffin.png -nt "$base/icon-stamp" ] || [ Art/icons.sh -nt "$base/icon-stamp" ]; then
   sh Art/icons.sh "$base" "$platform"
   touch "$base/icon-stamp"
 fi
-if [ "$platform" = sim ]; then cp "$base"/Editorial*.png "$assets/"
-else cp "$base/Editorial.icns" "$assets/"
+if [ "$platform" = mac ]; then cp "$base/Editorial.icns" "$assets/"
+else cp "$base"/Editorial*.png "$assets/"
 fi
 xcrun --sdk "$sdk" swiftc -module-name Editorial -module-cache-path "$base/cache" -swift-version 5 -j 4 \
-  -target "$triple" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" "$@" -o "$base/Editorial"
-mv -f "$base/Editorial" "$bin/Editorial"
+  -target "$triple" -sdk "$(xcrun --sdk "$sdk" --show-sdk-path)" "$@" -o "$bin/Editorial"
 codesign -s - -f "$app"
-echo "$app"
+codesign --verify --strict "$app"
+if [ -e "$base/$name" ]; then mv "$base/$name" "$stage/previous.app"; fi
+mv "$app" "$base/$name"
+echo "$base/$name"
