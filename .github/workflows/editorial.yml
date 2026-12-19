@@ -19,6 +19,10 @@ jobs:
         with:
           persist-credentials: false
       - run: xcodebuild -version
+      - name: Check marketing site and screenshot coverage
+        run: |
+          node --check site/app.js
+          python3 Tests/test_site.py
       - run: sh Tests/run.sh
       - run: python3 scripts/test_signing.py
       - name: Compile CloudKit variants without credentials

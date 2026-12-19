@@ -1,6 +1,20 @@
 # BudgetPuffin · Editorial
 
-Native budgeting for Apple Silicon Mac, iPhone and iPad. See what you can spend and whether checking covers the bills. Track card purchases, itemize receipts, settle household balances, plan long-term goals and reuse group ledgers.
+**Coming soon to Mac, iPhone and iPad.** BudgetPuffin shows what you can spend today alongside the bills your checking account needs to cover.
+
+[Browse all 46 screenshots](docs/screenshots.md) · [Run the apps](#run) · [Try the sample](#three-quick-checks-in-the-sample) · [Feature checklist](#feature-checklist)
+
+[![Today on Mac shows a $13.29 Friday allowance, $198 per weekend and a $510 checking shortfall on June 21](site/screens/mac/today.png)](site/screens/mac/today.png)
+
+In this fictional household, **$7,392 remains in the spending plan**. A card payment still takes checking **$510 below zero** on June 21. Try a transfer in the forecast to see how much would close the gap.
+
+<p>
+  <a href="site/screens/iphone/today-dark.png"><img width="27%" src="site/screens/iphone/today-dark.png" alt="iPhone in dark mode with weekday and weekend allowances"></a>
+  <a href="site/screens/iphone/receipt.png"><img width="27%" src="site/screens/iphone/receipt.png" alt="iPhone itemizing a $96 dinner with one split per line"></a>
+  <a href="site/screens/ipad/retirement.png"><img width="41%" src="site/screens/ipad/retirement.png" alt="iPad comparing retirement projections and monthly contributions"></a>
+</p>
+
+On **iPhone**, check today's allowance or split a dinner receipt by item. On **iPad**, change contributions and compare two retirement projections. Select any screenshot to see it at full size.
 
 [Banking](Banking.md) · [Household statements](Sharing.md) · [Encrypted backups](Backup.md) · [Builds and releases](Distribution.md) · [Implementation plan](Implementation%20plan.md)
 
@@ -11,7 +25,7 @@ Native budgeting for Apple Silicon Mac, iPhone and iPad. See what you can spend 
 - **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in the profile menu or **More** to leave it. Only sample edits reset on quit.
 - **Import encrypted backup** opens a separate copy on a device without an existing budget. **Open a household statement** lets a recipient review their own shares without setting up a budget.
 
-[First launch](Editorial%20renders/iPhone-start.png) · [SimpleFIN setup](Editorial%20renders/iPad-SimpleFIN.png) · [Mac](Editorial%20renders/Mac.png) · [iPhone](Editorial%20renders/iPhone.png) · [iPad](Editorial%20renders/iPad.png) · [Dark mode](Editorial%20renders/iPhone-dark.png)
+[Welcome screen](site/screens/iphone/welcome.png) · [SimpleFIN setup](site/screens/ipad/simplefin.png) · [Posted charges](site/screens/iphone/activity-posted.png) · [Household balances](site/screens/mac/household.png) · [Weekend trip ledger](site/screens/ipad/group-ledgers.png)
 
 ## Run
 
@@ -79,8 +93,8 @@ Read-only household statements are private by default. A manually exported state
 
 `sh Tests/run.sh` runs eight offline Swift suites covering planning, allocations, receipt parsing, sample banking, forecasts, personal persistence, member privacy, encrypted backups, SimpleFIN and CSV import. `sh Tests/feed.sh --demo` additionally exercises the [public Bridge demo](https://beta-bridge.simplefin.org/info/developers) without a personal token. It requires network access and is excluded from CI.
 
-Native QA included Mac and simulator launches, encrypted save and reopen, and the synthetic $96 dinner and $186.50 grocery match. The [sample renders](Editorial%20renders) include the initial design, first launch and SimpleFIN setup with fictional data. The optional `REVIEW=1` builds use isolated temporary budget data. Launch with `storage-check` to verify Keychain storage, `live-check Activity` to review groceries, `live-check resolve` to match them or `live-check bridge` to see the connection form. Review hooks are excluded from normal builds.
+Native QA included Mac and simulator launches, encrypted save and reopen, and the synthetic $96 dinner and $186.50 grocery match. Compare the [current screenshot gallery](docs/screenshots.md) with the [original prototype captures](Editorial%20renders). The optional `REVIEW=1` builds use isolated temporary budget data. Launch with `storage-check` to verify Keychain storage, `live-check Activity` to review groceries, `live-check resolve` to match them or `live-check bridge` to see the connection form. Review hooks are excluded from normal builds.
 
 Personal bank coverage, physical-device camera capture, signed distribution, notarization and delivery between two Apple Accounts need separate verification with the relevant accounts and hardware. The [release guide](Distribution.md) lists the required configuration.
 
-[Historical calculation background](Planning%20guide.md) · [Feature history](Feature%20map.md) · [Bank research](Bank%20sync%20research.md) · [Product](PRODUCT.md) · [Design](DESIGN.md)
+[Website and publishing](docs/website.md) · [Historical calculation background](Planning%20guide.md) · [Feature history](Feature%20map.md) · [Bank research](Bank%20sync%20research.md) · [Product](PRODUCT.md) · [Design](DESIGN.md)
