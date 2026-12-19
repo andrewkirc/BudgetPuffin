@@ -1,4 +1,4 @@
-# Budget prototype
+# BudgetPuffin
 <!-- impeccable:product-schema 1 -->
 ## Platform
 Native macOS first. Companion iOS app to follow.

@@ -2,21 +2,21 @@ import AppKit
 import Charts
 import SwiftUI
 
-@main @MainActor final class BudgetApp: NSObject, NSApplicationDelegate {
+@main @MainActor final class BudgetPuffinApp: NSObject, NSApplicationDelegate {
   var window: NSWindow!
   static func main() {
     let app = NSApplication.shared
-    let delegate = BudgetApp()
+    let delegate = BudgetPuffinApp()
     app.delegate = delegate
     app.setActivationPolicy(.regular)
     withExtendedLifetime(delegate) { app.run() }
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
     let bar = NSMenu()
-    let main = bar.addItem(withTitle: "Budget", action: nil, keyEquivalent: "")
+    let main = bar.addItem(withTitle: "BudgetPuffin", action: nil, keyEquivalent: "")
     let menu = NSMenu()
     menu.addItem(
-      withTitle: "Quit Budget", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+      withTitle: "Quit BudgetPuffin", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     main.submenu = menu
     let edit = bar.addItem(withTitle: "Edit", action: nil, keyEquivalent: "")
     let sub = NSMenu(title: "Edit")
@@ -31,7 +31,7 @@ import SwiftUI
       styleMask: [.titled, .resizable, .closable, .miniaturizable], backing: .buffered, defer: false
     )
     window = w
-    w.title = "Budget Prototype"
+    w.title = "BudgetPuffin"
     w.isReleasedWhenClosed = false
     w.contentViewController = NSHostingController(
       rootView: Workspace().frame(minWidth: 940, minHeight: 660))

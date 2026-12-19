@@ -1,4 +1,4 @@
-# Budget for Mac and iPhone
+# BudgetPuffin for Mac and iPhone
 
 **Primary question**  How much can I spend, and will checking still cover the next bill? The two answers can disagree. Keep both visible.
 

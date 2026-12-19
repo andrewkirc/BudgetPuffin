@@ -1,4 +1,4 @@
-# Budget for Mac
+# BudgetPuffin for Mac
 
 A local SwiftUI prototype for planning personal and household spending. The demo starts on December 18, 2026. Changes live in memory and reset on quit. All bank activity is simulated.
 
@@ -8,7 +8,7 @@ Use an Apple Silicon Mac with macOS 14 or later and Xcode installed. Run these c
 
 ```sh
 ./build.sh
-open "Budget Prototype.app"
+open BudgetPuffin.app
 ```
 
 The script builds and ad hoc signs the app locally. No external packages, bank credentials or workbook are required.
