@@ -4,9 +4,9 @@
 // Keep the native page slugs in sync with the per-platform screenshot folders.
 const byId = id => document.getElementById(id);
 const pages = byId("pages");
-const devices = [...document.querySelectorAll(".device-switch button")];
+const devices = [...document.querySelectorAll("#tour [data-device]")];
 const screenImage = byId("screen");
-const viewer = document.querySelector("dialog");
+const viewer = byId("viewer");
 const stories = {
   today: [byId("story").textContent, byId("caption").textContent],
   activity: ["Give every charge a place.", "See holds alongside posted charges. Connect a read-only account, import an Apple Card statement or record a purchase yourself. Review uncertain matches before adding them."],
@@ -82,6 +82,43 @@ byId("retry").addEventListener("click", () => {
   screenImage.src = byId("enlarge").href;
 });
 updateTour();
+
+// Only attach a source after a play request. Always open in HD.
+const film = byId("film");
+const video = film.querySelector("video");
+const qualities = [...film.querySelectorAll("[data-quality]")];
+function showQuality(choice, time, play) {
+  for (const button of qualities) button.setAttribute("aria-pressed", button === choice);
+  byId("film-error").hidden = true;
+  video.preload = "metadata";
+  video.src = choice.dataset.quality;
+  video.onloadedmetadata = () => {
+    if (time) video.currentTime = time;
+  };
+  // A browser can decline scripted playback. Its native play button stays available.
+  if (play) video.play().catch(() => {});
+}
+video.addEventListener("error", () => { byId("film-error").hidden = false; });
+byId("peek").addEventListener("click", event => {
+  if (!film.showModal || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  film.showModal();
+  showQuality(qualities[0], 0, true);
+});
+for (const button of qualities) {
+  button.addEventListener("click", () => {
+    if (button.getAttribute("aria-pressed") === "true") return;
+    showQuality(button, video.ended ? 0 : video.currentTime, !video.paused);
+  });
+}
+byId("close-film").addEventListener("click", () => film.close());
+film.querySelector('a[href="#forecast"]').addEventListener("click", () => film.close());
+film.addEventListener("close", () => {
+  video.pause();
+  video.preload = "none";
+  video.removeAttribute("src");
+  video.load();
+});
 
 // June closing balances from Plan.demo.daily, in whole dollars.
 // The simulated transfer affects every day's balance and never changes the budget.

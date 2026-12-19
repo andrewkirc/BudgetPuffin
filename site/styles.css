@@ -101,7 +101,10 @@ nav a { font-weight: 560; }
 .hero .wrap { min-height: clamp(640px, 48.7vw, 810px); display: flex; align-items: center; padding-bottom: clamp(6rem, 9vw, 10rem); }
 .intro { position: relative; z-index: 1; width: 55%; padding-block: 2rem; }
 .intro p { max-width: 37ch; font-size: clamp(1.1rem, 1.48vw, 1.36rem); line-height: 1.52; margin-block: 1.65rem 2rem; }
-.actions { display: flex; align-items: center; gap: clamp(1.5rem, 2.6vw, 2.3rem); font-size: 1.06rem; }
+.actions { display: flex; align-items: center; flex-wrap: wrap; gap: clamp(1.5rem, 2.6vw, 2.3rem); font-size: 1.06rem; }
+.peek { gap: .65em; }
+.peek span { padding-left: .8em; border-left: 1px solid #ffffff70; font-size: .85em; line-height: 1.15; font-variant-numeric: tabular-nums; }
+.actions .text-link { gap: .35em; }
 .intro .platforms { font-size: .96rem; margin: 1.15rem 0 0; color: #3e6357; }
 .inlet { position: absolute; inset: 0; margin: auto; width: min(100%, 1740px); pointer-events: none; }
 .land { position: absolute; bottom: 0; left: 0; width: 100%; max-width: none; height: 100%; }
@@ -170,6 +173,14 @@ body:has(dialog[open]) { overflow: hidden; }
 #zoom { max-height: calc(96dvh - 168px); margin-inline: auto; border-radius: 6px; }
 dialog .turn { justify-content: center; margin-top: .8rem; }
 
+/* Play the film in the same lightbox style as the screenshot tour. */
+#film { width: min(96%, 1140px, 160dvh); }
+#film .zoom-bar { justify-content: space-between; }
+#film-title { font: 530 1.5rem/1.1 var(--display); letter-spacing: -.03em; }
+#film video { display: block; width: 100%; height: auto; max-height: calc(96dvh - 160px); background: #071a15; border-radius: 9px; }
+.film-tools { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-top: .85rem; flex-wrap: wrap; }
+.film-tools .text-link { gap: .35rem; }
+
 /* Only the June checking example changes. No input leaves the page. */
 .band { background: #e0f2e8; }
 .split { display: grid; grid-template-columns: 1fr 1.15fr; gap: 8%; align-items: center; }
@@ -232,7 +243,8 @@ footer .icon { transform: rotate(-90deg); }
   .intro p { max-width: 33ch; }
   .intro .platforms { margin-top: .8rem; }
   .hero .wrap { min-height: 575px; padding-bottom: 8.4rem; }
-  .actions { font-size: .98rem; gap: 1.1rem; }
+  .actions { font-size: .94rem; gap: .85rem; }
+  .actions .peek { padding-inline: .95rem; }
   .phone { width: 26%; }
   .device-switch button { padding-inline: .85rem; }
   .tour-grid { gap: 3.2%; }
@@ -276,6 +288,12 @@ footer .icon { transform: rotate(-90deg); }
   .privacy { gap: 1rem; }
 }
 @media (max-width: 475px) {
+  .actions { gap: .75rem; font-size: .9rem; }
+  .actions .peek { padding-inline: .9rem; }
+  #film { padding: .75rem; }
+  .film-tools { justify-content: center; gap: .25rem; }
+  .film-tools .device-switch { width: auto; }
+  .film-tools .device-switch button { flex: none; padding-inline: .85rem; }
   .guide { display: flex; flex-direction: column; align-items: stretch; }
   .guide .turn { justify-content: space-between; order: -1; margin-top: -.65rem; }
   .guide small { text-align: center; }
@@ -285,13 +303,24 @@ footer .icon { transform: rotate(-90deg); }
   .zoom-bar { font-size: .9rem; gap: .65rem; }
   footer.wrap { gap: .4rem; font-size: .9rem; }
 }
+@media (max-width: 389px) {
+  .actions .text-link .icon { display: none; }
+}
 @media (max-width: 365px) {
   .brand, footer .brand { font-size: 1.15rem; }
   header.wrap { gap: .5rem; }
   header .outline, .actions { font-size: .88rem; }
-  .actions .solid { padding-inline: 1.12rem; }
   .device-switch button { font-size: .85rem; }
   h1 { font-size: 12.2vw; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #film { padding: .6rem; }
+  #film[open] { display: grid; grid-template-columns: 1fr auto; gap: .5rem; align-items: center; }
+  #film .zoom-bar { display: contents; }
+  #film-title { position: absolute; clip-path: inset(50%); }
+  #close-film { grid-column: 2; grid-row: 1; }
+  #film video { grid-column: 1/-1; grid-row: 2; max-height: calc(96dvh - 84px); }
+  .film-tools { grid-column: 1; grid-row: 1; margin: 0; justify-content: flex-start; font-size: .9rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   :root { scroll-behavior: auto; }
