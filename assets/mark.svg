@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="207 25 137 104">
+  <!-- BudgetPuffin's original Canvas paths from Coast.swift. -->
+  <path fill="#102e36" d="M258 93Q248 41 293 39C321 35 342 61 340 92Q334 139 271 112Z"/>
+  <path fill="#102e36" d="M 254 82 C 253 32 334 24 335 81 L 335 108 L 278 112 Z"/>
+  <path fill="#fffae7" d="M 258 77 C 275 49 323 61 321 88 C 317 113 287 112 272 95 L 260 94 Z"/>
+  <path fill="#bcd7c9" d="M 275 68 Q 308 56 320 79 Q 308 61 275 68"/>
+  <path fill="#102e36" d="M 279 83 L 284 71 Q 286 68 290 73 L 296 81 Q 290 93 280 85 Z M 284 88 L 288 94 L 290 88 Z"/>
+  <circle fill="#f86033" cx="287" cy="80" r="6"/>
+  <circle fill="#102e36" cx="287" cy="80" r="4.6"/>
+  <circle fill="#fffae7" cx="288.3" cy="78.7" r="1.9"/>
+  <path fill="#102e36" d="M 209 106 Q 220 73 259 66 Q 269 73 272 94 Q 248 108 209 106"/>
+  <path fill="#ffbb4b" d="M 211 103 Q 221 77 256 67 Q 266 74 269 94 L 258 98 Z"/>
+  <path fill="#102e36" d="M 237 75 L 254 69 Q 264 76 266 92 L 249 98 Z"/>
+  <path fill="#f86033" d="M 209 105 Q 215 83 237 75 Q 247 86 248 99 Q 229 105 209 105 M 211 106 Q 244 106 266 95 Q 252 111 211 106"/>
+  <path fill="#ffab42" d="M 224 83 Q 233 87 236 99 Q 232 91 222 85 Z"/>
+  <circle fill="#ffbb4b" cx="269" cy="94" r="5.8"/>
+</svg>
