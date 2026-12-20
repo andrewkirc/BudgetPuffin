@@ -172,7 +172,7 @@ extension Plan {
         guard !name.isEmpty, suggestion.amount > 0 else { continue }
         let signedAmount = suggestion.kind == .income ? suggestion.amount : -suggestion.amount
         let requested = cal.startOfDay(for: suggestion.date)
-        let key = normalizedKey(name)
+        let key = normalizedRecurringName(name)
 
         if feed.checkingLinked {
           // Linked checking already imported current-period posted actuals via receiveBank.
@@ -285,7 +285,7 @@ extension Plan {
           start = next
         }
 
-        let key = normalizedKey(name)
+        let key = normalizedRecurringName(name)
         guard
           !hasEquivalentRule(
             key: key, amount: suggestion.amount, start: start, frequency: suggestion.frequency)
@@ -331,7 +331,7 @@ extension Plan {
     schedules.contains { existing in
       existing.rule.amount != 0
         && (existing.rule.amount > 0) == inflow
-        && normalizedKey(existing.rule.name) == key
+        && normalizedRecurringName(existing.rule.name) == key
         && cadenceAligned(existing: existing.rule, with: date, frequency: frequency)
     }
   }
@@ -340,7 +340,7 @@ extension Plan {
     schedules.contains { existing in
       existing.rule.amount != 0
         && (existing.rule.amount > 0) == inflow
-        && normalizedKey(existing.rule.name) == key
+        && normalizedRecurringName(existing.rule.name) == key
     }
   }
 
@@ -351,7 +351,7 @@ extension Plan {
     frequency: Frequency
   ) -> Bool {
     schedules.contains { existing in
-      normalizedKey(existing.rule.name) == key
+      normalizedRecurringName(existing.rule.name) == key
         && existing.rule.amount == signedAmount
         && cadenceAligned(existing: existing.rule, with: start, frequency: frequency)
     }
@@ -360,7 +360,7 @@ extension Plan {
   private func hasExistingRuleMatching(key: String, date: Date, frequency: Frequency) -> Bool {
     rules.contains { existing in
       existing.amount > 0
-        && normalizedKey(existing.name) == key
+        && normalizedRecurringName(existing.name) == key
         && cadenceAligned(existing: existing, with: date, frequency: frequency)
     }
   }
@@ -372,7 +372,7 @@ extension Plan {
     frequency: Frequency
   ) -> Bool {
     rules.contains { existing in
-      normalizedKey(existing.name) == key
+      normalizedRecurringName(existing.name) == key
         && existing.amount == amount
         && cadenceAligned(existing: existing, with: start, frequency: frequency)
     }
@@ -385,7 +385,7 @@ extension Plan {
     today: Date
   ) -> [PaymentSuggestion] {
     let grouped = Dictionary(grouping: rows) {
-      CheckingGroupKey(name: normalizedKey($0.name), inflow: $0.amount > 0)
+      CheckingGroupKey(name: normalizedRecurringName($0.name), inflow: $0.amount > 0)
     }
     let postedChecking = feed.checkingTransactions.filter { !$0.pending }
     let periodFloor = cal.startOfDay(for: periodStart)
@@ -570,7 +570,7 @@ extension Plan {
     // this series belongs to that linked card rather than an unlinked bill.
     let tol = occurrenceTolerance(for: frequency)
     if matchedCardPayments.contains(where: {
-      normalizedKey($0.name) == key && $0.date > last.date
+      normalizedRecurringName($0.name) == key && $0.date > last.date
         && abs(daysBetween($0.date, nextDate)) <= tol
     }) {
       return nil
@@ -637,7 +637,7 @@ extension Plan {
     card: Card,
     today: Date
   ) -> [PaymentSuggestion] {
-    let grouped = Dictionary(grouping: purchases) { normalizedKey($0.name) }
+    let grouped = Dictionary(grouping: purchases) { normalizedRecurringName($0.name) }
     let periodFloor = cal.startOfDay(for: periodStart)
     let reversedChargeIDs = Set(charges.compactMap(\.reversalOf))
     let cardCharges = charges.filter {
@@ -670,13 +670,13 @@ extension Plan {
         let chargeDay = cal.startOfDay(for: charge.purchaseDate)
         return chargeDay >= periodFloor
           && chargeDay > last.date
-          && normalizedKey(charge.name) == key
+          && normalizedRecurringName(charge.name) == key
           && abs(daysBetween(chargeDay, nextDate)) <= tol
       }
       let alreadyPendingInHistory = pendingPurchases.contains { row in
         row.date >= periodFloor
           && row.date > last.date
-          && normalizedKey(row.name) == key
+          && normalizedRecurringName(row.name) == key
           && abs(daysBetween(row.date, nextDate)) <= tol
       }
       if alreadyInCharges || alreadyPendingInHistory {
@@ -916,13 +916,13 @@ private func hasMatchingPostedChecking(
   periodStart: Date,
   today: Date
 ) -> Bool {
-  let key = normalizedKey(name)
+  let key = normalizedRecurringName(name)
   let tol = occurrenceTolerance(for: frequency)
   return postedChecking.contains { tx in
     guard !tx.pending, tx.amount.signum() == signedAmount.signum() else { return false }
     let txDay = cal.startOfDay(for: tx.date)
     guard txDay >= periodStart && txDay <= today else { return false }
-    let sameIdentity = historyIDs.contains(tx.id) || normalizedKey(tx.name) == key
+    let sameIdentity = historyIDs.contains(tx.id) || normalizedRecurringName(tx.name) == key
     guard sameIdentity else { return false }
     if frequency == .once {
       return txDay == occurrenceDate && tx.amount == signedAmount
@@ -941,13 +941,13 @@ private func hasNewerPostedChecking(
   periodStart: Date,
   today: Date
 ) -> Bool {
-  let key = normalizedKey(name)
+  let key = normalizedRecurringName(name)
   let tol = occurrenceTolerance(for: frequency)
   return postedChecking.contains { tx in
     guard !tx.pending, tx.amount.signum() == signedAmount.signum() else { return false }
     let txDay = cal.startOfDay(for: tx.date)
     guard txDay >= periodStart && txDay <= today && txDay > lastHistoryDate else { return false }
-    return normalizedKey(tx.name) == key && abs(daysBetween(txDay, occurrenceDate)) <= tol
+    return normalizedRecurringName(tx.name) == key && abs(daysBetween(txDay, occurrenceDate)) <= tol
   }
 }
 
@@ -962,13 +962,13 @@ private func hasMatchingPeriodCharge(
   periodStart: Date,
   today: Date
 ) -> Bool {
-  let key = normalizedKey(name)
+  let key = normalizedRecurringName(name)
   let tol = occurrenceTolerance(for: frequency)
   return activeCharges.contains { charge in
     if let card, charge.card != card { return false }
     let chargeDay = cal.startOfDay(for: charge.purchaseDate)
     guard chargeDay >= periodStart && chargeDay <= today else { return false }
-    let sameIdentity = historyChargeIDs.contains(charge.id) || normalizedKey(charge.name) == key
+    let sameIdentity = historyChargeIDs.contains(charge.id) || normalizedRecurringName(charge.name) == key
     guard sameIdentity else { return false }
     if frequency == .once {
       return chargeDay == occurrenceDate && charge.mine == amount
@@ -1261,6 +1261,20 @@ private func averageCents(_ values: [Int]) -> Int {
 
 // MARK: - Text Normalization & Classification
 
+private let variableTokenPatterns: [NSRegularExpression] = [
+  // Strip embedded dates (YYYY-MM-DD, MM/DD/YYYY, MM/DD, MM-DD).
+  #"\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b"#,
+  // Strip reference/confirmation/trace/transaction codes.
+  #"\b(?:ref|conf|confirmation|trace|auth|seq|txn|ppd|web|id)\s*[:#-]?\s*[a-z0-9]{3,}\b"#,
+  // Strip processor suffixes like *AB1234 or #98213 (3+ chars), keeping short labels like "1", "2".
+  #"[*#]\s*[a-z0-9]{3,}\b"#,
+  // Strip long standalone numeric tokens (5+ digits), keeping 4-digit account suffixes & short indices.
+  #"\b\d{5,}\b"#,
+].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+
+private let variableTokenTrimCharacters = CharacterSet.whitespacesAndNewlines
+  .union(CharacterSet(charactersIn: "-*#/.:"))
+
 private func cleanDisplayName(_ raw: String) -> String {
   raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
 }
@@ -1277,39 +1291,20 @@ private func suggestedDisplayName(for list: [BankTransaction]) -> String {
 private func stripVariableTokens(_ raw: String) -> String {
   var text = cleanDisplayName(raw)
   guard !text.isEmpty else { return "" }
-  // Strip embedded dates (YYYY-MM-DD, MM/DD/YYYY, MM/DD, MM-DD).
-  text = replacingMatches(
-    in: text,
-    pattern: #"\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\b|\b\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?\b"#,
-    with: " ")
-  // Strip reference/confirmation/trace/transaction codes.
-  text = replacingMatches(
-    in: text,
-    pattern:
-      #"\b(?:ref|conf|confirmation|trace|auth|seq|txn|ppd|web|id)\s*[:#-]?\s*[a-z0-9]{3,}\b"#,
-    with: " ")
-  // Strip processor suffixes like *AB1234 or #98213 (3+ chars), keeping short labels like "1", "2".
-  text = replacingMatches(in: text, pattern: #"[*#]\s*[a-z0-9]{3,}\b"#, with: " ")
-  // Strip long standalone numeric tokens (5+ digits), keeping 4-digit account suffixes & short indices.
-  text = replacingMatches(in: text, pattern: #"\b\d{5,}\b"#, with: " ")
-  let cleaned = text.trimmingCharacters(
-    in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "-*#/.:")))
+  for regex in variableTokenPatterns {
+    let range = NSRange(text.startIndex..<text.endIndex, in: text)
+    text = regex.stringByReplacingMatches(
+      in: text, options: [], range: range, withTemplate: " ")
+  }
+  let cleaned = text.trimmingCharacters(in: variableTokenTrimCharacters)
   return cleanDisplayName(cleaned)
 }
 
-private func normalizedKey(_ raw: String) -> String {
-  let stripped = stripVariableTokens(raw).lowercased()
-  return stripped.isEmpty ? cleanDisplayName(raw).lowercased() : stripped
-}
-
-private func replacingMatches(in text: String, pattern: String, with replacement: String) -> String
-{
-  guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
-    return text
-  }
-  let range = NSRange(text.startIndex..<text.endIndex, in: text)
-  return regex.stringByReplacingMatches(
-    in: text, options: [], range: range, withTemplate: replacement)
+func normalizedRecurringName(_ raw: String) -> String {
+  let clean = cleanDisplayName(raw)
+  guard !clean.isEmpty else { return "" }
+  let stripped = stripVariableTokens(clean)
+  return (stripped.isEmpty ? clean : stripped).lowercased()
 }
 
 private func normalizedWords(_ raw: String) -> (text: String, tokens: Set<String>) {
@@ -1327,8 +1322,8 @@ private func containsPhrase(_ normalizedText: String, _ phrase: String) -> Bool 
 }
 
 private func merchantsRelated(_ a: String, _ b: String) -> Bool {
-  let keyA = normalizedKey(a)
-  let keyB = normalizedKey(b)
+  let keyA = normalizedRecurringName(a)
+  let keyB = normalizedRecurringName(b)
   if !keyA.isEmpty && keyA == keyB { return true }
   let stopWords: Set<String> = [
     "refund", "refunded", "return", "returned", "reversal", "reversed", "credit",

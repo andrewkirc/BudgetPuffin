@@ -10,6 +10,7 @@ import Foundation
     verifyCardPayoffEditableAndExclusion()
     verifyAddAnotherBankAndNoOverwrite()
     verifyFarFutureSharedCardsAndOverflowProtection()
+    verifyNormalizedNameReconciliationAndControls()
     print("Recurring payment detection, review application, midmonth and overflow checks passed")
   }
 
@@ -937,5 +938,218 @@ import Foundation
       PaymentSuggestion(kind: .bill, name: "Test", amount: 1_000, date: snapshot, frequency: .once)
     ])
     precondition((demo.schedules.count, demo.rules.count) == demoCount)
+  }
+
+  static func verifyNormalizedNameReconciliationAndControls() {
+    func syncChecking(
+      _ plan: inout Plan, on date: Date, balance: Int, from start: Date? = nil,
+      _ rows: [BankTransaction]
+    ) {
+      let acc = BankAccount(
+        id: "chk", name: "Checking", currency: "USD", balance: balance, available: nil, updated: date
+      )
+      if !plan.feed.checkingLinked {
+        plan.feed.linked = true
+        plan.feed.accounts = [acc]
+        precondition(plan.mapBank(["chk": .checking]))
+      }
+      plan.receiveBank(
+        BankBatch(accounts: [acc], transactions: rows),
+        window: DateInterval(start: start ?? plan.periodStart, end: date), now: date)
+    }
+
+    func checkingPlan(on date: Date, balance: Int = 300_000, _ rows: [BankTransaction] = []) -> Plan
+    {
+      var p = Plan.personal(on: date)
+      syncChecking(&p, on: date, balance: balance, rows)
+      return p
+    }
+
+    // Real import -> detection -> review -> automatic budget (variable ref, date, and 3-char name).
+    let jul10 = makeDate(2026, 7, 10)
+    let history = [
+      tx(
+        "pay-jun", account: "chk", date: makeDate(2026, 6, 1), name: "ACME REF ABC123 PAYROLL",
+        amount: 200_000),
+      tx(
+        "pay-jul", account: "chk", date: makeDate(2026, 7, 1), name: "ACME REF DEF456 PAYROLL",
+        amount: 220_000),
+      tx(
+        "util-jun", account: "chk", date: makeDate(2026, 6, 5), name: "CITY UTIL 06/05 BILL",
+        amount: -10_000),
+      tx(
+        "util-jul", account: "chk", date: makeDate(2026, 7, 5), name: "CITY UTIL 07/05 BILL",
+        amount: -12_500),
+      tx(
+        "att-jun", account: "chk", date: makeDate(2026, 6, 8), name: "ATT REF AAA111",
+        amount: -7_000),
+      tx(
+        "att-jul", account: "chk", date: makeDate(2026, 7, 8), name: "ATT REF BBB222",
+        amount: -8_000),
+    ]
+    var plan = checkingPlan(on: jul10, history.filter { $0.date >= makeDate(2026, 7, 1) })
+    plan.minimumChecking = 50_000
+
+    let found = plan.paymentSuggestions(from: history)
+    let payroll = found.first { $0.name == "ACME PAYROLL" }!
+    let util = found.first { $0.name == "CITY UTIL BILL" }!
+    let att = found.first { $0.name == "ATT" }!
+    precondition(
+      payroll.kind == .income && payroll.amount == 210_000 && payroll.frequency == .monthly
+        && payroll.date == makeDate(2026, 8, 1) && payroll.variable)
+    precondition(
+      util.kind == .bill && util.amount == 11_250 && util.date == makeDate(2026, 8, 5)
+        && util.variable)
+    precondition(
+      att.kind == .bill && att.amount == 7_500 && att.date == makeDate(2026, 8, 8) && att.variable)
+
+    plan.applyReviewedPayments(found)
+    let julBudget = plan.automaticBudget!
+    precondition(
+      julBudget.income == 220_000 && julBudget.bills == 20_500 && julBudget.spending == 0
+        && julBudget.remaining == 199_500)
+
+    // Early payroll on Jul 30 reconciles Aug 1 so it is not forecast again or inflating cushion.
+    var earlyPlan = plan
+    earlyPlan.schedules.append(
+      CashSchedule(
+        rule: Rule(
+          name: "Rent", amount: -250_000, start: makeDate(2026, 8, 2), frequency: .once)))
+    let jul30 = makeDate(2026, 7, 30)
+    earlyPlan.advance(to: jul30)
+    syncChecking(
+      &earlyPlan, on: jul30, balance: 280_000, from: jul10,
+      [
+        tx(
+          "pay-aug-early", account: "chk", date: jul30, name: "ACME REF GHI789 PAYROLL",
+          amount: 220_000)
+      ])
+    let earlyBudget = earlyPlan.automaticBudget!
+    precondition(
+      earlyBudget.income == 220_000 && earlyBudget.bills == 20_500
+        && earlyBudget.available == 0 && earlyBudget.lowestBalance <= 30_000)
+    precondition(
+      !earlyPlan.flows.contains { $0.name == "ACME PAYROLL" && $0.date == makeDate(2026, 8, 1) })
+
+    // Rolling into Aug 1 and Aug 2 still recognizes the Jul 30 early deposit without re-forecasting.
+    for day in [makeDate(2026, 8, 1), makeDate(2026, 8, 2)] {
+      earlyPlan.advance(to: day)
+      let b = earlyPlan.automaticBudget!
+      precondition(b.income == 220_000 && earlyPlan.overdueCash.isEmpty)
+      precondition(
+        !earlyPlan.flows.contains { $0.name == "ACME PAYROLL" && $0.date == makeDate(2026, 8, 1) })
+    }
+
+    // Next-month repeats: on-time payroll, early posted variable bill, and pending short-name bill.
+    var augEarly = plan
+    let aug4 = makeDate(2026, 8, 4)
+    augEarly.advance(to: aug4)
+    syncChecking(
+      &augEarly, on: aug4, balance: 400_000,
+      [
+        tx(
+          "pay-aug", account: "chk", date: makeDate(2026, 8, 1), name: "ACME REF GHI789 PAYROLL",
+          amount: 215_000),
+        tx("util-aug", account: "chk", date: aug4, name: "CITY UTIL 08/04 BILL", amount: -13_000),
+        tx(
+          "att-aug-pend", account: "chk", date: aug4, name: "ATT REF CCC333", amount: -8_200,
+          pending: true),
+      ])
+    let augEarlyBudget = augEarly.automaticBudget!
+    precondition(
+      augEarlyBudget.income == 215_000 && augEarlyBudget.bills == 21_200
+        && augEarlyBudget.spending == 0 && augEarly.overdueCash.isEmpty)
+    precondition(
+      !augEarly.flows.contains { $0.name == "CITY UTIL BILL" && $0.date == makeDate(2026, 8, 5) })
+    precondition(
+      !augEarly.flows.contains { $0.name == "ATT" && $0.date == makeDate(2026, 8, 8) }
+        && augEarly.flows.contains { $0.name == "Pending · ATT REF CCC333" && $0.amount == -8_200 })
+
+    // Late posted repeats (Pass 4a) and manually cleared variable bill (Pass 2).
+    var augLate = plan
+    let aug8 = makeDate(2026, 8, 8)
+    augLate.advance(to: aug8)
+    syncChecking(
+      &augLate, on: aug8, balance: 400_000,
+      [
+        tx(
+          "pay-aug-late", account: "chk", date: makeDate(2026, 8, 3),
+          name: "ACME REF JKL012 PAYROLL", amount: 215_000),
+        tx(
+          "util-aug-late", account: "chk", date: makeDate(2026, 8, 7),
+          name: "CITY UTIL 08/07 BILL", amount: -13_000),
+        tx("att-aug-on", account: "chk", date: aug8, name: "ATT REF CCC333", amount: -8_200),
+      ])
+    let augLateBudget = augLate.automaticBudget!
+    precondition(
+      augLateBudget.income == 215_000 && augLateBudget.bills == 21_200
+        && augLateBudget.spending == 0 && augLate.overdueCash.isEmpty)
+
+    var clearedPlan = plan
+    let aug6 = makeDate(2026, 8, 6)
+    clearedPlan.advance(to: aug6)
+    let utilSchedule = clearedPlan.schedules.first { $0.rule.name == "CITY UTIL BILL" }!
+    clearedPlan.clearCash(utilSchedule, date: makeDate(2026, 8, 5))
+    syncChecking(
+      &clearedPlan, on: aug6, balance: 400_000,
+      [
+        tx(
+          "util-aug-clr", account: "chk", date: makeDate(2026, 8, 5), name: "CITY UTIL 08/05 BILL",
+          amount: -13_000)
+      ])
+    precondition(clearedPlan.automaticBudget!.bills == 20_500 && clearedPlan.automaticBudget!.spending == 0)
+
+    // Pass 6e keeps raw matching: different ref-code transfers do not cancel; raw pairs still do.
+    let refundCtrl = checkingPlan(
+      on: jul10,
+      [
+        tx(
+          "tx-out-ref", account: "chk", date: makeDate(2026, 7, 3),
+          name: "Online Transfer REF 111111", amount: -50_000),
+        tx(
+          "tx-in-ref", account: "chk", date: makeDate(2026, 7, 5),
+          name: "Online Transfer REF 222222", amount: 50_000),
+        tx(
+          "z-out", account: "chk", date: makeDate(2026, 7, 4), name: "Zelle REF 333333",
+          amount: -10_000),
+        tx(
+          "z-in", account: "chk", date: makeDate(2026, 7, 6), name: "Zelle REF 444444",
+          amount: 10_000),
+        tx(
+          "tx-out-raw", account: "chk", date: makeDate(2026, 7, 4), name: "Online Transfer",
+          amount: -20_000),
+        tx(
+          "tx-in-raw", account: "chk", date: makeDate(2026, 7, 6), name: "Online Transfer",
+          amount: 20_000),
+        tx("tgt-buy", account: "chk", date: makeDate(2026, 7, 4), name: "Target", amount: -4_500),
+        tx("tgt-ref", account: "chk", date: makeDate(2026, 7, 6), name: "Target", amount: 4_500),
+      ])
+    precondition(refundCtrl.automaticBudget!.spending == 60_000)
+
+    // Anti-match controls: 1-char, numeric-only, ref-only, empty, short substring, numbered, transfer.
+    var guardCtrl = checkingPlan(
+      on: jul10,
+      [
+        tx("n-a", account: "chk", date: jul10, name: "A REF AAA111", amount: -6_000),
+        tx("n-num", account: "chk", date: jul10, name: "123 REF BBB222", amount: -6_000),
+        tx("n-ref", account: "chk", date: jul10, name: "REF DDD444", amount: -6_000),
+        tx("n-empty", account: "chk", date: jul10, name: "   ", amount: -6_000),
+        tx("n-gas", account: "chk", date: jul10, name: "Gas Station", amount: -6_000),
+        tx("n-auto2", account: "chk", date: jul10, name: "Auto loan 2", amount: -32_000),
+        tx("n-xfer", account: "chk", date: jul10, name: "Transfer from Savings", amount: 210_000),
+      ])
+    let jul12 = makeDate(2026, 7, 12)
+    guardCtrl.schedules = [
+      ("A", -5_000, jul12), ("123", -5_000, jul12), ("REF CCC333", -5_000, jul12),
+      ("   ", -5_000, jul12), ("Gas", -5_000, jul12), ("Auto loan 1", -25_000, jul12),
+      ("ACME PAYROLL", 210_000, jul10),
+    ].map {
+      CashSchedule(rule: Rule(name: $0.0, amount: $0.1, start: $0.2, frequency: .monthly))
+    }
+    let guardBudget = guardCtrl.automaticBudget!
+    precondition(
+      guardBudget.bills == 50_000 && guardBudget.spending == 62_000
+        && guardBudget.income == 210_000)
+    precondition(guardCtrl.flows.contains { $0.name == "ACME PAYROLL" && $0.date == jul10 })
   }
 }

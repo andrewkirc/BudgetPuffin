@@ -201,7 +201,8 @@ extension BudgetBackup {
     }
     guard
       p.feed.checkingMatches.allSatisfy({
-        p.feed.records[$0.key]?.status == .checking && p.cleared.contains($0.value)
+        p.feed.records[$0.key]?.status == .checking && date($0.value.date)
+          && p.cleared.contains($0.value.key)
       }), distinct(book.ledgers), book.ledgers.allSatisfy(validLedger),
       validFinances(book.finances, ids: ids)
     else { throw Problem.invalid }

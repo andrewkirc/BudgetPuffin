@@ -315,7 +315,10 @@ struct CashSchedule: Identifiable, Codable {
   var rule: Rule
   var exceptions: Set<Date> = []
   var id: UUID { rule.id }
-  func key(_ date: Date) -> String { id.uuidString + String(Int(date.timeIntervalSince1970)) }
+  static func key(scheduleID: UUID, date: Date) -> String {
+    scheduleID.uuidString + String(Int(date.timeIntervalSince1970))
+  }
+  func key(_ date: Date) -> String { Self.key(scheduleID: id, date: date) }
   func dates(through end: Date) -> [Date] {
     rule.dates(through: end).filter { !exceptions.contains($0) }
   }
@@ -537,7 +540,7 @@ extension Plan {
   }
 
   mutating func undoCash(_ key: String) {
-    guard !feed.checkingMatches.values.contains(key) else { return }
+    guard !feed.checkingMatches.values.contains(where: { $0.key == key }) else { return }
     cleared.remove(key)
     cashHistory.removeAll { $0.id == key }
   }

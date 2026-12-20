@@ -14,6 +14,7 @@ import Foundation
     checkMidmonthAndRollover()
     checkSplitsAndRefunds()
     checkCheckingPostedPendingAndOverdue()
+    try checkExplicitCheckingMatches()
     checkTransfersAndCardPayments()
     try checkEditsCapBufferAndCodable()
     print("Automatic budget invariants, timing, rounding, reconciliation and edge cases passed")
@@ -907,5 +908,262 @@ import Foundation
     precondition(
       fromPlist.minimumChecking == p.minimumChecking
         && fromPlist.automaticBudget == p.automaticBudget)
+  }
+
+  static func checkExplicitCheckingMatches() throws {
+    let jun10 = date(2026, 6, 10)
+    let jul10 = date(2026, 7, 10)
+
+    func tx(_ id: String, _ day: Date, _ name: String, _ amount: Int) -> BankTransaction {
+      BankTransaction(id: id, account: "chk", date: day, name: name, amount: amount, pending: false)
+    }
+
+    func sched(
+      _ name: String, _ amount: Int, _ start: Date, _ frequency: Frequency = .once,
+      until: Date = horizon
+    ) -> CashSchedule {
+      CashSchedule(
+        rule: Rule(name: name, amount: amount, start: start, frequency: frequency, until: until))
+    }
+
+    func linkedPlan(
+      on day: Date, checking: Int = 300_000, schedules: [CashSchedule], txs: [BankTransaction]
+    ) -> Plan {
+      var p = Plan.personal(on: day)
+      p.feed.linked = true
+      p.feed.accounts = [
+        BankAccount(
+          id: "chk", name: "Checking", currency: "USD", balance: checking, available: nil,
+          updated: day)
+      ]
+      precondition(p.mapBank(["chk": .checking]))
+      p.schedules = schedules
+      p.receiveTransactions(txs, for: .checking)
+      return p
+    }
+
+    func match(_ p: inout Plan, _ txID: String, to scheduleID: UUID, on occDate: Date) {
+      let row = p.feed.checkingTransactions.first { $0.id == txID }!
+      let occ = p.bankOccurrences(for: row).first {
+        $0.id == scheduleID && cal.startOfDay(for: $0.date) == cal.startOfDay(for: occDate)
+      }!
+      precondition(p.matchChecking(txID, occurrence: occ))
+    }
+
+    func check(
+      _ p: Plan, income: Int, bills: Int, spending: Int = 0, available: Int? = nil,
+      overdue: Int = 0, _ label: String
+    ) {
+      let b = p.automaticBudget!
+      precondition(
+        b.income == income && b.bills == bills && b.spending == spending
+          && b.remaining == income - bills - spending,
+        "[\(label)] got income=\(b.income) bills=\(b.bills) spending=\(b.spending) rem=\(b.remaining)")
+      if let available {
+        precondition(b.available == available, "[\(label)] available \(b.available) != \(available)")
+      }
+      precondition(p.overdueCash.count == overdue, "[\(label)] overdue \(p.overdueCash.count) != \(overdue)")
+      assertFlowInvariants(p, label: label)
+    }
+
+    // 1. Schedule removal (bill & income), backup/restore + date validation, rollover, and undo.
+    let pay1 = sched("Payroll", 300_000, date(2026, 6, 5))
+    let rent1 = sched("Rent", -120_000, date(2026, 6, 1))
+    var removed = linkedPlan(
+      on: jun10, checking: 300_000, schedules: [pay1, rent1],
+      txs: [
+        tx("pay", date(2026, 6, 5), "ACME DIRECT DEP", 300_000),
+        tx("rent", date(2026, 6, 1), "CEDAR HILL MGMT", -120_000),
+      ])
+    match(&removed, "pay", to: pay1.id, on: date(2026, 6, 5))
+    match(&removed, "rent", to: rent1.id, on: date(2026, 6, 1))
+    check(removed, income: 300_000, bills: 120_000, available: 180_000, "match-baseline")
+
+    removed.schedules.removeAll { $0.id == rent1.id }
+    check(removed, income: 300_000, bills: 120_000, available: 180_000, "match-bill-removed")
+    removed.schedules.removeAll { $0.id == pay1.id }
+    check(removed, income: 300_000, bills: 120_000, available: 180_000, "match-income-removed")
+    precondition(
+      !removed.flows.contains {
+        $0.name != "Opening checking" && ($0.amount == -120_000 || $0.amount == 300_000)
+      })
+
+    // Encrypted backup/restore preserves orphaned matches and rejects invalid match dates.
+    var book = BudgetBook.personal(on: jun10)
+    book.plan = removed
+    let backup = try BudgetBackup(book: book)
+    let restored = try BudgetBackup.open(backup.file, code: backup.code).plan
+    precondition(!restored.feed.linked && restored.automaticBudget == removed.automaticBudget)
+    assertFlowInvariants(restored, label: "match-backup-restore")
+
+    var badBook = book
+    let badMatch = CheckingMatch(
+      scheduleID: rent1.id, date: Date(timeIntervalSince1970: 8_000_000_000))
+    badBook.plan.feed.checkingMatches["rent"] = badMatch
+    badBook.plan.cleared.insert(badMatch.key)
+    precondition((try? BudgetBackup(book: badBook)) == nil)
+
+    var rolled = removed
+    rolled.advance(to: date(2026, 7, 1))
+    check(rolled, income: 0, bills: 0, available: 0, "match-removed-rollover")
+
+    var undone = removed
+    precondition(undone.matchChecking("rent", occurrence: nil))
+    check(undone, income: 300_000, bills: 0, spending: 120_000, available: 180_000, "match-undo-bill")
+    precondition(undone.matchChecking("pay", occurrence: nil))
+    check(undone, income: 0, bills: 0, spending: 120_000, available: 0, "match-undo-income")
+
+    // 2. Same-schedule near-date edits (Jul 5->6 rent, Jul 3->11 pay), undo, distinct cycles & other schedules.
+    let julPay = sched("Payroll", 300_000, date(2026, 7, 3), .monthly, until: date(2031, 7, 10))
+    let julRent = sched("Rent", -120_000, date(2026, 7, 5), .monthly, until: date(2031, 7, 10))
+    var edited = linkedPlan(
+      on: jul10, checking: 400_000, schedules: [julPay, julRent],
+      txs: [
+        tx("p", date(2026, 7, 3), "Payroll", 300_000),
+        tx("r", date(2026, 7, 5), "Rent", -120_000),
+      ])
+    match(&edited, "p", to: julPay.id, on: date(2026, 7, 3))
+    match(&edited, "r", to: julRent.id, on: date(2026, 7, 5))
+    check(edited, income: 300_000, bills: 120_000, available: 180_000, "jul-edit-baseline")
+
+    // Shift rent Jul 5 -> Jul 6 and pay Jul 3 -> Jul 11 (tomorrow): no double-count, Aug cycles stay due.
+    edited.schedules[1].rule.start = date(2026, 7, 6)
+    check(edited, income: 300_000, bills: 120_000, available: 180_000, "jul-rent-5-to-6")
+    precondition(
+      edited.flows.filter { $0.schedule == julRent.id }.map(\.date) == [date(2026, 8, 6)])
+
+    edited.schedules[0].rule.start = date(2026, 7, 11)
+    check(edited, income: 300_000, bills: 120_000, available: 180_000, "jul-pay-3-to-11")
+    precondition(!edited.flows.contains { $0.schedule == julPay.id })
+    var augEdited = edited
+    augEdited.advance(to: date(2026, 8, 1))
+    check(augEdited, income: 300_000, bills: 120_000, "aug-cycles-after-jul-edits")
+
+    // Independent schedule on Jul 6 (different schedule ID) is never swallowed.
+    var withOther = edited
+    let otherBill = sched("Storage", -25_000, date(2026, 7, 6))
+    withOther.schedules.append(otherBill)
+    check(withOther, income: 300_000, bills: 145_000, overdue: 1, "jul-independent-schedule")
+
+    // Separate later payment outside the tight edit window (Jul 20, +15d) stays due.
+    var laterDue = edited
+    laterDue.schedules[1].rule.start = date(2026, 7, 20)
+    check(laterDue, income: 300_000, bills: 240_000, "jul-rent-later-payment-due")
+    precondition(
+      laterDue.flows.contains { $0.schedule == julRent.id && $0.date == date(2026, 7, 20) })
+
+    // Undo after shifting pay to Jul 11 frees the Jul 11 upcoming occurrence cleanly.
+    var undoEdited = edited
+    precondition(undoEdited.matchChecking("p", occurrence: nil))
+    check(undoEdited, income: 300_000, bills: 120_000, "jul-pay-undo-after-edit")
+    precondition(
+      undoEdited.flows.contains { $0.schedule == julPay.id && $0.date == date(2026, 7, 11) })
+
+    // 3. Disable/reactivate, biweekly next-cycle preservation, frequency change, replacement, & type flip.
+    let biPay = sched("Payroll", 300_000, date(2026, 6, 5), .biweekly, until: date(2031, 6, 10))
+    let moRent = sched("Rent", -120_000, date(2026, 6, 1), .monthly, until: date(2031, 6, 10))
+    var rep = linkedPlan(
+      on: jun10, checking: 500_000, schedules: [biPay, moRent],
+      txs: [
+        tx("p", date(2026, 6, 5), "ACME DIRECT DEP", 310_000),
+        tx("r", date(2026, 6, 1), "CEDAR HILL MGMT", -125_000),
+      ])
+    match(&rep, "p", to: biPay.id, on: date(2026, 6, 5))
+    match(&rep, "r", to: moRent.id, on: date(2026, 6, 1))
+    let repActive = rep.automaticBudget!
+    check(rep, income: 610_000, bills: 125_000, "repeating-active")
+
+    // Toggle both off -> variable actuals stay, future occurrences pause; reactivate -> exact restore.
+    rep.schedules[0].rule.active = false
+    check(rep, income: 310_000, bills: 125_000, available: 185_000, "repeating-pay-disabled")
+    precondition(!rep.flows.contains { $0.schedule == biPay.id })
+    rep.schedules[1].rule.active = false
+    check(rep, income: 310_000, bills: 125_000, available: 185_000, "repeating-both-disabled")
+    precondition(!rep.flows.contains { $0.schedule == moRent.id })
+    rep.schedules[0].rule.active = true
+    rep.schedules[1].rule.active = true
+    precondition(rep.automaticBudget == repActive)
+    assertFlowInvariants(rep, label: "repeating-reactivated")
+
+    // Advancing biweekly start to next cycle (Jun 5 -> Jun 19) keeps Jun 19 due; shifting to Jul 3 keeps Jun 5 once.
+    var nextCycle = rep
+    nextCycle.schedules[0].rule.start = date(2026, 6, 19)
+    check(nextCycle, income: 610_000, bills: 125_000, "biweekly-next-cycle-preserved")
+    precondition(
+      nextCycle.flows.contains { $0.schedule == biPay.id && $0.date == date(2026, 6, 19) })
+
+    nextCycle.schedules[0].rule.start = date(2026, 7, 3)
+    nextCycle.schedules[1].rule.start = date(2026, 7, 1)
+    check(nextCycle, income: 310_000, bills: 125_000, "start-shifted-next-month-no-4c-dup")
+
+    // Replacement schedule starting next month never double-counts via Pass 4c.
+    var replaced = rep
+    replaced.schedules.removeAll { $0.id == moRent.id }
+    replaced.schedules.append(
+      sched("Cedar Hill Mgmt", -125_000, date(2026, 7, 1), .monthly, until: replaced.limit))
+    check(replaced, income: 610_000, bills: 125_000, "replacement-next-month")
+
+    // Flipping schedule type (Income <-> Bill) keeps each posted actual's sign.
+    var flipped = rep
+    flipped.schedules[0].rule.frequency = .once
+    flipped.schedules[0].rule.amount = -300_000
+    flipped.schedules[1].rule.frequency = .once
+    flipped.schedules[1].rule.amount = 120_000
+    check(flipped, income: 310_000, bills: 125_000, available: 185_000, "type-flipped")
+
+    // Changing biweekly -> monthly after matching both Jun 5 & Jun 19 preserves both actuals.
+    let fPay = sched("Payroll", 300_000, date(2026, 6, 5), .biweekly, until: date(2031, 6, 20))
+    var freq = linkedPlan(
+      on: date(2026, 6, 20), checking: 600_000, schedules: [fPay],
+      txs: [
+        tx("p1", date(2026, 6, 5), "ACME DIRECT DEP", 300_000),
+        tx("p2", date(2026, 6, 19), "ACME DIRECT DEP", 305_000),
+      ])
+    match(&freq, "p1", to: fPay.id, on: date(2026, 6, 5))
+    match(&freq, "p2", to: fPay.id, on: date(2026, 6, 19))
+    freq.schedules[0].rule.frequency = .monthly
+    check(freq, income: 605_000, bills: 0, "frequency-biweekly-to-monthly")
+
+    // 4. Cross-month explicit matches preserve occurrence-period attribution across removal, edit & rollover.
+    let cPay = sched("Pay", 300_000, jun10)
+    let junRent = sched("Rent", -120_000, date(2026, 6, 1))
+    var earlyJun = linkedPlan(
+      on: date(2026, 5, 30), schedules: [cPay, junRent],
+      txs: [tx("m30", date(2026, 5, 30), "CEDAR HILL MGMT", -120_000)])
+    earlyJun.advance(to: jun10)
+    match(&earlyJun, "m30", to: junRent.id, on: date(2026, 6, 1))
+    check(earlyJun, income: 300_000, bills: 120_000, "cross-early-live")
+    earlyJun.schedules.removeAll { $0.id == junRent.id }
+    check(earlyJun, income: 300_000, bills: 120_000, "cross-early-removed")
+    earlyJun.advance(to: date(2026, 7, 1))
+    check(earlyJun, income: 0, bills: 0, "cross-early-rollover")
+
+    let mayRent = sched("Rent", -120_000, date(2026, 5, 31))
+    var lateMay = linkedPlan(
+      on: jun10, schedules: [cPay, mayRent],
+      txs: [tx("j1", date(2026, 6, 1), "CEDAR HILL MGMT", -120_000)])
+    match(&lateMay, "j1", to: mayRent.id, on: date(2026, 5, 31))
+    check(lateMay, income: 300_000, bills: 0, "cross-late-live")
+    lateMay.schedules.removeAll { $0.id == mayRent.id }
+    check(lateMay, income: 300_000, bills: 0, "cross-late-removed")
+
+    let j30Pay = sched("Pay", 300_000, date(2026, 6, 30))
+    let jul1Rent = sched("Rent", -120_000, date(2026, 7, 1))
+    var earlyJul = linkedPlan(
+      on: date(2026, 6, 30), schedules: [j30Pay, jul1Rent],
+      txs: [tx("j29", date(2026, 6, 29), "CEDAR HILL MGMT", -120_000)])
+    match(&earlyJul, "j29", to: jul1Rent.id, on: date(2026, 7, 1))
+    check(earlyJul, income: 300_000, bills: 0, "cross-next-live")
+    var earlyJulEdited = earlyJul
+    earlyJulEdited.schedules[1].rule.start = date(2026, 7, 2)
+    check(earlyJulEdited, income: 300_000, bills: 0, "cross-next-edited-june")
+    precondition(!earlyJulEdited.flows.contains { $0.schedule == jul1Rent.id })
+    earlyJulEdited.advance(to: date(2026, 7, 1))
+    check(earlyJulEdited, income: 0, bills: 120_000, "cross-next-edited-july")
+
+    earlyJul.schedules.removeAll { $0.id == jul1Rent.id }
+    check(earlyJul, income: 300_000, bills: 0, "cross-next-removed-june")
+    earlyJul.advance(to: date(2026, 7, 1))
+    check(earlyJul, income: 0, bills: 120_000, "cross-next-removed-july")
   }
 }

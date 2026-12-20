@@ -72,8 +72,35 @@ extension AutomaticBudget {
     let schedule: UUID?
   }
 
+  private struct CheckingName {
+    let raw: String
+    let normalized: String?
+
+    init(_ text: String) {
+      raw = cleanName(text)
+      guard !raw.isEmpty else {
+        normalized = nil
+        return
+      }
+      let key = normalizedRecurringName(raw)
+      var alnumCount = 0
+      var hasLetter = false
+      for ch in key {
+        if ch.isLetter {
+          hasLetter = true
+          alnumCount += 1
+        } else if ch.isNumber {
+          alnumCount += 1
+        }
+        if hasLetter && alnumCount >= 2 { break }
+      }
+      normalized = (hasLetter && alnumCount >= 2) ? key : nil
+    }
+  }
+
   private struct ScheduleOccurrence {
     let schedule: CashSchedule
+    let name: CheckingName
     let rawDate: Date
     let day: Date
     let key: String
@@ -84,6 +111,8 @@ extension AutomaticBudget {
   private struct CheckingEntry {
     let tx: BankTransaction
     let day: Date
+    let name: CheckingName
+    let isTransfer: Bool
   }
 
   private struct DailyStep {
@@ -134,16 +163,21 @@ extension AutomaticBudget {
       else { return nil }
       let day = cal.startOfDay(for: record.transaction.date)
       guard day <= today else { return nil }
-      return CheckingEntry(tx: record.transaction, day: day)
+      let name = CheckingName(record.transaction.name)
+      return CheckingEntry(
+        tx: record.transaction, day: day, name: name, isTransfer: looksLikeTransfer(name.raw))
     }.sorted { ($0.day, $0.tx.id) < ($1.day, $1.tx.id) }
     let checkingByID = Dictionary(
       checkingEntries.map { ($0.tx.id, $0) }, uniquingKeysWith: { first, _ in first })
 
     // Gather active, non-skipped CashSchedule occurrences through horizonEnd.
+    var scheduleNames = [UUID: CheckingName]()
     var occurrences = [ScheduleOccurrence]()
     for schedule in plan.schedules {
       let amount = schedule.rule.amount
       guard amount != 0, amount != Int.min else { continue }
+      let name = CheckingName(schedule.rule.name)
+      scheduleNames[schedule.id] = name
       for rawDate in schedule.dates(through: horizonEnd) {
         let key = schedule.key(rawDate)
         guard !plan.skipped.contains(key) else { continue }
@@ -151,7 +185,7 @@ extension AutomaticBudget {
         let inPeriod = day >= periodStart && day <= periodEnd
         occurrences.append(
           ScheduleOccurrence(
-            schedule: schedule, rawDate: rawDate, day: day, key: key, amount: amount,
+            schedule: schedule, name: name, rawDate: rawDate, day: day, key: key, amount: amount,
             inPeriod: inPeriod))
       }
     }
@@ -179,14 +213,57 @@ extension AutomaticBudget {
       }
     }
 
+    func editedMatchMaxGap(for frequency: Frequency) -> Int {
+      switch frequency {
+      case .weekly: 3
+      case .biweekly: 6
+      case .monthly: 13
+      case .five, .once: 14
+      }
+    }
+
     // Pass 1: Explicitly matched checking transactions (feed.checkingMatches).
-    for (txID, key) in plan.feed.checkingMatches.sorted(by: { $0.key < $1.key }) {
+    // Preserve posted actuals and their posted sign even if the schedule is later
+    // removed, disabled, edited past its original occurrence, or flipped in type.
+    var orphanedMatches = [(entry: CheckingEntry, match: CheckingMatch)]()
+    for (txID, match) in plan.feed.checkingMatches.sorted(by: { $0.key < $1.key }) {
       guard let entry = checkingByID[txID] else { continue }
+      let key = match.key
       consumedTxIDs.insert(txID)
       handledOccKeys.insert(key)
       handledCashHistoryIDs.insert(key)
-      if let occ = occByKey[key], occ.inPeriod {
-        recordBudgetCash(entry.tx.amount, scheduleSign: occ.amount)
+      if let occ = occByKey[key] {
+        if occ.inPeriod {
+          recordBudgetCash(entry.tx.amount, scheduleSign: entry.tx.amount)
+        }
+      } else {
+        orphanedMatches.append((entry: entry, match: match))
+      }
+    }
+
+    // Bind each orphaned match to a unique nearby unhandled occurrence on the same
+    // schedule (same sign, strictly within one cycle) so small date edits don't
+    // double-count while distinct future cycles and other schedules stay intact.
+    for (entry, match) in orphanedMatches {
+      let matchDay = cal.startOfDay(for: match.date)
+      let candidates = occurrences.filter { occ in
+        occ.schedule.id == match.scheduleID
+          && !handledOccKeys.contains(occ.key)
+          && !plan.cleared.contains(occ.key)
+          && occ.amount.signum() == entry.tx.amount.signum()
+          && abs(daysBetween(occ.day, matchDay))
+            <= editedMatchMaxGap(for: occ.schedule.rule.frequency)
+      }
+      let inPeriod: Bool
+      if candidates.count == 1, let replacement = candidates.first {
+        handledOccKeys.insert(replacement.key)
+        handledCashHistoryIDs.insert(replacement.key)
+        inPeriod = replacement.inPeriod
+      } else {
+        inPeriod = matchDay >= periodStart && matchDay <= periodEnd
+      }
+      if inPeriod {
+        recordBudgetCash(entry.tx.amount, scheduleSign: entry.tx.amount)
       }
     }
 
@@ -196,7 +273,7 @@ extension AutomaticBudget {
       handledOccKeys.insert(occ.key)
       handledCashHistoryIDs.insert(occ.key)
       if let match = bestCheckingMatch(
-        for: occ.schedule.rule.name, signedAmount: occ.amount, near: occ.day,
+        for: occ.name, signedAmount: occ.amount, near: occ.day,
         maxGapDays: 14, requireNameMatch: false, pending: false,
         in: checkingEntries, excluding: consumedTxIDs)
       {
@@ -242,7 +319,7 @@ extension AutomaticBudget {
         guard entry.tx.amount.signum() == occ.amount.signum() else { continue }
         let gap = abs(daysBetween(entry.day, occ.day))
         guard gap <= maxGap else { continue }
-        let nameOK = matchesName(entry.tx.name, occ.schedule.rule.name)
+        let nameOK = matchesScheduleName(entry.name, occ.name)
         let exactAmount = entry.tx.amount == occ.amount
         guard entry.tx.payment ? nameOK : (nameOK || exactAmount) else { continue }
         let rank = (nameOK && exactAmount) ? 0 : (nameOK ? 1 : 2)
@@ -276,7 +353,7 @@ extension AutomaticBudget {
       let tolerance = upcomingTolerance(for: occ.schedule.rule.frequency)
       if occ.amount < 0,
         let pendingMatch = bestCheckingMatch(
-          for: occ.schedule.rule.name, signedAmount: occ.amount, near: occ.day,
+          for: occ.name, signedAmount: occ.amount, near: occ.day,
           maxGapDays: max(3, tolerance), requireNameMatch: true, allowSameDayAmount: true,
           pending: true, in: checkingEntries, excluding: consumedTxIDs)
       {
@@ -295,9 +372,9 @@ extension AutomaticBudget {
       }
 
       if let postedMatch = bestCheckingMatch(
-        for: occ.schedule.rule.name, signedAmount: occ.amount, near: occ.day,
+        for: occ.name, signedAmount: occ.amount, near: occ.day,
         maxGapDays: tolerance, requireNameMatch: true, allowSameDayAmount: true,
-        pending: false, minDay: periodStart, in: checkingEntries, excluding: consumedTxIDs)
+        pending: false, in: checkingEntries, excluding: consumedTxIDs)
       {
         consumedTxIDs.insert(postedMatch.tx.id)
         handledOccKeys.insert(occ.key)
@@ -318,10 +395,11 @@ extension AutomaticBudget {
       let priorSlots = priorOccurrenceDates(
         before: startDay, frequency: schedule.rule.frequency,
         from: periodStart, through: min(periodEnd, today))
+      let scheduleName = scheduleNames[schedule.id] ?? CheckingName(schedule.rule.name)
       let tolerance = priorTolerance(for: schedule.rule.frequency)
       for slot in priorSlots {
         if let match = bestCheckingMatch(
-          for: schedule.rule.name, signedAmount: amount, near: slot,
+          for: scheduleName, signedAmount: amount, near: slot,
           maxGapDays: tolerance, requireNameMatch: true, allowCloseAmountDays: 3,
           pending: false, minDay: periodStart, maxDay: min(periodEnd, today),
           in: checkingEntries, excluding: consumedTxIDs)
@@ -506,7 +584,7 @@ extension AutomaticBudget {
             && $0.tx.amount == -credit.tx.amount
             && $0.day >= periodStart && $0.day <= periodEnd
             && $0.day <= credit.day
-            && matchesName(credit.tx.name, $0.tx.name)
+            && matchesRawName(credit.name, $0.name)
         })
         .min(by: { daysBetween($0.day, credit.day) < daysBetween($1.day, credit.day) })
       {
@@ -929,12 +1007,17 @@ extension AutomaticBudget {
     raw.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
   }
 
-  private static func matchesName(_ a: String, _ b: String) -> Bool {
-    let lhs = cleanName(a)
-    let rhs = cleanName(b)
-    guard !lhs.isEmpty && !rhs.isEmpty else { return false }
-    if lhs == rhs { return true }
-    return min(lhs.count, rhs.count) >= 4 && (lhs.contains(rhs) || rhs.contains(lhs))
+  private static func matchesRawName(_ lhs: CheckingName, _ rhs: CheckingName) -> Bool {
+    guard !lhs.raw.isEmpty && !rhs.raw.isEmpty else { return false }
+    if lhs.raw == rhs.raw { return true }
+    return min(lhs.raw.count, rhs.raw.count) >= 4
+      && (lhs.raw.contains(rhs.raw) || rhs.raw.contains(lhs.raw))
+  }
+
+  private static func matchesScheduleName(_ lhs: CheckingName, _ rhs: CheckingName) -> Bool {
+    if matchesRawName(lhs, rhs) { return true }
+    guard let a = lhs.normalized, let b = rhs.normalized else { return false }
+    return a == b
   }
 
   private static func looksLikeRefund(_ name: String) -> Bool {
@@ -955,7 +1038,7 @@ extension AutomaticBudget {
   }
 
   private static func bestCheckingMatch(
-    for scheduleName: String,
+    for scheduleName: CheckingName,
     signedAmount: Int,
     near targetDay: Date,
     maxGapDays: Int,
@@ -975,10 +1058,10 @@ extension AutomaticBudget {
       if let maxDay, entry.day > maxDay { continue }
       let gap = abs(daysBetween(entry.day, targetDay))
       guard gap <= maxGapDays else { continue }
-      let nameOK = matchesName(entry.tx.name, scheduleName)
+      let nameOK = matchesScheduleName(entry.name, scheduleName)
       let exactAmount = entry.tx.amount == signedAmount
       let closeAmountOK =
-        exactAmount && !looksLikeTransfer(entry.tx.name)
+        exactAmount && !entry.isTransfer
         && ((allowSameDayAmount && gap == 0) || (allowCloseAmountDays.map { gap <= $0 } ?? false))
       let valid: Bool
       if entry.tx.payment {

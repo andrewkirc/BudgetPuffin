@@ -62,6 +62,12 @@ struct BankRecord: Identifiable, Codable {
   }
 }
 
+struct CheckingMatch: Codable, Equatable {
+  var scheduleID: UUID
+  var date: Date
+  var key: String { CashSchedule.key(scheduleID: scheduleID, date: date) }
+}
+
 struct BankFeed: Codable {
   var id = UUID()
   var linked = false
@@ -78,7 +84,7 @@ struct BankFeed: Codable {
   // explicit lower bound, so use their earliest successful query if available.
   private var importStarts: [String: Date]? = [:]
   var records = [String: BankRecord]()
-  var checkingMatches = [String: String]()
+  var checkingMatches = [String: CheckingMatch]()
 
   var checkingLinked: Bool { linked && mapping.values.contains(.checking) }
   var linkedCards: Set<Card> {
@@ -497,7 +503,7 @@ extension Plan {
 
   func bankOccurrences(for row: BankTransaction) -> [Booking] {
     guard !row.pending else { return [] }
-    let taken = Set(feed.checkingMatches.values)
+    let taken = Set(feed.checkingMatches.values.map(\.key))
     return schedules.flatMap { schedule in
       schedule.dates(through: min(forecastEnd, row.date.plus(14))).compactMap { date -> Booking? in
         let key = schedule.key(date)
@@ -519,11 +525,11 @@ extension Plan {
         bankOccurrences(for: row.transaction).contains(where: { $0.key == occurrence.key }),
         let schedule = schedules.first(where: { $0.id == occurrence.id })
       else { return false }
-      let key = schedule.key(occurrence.date)
-      cleared.insert(key)
-      feed.checkingMatches[id] = key
-    } else if let key = feed.checkingMatches.removeValue(forKey: id) {
-      cleared.remove(key)
+      let match = CheckingMatch(scheduleID: schedule.id, date: occurrence.date)
+      cleared.insert(match.key)
+      feed.checkingMatches[id] = match
+    } else if let match = feed.checkingMatches.removeValue(forKey: id) {
+      cleared.remove(match.key)
     }
     return true
   }
