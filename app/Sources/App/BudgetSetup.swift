@@ -11,6 +11,7 @@ struct BudgetSetup: View {
   @State private var reviewing = false
   @State private var analyzing = false
   @State private var suggestions: [PaymentSuggestion] = []
+  @State private var savingsNotes: [String] = []
   @State private var checking = ""
   @State private var leaving = false
   @State private var cleanupFailed = false
@@ -40,9 +41,11 @@ struct BudgetSetup: View {
           let candidate = draft
           analyzing = true
           Task {
-            suggestions = await Task.detached(priority: .userInitiated) {
-              candidate.paymentSuggestions(from: history, savings: savings)
+            let analysis = await Task.detached(priority: .userInitiated) {
+              candidate.analyzePayments(from: history, savings: savings)
             }.value
+            suggestions = analysis.suggestions
+            savingsNotes = analysis.savings.compactMap(\.message)
             analyzing = false
             reviewing = true
           }
@@ -57,7 +60,7 @@ struct BudgetSetup: View {
       if reviewing {
         PaymentReview(
           plan: draft, suggestions: $suggestions, manual: path == .manual,
-          updating: updating, onBack: goBack, onConfirm: confirm)
+          updating: updating, savingsNotes: savingsNotes, onBack: goBack, onConfirm: confirm)
       }
     }
     .background(Color.paper.ignoresSafeArea()).disabled(leaving)
@@ -118,6 +121,7 @@ struct BudgetSetup: View {
       clean.feed.accounts = draft.feed.accounts
       draft = clean
       suggestions = []
+      savingsNotes = []
     }
     reviewing = false
   }
@@ -133,6 +137,7 @@ struct BudgetSetup: View {
           path = .manual
           draft = original
           suggestions = []
+          savingsNotes = []
         } else {
           onCancel(draft.feed)
         }

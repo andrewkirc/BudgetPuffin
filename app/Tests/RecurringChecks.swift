@@ -11,7 +11,8 @@ import Foundation
     verifyAddAnotherBankAndNoOverwrite()
     verifyFarFutureSharedCardsAndOverflowProtection()
     verifyNormalizedNameReconciliationAndControls()
-    print("Recurring payment detection, review application, midmonth and overflow checks passed")
+    verifySavingsTransferRecovery()
+    print("Recurring payment detection, savings transfers, review application, midmonth and overflow checks passed")
   }
 
   static func makeDate(_ year: Int, _ month: Int, _ day: Int) -> Date {
@@ -1151,5 +1152,369 @@ import Foundation
       guardBudget.bills == 50_000 && guardBudget.spending == 62_000
         && guardBudget.income == 210_000)
     precondition(guardCtrl.flows.contains { $0.name == "ACME PAYROLL" && $0.date == jul10 })
+  }
+
+  // Transfers to accounts chosen as "Savings · transfers only". Synthetic rows only.
+  static func verifySavingsTransferRecovery() {
+    let today = makeDate(2027, 4, 10)
+    func d(_ month: Int, _ day: Int) -> Date { makeDate(2027, month, day) }
+    func account(_ id: String, _ name: String, institution: String? = nil) -> BankAccount {
+      var account = BankAccount(
+        id: id, name: name, currency: "USD", balance: 100_000, available: nil, updated: today)
+      account.institution = institution
+      return account
+    }
+    func savingsPlan(_ schedules: [CashSchedule] = []) -> Plan {
+      var plan = Plan.personal(on: today)
+      plan.feed.linked = true
+      plan.feed.accounts = [
+        account("chk", "Checking"), account("s1", "Harbor · Rainy day", institution: "Harbor"),
+        account("s2", "Vacation fund"), account("s3", "Old savings"),
+      ]
+      precondition(plan.mapBank(["chk": .checking]))
+      plan.schedules = schedules
+      return plan
+    }
+    func analyze(_ rows: [BankTransaction], plan: Plan? = nil) -> PaymentAnalysis {
+      (plan ?? savingsPlan()).analyzePayments(from: rows, savings: ["s1", "s2", "s3"])
+    }
+    func transfers(
+      _ prefix: String, months: [Int], day: Int, lag: Int = 1, amount: Int,
+      deposit: Int? = nil, to savings: String = "s1", name: (Int) -> String
+    ) -> [BankTransaction] {
+      months.flatMap { month in
+        [
+          tx("\(prefix)c\(month)", account: "chk", date: d(month, day), name: name(month),
+            amount: -amount),
+          tx("\(prefix)s\(month)", account: savings, date: d(month, day).plus(lag),
+            name: "Deposit", amount: deposit ?? amount),
+        ]
+      }
+    }
+    func outcome(_ analysis: PaymentAnalysis, _ id: String) -> SavingsTransferOutcome {
+      analysis.savings.first { $0.account == id }!.outcome
+    }
+    func savingsItems(_ analysis: PaymentAnalysis) -> [PaymentSuggestion] {
+      analysis.suggestions.filter { $0.kind == .savings }
+    }
+    func ids(_ item: PaymentSuggestion) -> Set<String> { Set(item.history.map(\.id)) }
+
+    // Two savings accounts that checking describes the same way stay separate series.
+    // Before, all six rows formed one irregular series and nothing was suggested.
+    let shared =
+      transfers("a", months: [1, 2, 3, 4], day: 1, amount: 40_000) { _ in "Online Transfer" }
+      + transfers("b", months: [1, 2, 3], day: 20, amount: 20_000, to: "s2") { _ in
+        "Online Transfer"
+      }
+    let twoAccounts = analyze(shared)
+    let rainy = savingsItems(twoAccounts).filter { $0.account == "s1" }
+    let vacation = savingsItems(twoAccounts).filter { $0.account == "s2" }
+    precondition(
+      rainy.count == 1 && rainy[0].amount == 40_000 && rainy[0].frequency == .monthly
+        && rainy[0].date == d(5, 1) && rainy[0].included && !rainy[0].uncertain)
+    precondition(
+      vacation.count == 1 && vacation[0].amount == 20_000 && vacation[0].date == d(4, 20)
+        && vacation[0].included && ids(rainy[0]).isDisjoint(with: ids(vacation[0])))
+    precondition(
+      twoAccounts.suggestions.count == 2 && outcome(twoAccounts, "s1") == .scheduled
+        && outcome(twoAccounts, "s2") == .scheduled && outcome(twoAccounts, "s3") == .noActivity)
+    precondition(twoAccounts.savings.first { $0.account == "s1" }!.name == "Rainy day")
+    precondition(twoAccounts.savings.first { $0.account == "s1" }!.message == nil)
+
+    // Descriptions that change every month but share a recognizable run of words.
+    let codedRows = transfers("m", months: [1, 2, 3], day: 15, amount: 40_000) {
+      "WEB XFER TO SAV 4821 0\($0)15"
+    }
+    let coded = analyze(codedRows)
+    let codedItem = savingsItems(coded).first!
+    precondition(
+      coded.suggestions.count == 1 && codedItem.included && !codedItem.uncertain
+        && codedItem.name.contains("SAV 4821") && codedItem.account == "s1"
+        && codedItem.date == d(4, 15) && codedItem.history.count == 6 && codedItem.note == nil)
+
+    // Without a shared description the live budget could not match next month's row by name,
+    // so the transfer is offered for review instead of being included.
+    let wordings = ["Online Transfer to Ally", "Recurring Transfer to Ally", "Ally Bank Transfer"]
+    let worded = analyze(
+      transfers("w", months: [1, 2, 3], day: 15, amount: 40_000) { wordings[$0 - 1] })
+    let wordedItem = savingsItems(worded).first!
+    precondition(
+      worded.suggestions.count == 1 && !wordedItem.included && wordedItem.uncertain
+        && wordedItem.frequency == .monthly && wordedItem.name == "Transfer to Rainy day"
+        && wordedItem.note!.contains("differently") && outcome(worded, "s1") == .needsReview)
+
+    // Twice a month becomes two monthly transfers that share no rows.
+    let twiceRows = [1, 2, 3, 4].flatMap { month in
+      [1, 15].flatMap { day in
+        [
+          tx("t\(month)-\(day)", account: "chk", date: d(month, day), name: "Online Transfer",
+            amount: -20_000),
+          tx("ts\(month)-\(day)", account: "s1", date: d(month, day).plus(1), name: "Deposit",
+            amount: 20_000),
+        ]
+      }
+    }.filter { $0.date <= today }
+    let twice = analyze(twiceRows)
+    let halves = savingsItems(twice).sorted { $0.date < $1.date }
+    precondition(
+      twice.suggestions.count == 2 && halves.count == 2
+        && halves.allSatisfy { $0.included && $0.frequency == .monthly && $0.amount == 20_000 })
+    precondition(
+      halves[0].date == d(4, 15) && halves[1].date == d(5, 1)
+        && ids(halves[0]).isDisjoint(with: ids(halves[1])))
+    var twicePlan = savingsPlan()
+    twicePlan.applyReviewedPayments(twice.suggestions)
+    precondition(twicePlan.schedules.count == 2)
+
+    // One transfer is not a schedule. It is offered, left out, and never applied unconfirmed.
+    let single = analyze([
+      tx("one", account: "chk", date: d(3, 28), name: "Online Transfer", amount: -40_000),
+      tx("one-s", account: "s1", date: d(3, 29), name: "Deposit", amount: 40_000),
+    ])
+    let lone = savingsItems(single).first!
+    precondition(
+      single.suggestions.count == 1 && !lone.included && lone.uncertain && lone.frequency == .once
+        && lone.date == d(4, 28) && lone.note == "We found only one transfer."
+        && lone.history.count == 2 && outcome(single, "s1") == .needsReview)
+    var unconfirmed = savingsPlan()
+    unconfirmed.applyReviewedPayments(single.suggestions)
+    precondition(unconfirmed.schedules.isEmpty)
+
+    // The newest transfer is still pending, so only one posted transfer is evidence.
+    let pendingLatest = analyze([
+      tx("p1", account: "chk", date: d(3, 15), name: "Online Transfer", amount: -40_000),
+      tx("p1s", account: "s1", date: d(3, 16), name: "Deposit", amount: 40_000),
+      tx("p2", account: "chk", date: d(4, 9), name: "Online Transfer", amount: -40_000,
+        pending: true),
+    ])
+    precondition(
+      savingsItems(pendingLatest).count == 1 && !savingsItems(pendingLatest)[0].included
+        && savingsItems(pendingLatest)[0].uncertain)
+
+    // Weak matches never relabel or exclude a bill. The money still leaves checking, so the
+    // bill keeps its amount and inclusion and gains a note.
+    let split = [1, 2, 3].flatMap { month in
+      [
+        tx("sp\(month)", account: "chk", date: d(month, 10), name: "ALLY BANK P2P",
+          amount: -40_000),
+        tx("sp\(month)a", account: "s1", date: d(month, 11), name: "Deposit", amount: 25_000),
+        tx("sp\(month)b", account: "s2", date: d(month, 11), name: "Deposit", amount: 15_000),
+      ]
+    }
+    let weakCases: [(String, [BankTransaction])] = [
+      ("delayed", transfers("dl", months: [1, 2, 3], day: 10, lag: 8, amount: 40_000) { _ in
+        "ALLY BANK P2P"
+      }),
+      ("amount", transfers("am", months: [1, 2, 3], day: 10, amount: 40_000, deposit: 39_700) { _ in
+        "ALLY BANK P2P"
+      }),
+      ("split", split),
+    ]
+    for (label, rows) in weakCases {
+      let weak = analyze(rows)
+      let bill = weak.suggestions.first!
+      precondition(
+        weak.suggestions.count == 1 && bill.kind == .bill && bill.included && !bill.uncertain
+          && bill.amount == 40_000 && bill.account == "s1" && bill.note!.contains("Rainy day")
+          && outcome(weak, "s1") == .flagged, label)
+    }
+    precondition(outcome(analyze(split), "s2") == .flagged)
+    // A near amount that matches only once is not worth a note.
+    precondition(
+      analyze(
+        transfers("n", months: [3], day: 10, amount: 40_000, deposit: 39_700) { _ in "Gym" }
+          + [1, 2].map {
+            tx("g\($0)", account: "chk", date: d($0, 10), name: "Gym", amount: -40_000)
+          }
+      ).suggestions.allSatisfy { $0.note == nil })
+
+    // Delayed transfers with changing descriptions are offered for review, not included.
+    let delayed = analyze(
+      transfers("dc", months: [1, 2, 3], day: 15, lag: 8, amount: 40_000) {
+        "Transfer to Ally 0\($0)15"
+      })
+    let delayedItem = savingsItems(delayed).first!
+    precondition(
+      delayed.suggestions.count == 1 && !delayedItem.included && delayedItem.uncertain
+        && delayedItem.frequency == .monthly && delayedItem.date == d(4, 15)
+        && delayedItem.note!.contains("more than 5 days") && delayedItem.history.count == 6)
+
+    // Equal rivals for one deposit are not decided by row ID, in either ID order.
+    for swap in [false, true] {
+      let tie = analyze(
+        [1, 2, 3].flatMap { month in
+          [
+            tx(swap ? "b\(month)" : "a\(month)", account: "chk", date: d(month, 15),
+              name: "Ally Bank P2P", amount: -40_000),
+            tx(swap ? "a\(month)" : "b\(month)", account: "chk", date: d(month, 15),
+              name: "Landlord Co", amount: -40_000),
+            tx("s\(month)", account: "s1", date: d(month, 16), name: "Deposit", amount: 40_000),
+          ]
+        })
+      precondition(
+        tie.suggestions.count == 2
+          && tie.suggestions.allSatisfy { $0.kind == .bill && $0.included && $0.note != nil })
+      // A transfer-like description breaks the tie.
+      let preferred = analyze(
+        [1, 2, 3].flatMap { month in
+          [
+            tx(swap ? "b\(month)" : "a\(month)", account: "chk", date: d(month, 15),
+              name: "Online Transfer", amount: -40_000),
+            tx(swap ? "a\(month)" : "b\(month)", account: "chk", date: d(month, 15),
+              name: "Landlord Co", amount: -40_000),
+            tx("s\(month)", account: "s1", date: d(month, 16), name: "Deposit", amount: 40_000),
+          ]
+        })
+      let transfer = preferred.suggestions.first { $0.name == "Online Transfer" }!
+      let landlord = preferred.suggestions.first { $0.name == "Landlord Co" }!
+      precondition(transfer.kind == .savings && transfer.included && transfer.account == "s1")
+      precondition(landlord.kind == .bill && landlord.included && landlord.note == nil)
+    }
+
+    // One coincidental deposit does not turn a rent series into savings.
+    let rent = analyze(
+      [1, 2, 3].map {
+        tx("r\($0)", account: "chk", date: d($0, 15), name: "Landlord Co", amount: -160_000)
+      } + [tx("bonus", account: "s1", date: d(2, 17), name: "Deposit", amount: 160_000)])
+    precondition(
+      rent.suggestions.count == 1 && rent.suggestions[0].kind == .bill
+        && rent.suggestions[0].included && rent.suggestions[0].note != nil)
+
+    // Paychecks stay income even when a savings withdrawal has the same amount and date.
+    let payroll = analyze(
+      [1, 2, 3, 4].map {
+        tx("pay\($0)", account: "chk", date: d($0, 1), name: "Acme Payroll", amount: 250_000)
+      } + [
+        tx("w1", account: "s1", date: d(2, 1), name: "Withdrawal", amount: -250_000),
+        tx("w2", account: "s1", date: d(3, 2), name: "Withdrawal", amount: -250_000),
+      ])
+    let pay = payroll.suggestions.first { $0.kind == .income }!
+    precondition(
+      pay.name == "Acme Payroll" && pay.history.count == 4 && pay.included && pay.note == nil
+        && pay.date == d(5, 1))
+    precondition(outcome(payroll, "s1") == .withdrawalsOnly)
+    // Other income near a savings withdrawal keeps its place and gains a note.
+    let gig = analyze(
+      [1, 2, 3].flatMap { month in
+        [
+          tx("gig\(month)", account: "chk", date: d(month, 12), name: "Side Gig LLC",
+            amount: 30_000),
+          tx("gw\(month)", account: "s1", date: d(month, 12), name: "Withdrawal", amount: -29_800),
+        ]
+      }).suggestions.first { $0.kind == .income }!
+    precondition(gig.included && gig.amount == 30_000 && gig.note!.contains("moved from"))
+
+    // What the review says when nothing could be suggested for an account.
+    let withdrawals = analyze([
+      tx("x1", account: "s1", date: d(3, 3), name: "Withdrawal", amount: -5_000)
+    ])
+    precondition(outcome(withdrawals, "s1") == .withdrawalsOnly)
+    let interest = analyze([
+      tx("i1", account: "s1", date: d(3, 31), name: "Interest", amount: 300)
+    ])
+    precondition(outcome(interest, "s1") == .noMatch && interest.suggestions.isEmpty)
+    let stopped = analyze(
+      transfers("old", months: [1, 2], day: 5, amount: 40_000) { _ in "Online Transfer" })
+    precondition(stopped.suggestions.isEmpty && outcome(stopped, "s1") == .stopped)
+    precondition(
+      stopped.savings.first { $0.account == "s1" }!.message!.contains("Rainy day")
+        && stopped.savings.first { $0.account == "s3" }!.message!.hasPrefix("Old savings"))
+
+    // A savings suggestion found by its description alone is not contradicted by an
+    // invitation to add savings again.
+    let described = analyze(
+      [1, 2, 3].map {
+        tx("ds\($0)", account: "chk", date: d($0, 15), name: "Savings transfer", amount: -30_000)
+      })
+    let describedReport = described.savings.first { $0.account == "s1" }!
+    precondition(
+      described.suggestions.count == 1 && described.suggestions[0].kind == .savings
+        && described.suggestions[0].account == nil && describedReport.outcome == .noActivity
+        && describedReport.message!.hasPrefix("We couldn’t link the savings above"))
+
+    // A schedule with another name and the same amount and dates may already cover the
+    // transfer, or may be a different payment. Either way the transfer is shown, left out.
+    for (label, existing) in [("savings", "Rainy day fund"), ("rent", "Rent")] {
+      let manual = CashSchedule(
+        rule: Rule(name: existing, amount: -40_000, start: d(4, 15), frequency: .monthly))
+      for rows in [
+        transfers("cv", months: [1, 2, 3], day: 15, amount: 40_000) { _ in "Online Transfer" },
+        codedRows,
+      ] {
+        let covered = analyze(rows, plan: savingsPlan([manual]))
+        let item = savingsItems(covered).first
+        precondition(
+          covered.suggestions.count == 1 && item != nil && !item!.included && item!.uncertain
+            && item!.note!.hasPrefix("Your plan already has") && outcome(covered, "s1") == .needsReview,
+          label)
+      }
+    }
+
+    // A transfer-like series stays savings when the savings feed covers less history.
+    let shortFeed = analyze(
+      [1, 2, 3].map {
+        tx("sf\($0)", account: "chk", date: d($0, 15), name: "Online Transfer", amount: -40_000)
+      } + [tx("sf3s", account: "s1", date: d(3, 16), name: "Deposit", amount: 40_000)])
+    precondition(
+      shortFeed.suggestions.count == 1 && shortFeed.suggestions[0].kind == .savings
+        && shortFeed.suggestions[0].included && shortFeed.suggestions[0].account == "s1")
+
+    // Two banks that both call an account "Savings" get distinct messages and names.
+    var sameNames = savingsPlan()
+    sameNames.feed.accounts = [
+      account("chk", "Checking"), account("ally", "Ally · Savings", institution: "Ally"),
+      account("chase", "Chase · Savings", institution: "Chase"),
+    ]
+    let sameNamed = sameNames.analyzePayments(from: [], savings: ["ally", "chase"]).savings
+    precondition(
+      sameNamed.map(\.name) == ["Ally · Savings", "Chase · Savings"]
+        && Set(sameNamed.compactMap(\.message)).count == 2)
+
+    // Applying, then analyzing the same history again, adds nothing twice.
+    var applied = savingsPlan()
+    applied.applyReviewedPayments(analyze(codedRows, plan: applied).suggestions)
+    precondition(applied.schedules.count == 1 && applied.schedules[0].rule.amount == -40_000)
+    let again = analyze(codedRows, plan: applied)
+    precondition(again.suggestions.isEmpty && outcome(again, "s1") == .alreadyPlanned)
+
+    // Same-named transfers to two accounts and twice-monthly transfers reconcile once each
+    // in the live budget, and analyzing the same history again adds nothing.
+    for (rows, posted, bills) in [
+      (shared, [("lb1", d(4, 20), -20_000)], 20_000),
+      (twiceRows, [("lt1", d(4, 15), -20_000)], 20_000),
+    ] {
+      var plan = savingsPlan()
+      plan.applyReviewedPayments(analyze(rows, plan: plan).suggestions)
+      precondition(plan.schedules.count == 2)
+      let repeated = analyze(rows, plan: plan)
+      precondition(repeated.suggestions.isEmpty && outcome(repeated, "s1") == .alreadyPlanned)
+      let now = d(4, 21)
+      plan.advance(to: now)
+      plan.receiveBank(
+        BankBatch(
+          accounts: plan.feed.accounts,
+          transactions: posted.map {
+            tx($0.0, account: "chk", date: $0.1, name: "Online Transfer", amount: $0.2)
+          }),
+        window: DateInterval(start: plan.periodStart, end: now), now: now)
+      let budget = plan.automaticBudget!
+      precondition(budget.bills == bills && budget.spending == 0, "\(posted)")
+    }
+
+    // The live budget matches next month's differently numbered row to the schedule once.
+    for (posted, now) in [(d(4, 15), d(4, 16)), (d(4, 14), d(4, 14))] {
+      var live = applied
+      live.advance(to: now)
+      live.receiveBank(
+        BankBatch(
+          accounts: live.feed.accounts,
+          transactions: [
+            tx("cApr", account: "chk", date: posted, name: "WEB XFER TO SAV 4821 0415",
+              amount: -40_000)
+          ]),
+        window: DateInterval(start: live.periodStart, end: now), now: now)
+      let budget = live.automaticBudget!
+      precondition(budget.bills == 40_000 && budget.spending == 0, "\(posted)")
+    }
   }
 }
