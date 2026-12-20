@@ -182,6 +182,12 @@ struct PaymentReview: View {
         stack {
           VStack(alignment: .leading, spacing: 4) {
             Text(item.name).fontWeight(.medium).strikethrough(excluded)
+            if let id = item.incomeAccount ?? item.account,
+              let account = plan.feed.accounts.first(where: { $0.id == id }),
+              (income && plan.feed.checkingIDs.count > 1) || item.kind == .savings
+            {
+              Text(account.name).font(.subheadline).foregroundStyle(Color.subtle)
+            }
             Text(item.reviewDetail(in: plan)).font(.subheadline)
               .foregroundStyle(item.uncertain ? Color.coral : Color.subtle)
           }.frame(maxWidth: .infinity, alignment: .leading)
@@ -257,7 +263,7 @@ extension PaymentSuggestion {
       ? date.brief : date.formatted(date: .abbreviated, time: .omitted)
     let basis = variable ? "Average · " : ""
     let flag =
-      note == nil || kind == .savings ? "" : kind == .income ? " · May be from savings" : " · May be a transfer"
+      account != nil && kind != .savings ? " · May be a transfer" : ""
     return "\(basis)\(frequency.rawValue) · \(first)\(flag)"
   }
 
@@ -338,7 +344,8 @@ private struct PaymentEditor: View {
           } else if draft.uncertain {
             Text(
               draft.kind == .income
-                ? "Check your take-home pay, first payday and repeat schedule before including this income."
+                ? [draft.note, "Check your take-home pay, first payday and repeat schedule before including this income."]
+                  .compactMap { $0 }.joined(separator: " ")
                 : [
                   "We couldn’t verify this payment.", draft.note,
                   draft.kind == .savings

@@ -51,23 +51,23 @@ struct SavingsTransferReport: Equatable {
 
   var message: String? {
     if unlinkedSavings && [.noMatch, .withdrawalsOnly, .noActivity].contains(outcome) {
-      return "We couldn’t link the savings above to \(name). Check it before adding more."
+      return "We couldn’t link the transfer above to \(name). Check it before adding more."
     }
     return switch outcome {
     case .scheduled: nil
     case .needsReview:
       "Check the possible transfers to \(name) before including them."
     case .flagged:
-      "Some checking payments may be transfers to \(name). Select them to check."
+      "Check the suggested payments for possible transfers involving \(name). Select them to check."
     case .alreadyPlanned: "Transfers to \(name) are already in your plan."
     case .stopped:
-      "Transfers to \(name) haven’t happened recently, so we left them out. Add savings if you still make them."
+      "Transfers to \(name) haven’t happened recently, so we left them out. Add a transfer under Savings if you still make them."
     case .noMatch:
-      "We couldn’t match deposits in \(name) to checking. Add savings if you move money there."
+      "We couldn’t match deposits in \(name) to checking. Add a transfer under Savings if you move money there."
     case .withdrawalsOnly:
-      "\(name) shows only withdrawals recently. Add savings if you also move money there."
+      "\(name) shows only withdrawals recently. Add a transfer under Savings if you also move money there."
     case .noActivity:
-      "\(name) didn’t share recent activity, so we couldn’t look for transfers. Add savings if you move money there."
+      "\(name) didn’t share recent activity, so we couldn’t look for transfers. Add a transfer under Savings if you move money there."
     }
   }
 }
@@ -591,16 +591,16 @@ extension Plan {
       reasons.append("Your plan already has a payment of this amount.")
     }
     if kinds.contains(.ambiguous) {
-      reasons.append("Another checking payment matches the same savings deposit.")
+      reasons.append("Another checking payment matches the same deposit.")
     }
     if kinds.contains(.split) {
-      reasons.append("One checking payment matches several savings deposits.")
+      reasons.append("One checking payment matches several deposits.")
     }
     if kinds.contains(.amount) {
-      reasons.append("The savings deposit doesn’t exactly match the checking amount.")
+      reasons.append("The deposit doesn’t exactly match the checking amount.")
     }
     if kinds.contains(.delayed) {
-      reasons.append("The checking and savings dates are more than 5 days apart.")
+      reasons.append("The transfer dates are more than 5 days apart.")
     }
     if rows.count == 1 {
       reasons.append("We found only one transfer.")

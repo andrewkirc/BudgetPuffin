@@ -2064,7 +2064,7 @@ import Foundation
     precondition(
       described.suggestions.count == 1 && described.suggestions[0].kind == .savings
         && described.suggestions[0].account == nil && describedReport.outcome == .noActivity
-        && describedReport.message!.hasPrefix("We couldn’t link the savings above"))
+        && describedReport.message!.hasPrefix("We couldn’t link the transfer above"))
 
     // A schedule with another name and the same amount and dates may already cover the
     // transfer, or may be a different payment. Either way the transfer is shown, left out.
