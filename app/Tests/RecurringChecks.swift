@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifySplitReviewIdentity()
     verifyExplicitMatchBeforeTransfers()
     verifyFlaggedBillAndSeparateTransfer()
     verifyConfirmedDestinationWins()
@@ -2318,6 +2319,33 @@ import Foundation
     precondition(plan.matchChecking("a", occurrence: occurrence))
     let budget = plan.automaticBudget!
     precondition(budget.bills == 50_000 && budget.spending == 0)
+  }
+
+  static func verifySplitReviewIdentity() {
+    let plan = splitPlan()
+    let first = series("bank", "Acme Payroll", 50_000)
+    let second = series("joint", "Acme Payroll", 50_000)
+    let shown = MergedPaymentReview(fresh: plan.paymentSuggestions(from: first + second))
+    var edited = shown.suggestions
+    edited[edited.firstIndex { $0.incomeAccount == "bank" }!].name = "Main Payroll"
+    let carried = plan.reviewCarryover(shown, reviewed: edited)
+    let fresh = plan.paymentSuggestions(from: second + first)
+    let merged = plan.mergeReview(fresh, keeping: carried).suggestions
+    precondition(merged.count == 2 && merged.allSatisfy { $0.included && !$0.uncertain })
+    precondition(merged.first { $0.incomeAccount == "bank" }?.name == "Main Payroll")
+    precondition(merged.first { $0.incomeAccount == "joint" }?.name == "Acme Payroll")
+
+    // The original account is skipped and another receives a smaller check.
+    let old = MergedPaymentReview(
+      fresh: plan.paymentSuggestions(from: series("bank", "Acme Payroll", 200_000)))
+    var revised = old.suggestions
+    revised[0].date = juneDay(25)
+    let replacement = plan.mergeReview(
+      plan.paymentSuggestions(from: second), keeping: plan.reviewCarryover(old, reviewed: revised)
+    ).suggestions
+    precondition(replacement.count == 2)
+    precondition(replacement.contains { $0.amount == 200_000 && !$0.included && $0.uncertain })
+    precondition(replacement.contains { $0.amount == 50_000 && $0.included && $0.incomeAccount == "joint" })
   }
 }
 

@@ -792,6 +792,8 @@ private struct ReviewKey {
   var lost = false
   var frequency: Frequency
   var amount: Int
+  var incomeAccount: String?
+  var activity: Set<String>
 
   init(_ item: PaymentSuggestion, card: Card?, lost: Bool = false) {
     kind = item.kind
@@ -800,12 +802,19 @@ private struct ReviewKey {
     self.lost = lost
     frequency = item.frequency
     amount = item.amount
+    incomeAccount = item.incomeAccount
+    activity = Set(item.history.map(\.id))
+  }
+
+  func overlaps(_ other: ReviewKey) -> Bool {
+    kind == other.kind && !activity.isDisjoint(with: other.activity)
   }
 
   func matches(_ other: ReviewKey) -> Bool {
     guard kind == other.kind, !lost, !other.lost else { return false }
     if kind == .payoff { return card != nil && card == other.card }
     if let card, let theirs = other.card, card != theirs { return false }
+    if let incomeAccount, let theirs = other.incomeAccount, incomeAccount != theirs { return false }
     return !name.isEmpty && name == other.name
   }
 }
@@ -875,10 +884,20 @@ extension Plan {
 
     for (item, base) in owned {
       let probe = key(base ?? item)
-      let activity = Set((base ?? item).history.map(\.id))
+      let activity = probe.activity
       let excluded = !activity.isDisjoint(with: excludedIDs)
       var candidates = excluded ? [] : fresh.indices.filter { probe.matches(freshKeys[$0]) }
       var competing = rivals.filter(probe.matches)
+      // Prefer the same bank rows, even when several schedules share every visible field.
+      let overlap = candidates.filter { probe.overlaps(freshKeys[$0]) }
+      if !overlap.isEmpty {
+        candidates = overlap
+        competing = competing.filter(probe.overlaps)
+      }
+      let replacedAccount = probe.incomeAccount != nil && candidates.isEmpty
+        && freshKeys.contains {
+          $0.name == probe.name && $0.incomeAccount != nil && $0.incomeAccount != probe.incomeAccount
+        }
       let anyCandidate = candidates
       // Narrow by schedule, then amount, to separate payments that share a name.
       var match: Int?
@@ -934,7 +953,7 @@ extension Plan {
         result.detected[standalone.id] = base
       }
 
-      let explained = excluded || (anyCandidate.isEmpty && !activity.isEmpty
+      let explained = excluded || replacedAccount || (anyCandidate.isEmpty && !activity.isEmpty
         && fresh.contains { !activity.isDisjoint(with: $0.history.map(\.id)) })
       let resolved =
         previous.acknowledged.contains(item.id)
