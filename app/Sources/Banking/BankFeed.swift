@@ -622,35 +622,67 @@ extension Plan {
 // different accounts of the pool, at most three days apart, when at least one
 // side reads like a transfer. With a single checking account nothing is paired.
 func checkingTransferIDs(in rows: [BankTransaction], pool: Set<String>) -> Set<String> {
-  Set(checkingTransfers(in: rows, pool: pool).flatMap { [$0.out.id, $0.in.id] })
+  Set(checkingTransfers(in: rows, pool: pool).pairs.flatMap { [$0.out.id, $0.in.id] })
 }
 
-func checkingTransfers(in rows: [BankTransaction], pool: Set<String>)
-  -> [(out: BankTransaction, in: BankTransaction)]
+struct CheckingTransferMatches {
+  var pairs = [(out: BankTransaction, in: BankTransaction)]()
+  var uncertain = Set<String>()
+}
+
+func checkingTransfers(in rows: [BankTransaction], pool: Set<String>, reviewing: Bool = false)
+  -> CheckingTransferMatches
 {
-  guard pool.count > 1 else { return [] }
+  var result = CheckingTransferMatches()
+  guard pool.count > 1 else { return result }
   let inPool = rows.filter { pool.contains($0.account) && $0.amount != 0 && $0.amount != Int.min }
   let outflows = inPool.filter { $0.amount < 0 }
   let inflows = inPool.filter { $0.amount > 0 }
-  var pairs = [(out: BankTransaction, in: BankTransaction, gap: Int)]()
+  var pairs = [(out: BankTransaction, in: BankTransaction, gap: Int, score: Int)]()
   for out in outflows {
     for inflow in inflows
     where inflow.account != out.account && inflow.amount == -out.amount
       && (looksLikeAccountTransfer(out.name) || looksLikeAccountTransfer(inflow.name))
     {
       let gap = abs(cal.dateComponents([.day], from: out.date, to: inflow.date).day ?? .max)
-      if gap <= 3 { pairs.append((out, inflow, gap)) }
+      guard gap <= 3 else { continue }
+      // An explicit checking destination distinguishes two otherwise equal transfers.
+      let score = [out.name, inflow.name].reduce(0) { score, name in
+        let words = name.lowercased().split { !$0.isLetter }
+        return score + (words.contains("checking") || words.contains("chk") ? 2 :
+          looksLikeAccountTransfer(name) ? 1 : 0)
+      }
+      pairs.append((out, inflow, gap, score))
     }
   }
   pairs.sort {
-    ($0.gap, $0.out.date, $0.out.id, $0.in.id) < ($1.gap, $1.out.date, $1.out.id, $1.in.id)
+    if $0.gap != $1.gap { return $0.gap < $1.gap }
+    if $0.score != $1.score { return $0.score > $1.score }
+    return ($0.out.date, $0.out.id, $0.in.id) < ($1.out.date, $1.out.id, $1.in.id)
   }
   var paired = Set<String>()
-  var result = [(out: BankTransaction, in: BankTransaction)]()
-  for pair in pairs where !paired.contains(pair.out.id) && !paired.contains(pair.in.id) {
-    paired.insert(pair.out.id)
-    paired.insert(pair.in.id)
-    result.append((pair.out, pair.in))
+  var remaining = pairs[...]
+  while let first = remaining.first {
+    let tier = remaining.prefix { $0.gap == first.gap && $0.score == first.score }
+    remaining = remaining.dropFirst(tier.count)
+    let available = tier.filter { !paired.contains($0.out.id) && !paired.contains($0.in.id) }
+    // During setup never use arbitrary IDs to decide which schedule to include.
+    var counts = [String: Int]()
+    if reviewing {
+      for pair in available {
+        counts[pair.out.id, default: 0] += 1
+        counts[pair.in.id, default: 0] += 1
+      }
+    }
+    for pair in available {
+      if counts[pair.out.id, default: 0] > 1 || counts[pair.in.id, default: 0] > 1 {
+        result.uncertain.formUnion([pair.out.id, pair.in.id])
+      } else if !paired.contains(pair.out.id) && !paired.contains(pair.in.id) {
+        result.pairs.append((pair.out, pair.in))
+      } else { continue }
+      paired.insert(pair.out.id)
+      paired.insert(pair.in.id)
+    }
   }
   return result
 }

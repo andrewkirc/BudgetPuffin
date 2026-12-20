@@ -162,7 +162,7 @@ extension AutomaticBudget {
     let transferPairs = checkingTransfers(
       in: plan.feed.records.values.filter { $0.status == .checking }.map(\.transaction),
       pool: plan.feed.checkingPool
-    ).filter {
+    ).pairs.filter {
       plan.feed.checkingMatches[$0.out.id] == nil && plan.feed.checkingMatches[$0.in.id] == nil
     }
     let transfers = Set(transferPairs.flatMap { [$0.out.id, $0.in.id] })

@@ -122,6 +122,13 @@ extension Plan {
     let cardPairings = matchCheckingToCards(
       in: activePosted, checkingIDs: checkingIDs, cardByAccount: cardByAccount)
 
+    // Reserve both sides of internal moves before they can claim loan or savings rows.
+    let moves = checkingTransfers(
+      in: activePosted.filter { !cardPairings.matchedCheckingIDs.contains($0.id) },
+      pool: checkingIDs, reviewing: true)
+    let transfers = Set(moves.pairs.flatMap { [$0.out.id, $0.in.id] })
+    let reserved = cardPairings.matchedCheckingIDs.union(transfers).union(moves.uncertain)
+
     // Pair checking <-> user-selected loans, exact amounts only. A repayment stays one
     // checking bill and the loan-side credit is never counted again. A draw into checking
     // isn't income. Loans go before savings so a repayment is never read as savings.
@@ -129,26 +136,15 @@ extension Plan {
       in: activePosted,
       checkingIDs: checkingIDs,
       loanIDs: loanIDs,
-      excludingCheckingIDs: cardPairings.matchedCheckingIDs)
+      excludingCheckingIDs: reserved)
     let loanMatched = Set(loanPairings.outflows.keys).union(loanPairings.inflows.keys)
 
     // Pair checking <-> information-only savings transfers in both directions.
-    var savingsPairings = matchCheckingToSavings(
+    let savingsPairings = matchCheckingToSavings(
       in: activePosted,
       checkingIDs: checkingIDs,
       savingsIDs: savingsIDs,
-      excludingCheckingIDs: cardPairings.matchedCheckingIDs.union(loanMatched))
-
-    // Money moved between checking accounts stays in the combined balance. Rows already
-    // explained as card, loan or confirmed savings transfers are not considered.
-    let transfers = checkingTransferIDs(
-      in: activePosted.filter {
-        !cardPairings.matchedCheckingIDs.contains($0.id) && !loanMatched.contains($0.id)
-          && !savingsPairings.outflowToSavingsIDs.contains($0.id)
-          && !savingsPairings.inflowFromSavingsIDs.contains($0.id)
-      }, pool: checkingIDs)
-    // A move between checking accounts is not weaker evidence of a savings transfer.
-    savingsPairings.links = savingsPairings.links.filter { !transfers.contains($0.key) }
+      excludingCheckingIDs: reserved.union(loanMatched))
 
     var result = [PaymentSuggestion]()
     var savingsProgress = SavingsProgress()
@@ -170,6 +166,13 @@ extension Plan {
         matchedCardPayments: matchedCardCheckingPayments,
         today: currentDay)
       flagPossibleTransfers(in: &checking, links: savingsPairings.links)
+      for index in checking.indices where checking[index].history.contains(where: {
+        moves.uncertain.contains($0.id)
+      }) {
+        checking[index].included = false
+        checking[index].uncertain = true
+        checking[index].note = "This may be a transfer between checking accounts. Check both accounts."
+      }
 
       // 1b. Transfers to selected savings accounts that checking descriptions alone missed.
       let covered = Set(checking.flatMap { $0.history.map(\.id) })

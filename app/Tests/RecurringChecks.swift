@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyCheckingBeforeOtherTransfers()
     verifyExcludedDrawOnRescan()
     verifyEqualSplitSchedules()
     verifyLoanWithWeakSavings()
@@ -2226,6 +2227,39 @@ import Foundation
     precondition(merged[0].note != nil && merged[0].date == juneDay(24))
     plan.applyReviewedPayments(merged)
     precondition(plan.schedules.isEmpty)
+  }
+
+  static func verifyCheckingBeforeOtherTransfers() {
+    let plan = splitPlan()
+    let move = series("bank", "Transfer to checking", -50_000)
+      + series("joint", "Deposit from 1234", 50_000)
+    let earlier = series("bank", "Ally Bank P2P", -50_000, [-75, -45, -15])
+    let later = series("save", "Deposit", 50_000, [-73, -43, -13])
+    let exact = plan.paymentSuggestions(from: earlier + move + later, savings: ["save"])
+    precondition(exact.count == 1 && exact[0].name == "Ally Bank P2P"
+      && exact[0].kind == .savings && exact[0].included)
+
+    let online = series("bank", "Online transfer", -50_000)
+    let deposit = series("save", "Deposit", 50_000)
+    let sameDay = plan.paymentSuggestions(from: move + online + deposit, savings: ["save"])
+    precondition(sameDay.count == 1 && sameDay[0].name == "Online transfer"
+      && sameDay[0].kind == .savings && sameDay[0].included)
+
+    let loan = series("loan", "Payment", 50_000, [-73, -43, -13])
+    let bills = plan.paymentSuggestions(from: earlier + move + loan)
+    precondition(bills.count == 1 && bills[0].name == "Ally Bank P2P" && bills[0].included)
+
+    let weakMove = series("bank", "Transfer to checking", -10_000, [-10])
+      + series("joint", "Deposit", 10_000, [-10])
+    let near = series("bank", "Online transfer", -9_975, [-9])
+      + series("save", "Deposit", 9_950, [-10])
+    let weak = plan.paymentSuggestions(from: weakMove + near, savings: ["save"])
+    precondition(weak.count == 1 && weak[0].amount == 9_975 && !weak[0].included)
+
+    let rivals = online + series("bank", "Other transfer", -50_000)
+      + series("joint", "Deposit", 50_000) + deposit
+    let tied = plan.paymentSuggestions(from: rivals, savings: ["save"])
+    precondition(tied.count == 3 && tied.allSatisfy { $0.uncertain && !$0.included })
   }
 }
 
