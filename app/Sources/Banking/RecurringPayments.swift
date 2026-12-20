@@ -304,6 +304,240 @@ extension Plan {
   }
 }
 
+// MARK: - Review Carryover
+
+/// One review screen's contents and where each item came from. Kept while the
+/// user goes back to change accounts, so the next scan can respect their review.
+struct MergedPaymentReview {
+  /// What the review screen shows.
+  var suggestions: [PaymentSuggestion]
+  /// The detected version of each shown item that came from a scan, keyed by
+  /// the shown item's ID. A difference from it is the user's change. Items the
+  /// user added have no entry.
+  var detected: [UUID: PaymentSuggestion] = [:]
+  /// Items this merge left out and marked for review.
+  var flagged: Set<UUID> = []
+  /// Items the user kept after a merge marked them for review.
+  var acknowledged: Set<UUID> = []
+  /// User items kept without a matching detection. They always carry over.
+  var kept: Set<UUID> = []
+
+  init(fresh: [PaymentSuggestion]) {
+    suggestions = fresh
+    detected = Dictionary(fresh.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+  }
+
+  fileprivate init() { suggestions = [] }
+}
+
+/// A review the user left by going back. Card names let a card that the next
+/// scan recreates with a new ID be recognised.
+struct PaymentReviewCarryover {
+  var shown: MergedPaymentReview
+  var reviewed: [PaymentSuggestion]
+  var cardNames: [Card: String]
+}
+
+extension PaymentSuggestion {
+  fileprivate func sameDecision(as other: PaymentSuggestion) -> Bool {
+    kind == other.kind && name == other.name && amount == other.amount && date == other.date
+      && frequency == other.frequency && included == other.included
+      && uncertain == other.uncertain && variable == other.variable && card == other.card
+  }
+
+  fileprivate var markedForReview: PaymentSuggestion {
+    var item = self
+    item.included = false
+    item.uncertain = true
+    return item
+  }
+}
+
+private struct ReviewKey {
+  var kind: PaymentKind
+  var name: String
+  var card: Card?
+  /// A card-bound item whose card is not in the new plan. It matches nothing.
+  var lost = false
+  var frequency: Frequency
+  var amount: Int
+
+  init(_ item: PaymentSuggestion, card: Card?, lost: Bool = false) {
+    kind = item.kind
+    name = normalizedRecurringName(item.name)
+    self.card = card
+    self.lost = lost
+    frequency = item.frequency
+    amount = item.amount
+  }
+
+  func matches(_ other: ReviewKey) -> Bool {
+    guard kind == other.kind, !lost, !other.lost else { return false }
+    if kind == .payoff { return card != nil && card == other.card }
+    if let card, let theirs = other.card, card != theirs { return false }
+    return !name.isEmpty && name == other.name
+  }
+}
+
+extension Plan {
+  func reviewCarryover(
+    _ shown: MergedPaymentReview, reviewed: [PaymentSuggestion]
+  ) -> PaymentReviewCarryover {
+    PaymentReviewCarryover(
+      shown: shown, reviewed: reviewed,
+      cardNames: Dictionary(
+        cardAccounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first }))
+  }
+
+  /// Combine a new scan with the user's earlier review.
+  ///
+  /// - Items the user added or changed stay as they left them.
+  /// - Unchanged detections are replaced by the new scan, so changed and newly
+  ///   found payments come through.
+  /// - A user's item moves onto a new detection only when exactly one candidate
+  ///   matches. When several could match, the user's item is kept and those
+  ///   detections are left out and marked for review. Nothing is attached by
+  ///   guesswork or counted twice.
+  /// - When the scan now explains a changed item's bank activity as a different
+  ///   payment, such as a card payment that is now a card payoff, the user's item
+  ///   is left out and marked for review until they include it again.
+  func mergeReview(
+    _ fresh: [PaymentSuggestion], keeping earlier: PaymentReviewCarryover?
+  ) -> MergedPaymentReview {
+    guard let earlier, !earlier.reviewed.isEmpty else { return MergedPaymentReview(fresh: fresh) }
+    let previous = earlier.shown
+
+    // Prefer names: a scan can give an old card ID to a different account.
+    func resolve(_ card: Card?) -> (card: Card?, lost: Bool) {
+      guard let card else { return (nil, false) }
+      guard let name = earlier.cardNames[card] else {
+        return cards.contains(card) ? (card, false) : (nil, true)
+      }
+      let named = cards.filter { cardName($0).caseInsensitiveCompare(name) == .orderedSame }
+      return named.count == 1 ? (named[0], false) : (nil, true)
+    }
+    func key(_ item: PaymentSuggestion) -> ReviewKey {
+      let resolved = resolve(item.card)
+      return ReviewKey(item, card: resolved.card, lost: resolved.lost)
+    }
+
+    // Only what the user added or changed carries over.
+    let owned = earlier.reviewed.compactMap {
+      item -> (item: PaymentSuggestion, base: PaymentSuggestion?)? in
+      let base = previous.detected[item.id]
+      if let base, base.sameDecision(as: item), !previous.kept.contains(item.id) { return nil }
+      return (item, base)
+    }
+    let detectedKeys = previous.detected.values.map(key)
+    // Detections a merge marked for review are copies, not separate payments.
+    let independentKeys = previous.detected.filter { !previous.flagged.contains($0.key) }
+      .values.map(key)
+    let rivals = detectedKeys + owned.filter { $0.base == nil }.map { key($0.item) }
+    let freshKeys = fresh.map { ReviewKey($0, card: $0.card) }
+    let freshIDs = Set(fresh.map(\.id))
+
+    var result = MergedPaymentReview()
+    var replaced = [UUID: PaymentSuggestion]()
+    var flaggedFresh = Set<UUID>()
+    var kept = [PaymentSuggestion]()
+
+    for (item, base) in owned {
+      let probe = key(base ?? item)
+      var candidates = fresh.indices.filter { probe.matches(freshKeys[$0]) }
+      var competing = rivals.filter(probe.matches)
+      let anyCandidate = candidates
+      // Narrow by schedule, then amount, to separate payments that share a name.
+      var match: Int?
+      for level in 0..<3 {
+        if level == 1 {
+          candidates = candidates.filter { freshKeys[$0].frequency == probe.frequency }
+          competing = competing.filter { $0.frequency == probe.frequency }
+        } else if level == 2 {
+          candidates = candidates.filter { freshKeys[$0].amount == probe.amount }
+          competing = competing.filter { $0.amount == probe.amount }
+        }
+        if candidates.count == 1 && competing.count == 1 {
+          match = candidates[0]
+          break
+        }
+        if candidates.isEmpty { break }
+      }
+
+      if let match {
+        // The user's values on the new detection, with its card and activity.
+        let found = fresh[match]
+        var merged = item
+        merged.id = found.id
+        merged.card = found.card
+        merged.history = found.history
+        if found.kind == .payoff {
+          // The card balance sets a payoff. The user sets its day and inclusion.
+          merged.name = found.name
+          merged.amount = found.amount
+          merged.variable = found.variable
+        }
+        replaced[found.id] = merged
+        continue
+      }
+
+      // A user-added item that shares a name with an earlier detection is a
+      // separate payment. The new copy of that detection is not a duplicate.
+      let separate = base == nil && independentKeys.contains(where: probe.matches)
+      if !anyCandidate.isEmpty && !separate {
+        flaggedFresh.formUnion(anyCandidate.map { fresh[$0].id })
+      }
+      // A payoff for a card no longer in the plan cannot apply.
+      if probe.lost && item.kind == .payoff { continue }
+      var standalone = item
+      standalone.card = probe.card
+      // Each scan makes new IDs. Never let a kept item share one with a detection.
+      if freshIDs.contains(standalone.id) { standalone.id = UUID() }
+      if var base {
+        base.card = probe.card
+        result.detected[standalone.id] = base
+      }
+
+      let activity = Set((base ?? item).history.map(\.id))
+      let explained =
+        anyCandidate.isEmpty && !activity.isEmpty
+        && fresh.contains { !activity.isDisjoint(with: $0.history.map(\.id)) }
+      let resolved =
+        previous.acknowledged.contains(item.id)
+        || (previous.flagged.contains(item.id) && !item.uncertain)
+      if explained {
+        if resolved {
+          result.acknowledged.insert(standalone.id)
+        } else if previous.flagged.contains(item.id) {
+          // Still marked from an earlier merge and not yet reviewed.
+          result.flagged.insert(standalone.id)
+        } else if standalone.included {
+          standalone = standalone.markedForReview
+          result.flagged.insert(standalone.id)
+        }
+      }
+      result.kept.insert(standalone.id)
+      kept.append(standalone)
+    }
+
+    for item in fresh {
+      result.detected[item.id] = item
+      if let merged = replaced[item.id] {
+        result.suggestions.append(merged)
+      } else if flaggedFresh.contains(item.id) {
+        let marked = item.markedForReview
+        // The marked version is what this review showed.
+        result.detected[item.id] = marked
+        result.flagged.insert(item.id)
+        result.suggestions.append(marked)
+      } else {
+        result.suggestions.append(item)
+      }
+    }
+    result.suggestions += kept
+    return result
+  }
+}
+
 // MARK: - Detection Helpers
 
 private struct CardPairings {

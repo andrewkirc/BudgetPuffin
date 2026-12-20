@@ -11,6 +11,10 @@ import Foundation
     verifyAddAnotherBankAndNoOverwrite()
     verifyFarFutureSharedCardsAndOverflowProtection()
     verifyNormalizedNameReconciliationAndControls()
+    verifyReviewSurvivesBackAndRescan()
+    verifyReviewCarryoverWithNewBankAndChangedDetection()
+    verifyAmbiguousReviewCarryover()
+    verifyReclassifiedPaymentIsNotCountedTwice()
     print("Recurring payment detection, review application, midmonth and overflow checks passed")
   }
 
@@ -690,6 +694,274 @@ import Foundation
         && !manual.cleared.contains(salarySchedule.key(makeDate(2027, 1, 1))))
   }
 
+  // MARK: - Review carryover (Back, then "Find income and bills" again)
+
+  /// The user's review as PaymentReview and its editor would leave it.
+  static func edit(
+    _ list: inout [PaymentSuggestion], _ name: String, _ change: (inout PaymentSuggestion) -> Void
+  ) {
+    let index = list.firstIndex { $0.name == name }!
+    change(&list[index])
+  }
+
+  static func added(
+    _ kind: PaymentKind, _ name: String, _ amount: Int, _ date: Date,
+    _ frequency: Frequency = .monthly
+  ) -> PaymentSuggestion {
+    PaymentSuggestion(kind: kind, name: name, amount: amount, date: date, frequency: frequency)
+  }
+
+  static func decisions(_ list: [PaymentSuggestion]) -> [String] {
+    list.map {
+      "\($0.kind)|\($0.name)|\($0.amount)|\($0.date)|\($0.frequency)|\($0.included)|\($0.uncertain)"
+    }.sorted()
+  }
+
+  static func verifyReviewSurvivesBackAndRescan() {
+    let history = bankFirstHistory()
+    let (first, _, _) = makeBankFirstPlan()
+    let scan = first.paymentSuggestions(from: history, savings: ["save"])
+    let shown = first.mergeReview(scan, keeping: nil)
+    precondition(shown.suggestions.map(\.id) == scan.map(\.id))
+
+    var reviewed = shown.suggestions
+    edit(&reviewed, "Cedar Hill rent") { $0.amount = 165_000 }
+    edit(&reviewed, "City Electric") { $0.included = false }
+    edit(&reviewed, "Coast rewards payoff") { $0.date = juneDay(25) }
+    reviewed.append(added(.bill, "Piano lessons", 12_000, juneDay(14)))
+    reviewed.append(added(.reserve, "Birthday gift", 10_000, juneDay(18), .once))
+    let carry = first.reviewCarryover(shown, reviewed: reviewed)
+
+    // Back resets the draft. The rescan builds a new plan from the same accounts.
+    var (second, coast, _) = makeBankFirstPlan()
+    let rescan = second.paymentSuggestions(from: history, savings: ["save"])
+    precondition(Set(rescan.map(\.id)).isDisjoint(with: scan.map(\.id)))
+    let merged = second.mergeReview(rescan, keeping: carry)
+    let list = merged.suggestions
+
+    precondition(list.count == rescan.count + 2 && !list.contains(where: \.uncertain))
+    precondition(list.filter { $0.name == "Piano lessons" }.map(\.amount) == [12_000])
+    precondition(list.filter { $0.name == "Birthday gift" }.map(\.frequency) == [.once])
+    let rent = list.filter { $0.name == "Cedar Hill rent" }
+    precondition(rent.count == 1 && rent[0].amount == 165_000 && !rent[0].history.isEmpty)
+    let electric = list.filter { $0.name == "City Electric" }
+    precondition(electric.count == 1 && !electric[0].included)
+    let payoff = list.filter { $0.kind == .payoff }
+    precondition(payoff.count == 1 && payoff[0].card == coast && payoff[0].date == juneDay(25))
+    let untouched = rescan.first { $0.name == "Fiber internet" }!
+    let fiber = list.first { $0.name == "Fiber internet" }!
+    precondition(fiber.id == untouched.id && fiber.sameReview(as: untouched))
+
+    // Going back again without changes gives the same review.
+    let again = second.mergeReview(
+      second.paymentSuggestions(from: history, savings: ["save"]),
+      keeping: second.reviewCarryover(merged, reviewed: list))
+    precondition(decisions(again.suggestions) == decisions(list))
+
+    second.applyReviewedPayments(list)
+    let schedules = second.schedules.map(\.rule)
+    precondition(schedules.filter { $0.name == "Cedar Hill rent" }.map(\.amount) == [-165_000])
+    precondition(schedules.filter { $0.name == "Piano lessons" }.map(\.amount) == [-12_000])
+    precondition(!schedules.contains { $0.name == "City Electric" })
+    precondition(second.rules.contains { $0.name == "Birthday gift" && $0.amount == 10_000 })
+    precondition(second.paymentDay[coast] == 25)
+  }
+
+  static func verifyReviewCarryoverWithNewBankAndChangedDetection() {
+    let (first, _, _) = makeBankFirstPlan()
+    let history = bankFirstHistory()
+    let shown = first.mergeReview(
+      first.paymentSuggestions(from: history, savings: ["save"]), keeping: nil)
+    var reviewed = shown.suggestions
+    edit(&reviewed, "Harbor Gym") { $0.amount = 5_000 }
+    edit(&reviewed, "Auto loan") { $0.amount = 36_000 }
+    edit(&reviewed, "Coast rewards payoff") { $0.date = juneDay(25) }
+    reviewed.append(added(.reserve, "Soundwave Music", 1_500, juneDay(20)))
+    let carry = first.reviewCarryover(shown, reviewed: reviewed)
+
+    // The user adds the forgotten bank. This scan gives the first card ID to the
+    // new Travel account and makes a new ID for Coast rewards.
+    let today = juneDay(1)
+    var second = Plan.personal(on: today)
+    let travel = second.saveCard(.primary, name: "Travel card")!
+    let coast = second.saveCard(name: "Coast rewards")!
+    precondition(coast != .primary)
+    second.feed.linked = true
+    second.feed.accounts = [
+      BankAccount(
+        id: "travel", name: "Juniper · Travel card", currency: "USD", balance: 0,
+        available: nil, updated: today),
+      BankAccount(
+        id: "bank", name: "North Bay · Everyday checking", currency: "USD", balance: 308_000,
+        available: nil, updated: today),
+      BankAccount(
+        id: "save", name: "North Bay · Rainy day savings", currency: "USD", balance: 814_560,
+        available: nil, updated: today),
+      BankAccount(
+        id: "card", name: "Coastline · Coast rewards", currency: "USD", balance: -64_000,
+        available: nil, updated: today),
+    ]
+    precondition(
+      second.mapBank(["bank": .checking, "card": .card(coast), "travel": .card(travel)]))
+    second.receiveBank(
+      BankBatch(
+        accounts: second.feed.accounts,
+        transactions: [
+          tx("hold-1", account: "card", date: today, name: "Coffee shop", amount: -4_000, pending: true)
+        ]),
+      window: DateInterval(start: second.periodStart, end: today), now: today)
+
+    // Fiber internet now costs more. Auto loan is paid off and no longer found.
+    var rows = [BankTransaction]()
+    for row in bankFirstHistory(includeTravel: true) where row.name != "Auto loan" {
+      rows.append(
+        row.name == "Fiber internet"
+          ? tx(row.id, account: row.account, date: row.date, name: row.name, amount: -7_000)
+          : row)
+    }
+    let rescan = second.paymentSuggestions(from: rows, savings: ["save"])
+    precondition(rescan.contains { $0.name == "Soundwave Music" && $0.card == travel })
+    let list = second.mergeReview(rescan, keeping: carry).suggestions
+
+    precondition(!list.contains(where: \.uncertain))
+    let gym = list.filter { $0.name == "Harbor Gym" }
+    precondition(gym.count == 1 && gym[0].amount == 5_000 && gym[0].card == coast)
+    let payoff = list.filter { $0.kind == .payoff }
+    precondition(payoff.count == 1 && payoff[0].card == coast && payoff[0].date == juneDay(25))
+    precondition(list.filter { $0.name == "Fiber internet" }.map(\.amount) == [7_000])
+    precondition(list.filter { $0.name == "Auto loan" }.map(\.amount) == [36_000])
+    // The user's own entry wins over the new detection of the same purchase.
+    let music = list.filter { $0.name == "Soundwave Music" }
+    precondition(music.count == 1 && music[0].amount == 1_500 && music[0].card == travel)
+    precondition(!music[0].history.isEmpty)
+  }
+
+  static func verifyReclassifiedPaymentIsNotCountedTwice() {
+    // Without the card linked, its payments from checking look like a bill.
+    let (first, _, _) = makeBankFirstPlan(includeCoast: false)
+    let shown = first.mergeReview(
+      first.paymentSuggestions(from: bankFirstHistory(includeCoast: false), savings: ["save"]),
+      keeping: nil)
+    var reviewed = shown.suggestions
+    edit(&reviewed, "Card payment") {
+      $0.included = true
+      $0.uncertain = false
+    }
+
+    // The user adds the card. The same payments now set the card payoff.
+    var (second, coast, _) = makeBankFirstPlan()
+    let plan = second
+    func rescan() -> [PaymentSuggestion] {
+      plan.paymentSuggestions(from: bankFirstHistory(), savings: ["save"])
+    }
+    precondition(!rescan().contains { $0.name == "Card payment" })
+    let merged = second.mergeReview(
+      rescan(), keeping: first.reviewCarryover(shown, reviewed: reviewed))
+    let bill = merged.suggestions.filter { $0.name == "Card payment" }
+    precondition(bill.count == 1 && bill[0].uncertain && !bill[0].included)
+    precondition(merged.suggestions.contains { $0.kind == .payoff && $0.card == coast && $0.included })
+
+    // Back again without changes: still left out and marked.
+    let again = second.mergeReview(
+      rescan(), keeping: second.reviewCarryover(merged, reviewed: merged.suggestions))
+    precondition(decisions(again.suggestions) == decisions(merged.suggestions))
+
+    // The user includes it anyway. That choice holds on later rescans.
+    var kept = again.suggestions
+    edit(&kept, "Card payment") {
+      $0.included = true
+      $0.uncertain = false
+    }
+    let confirmed = second.mergeReview(
+      rescan(), keeping: second.reviewCarryover(again, reviewed: kept))
+    precondition(decisions(confirmed.suggestions) == decisions(kept))
+    let later = second.mergeReview(
+      rescan(), keeping: second.reviewCarryover(confirmed, reviewed: confirmed.suggestions))
+    precondition(decisions(later.suggestions) == decisions(kept))
+
+    second.applyReviewedPayments(merged.suggestions)
+    precondition(!second.schedules.contains { $0.rule.name == "Card payment" })
+  }
+
+  static func verifyAmbiguousReviewCarryover() {
+    let (plan, coast, _) = makeBankFirstPlan()
+    var other = plan
+    let travel = other.saveCard(name: "Travel card")!
+    let day = juneDay(10)
+
+    // Two identical detections. Which one the user edited cannot be told apart.
+    let twins = [
+      added(.bill, "Transfer", 10_000, day), added(.bill, "Transfer", 10_000, day),
+    ]
+    var reviewed = twins
+    reviewed[0].amount = 12_000
+    func rescan() -> [PaymentSuggestion] {
+      [added(.bill, "Transfer", 10_000, day), added(.bill, "Transfer", 10_000, day)]
+    }
+    let merged = plan.mergeReview(
+      rescan(), keeping: plan.reviewCarryover(MergedPaymentReview(fresh: twins), reviewed: reviewed))
+    let transfers = merged.suggestions.filter { $0.name == "Transfer" }
+    precondition(transfers.count == 3)
+    precondition(transfers.filter(\.included).map(\.amount) == [12_000])
+    precondition(transfers.filter(\.uncertain).count == 2)
+    precondition(!transfers.contains { $0.uncertain && $0.included })
+
+    // Back and rescan again: the marks stay and nothing is added twice.
+    let again = plan.mergeReview(
+      rescan(), keeping: plan.reviewCarryover(merged, reviewed: merged.suggestions))
+    precondition(decisions(again.suggestions) == decisions(merged.suggestions))
+
+    // The user includes one marked transfer. Both of their choices hold.
+    var confirmed = again.suggestions
+    let marked = confirmed.firstIndex(where: \.uncertain)!
+    confirmed[marked].included = true
+    confirmed[marked].uncertain = false
+    let after = plan.mergeReview(
+      rescan(), keeping: plan.reviewCarryover(again, reviewed: confirmed))
+    let included = after.suggestions.filter { $0.name == "Transfer" && $0.included }
+    precondition(included.map(\.amount).sorted() == [10_000, 12_000])
+    precondition(after.suggestions.filter { $0.name == "Transfer" && $0.uncertain }.count == 2)
+    let settled = plan.mergeReview(
+      rescan(), keeping: plan.reviewCarryover(after, reviewed: after.suggestions))
+    precondition(decisions(settled.suggestions) == decisions(after.suggestions))
+
+    // Different amounts tell them apart. The change lands on the right one only.
+    let pair = [
+      added(.bill, "Transfer", 10_000, day), added(.bill, "Transfer", 20_000, day),
+    ]
+    var moved = pair
+    moved[1].date = juneDay(12)
+    let refound = [
+      added(.bill, "Transfer", 10_000, day), added(.bill, "Transfer", 20_000, day),
+    ]
+    let sorted = plan.mergeReview(
+      refound, keeping: plan.reviewCarryover(MergedPaymentReview(fresh: pair), reviewed: moved)
+    ).suggestions
+    precondition(sorted.count == 2 && !sorted.contains(where: \.uncertain))
+    precondition(sorted.first { $0.amount == 20_000 }!.date == juneDay(12))
+    precondition(sorted.first { $0.amount == 10_000 }!.date == day)
+
+    // A user-added purchase now found on two cards. Keep the user's, ask about both.
+    let gym = added(.reserve, "Climbing gym", 6_000, day)
+    var onCoast = added(.reserve, "Climbing gym", 6_000, day)
+    onCoast.card = coast
+    var onTravel = added(.reserve, "Climbing gym", 6_000, day)
+    onTravel.card = travel
+    let first = other.mergeReview(
+      [onCoast, onTravel],
+      keeping: other.reviewCarryover(MergedPaymentReview(fresh: []), reviewed: [gym]))
+    let found = first.suggestions
+    precondition(found.count == 3 && found.filter(\.included).map(\.id) == [gym.id])
+    precondition(found.filter(\.uncertain).map(\.id) == [onCoast.id, onTravel.id])
+    var coastAgain = onCoast
+    coastAgain.id = UUID()
+    var travelAgain = onTravel
+    travelAgain.id = UUID()
+    let back = other.mergeReview(
+      [coastAgain, travelAgain], keeping: other.reviewCarryover(first, reviewed: found))
+    precondition(decisions(back.suggestions) == decisions(found))
+  }
+
   static func verifyCardPayoffEditableAndExclusion() {
     let feb15 = makeDate(2027, 2, 15)
     var p = Plan.personal(on: feb15)
@@ -1151,5 +1423,13 @@ import Foundation
       guardBudget.bills == 50_000 && guardBudget.spending == 62_000
         && guardBudget.income == 210_000)
     precondition(guardCtrl.flows.contains { $0.name == "ACME PAYROLL" && $0.date == jul10 })
+  }
+}
+
+extension PaymentSuggestion {
+  func sameReview(as other: PaymentSuggestion) -> Bool {
+    kind == other.kind && name == other.name && amount == other.amount && date == other.date
+      && frequency == other.frequency && included == other.included
+      && uncertain == other.uncertain && card == other.card
   }
 }

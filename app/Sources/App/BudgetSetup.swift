@@ -11,6 +11,9 @@ struct BudgetSetup: View {
   @State private var reviewing = false
   @State private var analyzing = false
   @State private var suggestions: [PaymentSuggestion] = []
+  // Where each reviewed item came from, and the review kept while the user changes accounts.
+  @State private var shown = MergedPaymentReview(fresh: [])
+  @State private var carryover: PaymentReviewCarryover?
   @State private var checking = ""
   @State private var leaving = false
   @State private var cleanupFailed = false
@@ -38,11 +41,16 @@ struct BudgetSetup: View {
           plan: $draft, onManual: { leave(manual: true) }, onBack: { leave() }
         ) { history, savings in
           let candidate = draft
+          let earlier = carryover
           analyzing = true
           Task {
-            suggestions = await Task.detached(priority: .userInitiated) {
-              candidate.paymentSuggestions(from: history, savings: savings)
+            let review = await Task.detached(priority: .userInitiated) {
+              candidate.mergeReview(
+                candidate.paymentSuggestions(from: history, savings: savings), keeping: earlier)
             }.value
+            shown = review
+            suggestions = review.suggestions
+            carryover = nil
             analyzing = false
             reviewing = true
           }
@@ -111,6 +119,8 @@ struct BudgetSetup: View {
       return
     }
     if path == .banks {
+      // Keep the user's additions and changes for the next scan.
+      carryover = draft.reviewCarryover(shown, reviewed: suggestions)
       var clean = original
       clean.feed.id = draft.feed.id
       clean.feed.linked = draft.feed.linked
@@ -118,6 +128,7 @@ struct BudgetSetup: View {
       clean.feed.accounts = draft.feed.accounts
       draft = clean
       suggestions = []
+      shown = MergedPaymentReview(fresh: [])
     }
     reviewing = false
   }
@@ -133,6 +144,8 @@ struct BudgetSetup: View {
           path = .manual
           draft = original
           suggestions = []
+          shown = MergedPaymentReview(fresh: [])
+          carryover = nil
         } else {
           onCancel(draft.feed)
         }
