@@ -18,6 +18,22 @@ private actor MemoryVault: BankCredentials {
   func remove(_ id: UUID) { if id == key { item = nil } }
 }
 
+// Holds the claim request open so a test can tap again while it runs.
+private actor ClaimGate {
+  private(set) var claims = 0
+  private var waiting: CheckedContinuation<Void, Never>?
+  private var open = false
+  func enter() async {
+    claims += 1
+    if !open { await withCheckedContinuation { waiting = $0 } }
+  }
+  func release() {
+    open = true
+    waiting?.resume()
+    waiting = nil
+  }
+}
+
 @MainActor private final class TestBook {
   var value = Plan.personal(on: snapshot)
   var plan: Binding<Plan> { Binding(get: { self.value }, set: { self.value = $0 }) }
@@ -59,6 +75,7 @@ private actor MemoryVault: BankCredentials {
     try verifyAppleCard()
     try await verifyCoordinator()
     try await verifySetup()
+    await verifyConnect()
     await verifyCancelledSetup()
     print("SimpleFIN, reconciliation and Apple Card CSV fixtures passed")
     if CommandLine.arguments.contains("--demo") { try await publicDemo() }
@@ -492,6 +509,59 @@ private actor MemoryVault: BankCredentials {
     await wait()
     let removed = await vault.item
     precondition(removed == nil && !book.value.feed.linked)
+  }
+
+  // Paste & Connect and the typed field share connect(). No outcome may be
+  // silent, and repeated taps during a claim must not spend the token twice.
+  @MainActor static func verifyConnect() async {
+    let refusing = BankSetupModel(
+      client: SimpleFIN { _ in preconditionFailure("refused input reached the network") },
+      vault: MemoryVault())
+    refusing.start(Plan.personal(on: now))
+    // The dimmed button gives the app no signal, so the hint is always shown.
+    // It must name the cause and the typed alternative.
+    let hint = TokenEntry.pasteHint
+    precondition(hint.contains("Paste & Connect") && hint.contains("enter it below"))
+    precondition(TokenEntry.pasted.refusal.contains("enter it below"))
+    precondition(TokenEntry.pasted.refusal != TokenEntry.typed.refusal)
+    let bridgeLink = Data("https://beta-bridge.simplefin.org/simplefin/".utf8).base64EncodedString()
+    let shapes = [[], [""], [" \n\t"], [token, token], ["not a setup token"], [bridgeLink]]
+    for entry in [TokenEntry.pasted, .typed] {
+      for entries in shapes {
+        refusing.problem = nil
+        await refusing.connect(entries, from: entry, now: now)
+        precondition(refusing.problem == entry.refusal)
+        precondition(refusing.progress == nil && !refusing.draft.feed.linked)
+      }
+    }
+
+    let gate = ClaimGate()
+    let setup = BankSetupModel(
+      client: SimpleFIN { request in
+        if request.httpMethod == "POST" {
+          await gate.enter()
+          return (Data(access.utf8), 200)
+        }
+        return (Data(json.utf8), 200)
+      }, vault: MemoryVault())
+    setup.start(Plan.personal(on: now))
+    setup.problem = "Earlier problem"
+    let first = Task { await setup.connect([" \n" + token + "\n "], from: .pasted, now: now) }
+    var spins = 0
+    while await gate.claims == 0 {
+      spins += 1
+      precondition(spins < 10_000, "claim never started")
+      await Task.yield()
+    }
+    precondition(setup.progress == "Finding accounts…" && setup.problem == nil)
+    await setup.connect([token], from: .pasted, now: now)
+    await setup.connect(["not a setup token"], from: .typed, now: now)
+    precondition(setup.progress == "Finding accounts…" && setup.problem == nil)
+    await gate.release()
+    await first.value
+    let claims = await gate.claims
+    precondition(claims == 1 && setup.progress == nil && setup.problem == nil)
+    precondition(setup.draft.feed.linked && !setup.draft.feed.accounts.isEmpty)
   }
 
   @MainActor static func verifySetup() async throws {

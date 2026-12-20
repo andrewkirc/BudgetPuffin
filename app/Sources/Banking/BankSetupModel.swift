@@ -22,6 +22,27 @@ enum BankUse: Hashable {
   }
 }
 
+// Where a setup token came from. The advice differs: a bad paste points to the
+// typed field, and a bad typed entry asks for one Bridge token.
+enum TokenEntry {
+  case pasted, typed
+
+  // The system dims Paste & Connect when the clipboard holds no text. SwiftUI
+  // gives the app no signal for that state, and the app never inspects the
+  // clipboard to guess it. This hint stays visible under the button instead.
+  static let pasteHint =
+    "Paste & Connect dimmed? Your clipboard has no text to paste. Copy the token again in SimpleFIN Bridge, or enter it below."
+
+  var refusal: String {
+    switch self {
+    case .pasted:
+      "Paste & Connect didn’t find one setup token on your clipboard. Copy the token again in SimpleFIN Bridge, or enter it below."
+    case .typed:
+      "That isn’t a SimpleFIN Bridge setup token. Check that you entered the whole token, then try again."
+    }
+  }
+}
+
 // Keep the discovery snapshot separate from the plan passed to review. Going
 // back to change an account must undo the previous trial import, including any
 // generated cards, pending purchases and matching decisions.
@@ -118,6 +139,23 @@ enum BankUse: Hashable {
         choices[id] = .skip
       }
     }
+  }
+
+  // Pasted and typed tokens share this path. Every refusal shows a problem, so a
+  // tap never ends silently. A tap while a claim runs is ignored: the progress
+  // label is already showing, and a second claim would waste the token.
+  func connect(_ entries: [String], from entry: TokenEntry, now: Date = .now) async {
+    guard progress == nil else { return }
+    let tokens = entries.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    // Check the shape locally so a bad paste gets advice, not a network error.
+    guard tokens.count == 1, let token = tokens.first,
+      (try? SimpleFIN.claimRequest(token)) != nil
+    else {
+      problem = entry.refusal
+      return
+    }
+    await discover(token: token, now: now)
   }
 
   // One claim is sufficient for every institution. On a failed discovery the

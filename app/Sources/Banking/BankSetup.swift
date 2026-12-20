@@ -16,6 +16,8 @@ struct BankSetup: View {
   @Environment(\.bankSetupUpdating) private var updating
   @StateObject private var model = BankSetupModel()
   @State private var enteringToken = false
+  @State private var typedToken = ""
+  @FocusState private var tokenFieldFocused: Bool
   @State private var awaitingReturn = false
   @State private var work: Task<Void, Never>?
   @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 34
@@ -30,6 +32,7 @@ struct BankSetup: View {
           Button {
             if enteringToken && !feed.linked {
               model.problem = nil
+              typedToken = ""
               enteringToken = false
             } else {
               onBack()
@@ -133,22 +136,43 @@ struct BankSetup: View {
       .buttonStyle(.borderless).frame(maxWidth: .infinity, minHeight: 44)
   }
 
+  private func claim(_ entries: [String], from entry: TokenEntry) {
+    guard !busy else { return }
+    // Drop the typed copy before claiming. A token works only once.
+    typedToken = ""
+    work = Task {
+      await model.connect(entries, from: entry)
+      // A paste without a usable token moves straight to the typed field.
+      if entry == .pasted && model.problem == entry.refusal { tokenFieldFocused = true }
+    }
+  }
+
   @ViewBuilder private var token: some View {
     heading(
       "Paste & Connect",
-      "Copy your one-time setup token from SimpleFIN Bridge. Paste it here to see accounts at all your linked banks."
+      "Copy your one-time setup token from SimpleFIN Bridge. Paste or enter it here to see accounts at all your linked banks."
     )
     status
-    PasteButton(payloadType: String.self) { strings in
-      guard strings.count == 1, let token = strings.first else {
-        model.problem = BankFailure.token.localizedDescription
-        return
-      }
-      work = Task { await model.discover(token: token) }
-    }
+    PasteButton(payloadType: String.self) { strings in claim(strings, from: .pasted) }
     .labelStyle(ConnectLabel()).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
     .accessibilityLabel("Paste & Connect")
+    .accessibilityHint(TokenEntry.pasteHint)
     .frame(maxWidth: .infinity)
+    Label(TokenEntry.pasteHint, systemImage: "info.circle")
+      .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+    VStack(alignment: .leading, spacing: 10) {
+      Text("Or enter your setup token").font(.headline)
+      SecureField("Setup token", text: $typedToken)
+        .autocorrectionDisabled()
+        .focused($tokenFieldFocused)
+        .onSubmit { if canConnectTyped { claim([typedToken], from: .typed) } }
+        .privacySensitive()
+      Button {
+        claim([typedToken], from: .typed)
+      } label: {
+        Label("Connect", systemImage: "link").frame(maxWidth: .infinity)
+      }.buttonStyle(.bordered).disabled(!canConnectTyped)
+    }.folio()
     Label(
       "We only read your clipboard when you paste. Your access key stays in Keychain on this device.",
       systemImage: "lock"
@@ -158,6 +182,10 @@ struct BankSetup: View {
       .frame(maxWidth: .infinity, minHeight: 44)
     Link("Manage or revoke access in Bridge", destination: SimpleFIN.manage)
       .frame(maxWidth: .infinity, minHeight: 44)
+  }
+
+  private var canConnectTyped: Bool {
+    !typedToken.allSatisfy(\.isWhitespace)
   }
 
   @ViewBuilder private var status: some View {
