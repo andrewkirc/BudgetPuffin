@@ -14,7 +14,7 @@ extension BankAccount {
 // so their balances, holdings and own activity stay out of the budget. Setup only
 // uses their history to recognize transfers with checking.
 enum BankUse: Hashable {
-  case skip, checking, savings, investment, newCard
+  case skip, checking, savings, investment, loan, newCard
   case card(Card)
 
   init(_ destination: BankDestination) {
@@ -112,6 +112,10 @@ enum TokenEntry {
     choices = choices.filter { ids.contains($0.key) }
     for (id, destination) in feed.mapping where choices[id] == nil {
       choices[id] = BankUse(destination)
+    }
+    // A loan is only ever chosen by the user. Keep that choice on later updates.
+    for id in feed.loans where choices[id] == nil && ids.contains(id) {
+      choices[id] = .loan
     }
     for account in feed.accounts where choices[account.id] == nil && account.selectable {
       let id = account.id
@@ -272,7 +276,8 @@ enum TokenEntry {
       // into checking isn't income. Neither is a bill, card debt or spendable cash.
       let transfers = Set(
         choices.compactMap { [.savings, .investment].contains($0.value) ? $0.key : nil })
-      let selected = transfers.union(plan.feed.mapping.keys)
+      let loans = Set(choices.compactMap { $0.value == .loan ? $0.key : nil })
+      let selected = transfers.union(loans).union(plan.feed.mapping.keys)
       for response in [earlier, batch] {
         if let issue = response.accounts.first(where: { selected.contains($0.id) && !$0.selectable }
         )?.issue {
@@ -303,6 +308,8 @@ enum TokenEntry {
       // transaction snapshot. Protect previously saved balances, not previews.
       plan.feed.accounts = importedAccounts.filter { plan.feed.mapping[$0.id] != nil }
       plan.receiveBank(live, window: DateInterval(start: start, end: end), now: now)
+      // Remember loans only on the reviewed candidate. Cancelling keeps the old book.
+      plan.feed.setLoans(loans)
       guard selected.isSubset(of: plan.feed.accounts.filter(\.selectable).map(\.id)) else {
         throw BankFailure.setup(
           "A selected account is unavailable. Refresh your accounts or check access in SimpleFIN.")

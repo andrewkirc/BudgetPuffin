@@ -16,6 +16,7 @@ import Foundation
     verifyAmbiguousReviewCarryover()
     verifyReclassifiedPaymentIsNotCountedTwice()
     verifyInvestmentTransfers()
+    try verifyLoanRepaymentsAndDraws()
     print("Recurring payment detection, review application, midmonth and overflow checks passed")
   }
 
@@ -123,6 +124,88 @@ import Foundation
       precondition(p.posted(coast) == 64_000 && p.pending(coast) == 4_000)
     }
     return (p, coast, travel)
+  }
+
+  // Synthetic loan: a generic "Online transfer" both funds savings and repays the
+  // loan, and a monthly draw from a credit line lands in checking.
+  static func verifyLoanRepaymentsAndDraws() throws {
+    var (plan, _, _) = makeBankFirstPlan(includeCoast: false)
+    let today = juneDay(1)
+    plan.feed.accounts.append(
+      BankAccount(
+        id: "loan", name: "Juniper Lending · Auto loan", currency: "USD",
+        balance: -1_250_000, available: nil, updated: today))
+    var rows = [BankTransaction]()
+    func add(_ account: String, _ name: String, _ days: [Int], _ amount: Int) {
+      for d in days {
+        rows.append(
+          tx("\(account)-\(rows.count)", account: account, date: juneDay(d), name: name,
+            amount: amount))
+      }
+    }
+    add("bank", "Harbor Studio payroll", [-79, -65, -51, -37, -23, -9], 250_000)
+    add("bank", "Online transfer", [-85, -54, -24], -30_000)
+    add("save", "From checking", [-85, -54, -24], 30_000)
+    add("bank", "Online transfer", [-75, -44, -14], -35_500)
+    add("loan", "Payment received", [-74, -43, -13], 35_500)
+    add("loan", "Interest accrued", [-60, -30], -6_050)
+    add("bank", "Juniper Lending advance", [-70, -40, -10], 50_000)
+    add("loan", "Advance", [-70, -40, -10], -50_000)
+
+    // Without the loan, the repayments look like uncertain transfers and the draws
+    // look like income.
+    let before = plan.paymentSuggestions(from: rows, savings: ["save"])
+    precondition(
+      before.contains { $0.kind == .income && $0.name == "Juniper Lending advance" })
+    precondition(
+      !before.contains { $0.kind == .bill && $0.amount == 35_500 && $0.included })
+
+    plan.feed.setLoans(["loan", "bank"])
+    precondition(plan.feed.loans == ["loan"])
+    let found = plan.paymentSuggestions(from: rows, savings: ["save"])
+    let transfers = found.filter { $0.name == "Online transfer" }
+    precondition(transfers.count == 2)
+    let repayment = transfers.first { $0.kind == .bill }!
+    precondition(
+      repayment.amount == 35_500 && repayment.included && !repayment.uncertain
+        && repayment.frequency == .monthly && repayment.history.count == 3
+        && repayment.history.allSatisfy { $0.account == "bank" })
+    let savings = transfers.first { $0.kind == .savings }!
+    precondition(savings.amount == 30_000 && savings.history.count == 3)
+    precondition(!found.contains { $0.name.contains("Juniper") })
+    precondition(!found.contains { $0.history.contains { $0.account == "loan" } })
+    precondition(found.contains { $0.kind == .income && $0.name == "Harbor Studio payroll" })
+
+    // Applying adds one bill. The loan balance never reaches checking or the budget.
+    let checkingBefore = plan.currentChecking
+    plan.applyReviewedPayments(found)
+    let loanBills = plan.schedules.filter { $0.rule.amount == -35_500 }
+    precondition(loanBills.count == 1 && loanBills[0].rule.frequency == .monthly)
+    precondition(!plan.schedules.contains { $0.rule.amount == 50_000 })
+    precondition(plan.currentChecking == checkingBefore && plan.checking == 308_000)
+    precondition(plan.feed.mapping["loan"] == nil && plan.cardBalances.isEmpty)
+
+    var unaffected = plan
+    unaffected.feed.setLoans([])
+    precondition(plan.automaticBudget != nil && unaffected.automaticBudget == plan.automaticBudget)
+
+    // Mapping the account elsewhere drops the loan choice. Old saves decode empty.
+    var remapped = plan
+    precondition(remapped.mapBank(["bank": .checking, "loan": .card(.primary)]))
+    precondition(remapped.feed.loans.isEmpty)
+    var object =
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as! [String: Any]
+    var feed = object["feed"] as! [String: Any]
+    precondition(feed["loanAccounts"] != nil)
+    feed.removeValue(forKey: "loanAccounts")
+    object["feed"] = feed
+    let old = try JSONDecoder().decode(
+      Plan.self, from: JSONSerialization.data(withJSONObject: object))
+    precondition(old.feed.loans.isEmpty && old.feed.mapping == plan.feed.mapping)
+    var reloaded = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+    precondition(reloaded.feed.loans == ["loan"])
+    reloaded.feed.disconnect()
+    precondition(reloaded.feed.loans.isEmpty)
   }
 
   static func verifyBankFirstFixture() {

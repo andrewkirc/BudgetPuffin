@@ -78,6 +78,7 @@ private actor ClaimGate {
     await verifyConnect()
     await verifyCancelledSetup()
     await verifyInvestmentSetup()
+    try await verifyLoanSetup()
     print("SimpleFIN, reconciliation and Apple Card CSV fixtures passed")
     if CommandLine.arguments.contains("--demo") { try await publicDemo() }
   }
@@ -841,6 +842,86 @@ private actor ClaimGate {
     let unselected = plan.paymentSuggestions(from: history)
     precondition(unselected.first { $0.name == "ACH Debit" }?.kind == .bill)
     precondition(unselected.contains { $0.name == "ACH Credit" && $0.kind == .income })
+  }
+
+  // Synthetic accounts only. A loan is an explicit choice that is remembered,
+  // never mapped, and never moves its balance or rows into the budget.
+  @MainActor static func verifyLoanSetup() async throws {
+    let vault = MemoryVault()
+    let prior = Int(now.plus(-31).timeIntervalSince1970)
+    let history = """
+      {"connections":[{"conn_id":"y","name":"Local"}],
+       "accounts":[
+       {"conn_id":"y","id":"1","currency":"USD","name":"Everyday checking",
+        "balance":"1000","balance-date":\(timestamp),"transactions":[
+        {"id":"c1","description":"Online transfer","amount":"-350","posted":\(prior)},
+        {"id":"c2","description":"Online transfer","amount":"-350","posted":\(timestamp)}]},
+       {"conn_id":"y","id":"2","currency":"USD","name":"Auto loan",
+        "balance":"-12500","balance-date":\(timestamp),"transactions":[
+        {"id":"l1","description":"Payment received","amount":"350","posted":\(prior)},
+        {"id":"l2","description":"Interest accrued","amount":"-48.20","posted":\(timestamp)},
+        {"id":"l3","description":"Payment received","amount":"350","posted":\(timestamp)}]}
+      ]}
+      """
+    let fixture = SimpleFIN { request in
+      request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(history.utf8), 200)
+    }
+    let original = Plan.personal(on: snapshot)
+    let setup = BankSetupModel(client: fixture, vault: vault)
+    setup.start(original)
+    await setup.discover(token: token, now: now)
+    let accounts = setup.draft.feed.accounts
+    guard let cash = accounts.first(where: { $0.accountName == "Everyday checking" }),
+      let loan = accounts.first(where: { $0.accountName == "Auto loan" })
+    else { preconditionFailure() }
+    // Never inferred from a name. The user picks Loan.
+    precondition(setup.choices[cash.id] == .checking && setup.choices[loan.id] == .skip)
+    setup.choose(.loan, for: loan)
+    precondition(setup.selectionProblem == nil)
+
+    var reviewed: Plan?
+    var selected = [BankTransaction]()
+    await setup.review(now: now) { plan, rows, savings in
+      precondition(savings.isEmpty)
+      selected = rows
+      reviewed = plan
+    }
+    guard var plan = reviewed else { preconditionFailure(setup.problem ?? "review failed") }
+    precondition(selected.contains { $0.account == loan.id && $0.name == "Payment received" })
+    precondition(plan.feed.mapping == [cash.id: .checking] && plan.feed.loans == [loan.id])
+    precondition(plan.checking == 100_000 && plan.charges.isEmpty)
+    precondition(!plan.feed.records.values.contains { $0.transaction.account == loan.id })
+    precondition(original.feed.loans.isEmpty && !original.feed.linked)
+    let encoded = String(decoding: try JSONEncoder().encode(plan), as: UTF8.self)
+    precondition(!encoded.contains("Interest accrued") && !encoded.contains("Payment received"))
+    let copy = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+    precondition(copy.feed.loans == [loan.id])
+
+    // The repayment is one confirmed bill on checking. Loan-side rows add nothing.
+    let found = plan.paymentSuggestions(from: selected)
+    precondition(!found.contains { $0.history.contains { $0.account == loan.id } })
+    precondition(!found.contains { $0.kind == .income })
+    precondition(
+      found.contains {
+        $0.kind == .bill && $0.amount == 35_000 && $0.included && !$0.uncertain
+          && $0.history.count == 2 && $0.history.allSatisfy { $0.account == cash.id }
+      })
+    let budgetBefore = plan.currentChecking
+    plan.applyReviewedPayments(found)
+    precondition(plan.currentChecking == budgetBefore)
+
+    // Updating accounts keeps the loan choice instead of falling back to Skip.
+    let reopened = BankSetupModel(client: fixture, vault: vault)
+    reopened.start(plan, updating: true)
+    precondition(reopened.choices[loan.id] == .loan && reopened.choices[cash.id] == .checking)
+    reopened.choose(.skip, for: loan)
+    var cleared: Plan?
+    await reopened.review(now: now) { next, _, _ in cleared = next }
+    precondition(cleared?.feed.loans.isEmpty == true)
+
+    plan.feed.disconnect()
+    precondition(plan.feed.loans.isEmpty)
+    try await BankConnection.discardSetup(copy.feed, keeping: nil, vault: vault)
   }
 
   // Optional check against only the provider's publicly generated DEMO token.

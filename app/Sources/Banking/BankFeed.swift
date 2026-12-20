@@ -85,6 +85,14 @@ struct BankFeed: Codable {
   private var importStarts: [String: Date]? = [:]
   var records = [String: BankRecord]()
   var checkingMatches = [String: CheckingMatch]()
+  // Loan accounts the user chose during setup. They are never mapped, so their
+  // balances and rows never reach checking, cards or spending. Setup only uses
+  // their history to recognize repayments and draws. Optional for older saves.
+  private var loanAccounts: Set<String>? = []
+  var loans: Set<String> { (loanAccounts ?? []).subtracting(mapping.keys) }
+  mutating func setLoans(_ ids: Set<String>) {
+    loanAccounts = ids.subtracting(mapping.keys)
+  }
 
   var checkingLinked: Bool { linked && mapping.values.contains(.checking) }
   var linkedCards: Set<Card> {
@@ -139,6 +147,7 @@ struct BankFeed: Codable {
     issue = nil
     mapping.removeAll()
     accounts.removeAll()
+    loanAccounts = []
   }
 
   mutating func setMapping(_ proposed: [String: BankDestination]) -> Bool {
@@ -158,6 +167,7 @@ struct BankFeed: Codable {
       accounts[i].through = nil
     }
     mapping = proposed
+    loanAccounts?.subtract(proposed.keys)
     return true
   }
 

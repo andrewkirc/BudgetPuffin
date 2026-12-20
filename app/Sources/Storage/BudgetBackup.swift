@@ -116,6 +116,7 @@ extension BudgetBackup {
       people(p.members), Set(p.members.map(\.sharingID)).count == ids.count,
       p.sharedMembers.isEmpty, !p.householdSync, p.buffer == 0,
       !p.feed.linked, !p.feed.needsToken, p.feed.accounts.isEmpty, p.feed.mapping.isEmpty,
+      p.feed.loans.isEmpty,
       p.feed.statementDate.map(date) != false, p.cardBalances.isEmpty,
       p.hasValidCards, Set(p.cards).isSuperset(of: book.finances.cardPlans.keys),
       p.cardSplits.values.allSatisfy(valid),

@@ -207,6 +207,10 @@ struct BridgeSettings: View {
                   Text(plan.cardName(card)).tag(Optional(BankDestination.card(card)))
                 }
               }.disabled(account.issue != nil && feed.mapping[account.id] == nil)
+              if mapping[account.id] == nil && feed.loans.contains(account.id) {
+                Text("Loan · payments only. Not imported.").font(.callout)
+                  .foregroundStyle(Color.subtle)
+              }
               if case .card(let card) = mapping[account.id], account.issue == nil {
                 let split = plan.cardSplits[card]?.title(plan.members) ?? "Personal"
                 Text("Card debt \((-account.balance).usd) · \(split)").font(.callout)
