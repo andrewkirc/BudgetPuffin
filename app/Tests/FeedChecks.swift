@@ -529,7 +529,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     // The dimmed button gives the app no signal, so the hint is always shown.
     // It must name the cause and the typed alternative.
     let hint = TokenEntry.pasteHint
-    precondition(hint.contains("Paste & Connect") && hint.contains("enter it below"))
+    precondition(hint.contains("Paste button dimmed?") && hint.contains("enter it below"))
     precondition(TokenEntry.pasted.refusal.contains("enter it below"))
     precondition(TokenEntry.pasted.refusal != TokenEntry.typed.refusal)
     let bridgeLink = Data("https://beta-bridge.simplefin.org/simplefin/".utf8).base64EncodedString()
@@ -537,7 +537,9 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     for entry in [TokenEntry.pasted, .typed] {
       for entries in shapes {
         refusing.problem = nil
-        await refusing.connect(entries, from: entry, now: now)
+        await refusing.connect(entries, from: entry, now: now) {
+          preconditionFailure("Local rejection must preserve typed input")
+        }
         precondition(refusing.problem == entry.refusal)
         precondition(refusing.progress == nil && !refusing.draft.feed.linked)
       }

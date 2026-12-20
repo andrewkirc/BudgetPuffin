@@ -61,6 +61,7 @@ struct BankSetup: View {
         .controlSize(.large)
         .frame(maxWidth: feed.linked ? 550 : 440).padding(22).frame(maxWidth: .infinity)
       }
+      .scrollDismissesKeyboard(.interactively)
       .defaultScrollAnchor(.center, for: .alignment)
       // Bring a row named in a problem into view and move VoiceOver to it.
       .onChange(of: jump) { _, id in
@@ -155,40 +156,51 @@ struct BankSetup: View {
 
   private func claim(_ entries: [String], from entry: TokenEntry) {
     guard !busy else { return }
-    // Drop the typed copy before claiming. A token works only once.
-    typedToken = ""
     work = Task {
-      await model.connect(entries, from: entry)
-      // A paste without a usable token moves straight to the typed field.
-      if entry == .pasted && model.problem == entry.refusal { tokenFieldFocused = true }
+      await model.connect(entries, from: entry) {
+        typedToken = ""
+        tokenFieldFocused = false
+      }
+      if let error = model.problem, !feed.linked {
+        if error == entry.refusal { tokenFieldFocused = true }
+        AccessibilityNotification.Announcement(error).post()
+      }
     }
   }
 
   @ViewBuilder private var token: some View {
     heading(
-      "Paste & Connect",
+      "Connect with a setup token",
       "Copy your one-time setup token from SimpleFIN Bridge. Paste or enter it here to see accounts at all your linked banks."
     )
-    status
     PasteButton(payloadType: String.self) { strings in claim(strings, from: .pasted) }
     .labelStyle(ConnectLabel()).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-    .accessibilityLabel("Paste & Connect")
-    .accessibilityHint(TokenEntry.pasteHint)
+    .accessibilityHint("Pastes your setup token and connects.")
     .frame(maxWidth: .infinity)
     Label(TokenEntry.pasteHint, systemImage: "info.circle")
       .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
     VStack(alignment: .leading, spacing: 10) {
       Text("Or enter your setup token").font(.headline)
       SecureField("Setup token", text: $typedToken)
+        .textFieldStyle(.roundedBorder)
         .autocorrectionDisabled()
         .focused($tokenFieldFocused)
-        .onSubmit { if canConnectTyped { claim([typedToken], from: .typed) } }
         .privacySensitive()
+        #if os(iOS)
+          .textInputAutocapitalization(.never).submitLabel(.go)
+          .onSubmit { if canConnectTyped { claim([typedToken], from: .typed) } }
+        #else
+          .onAppear { tokenFieldFocused = true }
+        #endif
+      status
       Button {
         claim([typedToken], from: .typed)
       } label: {
         Label("Connect", systemImage: "link").frame(maxWidth: .infinity)
-      }.buttonStyle(.bordered).disabled(!canConnectTyped)
+      }.buttonStyle(.borderedProminent).disabled(!canConnectTyped)
+        #if os(macOS)
+          .keyboardShortcut(.defaultAction)
+        #endif
     }.folio()
     Label(
       "We only read your clipboard when you paste. Your access key stays in Keychain on this device.",

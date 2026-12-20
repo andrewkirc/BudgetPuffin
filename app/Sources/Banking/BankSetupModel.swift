@@ -64,12 +64,12 @@ enum TokenEntry {
   // gives the app no signal for that state, and the app never inspects the
   // clipboard to guess it. This hint stays visible under the button instead.
   static let pasteHint =
-    "Paste & Connect dimmed? Your clipboard has no text to paste. Copy the token again in SimpleFIN Bridge, or enter it below."
+    "Paste button dimmed? Your clipboard has no text to paste. Copy the token again in SimpleFIN Bridge, or enter it below."
 
   var refusal: String {
     switch self {
     case .pasted:
-      "Paste & Connect didn’t find one setup token on your clipboard. Copy the token again in SimpleFIN Bridge, or enter it below."
+      "Couldn’t find one setup token on your clipboard. Copy the token again in SimpleFIN Bridge, or enter it below."
     case .typed:
       "That isn’t a SimpleFIN Bridge setup token. Check that you entered the whole token, then try again."
     }
@@ -224,7 +224,10 @@ struct SelectionIssue: Equatable {
   // Pasted and typed tokens share this path. Every refusal shows a problem, so a
   // tap never ends silently. A tap while a claim runs is ignored: the progress
   // label is already showing, and a second claim would waste the token.
-  func connect(_ entries: [String], from entry: TokenEntry, now: Date = .now) async {
+  func connect(
+    _ entries: [String], from entry: TokenEntry, now: Date = .now,
+    onClaim: () -> Void = {}
+  ) async {
     guard progress == nil else { return }
     let tokens = entries.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
       .filter { !$0.isEmpty }
@@ -235,6 +238,7 @@ struct SelectionIssue: Equatable {
       problem = entry.refusal
       return
     }
+    onClaim()
     await discover(token: token, now: now)
   }
 
