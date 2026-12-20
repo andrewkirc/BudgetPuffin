@@ -188,6 +188,9 @@ struct PaymentReview: View {
             {
               Text(account.name).font(.subheadline).foregroundStyle(Color.subtle)
             }
+            if item.kind == .bill, item.account == nil, let note = item.note {
+              Text(note).font(.callout).foregroundStyle(Color.subtle)
+            }
             Text(item.reviewDetail(in: plan)).font(.subheadline)
               .foregroundStyle(item.uncertain ? Color.coral : Color.subtle)
           }.frame(maxWidth: .infinity, alignment: .leading)

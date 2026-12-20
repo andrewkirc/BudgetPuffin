@@ -272,7 +272,7 @@ extension Plan {
     }
     let reports = savingsIDs.sorted().map { id in
       SavingsTransferReport(
-        account: id, name: savingsAccountName(id),
+        account: id, name: matchedAccountName(id),
         outcome: savingsOutcome(
           for: id, suggestions: sorted, links: savingsPairings.links, progress: savingsProgress,
           rows: sanitized.filter { $0.account == id }),
@@ -475,7 +475,7 @@ extension Plan {
   ) {
     for index in suggestions.indices {
       let item = suggestions[index]
-      guard item.kind == .income || item.kind == .bill else { continue }
+      guard item.note == nil, item.kind == .income || item.kind == .bill else { continue }
       let linked = item.history.compactMap { links[$0.id] }
       guard !linked.isEmpty else { continue }
       let income = item.kind == .income
@@ -488,7 +488,7 @@ extension Plan {
       let counts = Dictionary(grouping: linked, by: \.account).mapValues(\.count)
       let account = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
         .first!.key
-      let name = savingsAccountName(account)
+      let name = matchedAccountName(account)
       suggestions[index].account = account
       suggestions[index].note =
         income
@@ -559,7 +559,7 @@ extension Plan {
     let amount = averageCents(values)
     guard values.count == rows.count, amount > 0 else { return .stopped }
     let shared = sharedDescription(rows)
-    let name = shared ?? "Transfer to \(savingsAccountName(account))"
+    let name = shared ?? "Transfer to \(matchedAccountName(account))"
     if hasExistingScheduleMatching(
       key: normalizedRecurringName(name), inflow: false, date: next, frequency: frequency)
     {
@@ -634,7 +634,7 @@ extension Plan {
     }
     return PaymentSuggestion(
       kind: .savings,
-      name: sharedDescription(rows) ?? "Transfer to \(savingsAccountName(account))",
+      name: sharedDescription(rows) ?? "Transfer to \(matchedAccountName(account))",
       amount: amount,
       date: date,
       frequency: frequency,
@@ -654,13 +654,13 @@ extension Plan {
     }
   }
 
-  fileprivate func savingsAccountName(_ id: String) -> String {
+  fileprivate func matchedAccountName(_ id: String) -> String {
     func short(_ account: BankAccount) -> String {
       guard let institution = account.institution, account.name.hasPrefix(institution + " · ")
       else { return account.name }
       return String(account.name.dropFirst(institution.count + 3))
     }
-    guard let account = feed.accounts.first(where: { $0.id == id }) else { return "Savings" }
+    guard let account = feed.accounts.first(where: { $0.id == id }) else { return "the selected account" }
     let name = short(account)
     // Two banks can both call an account "Savings". Keep the bank's name then.
     let clash = feed.accounts.contains {
@@ -1279,10 +1279,14 @@ extension Plan {
         postedChecking: postedChecking, periodStart: periodStart, today: today)
     }
     func loanPayment(_ rows: [BankTransaction]) -> PaymentSuggestion? {
-      buildCheckingOutflowSuggestion(
-        key: key, list: rows, isConfirmedSavings: false, isConfirmedLoan: true,
-        matchedCardPayments: matchedCardPayments, postedChecking: postedChecking,
-        periodStart: periodStart, today: today)
+      guard let id = rows.compactMap({ loanPayments[$0.id] }).first,
+        var item = buildCheckingOutflowSuggestion(
+          key: key, list: rows, isConfirmedSavings: false, isConfirmedLoan: true,
+          matchedCardPayments: matchedCardPayments, postedChecking: postedChecking,
+          periodStart: periodStart, today: today)
+      else { return nil }
+      item.note = "Matched to payments into \(matchedAccountName(id))."
+      return item
     }
     // One series that repays one loan on a steady cadence stays whole, even if a
     // single occurrence's loan credit fell outside the fetched history.

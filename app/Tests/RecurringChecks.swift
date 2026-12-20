@@ -198,6 +198,7 @@ import Foundation
     let transfers = found.filter { $0.name == "Online transfer" }
     precondition(transfers.count == 2)
     let repayment = transfers.first { $0.kind == .bill }!
+    precondition(repayment.note?.contains("Auto loan") == true)
     precondition(
       repayment.amount == 35_500 && repayment.included && !repayment.uncertain
         && repayment.frequency == .monthly && repayment.history.count == 3
