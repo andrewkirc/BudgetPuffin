@@ -173,7 +173,7 @@ struct BankSetup: View {
     let groups = Dictionary(grouping: feed.accounts) { $0.institution ?? "Other accounts" }
     heading(
       "Which accounts should we use?",
-      "Choose one checking account and the cards you use. Savings helps identify transfers and won’t count toward spending."
+      "Choose one checking account and the cards you use. Savings and loans help identify transfers and payments. Their balances won’t count as money to spend."
     )
     if feed.accounts.isEmpty && !busy && model.problem == nil {
       Text("No accounts found. Link a bank in SimpleFIN Bridge, then refresh.")
@@ -264,11 +264,17 @@ struct BankSetup: View {
           Text("Skip").tag(BankUse.skip)
           Text("Checking").tag(BankUse.checking)
           Text("Savings · transfers only").tag(BankUse.savings)
+          Text("Loan · payments only").tag(BankUse.loan)
           Text("New card").tag(BankUse.newCard)
           ForEach(model.draft.cards) { card in
             Text(model.draft.cardName(card)).tag(BankUse.card(card))
           }
         }.labelsHidden().pickerStyle(.menu).disabled(feed.needsToken)
+        if use == .loan {
+          Text(
+            "Repeating payments from checking that reach this loan are suggested as bills. The loan balance and its activity aren’t imported."
+          ).font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+        }
       }
     }.accessibilityElement(children: .contain).privacySensitive()
   }

@@ -34,7 +34,9 @@ extension Plan {
       }
     }
     let savingsIDs = savings.subtracting(feed.mapping.keys)
-    let relevantAccounts = Set(cardByAccount.keys).union(savingsIDs).union(
+    // Loan rows only confirm repayments and draws. They never become suggestions.
+    let loanIDs = feed.loans.subtracting(savingsIDs)
+    let relevantAccounts = Set(cardByAccount.keys).union(savingsIDs).union(loanIDs).union(
       checkingID.map { [$0] } ?? [])
     guard !relevantAccounts.isEmpty || !cardByAccount.isEmpty else { return [] }
 
@@ -52,12 +54,21 @@ extension Plan {
     let cardPairings = matchCheckingToCards(
       in: activePosted, checkingID: checkingID, cardByAccount: cardByAccount)
 
-    // Pair checking <-> information-only savings transfers in both directions.
-    let savingsPairings = matchCheckingToSavings(
+    // Pair checking <-> user-selected loans. A repayment stays one checking bill and
+    // the loan-side credit is never counted again. A draw into checking isn't income.
+    let loanPairings = matchCheckingToTransferAccounts(
       in: activePosted,
       checkingID: checkingID,
-      savingsIDs: savingsIDs,
+      accountIDs: loanIDs,
       excludingCheckingIDs: cardPairings.matchedCheckingIDs)
+
+    // Pair checking <-> information-only savings transfers in both directions.
+    let savingsPairings = matchCheckingToTransferAccounts(
+      in: activePosted,
+      checkingID: checkingID,
+      accountIDs: savingsIDs,
+      excludingCheckingIDs: cardPairings.matchedCheckingIDs.union(loanPairings.outflows.keys)
+        .union(loanPairings.inflows.keys))
 
     var result = [PaymentSuggestion]()
 
@@ -66,12 +77,14 @@ extension Plan {
       let checkingRows = activePosted.filter { row in
         row.account == checkingID
           && !cardPairings.matchedCheckingIDs.contains(row.id)
-          && !savingsPairings.inflowFromSavingsIDs.contains(row.id)
+          && savingsPairings.inflows[row.id] == nil
+          && loanPairings.inflows[row.id] == nil
       }
       let matchedCardCheckingPayments = cardPairings.checkingPaymentsByCard.values.flatMap { $0 }
       result += detectCheckingSuggestions(
         rows: checkingRows,
-        confirmedSavingsIDs: savingsPairings.outflowToSavingsIDs,
+        confirmedSavingsIDs: Set(savingsPairings.outflows.keys),
+        loanPayments: loanPairings.outflows,
         matchedCardPayments: matchedCardCheckingPayments,
         today: currentDay)
     }
@@ -311,9 +324,10 @@ private struct CardPairings {
   var checkingPaymentsByCard = [Card: [BankTransaction]]()
 }
 
-private struct SavingsPairings {
-  var outflowToSavingsIDs = Set<String>()
-  var inflowFromSavingsIDs = Set<String>()
+// Checking transaction ID -> the information-only account on the other side.
+private struct TransferPairings {
+  var outflows = [String: String]()
+  var inflows = [String: String]()
 }
 
 private struct CheckingGroupKey: Hashable {
@@ -381,6 +395,7 @@ extension Plan {
   private func detectCheckingSuggestions(
     rows: [BankTransaction],
     confirmedSavingsIDs: Set<String>,
+    loanPayments: [String: String],
     matchedCardPayments: [BankTransaction],
     today: Date
   ) -> [PaymentSuggestion] {
@@ -410,6 +425,7 @@ extension Plan {
           key: key.name,
           list: list,
           confirmedSavingsIDs: confirmedSavingsIDs,
+          loanPayments: loanPayments,
           matchedCardPayments: matchedCardPayments,
           postedChecking: postedChecking,
           periodStart: periodFloor,
@@ -498,6 +514,50 @@ extension Plan {
     key: String,
     list: [BankTransaction],
     confirmedSavingsIDs: Set<String>,
+    loanPayments: [String: String],
+    matchedCardPayments: [BankTransaction],
+    postedChecking: [BankTransaction],
+    periodStart: Date,
+    today: Date
+  ) -> [PaymentSuggestion] {
+    guard list.count >= 2 else { return [] }
+    let loans = Set(list.compactMap { loanPayments[$0.id] })
+    guard !loans.isEmpty else {
+      return detectCheckingOutflows(
+        key: key, list: list, confirmedSavingsIDs: confirmedSavingsIDs,
+        matchedCardPayments: matchedCardPayments, postedChecking: postedChecking,
+        periodStart: periodStart, today: today)
+    }
+    func loanPayment(_ rows: [BankTransaction]) -> PaymentSuggestion? {
+      buildCheckingOutflowSuggestion(
+        key: key, list: rows, isConfirmedSavings: false, isConfirmedLoan: true,
+        matchedCardPayments: matchedCardPayments, postedChecking: postedChecking,
+        periodStart: periodStart, today: today)
+    }
+    // One series that repays one loan on a steady cadence stays whole, even if a
+    // single occurrence's loan credit fell outside the fetched history.
+    if loans.count == 1, !list.contains(where: { confirmedSavingsIDs.contains($0.id) }),
+      detectFrequency(list.map(\.date)) != nil
+    {
+      return loanPayment(list).map { [$0] } ?? []
+    }
+    // Otherwise a generic name such as "Online Transfer" mixes destinations.
+    // Evaluate each loan apart, then the rest with the usual savings rules.
+    var results = loans.sorted().compactMap { loan in
+      loanPayment(list.filter { loanPayments[$0.id] == loan })
+    }
+    let rest = list.filter { loanPayments[$0.id] == nil }
+    results += detectCheckingOutflows(
+      key: key, list: rest, confirmedSavingsIDs: confirmedSavingsIDs,
+      matchedCardPayments: matchedCardPayments, postedChecking: postedChecking,
+      periodStart: periodStart, today: today)
+    return results
+  }
+
+  private func detectCheckingOutflows(
+    key: String,
+    list: [BankTransaction],
+    confirmedSavingsIDs: Set<String>,
     matchedCardPayments: [BankTransaction],
     postedChecking: [BankTransaction],
     periodStart: Date,
@@ -555,6 +615,7 @@ extension Plan {
     key: String,
     list: [BankTransaction],
     isConfirmedSavings: Bool,
+    isConfirmedLoan: Bool = false,
     matchedCardPayments: [BankTransaction],
     postedChecking: [BankTransaction],
     periodStart: Date,
@@ -585,7 +646,13 @@ extension Plan {
     let kind: PaymentKind
     let included: Bool
     let uncertain: Bool
-    if isConfirmedSavings || isSavingsDescription(displayName) {
+    if isConfirmedLoan {
+      // Money confirmed to land in a chosen loan is a required bill from checking,
+      // not a savings set-aside, an uncertain transfer or a card payment.
+      kind = .bill
+      included = true
+      uncertain = false
+    } else if isConfirmedSavings || isSavingsDescription(displayName) {
       kind = .savings
       included = true
       uncertain = false
@@ -838,26 +905,28 @@ private func matchCheckingToCards(
   return result
 }
 
-private func matchCheckingToSavings(
+private func matchCheckingToTransferAccounts(
   in posted: [BankTransaction],
   checkingID: String?,
-  savingsIDs: Set<String>,
+  accountIDs: Set<String>,
   excludingCheckingIDs: Set<String>
-) -> SavingsPairings {
-  var result = SavingsPairings()
-  guard let checkingID, !savingsIDs.isEmpty else { return result }
+) -> TransferPairings {
+  var result = TransferPairings()
+  guard let checkingID, !accountIDs.isEmpty else { return result }
 
   let checkingOutflows = posted.filter {
     $0.account == checkingID && $0.amount < 0 && !excludingCheckingIDs.contains($0.id)
   }
-  let savingsInflows = posted.filter { savingsIDs.contains($0.account) && $0.amount > 0 }
-  result.outflowToSavingsIDs = matchOppositeSignPairs(
-    primary: checkingOutflows, counterpart: savingsInflows, maxGapDays: 5)
+  let accountInflows = posted.filter { accountIDs.contains($0.account) && $0.amount > 0 }
+  result.outflows = matchOppositeSignPairs(
+    primary: checkingOutflows, counterpart: accountInflows, maxGapDays: 5)
 
-  let checkingInflows = posted.filter { $0.account == checkingID && $0.amount > 0 }
-  let savingsOutflows = posted.filter { savingsIDs.contains($0.account) && $0.amount < 0 }
-  result.inflowFromSavingsIDs = matchOppositeSignPairs(
-    primary: checkingInflows, counterpart: savingsOutflows, maxGapDays: 5)
+  let checkingInflows = posted.filter {
+    $0.account == checkingID && $0.amount > 0 && !excludingCheckingIDs.contains($0.id)
+  }
+  let accountOutflows = posted.filter { accountIDs.contains($0.account) && $0.amount < 0 }
+  result.inflows = matchOppositeSignPairs(
+    primary: checkingInflows, counterpart: accountOutflows, maxGapDays: 5)
 
   return result
 }
@@ -866,8 +935,8 @@ private func matchOppositeSignPairs(
   primary: [BankTransaction],
   counterpart: [BankTransaction],
   maxGapDays: Int
-) -> Set<String> {
-  guard !primary.isEmpty && !counterpart.isEmpty else { return [] }
+) -> [String: String] {
+  guard !primary.isEmpty && !counterpart.isEmpty else { return [:] }
   struct Pair {
     let a: BankTransaction
     let b: BankTransaction
@@ -892,13 +961,13 @@ private func matchOppositeSignPairs(
     if lhs.a.id != rhs.a.id { return lhs.a.id < rhs.a.id }
     return lhs.b.id < rhs.b.id
   }
-  var matchedPrimary = Set<String>()
+  var matchedPrimary = [String: String]()
   var usedCounterpart = Set<String>()
   for pair in pairs {
-    guard !matchedPrimary.contains(pair.a.id), !usedCounterpart.contains(pair.b.id) else {
+    guard matchedPrimary[pair.a.id] == nil, !usedCounterpart.contains(pair.b.id) else {
       continue
     }
-    matchedPrimary.insert(pair.a.id)
+    matchedPrimary[pair.a.id] = pair.b.account
     usedCounterpart.insert(pair.b.id)
   }
   return matchedPrimary
