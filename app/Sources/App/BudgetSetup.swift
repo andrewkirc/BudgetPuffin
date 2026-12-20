@@ -48,7 +48,8 @@ struct BudgetSetup: View {
             let (review, notes) = await Task.detached(priority: .userInitiated) {
               let analysis = candidate.analyzePayments(from: history, savings: savings)
               return (
-                candidate.mergeReview(analysis.suggestions, keeping: earlier),
+                candidate.mergeReview(
+                  analysis.suggestions, keeping: earlier, excludedIDs: analysis.excludedIDs),
                 analysis.savings.compactMap(\.message)
               )
             }.value

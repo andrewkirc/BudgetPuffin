@@ -75,6 +75,7 @@ struct SavingsTransferReport: Equatable {
 struct PaymentAnalysis {
   var suggestions: [PaymentSuggestion]
   var savings: [SavingsTransferReport]
+  var excludedIDs = Set<String>()
 }
 
 extension Plan {
@@ -252,7 +253,11 @@ extension Plan {
           rows: sanitized.filter { $0.account == id }),
         unlinkedSavings: sorted.contains { $0.kind == .savings && $0.account == nil })
     }
-    return PaymentAnalysis(suggestions: sorted, savings: reports)
+    // Some newly explained rows (e.g. a loan draw) leave no visible suggestion.
+    let excluded = transfers.union(loanMatched).union(cardPairings.matchedCheckingIDs)
+      .union(savingsPairings.inflowFromSavingsIDs).union(savingsPairings.outflowToSavingsIDs)
+      .subtracting(sorted.flatMap { $0.history.map(\.id) })
+    return PaymentAnalysis(suggestions: sorted, savings: reports, excludedIDs: excluded)
   }
 
   mutating func applyReviewedPayments(_ suggestions: [PaymentSuggestion]) {
@@ -771,6 +776,7 @@ extension PaymentSuggestion {
     var item = self
     item.included = false
     item.uncertain = true
+    item.note = "Your updated accounts may already cover this payment. Include it only if it’s separate."
     return item
   }
 }
@@ -824,7 +830,8 @@ extension Plan {
   ///   payment, such as a card payment that is now a card payoff, the user's item
   ///   is left out and marked for review until they include it again.
   func mergeReview(
-    _ fresh: [PaymentSuggestion], keeping earlier: PaymentReviewCarryover?
+    _ fresh: [PaymentSuggestion], keeping earlier: PaymentReviewCarryover?,
+    excludedIDs: Set<String> = []
   ) -> MergedPaymentReview {
     guard let earlier, !earlier.reviewed.isEmpty else { return MergedPaymentReview(fresh: fresh) }
     let previous = earlier.shown
@@ -865,7 +872,9 @@ extension Plan {
 
     for (item, base) in owned {
       let probe = key(base ?? item)
-      var candidates = fresh.indices.filter { probe.matches(freshKeys[$0]) }
+      let activity = Set((base ?? item).history.map(\.id))
+      let excluded = !activity.isDisjoint(with: excludedIDs)
+      var candidates = excluded ? [] : fresh.indices.filter { probe.matches(freshKeys[$0]) }
       var competing = rivals.filter(probe.matches)
       let anyCandidate = candidates
       // Narrow by schedule, then amount, to separate payments that share a name.
@@ -922,10 +931,8 @@ extension Plan {
         result.detected[standalone.id] = base
       }
 
-      let activity = Set((base ?? item).history.map(\.id))
-      let explained =
-        anyCandidate.isEmpty && !activity.isEmpty
-        && fresh.contains { !activity.isDisjoint(with: $0.history.map(\.id)) }
+      let explained = excluded || (anyCandidate.isEmpty && !activity.isEmpty
+        && fresh.contains { !activity.isDisjoint(with: $0.history.map(\.id)) })
       let resolved =
         previous.acknowledged.contains(item.id)
         || (previous.flagged.contains(item.id) && !item.uncertain)
@@ -935,7 +942,7 @@ extension Plan {
         } else if previous.flagged.contains(item.id) {
           // Still marked from an earlier merge and not yet reviewed.
           result.flagged.insert(standalone.id)
-        } else if standalone.included {
+        } else if standalone.included || excluded {
           standalone = standalone.markedForReview
           result.flagged.insert(standalone.id)
         }

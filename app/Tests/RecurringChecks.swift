@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyExcludedDrawOnRescan()
     verifyEqualSplitSchedules()
     verifyLoanWithWeakSavings()
     verifyBankFirstFixture()
@@ -1080,6 +1081,7 @@ import Foundation
       rescan(), keeping: first.reviewCarryover(shown, reviewed: reviewed))
     let bill = merged.suggestions.filter { $0.name == "Card payment" }
     precondition(bill.count == 1 && bill[0].uncertain && !bill[0].included)
+    precondition(bill[0].note != nil)
     precondition(merged.suggestions.contains { $0.kind == .payoff && $0.card == coast && $0.included })
 
     // Back again without changes: still left out and marked.
@@ -2203,6 +2205,27 @@ import Foundation
     precondition(Set(transfers.compactMap(\.account)) == ["save", "second"])
     saving.applyReviewedPayments(transfers)
     precondition(saving.schedules.count == 2 && saving.automaticBudget!.bills == 50_000)
+  }
+
+  static func verifyExcludedDrawOnRescan() {
+    var plan = splitPlan()
+    plan.feed.setLoans([])
+    let rows = series("bank", "Juniper Lending advance", 50_000, [-70, -40, -10])
+      + series("loan", "Advance", -50_000, [-70, -40, -10])
+    let shown = MergedPaymentReview(fresh: plan.paymentSuggestions(from: rows))
+    var edited = shown.suggestions
+    precondition(edited.count == 1 && edited[0].included && edited[0].kind == .income)
+    edited[0].date = juneDay(24)
+    let carried = plan.reviewCarryover(shown, reviewed: edited)
+    plan.feed.setLoans(["loan"])
+    let scan = plan.analyzePayments(from: rows)
+    precondition(scan.suggestions.isEmpty)
+    let merged = plan.mergeReview(
+      scan.suggestions, keeping: carried, excludedIDs: scan.excludedIDs).suggestions
+    precondition(merged.count == 1 && !merged[0].included && merged[0].uncertain)
+    precondition(merged[0].note != nil && merged[0].date == juneDay(24))
+    plan.applyReviewedPayments(merged)
+    precondition(plan.schedules.isEmpty)
   }
 }
 
