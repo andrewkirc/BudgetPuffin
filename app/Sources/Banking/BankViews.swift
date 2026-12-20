@@ -25,8 +25,8 @@ private struct ActivityJournal: View {
   @State private var confirming: Charge?
   @State private var filter: Card?
 
-  private var posted: Int { Card.allCases.reduce(0) { $0 + plan.posted($1) } }
-  private var held: Int { Card.allCases.reduce(0) { $0 + plan.pending($1) } }
+  private var posted: Int { plan.cards.reduce(0) { $0 + plan.posted($1) } }
+  private var held: Int { plan.cards.reduce(0) { $0 + plan.pending($1) } }
   private var entries: [Charge] {
     plan.charges.filter { filter == nil || $0.card == filter }
       .sorted { $0.purchaseDate > $1.purchaseDate }
@@ -51,7 +51,7 @@ private struct ActivityJournal: View {
             ForEach(plan.feed.skippedEntries) { entry in
               Divider()
               LabeledContent(entry.transaction.name, value: (-entry.transaction.amount).usd)
-              Text("\(entry.destination.name) · \(entry.transaction.date.brief)")
+              Text("\(entry.destination.name(in: plan)) · \(entry.transaction.date.brief)")
                 .font(.callout).foregroundStyle(Color.subtle)
               Button("Review again") {
                 plan.feed.records[entry.id]?.status = .review
@@ -106,7 +106,7 @@ private struct ActivityJournal: View {
       }.frame(maxWidth: .infinity, alignment: .leading)
       if compact { Divider() }
       if !plan.isDemo {
-        BankPanel(plan: $plan, notice: $notice, connection: connection) { open(.cardPayments) }
+        BankPanel(plan: $plan, notice: $notice, connection: connection, open: open)
           .frame(maxWidth: .infinity, alignment: .leading)
       } else {
         demoControls
@@ -119,7 +119,7 @@ private struct ActivityJournal: View {
       Label("SimpleFIN · Read-only demo", systemImage: "lock")
         .font(.headline).foregroundStyle(Color.inkAccent)
       if let card = bank.expired {
-        Text("\(card.rawValue) needs renewed access.").foregroundStyle(Color.coral)
+        Text("\(plan.cardName(card)) needs renewed access.").foregroundStyle(Color.coral)
       } else if bank.connection == .linked {
         Text(nextUpdate).foregroundStyle(Color.subtle)
       } else {
@@ -149,7 +149,7 @@ private struct ActivityJournal: View {
   private var nextUpdate: String {
     if bank.review != nil { return "Finish reviewing the match to continue." }
     switch plan.phase {
-    case 0: return "Next up · An $80 dinner hold on Marriott AMEX."
+    case 0: return "Next up · An $80 dinner hold on the shared card."
     case 1: return "Next up · Dinner posts at $96 with tip."
     case 2: return "Next up · $186.50 in groceries on Chase."
     default: return "Up to date. Replay the feed to check for duplicates."
@@ -162,13 +162,13 @@ private struct ActivityJournal: View {
         Text("Transactions").font(.editorial(23))
         Spacer()
         Button(compact ? "Add charge" : "Add hold", systemImage: "plus") {
-          open(.charge(plan.newCharge(on: filter ?? .chase, pending: !compact)))
+          open(.charge(plan.newCharge(on: filter ?? .primary, pending: !compact)))
         }.buttonStyle(.bordered)
       }
       if !plan.charges.isEmpty || filter != nil {
         Picker("Card", selection: $filter) {
           Text("All cards").tag(Card?.none)
-          ForEach(Card.allCases) { Text($0.rawValue).tag(Optional($0)) }
+          ForEach(plan.cards) { Text(plan.cardName($0)).tag(Optional($0)) }
         }.labelsHidden().fixedSize()
       }
       if entries.isEmpty {
@@ -200,7 +200,7 @@ private struct ActivityJournal: View {
           Text(charge.amount.usd).font(.headline).monospacedDigit().fixedSize()
         }
         Text(
-          "\(charge.purchaseDate.brief) · \(charge.card.rawValue) · \(charge.source ?? "Manual")"
+          "\(charge.purchaseDate.brief) · \(plan.cardName(charge.card)) · \(charge.source ?? "Manual")"
         )
         .font(.callout).foregroundStyle(Color.subtle)
         HStack(alignment: .firstTextBaseline) {
@@ -255,7 +255,7 @@ private struct ActivityJournal: View {
       )
       .font(.callout).foregroundStyle(Color.subtle)
       if compact {
-        ForEach(Card.allCases) { card in
+        ForEach(plan.cards) { card in
           Divider()
           account(card)
         }
@@ -267,7 +267,7 @@ private struct ActivityJournal: View {
             Text("Known holds")
             Text("Total")
           }.font(.callout).foregroundStyle(Color.subtle)
-          ForEach(Card.allCases) { card in
+          ForEach(plan.cards) { card in
             Divider()
             GridRow {
               account(card)
@@ -298,7 +298,8 @@ private struct ActivityJournal: View {
     let live = bank.connection == .linked && bank.expired != card && card != .apple
     let coversHolds =
       plan.isDemo
-      ? live && card != .capitalOne : plan.feed.account(for: .card(card))?.observedPending == true
+      ? live && card != BudgetSeed.postedOnly
+      : plan.feed.account(for: .card(card))?.observedPending == true
     let update = bank.updated[card]
     let caption =
       card == .apple
@@ -311,7 +312,7 @@ private struct ActivityJournal: View {
       if !compact { cardFace(card) }
       VStack(alignment: .leading, spacing: 6) {
         HStack(alignment: .firstTextBaseline) {
-          Text(card.rawValue).font(.headline)
+          Text(plan.cardName(card)).font(.headline)
           Spacer()
           if compact {
             Text((plan.posted(card) + plan.pending(card)).usd).font(.headline).monospacedDigit()
@@ -331,23 +332,16 @@ private struct ActivityJournal: View {
           }.font(.callout).monospacedDigit()
         }
         if plan.isDemo && bank.expired == card {
-          Button("Reconnect \(card.rawValue)") { managing = true }.foregroundStyle(Color.coral)
+          Button("Reconnect \(plan.cardName(card))") { managing = true }.foregroundStyle(
+            Color.coral)
         }
       }
     }
   }
 
   private func cardFace(_ card: Card) -> some View {
-    let ink: Int =
-      switch card {
-      case .marriott: 0x094A43
-      case .chase: 0x28567B
-      case .amex: 0x6A8062
-      case .capitalOne: 0xA94430
-      case .apple: 0x687384
-      case .discover: 0xA54B0C
-      case .other: 0x4D5382
-      }
+    let colors = [0x094A43, 0x28567B, 0x6A8062, 0x687384, 0xA94430, 0xA54B0C, 0x4D5382]
+    let ink = colors[(plan.cards.firstIndex(of: card) ?? 0) % colors.count]
     return ZStack(alignment: .topLeading) {
       Color(rgb: ink)
       ForEach(0..<4) { index in
@@ -385,10 +379,12 @@ private struct ConnectionSheet: View {
             ForEach(BankDemo.cards) { card in
               Divider()
               VStack(alignment: .leading, spacing: 4) {
-                LabeledContent(card.rawValue, value: card.opening.usd)
+                LabeledContent(plan.cardName(card), value: card.opening.usd)
                 let rule = plan.cardSplits[card]?.title(plan.members) ?? "Personal"
                 Text(
-                  rule + (card == .capitalOne ? " · Pending unavailable" : " · Pending included")
+                  rule
+                    + (card == BudgetSeed.postedOnly
+                      ? " · Pending unavailable" : " · Pending included")
                 )
                 .font(.callout).foregroundStyle(Color.subtle)
               }
@@ -400,14 +396,18 @@ private struct ConnectionSheet: View {
           .font(.callout).foregroundStyle(Color.subtle)
           if bank.connection == .linked {
             if let expired = bank.expired {
-              Label("Renew access to \(expired.rawValue).", systemImage: "exclamationmark.triangle")
-                .foregroundStyle(Color.coral)
+              Label(
+                "Renew access to \(plan.cardName(expired)).",
+                systemImage: "exclamationmark.triangle"
+              )
+              .foregroundStyle(Color.coral)
             } else {
               Menu("Simulate expired access") {
                 ForEach(BankDemo.cards) { card in
-                  Button(card.rawValue) {
+                  Button(plan.cardName(card)) {
                     bank.expire(card)
-                    notice = "Sample access expired. \(card.rawValue) will keep its last balance."
+                    notice =
+                      "Sample access expired. \(plan.cardName(card)) will keep its last balance."
                     dismiss()
                   }
                 }
@@ -454,7 +454,7 @@ private struct ImportReview: View {
       Label("Review before adding", systemImage: "arrow.triangle.merge")
         .font(.headline).foregroundStyle(Color.coral)
       LabeledContent(event.name, value: event.amount.usd).font(.headline).monospacedDigit()
-      Text("\(event.card.rawValue) · Dec 18 · \(event == .dinner ? "Pending" : "Posted")")
+      Text("\(plan.cardName(event.card)) · Dec 18 · \(event == .dinner ? "Pending" : "Posted")")
         .foregroundStyle(Color.subtle)
       if let booking {
         Toggle(
@@ -552,7 +552,7 @@ struct ChargeForm: View {
           } else if charge.amount < 0 {
             LabeledContent(charge.name, value: charge.amount.usd).font(.headline)
             Text(
-              "\(charge.card.rawValue) · \(charge.purchaseDate.formatted(date: .abbreviated, time: .omitted))"
+              "\(model.cardName(charge.card)) · \(charge.purchaseDate.formatted(date: .abbreviated, time: .omitted))"
             )
             Text("You \(charge.mine.usd) · Others \(charge.owed.usd)").monospacedDigit()
             Text("Open Activity to remove this credit.").foregroundStyle(Color.subtle)
@@ -632,7 +632,7 @@ struct ChargeForm: View {
         Text("Enter a positive amount, such as 19.95.").foregroundStyle(Color.coral)
       }
       Picker("Card", selection: $charge.card) {
-        ForEach(Card.allCases) { card in Text(card.rawValue).tag(card) }
+        ForEach(model.cards) { card in Text(model.cardName(card)).tag(card) }
       }.disabled(!charge.items.isEmpty || charge.source != nil)
         .onChange(of: charge.card) { _, card in
           charge.cardShare = model.cardSplits[card]
@@ -641,6 +641,9 @@ struct ChargeForm: View {
             charge.dueDate = max(charge.purchaseDate, model.nextPayment(for: card))
           }
         }
+      if !model.isDemo && charge.source == nil && charge.items.isEmpty {
+        CardNameButton(plan: $model) { charge.card = $0 }
+      }
       if charge.source == nil || hold {
         Picker("Status", selection: $charge.pending) {
           Text("Pending").tag(true)

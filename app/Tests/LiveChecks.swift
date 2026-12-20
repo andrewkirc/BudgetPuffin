@@ -11,18 +11,33 @@ import Foundation
     precondition(p.spent == 0 && p.tab == 0 && p.schedules.isEmpty && p.rules.isEmpty)
     precondition(book.ledgers.isEmpty && book.finances.summary(p, owner: nil).worth == 0)
     precondition(book.finances.home.schedule.isEmpty && book.finances.profiles.count == 1)
-    p.cap = 200_000
+    var family = p
+    family.setHousehold(Member.sample + [Member(id: 2, name: "Third")])
+    precondition(family.cardSplits.isEmpty && family.newCharge(amount: 8000).mine == 8000)
+    p.cashHistory = [
+      ClearedCash(id: "paid", date: date.plus(-1), name: "Salary", amount: 100_000)
+    ]
     p.checking = 150_000
     p.setHousehold(p.members + [Member(id: 1, name: "Alex")])
-    p.paymentDay[.marriott] = 31
-    precondition(p.nextPayment(for: .marriott) == date.plus(1))
-    var dinner = p.newCharge(on: .marriott, name: "Dinner", amount: 8000, pending: true)
+    precondition(p.cardSplits.isEmpty, "A new household must not auto-split any card")
+    precondition(p.cards == [.primary] && p.cardName(.primary) == "Card 1")
+    precondition(p.newCharge(amount: 8000).mine == 8000)
+    let shared = p.saveCard(name: "Travel")!
+    precondition(p.saveCard(name: " travel ") == nil && p.saveCard(name: " ") == nil)
+    precondition(p.newCharge(on: shared, amount: 8000).mine == 8000)
+    p.cardSplits[shared] = p.everyone
+    p.paymentDay[shared] = 31
+    precondition(p.nextPayment(for: shared) == date.plus(1))
+    var dinner = p.newCharge(on: shared, name: "Dinner", amount: 8000, pending: true)
     precondition(dinner.purchaseDate == date && dinner.dueDate == date.plus(1))
     precondition(dinner.mine == 4000)
     dinner.items = [ReceiptItem(name: "Pasta", cents: 8000)]
     p.charges.append(dinner)
-    precondition(p.spent == 4000 && p.posted(.marriott) == 0)
+    precondition(p.spent == 4000 && p.posted(shared) == 0)
+    precondition(p.saveCard(shared, name: "Vacation") == shared)
     p.charges[0].post(9600)
+    precondition(p.flows.contains { $0.name == "Vacation · estimated payment" })
+    precondition(book.finances.payoffDebts(p, owner: nil).first?.name == "Vacation")
     p.settlements.append(Settlement(date: date, member: 1, amount: 2000))
     precondition(p.tab == 2800 && p.charges[0].items.count == 2)
     precondition(p.currentChecking == 152_000)
@@ -32,11 +47,9 @@ import Foundation
     p.charges.append(p.newCharge(name: "Market", amount: 18650, match: reserve.key))
     precondition(p.remaining == before + 1350 && p.bookings.isEmpty)
     let after = p.remaining
-    p.payments.append(CardPayment(card: .chase, amount: 18650, date: date, fromChecking: true))
-    precondition(p.posted(.chase) == 0 && p.remaining == after && p.currentChecking == 133350)
-    precondition(p.daily.last?.balance == -50000 && p.remaining > 0)
-    p.includeUnspent = false
-    precondition(p.daily.last?.balance == 126550)
+    p.payments.append(CardPayment(card: .primary, amount: 18650, date: date, fromChecking: true))
+    precondition(p.posted(.primary) == 0 && p.remaining == after && p.currentChecking == 133350)
+    precondition(p.automaticBudget?.remaining == 76_550 && p.remaining > 0)
     let rent = CashSchedule(rule: Rule(name: "Rent", amount: -20000, start: date, until: p.limit))
     p.schedules = [rent]
     let withRent = p.daily.last!.balance
@@ -49,12 +62,12 @@ import Foundation
     precondition(p.currentChecking == 133350)
     p.feed.linked = true
     p.feed.mapping["bank-1"] = .checking
-    p.cardBalances[.marriott] = 25000
+    p.cardBalances[shared] = 25000
     precondition(
-      p.currentChecking == p.checking && p.posted(.marriott) == 25000 && p.remaining == after)
+      p.currentChecking == p.checking && p.posted(shared) == 25000 && p.remaining == after)
     p.advance(to: date.plus(2))
     precondition(p.days.count == 31 && p.periodStart == p.today && p.spent == 0)
-    precondition(p.bookings.count == 4 && p.tab == 2800 && p.posted(.chase) == 0)
+    precondition(p.bookings.count == 4 && p.tab == 2800 && p.posted(.primary) == 0)
     p.monthly = false
     p.advance(to: p.end.plus(3))
     precondition(p.days.isEmpty && p.average == 0 && !p.daily.isEmpty)
@@ -77,7 +90,8 @@ import Foundation
     aging.clearCash(aging.schedules[1], date: date)
     precondition(aging.overdueCash.isEmpty && aging.currentChecking == 20000)
     aging.setHousehold(aging.members + [Member(id: 1, name: "Alex")])
-    var returned = aging.newCharge(on: .marriott, name: "Shoes", amount: 10000)
+    aging.cardSplits[.primary] = aging.everyone
+    var returned = aging.newCharge(on: .primary, name: "Shoes", amount: 10000)
     returned.dueDate = date
     aging.charges = [returned]
     precondition(aging.refund(returned.id))
@@ -106,8 +120,11 @@ import Foundation
       loaded.plan.members == book.plan.members && loaded.plan.charges == book.plan.charges)
     precondition(
       loaded.finances.accounts[0].balance == 50000 && loaded.ledgers[0].name == "My trip")
-    precondition(loaded.plan.cardBalances[.marriott] == 25000 && loaded.plan.payments.count == 1)
-    loaded.plan.cap += 1234
+    let card = book.plan.charges[0].card
+    precondition(
+      loaded.plan.cardName(card) == "Vacation" && loaded.plan.cardSplits == book.plan.cardSplits)
+    precondition(loaded.plan.cardBalances[card] == 25000 && loaded.plan.payments.count == 1)
+    loaded.plan.minimumChecking += 1234
     try reader.save(loaded)
     do {
       try original.save(book)
@@ -131,6 +148,6 @@ import Foundation
       fatalError("Accepted corrupted file")
     } catch {}
     let recover = try store().recover()
-    precondition(recover.plan.cap == book.plan.cap)
+    precondition(recover.plan.minimumChecking == book.plan.minimumChecking)
   }
 }

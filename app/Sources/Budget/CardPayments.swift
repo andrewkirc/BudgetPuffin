@@ -4,7 +4,7 @@ import SwiftUI
 struct CardPaymentsEditor: View {
   @Binding var model: Plan
   @Environment(\.dismiss) private var dismiss
-  @State private var card = Card.chase
+  @State private var card = Card.primary
   @State private var amount = ""
   @State private var date = Date()
   @State private var debit = true
@@ -24,7 +24,14 @@ struct CardPaymentsEditor: View {
       Form {
         Section {
           Picker("Card", selection: $card) {
-            ForEach(Card.allCases) { Text($0.rawValue).tag($0) }
+            ForEach(model.cards) { Text(model.cardName($0)).tag($0) }
+          }
+          if !model.isDemo {
+            HStack {
+              CardNameButton(plan: $model, existing: card)
+              Spacer()
+              CardNameButton(plan: $model) { card = $0 }
+            }.buttonStyle(.borderless)
           }
           LabeledContent("Posted balance", value: model.posted(card).usd)
           LabeledContent("Pending", value: model.pending(card).usd)
@@ -84,7 +91,7 @@ struct CardPaymentsEditor: View {
                   card: card, amount: cents, date: date,
                   fromChecking: debit && !model.feed.checkingLinked))
               amount = ""
-              message = "Recorded \(cents.usd) on \(card.rawValue)."
+              message = "Recorded \(cents.usd) on \(model.cardName(card))."
             }.disabled((parse(amount) ?? 0) <= 0)
           } header: {
             Text("Already paid")
@@ -141,5 +148,45 @@ struct CardPaymentsEditor: View {
     date = model.today
     opening = raw(model.manualOpening[card, default: 0])
     if opening.isEmpty { opening = "0" }
+  }
+}
+
+struct CardNameButton: View {
+  @Binding var plan: Plan
+  var existing: Card? = nil
+  var saved: (Card) -> Void = { _ in }
+  @State private var editing = false
+  @State private var name = ""
+
+  var body: some View {
+    let title = existing == nil ? "Add card" : "Rename card"
+    Button(title) {
+      name = existing.map(plan.cardName) ?? ""
+      editing = true
+    }
+    .disabled(existing == nil && plan.cards.count >= Plan.cardLimit)
+    .sheet(isPresented: $editing) {
+      VStack(alignment: .leading, spacing: 16) {
+        Text(title).font(.editorial(26))
+        TextField("Card name", text: $name).textFieldStyle(.roundedBorder)
+        Text("Choose a unique name up to 64 characters. “Checking” is reserved.")
+          .font(.callout).foregroundStyle(Color.subtle)
+        HStack {
+          Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+          Spacer()
+          Button("Save") {
+            guard let id = plan.saveCard(existing, name: name) else { return }
+            saved(id)
+            editing = false
+          }.disabled(!plan.canNameCard(name, replacing: existing))
+            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        }
+      }.padding(20).controlSize(.large)
+        #if os(macOS)
+          .frame(width: 400)
+        #else
+          .presentationDetents([.medium, .large])
+        #endif
+    }
   }
 }

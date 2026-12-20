@@ -76,7 +76,7 @@ struct ReceiptEditor: View {
   @Binding var model: Plan
   @Binding var notice: String
   @State var target: UUID?
-  @State private var draft = Charge(name: "", amount: 0, card: .chase)
+  @State private var draft = Charge(name: "", amount: 0, card: .primary)
   @State private var original: Charge?
   @State private var rows = [DraftItem]()
   @State private var loadedRows = [DraftItem]()
@@ -349,7 +349,7 @@ struct ReceiptEditor: View {
       ) {
         Text("New card charge").tag(UUID?.none)
         ForEach(eligible) { c in
-          Text("\(c.name) · \(c.amount.usd) · \(c.card.rawValue)\(c.pending ? " · Pending":"")")
+          Text("\(c.name) · \(c.amount.usd) · \(model.cardName(c.card))\(c.pending ? " · Pending":"")")
             .tag(Optional(c.id))
         }
       }
@@ -357,7 +357,7 @@ struct ReceiptEditor: View {
       VStack(alignment: .leading) {
         TextField("Merchant", text: $draft.name)
         Picker("Card", selection: $draft.card) {
-          ForEach(Card.allCases) { card in Text(card.rawValue).tag(card) }
+          ForEach(model.cards) { card in Text(model.cardName(card)).tag(card) }
         }.pickerStyle(.menu).disabled(target != nil)
           .onChange(of: draft.card) { _, card in
             if target == nil {
@@ -385,11 +385,11 @@ struct ReceiptEditor: View {
         VStack(alignment: .leading) {
           if matches.count == 1, let match = matches.first {
             Button("Match \(match.name) · \(match.amount.usd)") { use(match) }
-              .lineLimit(1).help(match.card.rawValue)
+              .lineLimit(1).help(model.cardName(match.card))
           } else {
             Menu("Match one of \(matches.count) charges") {
               ForEach(matches) { c in
-                Button("\(c.name) · \(c.card.rawValue) · \(c.amount.usd)") { use(c) }
+                Button("\(c.name) · \(model.cardName(c.card)) · \(c.amount.usd)") { use(c) }
               }
             }.fixedSize()
           }
@@ -545,7 +545,7 @@ struct ReceiptEditor: View {
         rows = scan.items.map(DraftItem.init)
         receiptTotal = scan.total
         if target == nil {
-          if sample { draft = model.newCharge(on: BankDemo.Import.dinner.card) }
+          if sample && model.isDemo { draft = model.newCharge(on: BankDemo.Import.dinner.card) }
           draft.name = scan.merchant
           amount = raw(scan.total ?? 0)
         }

@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MPL-2.0
+import SwiftUI
+
+/// Keep imports and edits off the live book until the user confirms the review.
+struct BudgetSetup: View {
+  enum Path { case banks, manual }
+
+  @State private var original: Plan
+  @State private var draft: Plan
+  @State private var path: Path
+  @State private var reviewing = false
+  @State private var analyzing = false
+  @State private var suggestions: [PaymentSuggestion] = []
+  @State private var checking = ""
+  @State private var leaving = false
+  @State private var cleanupFailed = false
+  private let updating: Bool
+  private let onCancel: (BankFeed) -> Void
+  private let onSave: (Plan) -> Void
+
+  init(
+    plan: Plan, path: Path, updating: Bool,
+    onCancel: @escaping (BankFeed) -> Void, onSave: @escaping (Plan) -> Void
+  ) {
+    _original = State(initialValue: plan)
+    _draft = State(initialValue: plan)
+    _path = State(initialValue: path)
+    self.updating = updating
+    self.onCancel = onCancel
+    self.onSave = onSave
+  }
+
+  var body: some View {
+    ZStack {
+      if path == .banks {
+        // Keep the discovery results and selections alive when going back from review.
+        BankSetup(
+          plan: $draft, onManual: { leave(manual: true) }, onBack: { leave() }
+        ) { history, savings in
+          let candidate = draft
+          analyzing = true
+          Task {
+            suggestions = await Task.detached(priority: .userInitiated) {
+              candidate.paymentSuggestions(from: history, savings: savings)
+            }.value
+            analyzing = false
+            reviewing = true
+          }
+        }
+        .environment(\.bankSetupUpdating, updating)
+        .opacity(reviewing || analyzing ? 0 : 1)
+        .disabled(reviewing || analyzing).accessibilityHidden(reviewing || analyzing)
+        if analyzing { ProgressView("Finding recurring payments…") }
+      } else if !reviewing {
+        manual
+      }
+      if reviewing {
+        PaymentReview(
+          plan: draft, suggestions: $suggestions, manual: path == .manual,
+          updating: updating, onBack: goBack, onConfirm: confirm)
+      }
+    }
+    .background(Color.paper.ignoresSafeArea()).disabled(leaving)
+    .interactiveDismissDisabled()
+    .alert("Couldn’t remove bank access from Keychain", isPresented: $cleanupFailed) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text("Unlock your device and try again. You can also revoke access in SimpleFIN Bridge.")
+    }
+  }
+
+  private var manual: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        Button("Back", systemImage: "chevron.left") { leave() }
+          .buttonStyle(.borderless).keyboardShortcut(.cancelAction)
+        Coast().frame(height: 128).background(Color.tide)
+          .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
+        Text("Start with checking").font(.editorial(34)).accessibilityAddTraits(.isHeader)
+        Text(
+          "Enter your checking balance before today’s activity. Leave out savings you don’t plan to spend."
+        )
+        .foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+        TextField("Opening balance ($)", text: $checking)
+          .textFieldStyle(.roundedBorder).controlSize(.large)
+          #if os(iOS)
+            .keyboardType(.numbersAndPunctuation).submitLabel(.next)
+            .onSubmit(prepareManualReview)
+          #endif
+        if !checking.isEmpty && parse(checking) == nil {
+          Text("Enter a dollar amount such as 1250.50.").font(.callout).foregroundStyle(Color.coral)
+        }
+        Button(action: prepareManualReview) {
+          Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
+        }.buttonStyle(.borderedProminent).controlSize(.large)
+          .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
+        Button("Connect my banks instead") { path = .banks }.buttonStyle(.borderless)
+      }.frame(maxWidth: 440).padding(24).frame(maxWidth: .infinity)
+    }.defaultScrollAnchor(.center, for: .alignment).scrollDismissesKeyboard(.interactively)
+  }
+
+  private func prepareManualReview() {
+    guard let balance = parse(checking) else { return }
+    draft.checking = balance
+    reviewing = true
+  }
+
+  private func goBack() {
+    if updating {
+      leave()
+      return
+    }
+    if path == .banks {
+      var clean = original
+      clean.feed.id = draft.feed.id
+      clean.feed.linked = draft.feed.linked
+      clean.feed.attempts = draft.feed.attempts
+      clean.feed.accounts = draft.feed.accounts
+      draft = clean
+      suggestions = []
+    }
+    reviewing = false
+  }
+
+  private func leave(manual: Bool = false) {
+    guard !leaving else { return }
+    leaving = true
+    Task {
+      defer { leaving = false }
+      do {
+        try await BankConnection.discardSetup(draft.feed, keeping: updating ? original.feed : nil)
+        if manual && !updating {
+          path = .manual
+          draft = original
+          suggestions = []
+        } else {
+          onCancel(draft.feed)
+        }
+      } catch {
+        cleanupFailed = true
+      }
+    }
+  }
+
+  private func confirm() {
+    var plan = draft
+    if !updating {
+      plan.minimumChecking = path == .banks ? 50_000 : 0
+      plan.weekendPercent = 50
+    }
+    plan.applyReviewedPayments(suggestions)
+    plan.advance(to: .now)
+    onSave(plan)
+  }
+}

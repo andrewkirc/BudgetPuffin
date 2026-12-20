@@ -22,10 +22,10 @@ On **iPhone**, check today's allowance or split a dinner receipt by item. On **i
 
 ## First launch
 
-**Upgrading from an earlier preview?** The new app and iCloud container IDs keep this installation separate. [Export an encrypted backup](docs/guides/backup.md) in the old app and save its recovery code. Import it on the new welcome screen before starting a budget. Keep the old app until you verify your balances and review any existing shares.
-
-- **Start my budget** creates a blank personal budget with the local calendar. Enter a monthly spending target, opening checking balance and household names. Add checking bills and income in **Cash flow → Schedules**. Select **Card payments** to set manual starting debt and payment dates.
-- **Activity → Connect accounts** connects directly to SimpleFIN Bridge. A Bridge account and supported institution are required. Paste a single-use token in the app and confirm which USD accounts to import. The access URL stays in Keychain. Apple Card CSV import and manual entry work without Bridge.
+- **Connect my banks** opens SimpleFIN Bridge in your browser. Link your institutions and copy a single setup token. Choose **Paste & Connect** in BudgetPuffin and check which USD accounts to use. A Bridge subscription and supported institution are required.
+- **Set up manually** starts with the opening checking balance. Enter your income and bills in the same review screen. You can connect banks later in **Activity**.
+- **Review payments** before your first estimate. Edit payment amounts, dates and repeats, confirm uncertain income, leave out a suggestion or add anything missing. **Today** shows what you can spend today, per weekday, per two-day weekend and per day on average.
+- Use **Card payments** to rename cards, add cards and set opening balances and payment dates. Purchases are personal by default. Add people and choose any automatic splits in **Household**.
 - **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in the profile menu or **More** to leave it. Only sample edits reset on quit.
 - **Import encrypted backup** opens a separate copy on a device without an existing budget. **Open a household statement** lets a recipient review their own shares without setting up a budget.
 
@@ -59,7 +59,7 @@ The launch helper installs on the specified simulator only. On Xcode 27, select 
 ## Three quick checks in the sample
 
 1. **Today** shows $13.29 for Friday and $198 for a two-day weekend. The budget has $7,392 left. Checking still falls to −$510 on June 21 before closing at $1,415. Select **Try $510.00 transfer** to bring the low to zero. Undo restores the warning.
-2. Select **Simulate update** twice. The $80 Marriott AMEX Business hold becomes one $96 dinner, including tip. Each person’s share changes from $40 to $48. Open **Receipt → Try a sample receipt → Match Dinner → Update charge** to attach the six lines.
+2. Select **Simulate update** twice. The $80 hold on the shared card becomes one $96 dinner, including tip. Each person’s share changes from $40 to $48. Open **Receipt → Try a sample receipt → Match Dinner → Update charge** to attach the six lines.
 3. Simulate one more update. Groceries replace a $200 reserve with $186.50, freeing $13.50. Replay to check for duplicates. After dinner and groceries the personal remainder is $7,357.50.
 
 On Mac, ⌘U opens or refreshes the bank connection in a personal budget and simulates an update in the sample, ⌘N adds a charge, ⌘R opens a receipt, ⌘P plans an expense and ⌘1–9 switches pages in sidebar order. On iPhone, use the bottom tabs, **More**, and the plus menu. The profile menu on Mac and iPad or **More** on iPhone offers **Try a scenario**, **Reset demo** and appearance options in the sample. A scenario restarts the spending and bank sample while keeping members, card rules, planning and group events. Reset clears everything except the current appearance.
@@ -68,10 +68,10 @@ On Mac, ⌘U opens or refreshes the bank connection in a personal budget and sim
 
 | Where | Try it |
 | --- | --- |
-| Today → date range | Change the budget, opening checking, allowance start, cutoff or weekend weight. Today is included by default. Turn it off to count from tomorrow. The daily average is a separate equal-weight alternative. |
+| Today → date range | Adjust the checking cushion, opening balance, allowance start, cutoff or weekend weight. Today is included by default. Turn it off to count from tomorrow. The daily average is a separate equal-weight alternative. |
 | Cash flow | Scrub the chart or hover on Mac. See daily closes, first shortfall, causes and running balances. Filter around the low, change transfers and settlement timing. **Schedules** edits repeating income or bills. The row menu marks an occurrence cleared or skipped. **Monthly** compares the 30/70 allocation. |
 | Activity | Link SimpleFIN, inspect source timestamps and pending coverage, match checking entries or import a Wallet CSV. Review possible duplicates, skipped entries and refunds. In the sample, expire access and reconnect or try the sample statement. |
-| Activity → transactions | Adjust, post or release a hold. Override shares, change a due date, apply a reserve or record a full refund. For uncertain matching, manually add a Marriott dinner before the first feed update and review the suggested match. |
+| Activity → transactions | Adjust, post or release a hold. Override shares, change a due date, apply a reserve or record a full refund. For uncertain matching, manually add a dinner on the shared card before the first feed update and review the suggested match. |
 | Spending plan | Review suggestions from posted charges. Edit a repeat, pause a rule or record an occurrence from **By date**. A matched hold releases one reserve and dropping it restores that occurrence. |
 | Household → Set up | Choose solo, couple or family and edit names. Choose per-card splits, change due dates, carry overdue shares forward, record partial payments or pay back a credit. Use **Statements** to export a member’s share or invite one Apple Account in a provisioned CloudKit build. |
 | Receipt or Activity → Itemize | Take a photo on a camera-equipped phone or tablet, or choose an existing photo or email screenshot. On Mac, choose a file, drop it or paste with ⇧⌘V. Correct detected lines and assign individuals or groups. Tax, tips and discounts can follow each person’s subtotal. Saving requires balanced cents. |
@@ -82,9 +82,11 @@ On Mac, ⌘U opens or refreshes the bank connection in a personal budget and sim
 
 ## How the numbers work
 
+A personal budget starts with take-home income for this period, then deducts bills, savings, other spending and planned purchases. The estimate also accounts for when payments leave checking. If spending the full remainder would dip below your cushion before a deposit, the app reduces the allowance. The cushion starts at $500 with a bank connection or $0 for manual setup. **Today → Adjust** previews changes to the cushion and weekend share. Only the offline sample uses a fixed spending target.
+
 - Purchases and credits in the selected period count once against personal spending. Unmatched planned expenses reserve money. A matched occurrence is fully replaced by the actual share. Releasing a hold restores the occurrence. A card payment reduces debt separately from spending. The weekend figure covers two days.
 - Monthly budgets renew on the first. Turn off automatic renewal in **Edit budget** to choose a custom purchase start and cutoff. A separate date controls which remaining days divide the allowance. The app refreshes the day when active and on return. A past custom cutoff requires a new period.
-- Checking looks ahead through the cutoff or at least 31 days. The forecast estimates one full payment per card including known holds on the chosen day, initially the 21st. The due day moves to the last day of shorter months when necessary. Disable that estimate before adding your own statement payment as a checking bill. The estimate does not know your statement closing date. Reserves and optional unspent money are spread over month ends and the cutoff.
+- Checking looks ahead through the cutoff or at least 31 days. The forecast estimates one full payment per card including known holds on the chosen day, initially the 21st. The due day moves to the last day of shorter months when necessary. Disable that estimate before adding your own statement payment as a checking bill. The estimate does not know your statement closing date. A simulated transfer changes the forecast only.
 - A manual opening checking amount precedes activity on its opening date. Cleared schedules, recorded checking payments and settlements change it once. Late manual bills stay reserved. Overdue income and overdue household receipts are excluded until recorded or rescheduled. Linked checking uses the bank’s balance. Check for already-posted amounts before keeping a forecast occurrence. Select the available balance in **Cash flow** when the bank supplies it and it better represents your checking holds.
 - Receipt lines are allocated to the cent. Vision runs locally. Review the merchant, amount, line prices, tax, discounts and assignments. Only saved itemization is retained. Receipt images are discarded. Household payments apply oldest first. Full refunds reverse the original shares. A negative tab is a credit.
 - Event ledgers, manual security prices, exchange rates, return assumptions and planning projections remain independent of bank syncing. No payment, purchase, trade, reimbursement or savings transfer moves money. A what-if transfer disappears on relaunch. Inventory, donation tracking, PTO, rewards and travel history are outside scope.

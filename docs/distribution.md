@@ -6,7 +6,7 @@ To build any revision on demand, select **Actions → BudgetPuffin → Run workf
 
 ## Install a build
 
-**Earlier preview builds use different app and CloudKit identifiers.** Follow the [encrypted backup instructions](guides/backup.md) before removing the old app. Reconnect SimpleFIN and set up sharing again after import. To revoke an existing invitation, use **Stop sharing** in the old app.
+Personal budgets use the current preview’s storage format. Earlier development saves and backups are unsupported. Use the [encrypted backup instructions](guides/backup.md) to move between devices on the same version.
 
 | Download | How to use it |
 | --- | --- |

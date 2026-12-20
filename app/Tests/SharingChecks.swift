@@ -32,7 +32,7 @@ import Foundation
     let own = plan.newCharge(name: "Private purchase", amount: 12456)
     var other = plan.newCharge(name: "Someone else", amount: 1046)
     other.overrideShare = Split(people: [sam.id])
-    var dinner = plan.newCharge(on: .marriott, name: "Dinner", amount: 5001, pending: true)
+    var dinner = plan.newCharge(on: .primary, name: "Dinner", amount: 5001, pending: true)
     dinner.purchaseDate = day(12, 19)
     dinner.dueDate = day(1, 21)
     dinner.source = "Bank reference"
@@ -58,7 +58,7 @@ import Foundation
     let file = String(decoding: archive, as: UTF8.self)
     for secret in [
       "Private", "Someone else", "Other line", "Sam", "Bank reference", "Budget rule",
-      dinner.id.uuidString, dinner.card.rawValue, alex.sharingID.uuidString, "5001", "521",
+      dinner.id.uuidString, dinner.card.id.uuidString, plan.cardName(dinner.card), alex.sharingID.uuidString, "5001", "521",
     ] { precondition(!file.contains(secret)) }
     let top = try JSONSerialization.jsonObject(with: archive) as! [String: Any]
     let payload = top["statement"] as! [String: Any]

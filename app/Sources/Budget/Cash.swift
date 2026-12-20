@@ -21,6 +21,9 @@ extension Workspace {
           Text("Short \((-first.balance).usd) on \(first.date.brief)").font(.headline)
           Spacer(minLength: 0)
         }.foregroundStyle(Color.coral)
+      } else if !p.isDemo && floor.balance < p.minimumChecking {
+        Label("Below your cushion on \(floor.date.brief)", systemImage: "exclamationmark.circle")
+          .font(.headline).foregroundStyle(Color.coral)
       } else {
         Label("Checking covers the plan", systemImage: "checkmark.circle.fill").font(.headline)
           .foregroundStyle(Color.inkAccent)
@@ -133,7 +136,7 @@ extension Workspace {
         Toggle("Include \(BudgetSeed.savingsTransfer.usd) from savings", isOn: $p.transfer)
       } else {
         Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
-        Toggle("Reserve unspent budget", isOn: $p.includeUnspent)
+        line("Checking cushion", p.minimumChecking.usd)
         if let amount = p.feed.account(for: .checking)?.available {
           Toggle("Use available balance · \(amount.usd)", isOn: $p.useAvailable)
         }
@@ -149,7 +152,7 @@ extension Workspace {
       Text(
         p.isDemo
           ? "Transfers are simulations. The full budget or committed spending, whichever is higher, is divided across the 21sts from January. Shared card spending is due in January."
-          : "Transfers are estimates. Each card’s posted balance and holds are due on its selected day. Unmatched reserves and optional unspent funds are set aside at month end or your cutoff. Overdue reimbursements are excluded."
+          : "A simulated transfer only changes this forecast. Edit your income, bills or checking cushion to change your spending estimate. Card balances and holds are due on the selected payment day."
       ).font(.callout).foregroundStyle(Color.subtle)
     }.toggleStyle(.switch).folio()
   }

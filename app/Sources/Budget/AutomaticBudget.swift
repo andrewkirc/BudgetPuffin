@@ -1,0 +1,1038 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+
+// Cash-safe automatic budget projection for personal plans.
+// All monetary values are integer USD cents.
+struct AutomaticBudget: Equatable {
+  let income: Int
+  let bills: Int
+  let spending: Int
+  let planned: Int
+  let remaining: Int
+  let available: Int
+  let today: Int
+  let weekday: Int
+  let weekend: Int
+  let average: Int
+  let limitingDate: Date?
+  let lowestBalance: Int
+}
+
+extension AutomaticBudget {
+  init(plan: Plan) {
+    self = Self.project(plan).budget
+  }
+
+  static func overdueCash(for plan: Plan) -> [Booking] {
+    project(plan).overdue
+  }
+
+  static func flows(for plan: Plan) -> [Flow] {
+    let result = project(plan)
+    var rows = [Flow]()
+    func append(
+      _ date: Date, _ name: String, _ amount: Int, schedule: UUID? = nil, cleared: Bool = false,
+      isAllowance: Bool = false
+    ) {
+      guard date <= result.horizonEnd, amount != 0 || rows.isEmpty else { return }
+      rows.append(
+        Flow(
+          id: rows.count, date: date, name: name, amount: amount, schedule: schedule,
+          cleared: cleared, isAllowance: isAllowance))
+    }
+
+    append(result.today, "Opening checking", result.startingChecking, cleared: true)
+    if plan.buffer > 0 {
+      append(result.today, "Extra transfer from savings", plan.buffer)
+    }
+    for event in result.events {
+      append(event.date, event.name, event.amount, schedule: event.schedule)
+    }
+    for step in result.allocations where step.amount > 0 {
+      append(step.date, "Daily spending", -step.amount, isAllowance: true)
+    }
+
+    rows.sort { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+    var balance = 0
+    for i in rows.indices {
+      balance += rows[i].amount
+      rows[i].balance = balance
+    }
+    return rows
+  }
+}
+
+// MARK: - Core Projection Engine
+
+extension AutomaticBudget {
+  private struct CashEvent {
+    let date: Date
+    let name: String
+    let amount: Int
+    let schedule: UUID?
+  }
+
+  private struct ScheduleOccurrence {
+    let schedule: CashSchedule
+    let rawDate: Date
+    let day: Date
+    let key: String
+    let amount: Int
+    let inPeriod: Bool
+  }
+
+  private struct CheckingEntry {
+    let tx: BankTransaction
+    let day: Date
+  }
+
+  private struct DailyStep {
+    let date: Date
+    let amount: Int
+  }
+
+  private struct Projection {
+    let budget: AutomaticBudget
+    let today: Date
+    let horizonEnd: Date
+    let startingChecking: Int
+    let events: [CashEvent]
+    let allocations: [DailyStep]
+    let overdue: [Booking]
+  }
+
+  private struct PassResult {
+    let available: Int
+    let today: Int
+    let weekday: Int
+    let weekend: Int
+    let average: Int
+    let limitingDate: Date?
+    let lowestBalance: Int
+    let projected: [Int]
+    let allocations: [DailyStep]
+  }
+
+  private static func project(_ plan: Plan) -> Projection {
+    let today = cal.startOfDay(for: plan.today)
+    let periodStart = cal.startOfDay(for: plan.periodStart)
+    let periodEnd = cal.startOfDay(for: plan.end)
+    let horizonEnd = max(today, cal.startOfDay(for: plan.forecastEnd))
+    let checkingDate = cal.startOfDay(for: plan.checkingDate)
+    let floor = max(0, plan.minimumChecking)
+    let weekendPercent = min(100, max(0, plan.weekendPercent))
+
+    let availableAccountBalance =
+      plan.useAvailable ? plan.feed.account(for: .checking)?.available : nil
+    let useAvailableBalance = availableAccountBalance != nil
+    let startingChecking = availableAccountBalance ?? plan.currentChecking
+
+    // Gather checking transactions recorded from the feed (kept across disconnect/backups).
+    let checkingEntries: [CheckingEntry] = plan.feed.records.values.compactMap { record in
+      guard record.status == .checking, record.transaction.amount != 0,
+        record.transaction.amount != Int.min
+      else { return nil }
+      let day = cal.startOfDay(for: record.transaction.date)
+      guard day <= today else { return nil }
+      return CheckingEntry(tx: record.transaction, day: day)
+    }.sorted { ($0.day, $0.tx.id) < ($1.day, $1.tx.id) }
+    let checkingByID = Dictionary(
+      checkingEntries.map { ($0.tx.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+    // Gather active, non-skipped CashSchedule occurrences through horizonEnd.
+    var occurrences = [ScheduleOccurrence]()
+    for schedule in plan.schedules {
+      let amount = schedule.rule.amount
+      guard amount != 0, amount != Int.min else { continue }
+      for rawDate in schedule.dates(through: horizonEnd) {
+        let key = schedule.key(rawDate)
+        guard !plan.skipped.contains(key) else { continue }
+        let day = cal.startOfDay(for: rawDate)
+        let inPeriod = day >= periodStart && day <= periodEnd
+        occurrences.append(
+          ScheduleOccurrence(
+            schedule: schedule, rawDate: rawDate, day: day, key: key, amount: amount,
+            inPeriod: inPeriod))
+      }
+    }
+    occurrences.sort {
+      ($0.day, $0.schedule.id.uuidString, $0.key) < ($1.day, $1.schedule.id.uuidString, $1.key)
+    }
+    let occByKey = Dictionary(
+      occurrences.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+    let cashHistoryByID = Dictionary(
+      plan.cashHistory.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+    var income = 0
+    var bills = 0
+    var events = [CashEvent]()
+    var overdue = [Booking]()
+    var consumedTxIDs = Set<String>()
+    var handledOccKeys = Set<String>()
+    var handledCashHistoryIDs = Set<String>()
+
+    func recordBudgetCash(_ signedAmount: Int, scheduleSign: Int) {
+      if scheduleSign > 0 {
+        income += signedAmount
+      } else if scheduleSign < 0 {
+        bills += -signedAmount
+      }
+    }
+
+    // Pass 1: Explicitly matched checking transactions (feed.checkingMatches).
+    for (txID, key) in plan.feed.checkingMatches.sorted(by: { $0.key < $1.key }) {
+      guard let entry = checkingByID[txID] else { continue }
+      consumedTxIDs.insert(txID)
+      handledOccKeys.insert(key)
+      handledCashHistoryIDs.insert(key)
+      if let occ = occByKey[key], occ.inPeriod {
+        recordBudgetCash(entry.tx.amount, scheduleSign: occ.amount)
+      }
+    }
+
+    // Pass 2: Manually cleared schedule occurrences not in checkingMatches.
+    for occ in occurrences where plan.cleared.contains(occ.key) && !handledOccKeys.contains(occ.key)
+    {
+      handledOccKeys.insert(occ.key)
+      handledCashHistoryIDs.insert(occ.key)
+      if let match = bestCheckingMatch(
+        for: occ.schedule.rule.name, signedAmount: occ.amount, near: occ.day,
+        maxGapDays: 14, requireNameMatch: false, pending: false,
+        in: checkingEntries, excluding: consumedTxIDs)
+      {
+        consumedTxIDs.insert(match.tx.id)
+        if occ.inPeriod {
+          recordBudgetCash(match.tx.amount, scheduleSign: occ.amount)
+        }
+      } else {
+        let actual = cashHistoryByID[occ.key]?.amount ?? occ.amount
+        if occ.inPeriod {
+          recordBudgetCash(actual, scheduleSign: occ.amount)
+        }
+      }
+    }
+
+    // Pass 3: Orphaned ClearedCash entries (e.g. cleared before schedule removal or direct history).
+    for entry in plan.cashHistory where !handledCashHistoryIDs.contains(entry.id) {
+      guard entry.amount != 0, entry.amount != Int.min else { continue }
+      let day = cal.startOfDay(for: entry.date)
+      guard day >= periodStart && day <= periodEnd else { continue }
+      if entry.amount > 0 {
+        income += entry.amount
+      } else {
+        bills += -entry.amount
+      }
+    }
+
+    // Pass 4a: Past uncleared schedule occurrences reconciled against posted checking actuals.
+    // Match globally by best (rank, gap) so a prior-period occurrence never steals a closer
+    // current-period transaction.
+    let pastUnhandled = occurrences.filter { !handledOccKeys.contains($0.key) && $0.day < today }
+    struct PastCandidate {
+      let occ: ScheduleOccurrence
+      let entry: CheckingEntry
+      let rank: Int
+      let gap: Int
+      let diff: Int
+    }
+    var pastCandidates = [PastCandidate]()
+    for occ in pastUnhandled {
+      let maxGap = pastMatchMaxGap(for: occ.schedule.rule.frequency)
+      for entry in checkingEntries where !consumedTxIDs.contains(entry.tx.id) && !entry.tx.pending {
+        guard entry.tx.amount.signum() == occ.amount.signum() else { continue }
+        let gap = abs(daysBetween(entry.day, occ.day))
+        guard gap <= maxGap else { continue }
+        let nameOK = matchesName(entry.tx.name, occ.schedule.rule.name)
+        let exactAmount = entry.tx.amount == occ.amount
+        guard entry.tx.payment ? nameOK : (nameOK || exactAmount) else { continue }
+        let rank = (nameOK && exactAmount) ? 0 : (nameOK ? 1 : 2)
+        pastCandidates.append(
+          PastCandidate(
+            occ: occ, entry: entry, rank: rank, gap: gap,
+            diff: abs(entry.tx.amount - occ.amount)))
+      }
+    }
+    pastCandidates.sort { lhs, rhs in
+      if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+      if lhs.gap != rhs.gap { return lhs.gap < rhs.gap }
+      if lhs.occ.inPeriod != rhs.occ.inPeriod { return lhs.occ.inPeriod }
+      if lhs.diff != rhs.diff { return lhs.diff < rhs.diff }
+      if lhs.occ.day != rhs.occ.day { return lhs.occ.day < rhs.occ.day }
+      return lhs.entry.tx.id < rhs.entry.tx.id
+    }
+    for candidate in pastCandidates {
+      guard !handledOccKeys.contains(candidate.occ.key),
+        !consumedTxIDs.contains(candidate.entry.tx.id)
+      else { continue }
+      consumedTxIDs.insert(candidate.entry.tx.id)
+      handledOccKeys.insert(candidate.occ.key)
+      if candidate.occ.inPeriod {
+        recordBudgetCash(candidate.entry.tx.amount, scheduleSign: candidate.occ.amount)
+      }
+    }
+
+    // Pass 4b: Upcoming uncleared occurrences matched to pending debits or early posted actuals.
+    for occ in occurrences where !handledOccKeys.contains(occ.key) && occ.day >= today {
+      let tolerance = upcomingTolerance(for: occ.schedule.rule.frequency)
+      if occ.amount < 0,
+        let pendingMatch = bestCheckingMatch(
+          for: occ.schedule.rule.name, signedAmount: occ.amount, near: occ.day,
+          maxGapDays: max(3, tolerance), requireNameMatch: true, allowSameDayAmount: true,
+          pending: true, in: checkingEntries, excluding: consumedTxIDs)
+      {
+        consumedTxIDs.insert(pendingMatch.tx.id)
+        handledOccKeys.insert(occ.key)
+        if occ.inPeriod {
+          recordBudgetCash(pendingMatch.tx.amount, scheduleSign: occ.amount)
+        }
+        if !useAvailableBalance {
+          events.append(
+            CashEvent(
+              date: today, name: "Pending · " + pendingMatch.tx.name,
+              amount: pendingMatch.tx.amount, schedule: nil))
+        }
+        continue
+      }
+
+      if let postedMatch = bestCheckingMatch(
+        for: occ.schedule.rule.name, signedAmount: occ.amount, near: occ.day,
+        maxGapDays: tolerance, requireNameMatch: true, allowSameDayAmount: true,
+        pending: false, minDay: periodStart, in: checkingEntries, excluding: consumedTxIDs)
+      {
+        consumedTxIDs.insert(postedMatch.tx.id)
+        handledOccKeys.insert(occ.key)
+        if occ.inPeriod {
+          recordBudgetCash(postedMatch.tx.amount, scheduleSign: occ.amount)
+        }
+      }
+    }
+
+    // Pass 4c: Current-period actuals for repeating schedules whose start advanced past an
+    // already-posted occurrence (e.g. midmonth onboarding where start is next cycle).
+    for schedule in plan.schedules where schedule.rule.active && schedule.rule.frequency != .once {
+      let amount = schedule.rule.amount
+      guard amount != 0, amount != Int.min else { continue }
+      let startDay = cal.startOfDay(for: schedule.rule.start)
+      let untilDay = cal.startOfDay(for: schedule.rule.until)
+      guard startDay > periodStart && startDay <= untilDay else { continue }
+      let priorSlots = priorOccurrenceDates(
+        before: startDay, frequency: schedule.rule.frequency,
+        from: periodStart, through: min(periodEnd, today))
+      let tolerance = priorTolerance(for: schedule.rule.frequency)
+      for slot in priorSlots {
+        if let match = bestCheckingMatch(
+          for: schedule.rule.name, signedAmount: amount, near: slot,
+          maxGapDays: tolerance, requireNameMatch: true, allowCloseAmountDays: 3,
+          pending: false, minDay: periodStart, maxDay: min(periodEnd, today),
+          in: checkingEntries, excluding: consumedTxIDs)
+        {
+          consumedTxIDs.insert(match.tx.id)
+          recordBudgetCash(match.tx.amount, scheduleSign: amount)
+        }
+      }
+    }
+
+    // Pass 5: Remaining unhandled CashSchedule occurrences.
+    for occ in occurrences where !handledOccKeys.contains(occ.key) {
+      if occ.day >= today {
+        if occ.inPeriod {
+          recordBudgetCash(occ.amount, scheduleSign: occ.amount)
+        }
+        events.append(
+          CashEvent(
+            date: occ.day, name: occ.schedule.rule.name, amount: occ.amount,
+            schedule: occ.schedule.id))
+      } else if !plan.feed.checkingLinked {
+        if occ.day >= checkingDate {
+          // Overdue manual occurrence: reserve overdue bills on today; exclude late income.
+          overdue.append(
+            Booking(
+              id: occ.schedule.id, date: occ.rawDate, name: occ.schedule.rule.name,
+              amount: occ.amount))
+          if occ.amount < 0 {
+            if occ.inPeriod { bills += -occ.amount }
+            events.append(
+              CashEvent(
+                date: today, name: "Overdue · " + occ.schedule.rule.name, amount: occ.amount,
+                schedule: nil))
+          }
+        } else if occ.inPeriod {
+          // Pre-setup manual occurrence in the current period: affects period totals only.
+          recordBudgetCash(occ.amount, scheduleSign: occ.amount)
+        }
+      } else if occ.inPeriod {
+        // Bank-linked overdue occurrence (unmatched, uncleared, unskipped in current period):
+        // unpaid past bills stay cash-reserved on today; missing overdue income never inflates allowance.
+        overdue.append(
+          Booking(
+            id: occ.schedule.id, date: occ.rawDate, name: occ.schedule.rule.name,
+            amount: occ.amount))
+        if occ.amount < 0 {
+          bills += -occ.amount
+          events.append(
+            CashEvent(
+              date: today, name: "Overdue · " + occ.schedule.rule.name, amount: occ.amount,
+              schedule: nil))
+        }
+      }
+    }
+
+    // Prepare auto-estimated card payoffs before checking-payment deduplication.
+    var cardPayoffs = [Card: (date: Date, raw: Int, amount: Int)]()
+    for card in plan.cards where !plan.manualSchedules.contains(card) {
+      let rawTotal = plan.posted(card) + plan.pending(card)
+      let dueDate = cal.startOfDay(for: plan.nextPayment(for: card))
+      cardPayoffs[card] = (date: dueDate, raw: rawTotal, amount: max(0, rawTotal))
+    }
+
+    // Pass 6: Classify remaining unconsumed checking debits.
+    // 6a: Match 1-to-1 against recorded CardPayments (never spending).
+    var usedPaymentIDs = Set<UUID>()
+    for entry in checkingEntries where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 {
+      let magnitude = -entry.tx.amount
+      if let payment = plan.payments
+        .filter({
+          !usedPaymentIDs.contains($0.id) && $0.amount == magnitude
+            && abs(daysBetween(entry.day, cal.startOfDay(for: $0.date))) <= 7
+        })
+        .min(by: {
+          abs(daysBetween(entry.day, cal.startOfDay(for: $0.date)))
+            < abs(daysBetween(entry.day, cal.startOfDay(for: $1.date)))
+        })
+      {
+        usedPaymentIDs.insert(payment.id)
+        consumedTxIDs.insert(entry.tx.id)
+        if entry.tx.pending && !useAvailableBalance {
+          events.append(
+            CashEvent(
+              date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+              schedule: nil))
+        }
+      }
+    }
+
+    // 6b: Match 1-to-1 against negative household settlements (repaying a member credit).
+    var usedSettlementIDs = Set<UUID>()
+    for entry in checkingEntries where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 {
+      if let settlement = plan.settlements
+        .filter({
+          !usedSettlementIDs.contains($0.id) && $0.amount == entry.tx.amount
+            && abs(daysBetween(entry.day, cal.startOfDay(for: $0.date))) <= 7
+        })
+        .min(by: {
+          abs(daysBetween(entry.day, cal.startOfDay(for: $0.date)))
+            < abs(daysBetween(entry.day, cal.startOfDay(for: $1.date)))
+        })
+      {
+        usedSettlementIDs.insert(settlement.id)
+        consumedTxIDs.insert(entry.tx.id)
+        if entry.tx.pending && !useAvailableBalance {
+          events.append(
+            CashEvent(
+              date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+              schedule: nil))
+        }
+      }
+    }
+
+    // 6c: Match 1-to-1 against unresolved card payment credits in feed.records (review/awaitingCredit).
+    let cardCreditCandidates = plan.feed.records.values.filter { record in
+      guard case .card = record.destination else { return false }
+      guard record.status == .review || record.status == .awaitingCredit else { return false }
+      return record.transaction.amount > 0 && !looksLikeRefund(record.transaction.name)
+    }.sorted { ($0.transaction.date, $0.id) < ($1.transaction.date, $1.id) }
+    var usedCardCreditIDs = Set<String>()
+    for entry in checkingEntries where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 {
+      let magnitude = -entry.tx.amount
+      if let cardRecord =
+        cardCreditCandidates
+        .filter({
+          !usedCardCreditIDs.contains($0.id) && $0.transaction.amount == magnitude
+            && abs(daysBetween(entry.day, cal.startOfDay(for: $0.transaction.date))) <= 5
+        })
+        .min(by: {
+          abs(daysBetween(entry.day, cal.startOfDay(for: $0.transaction.date)))
+            < abs(daysBetween(entry.day, cal.startOfDay(for: $1.transaction.date)))
+        })
+      {
+        usedCardCreditIDs.insert(cardRecord.id)
+        consumedTxIDs.insert(entry.tx.id)
+        if entry.tx.pending && !useAvailableBalance {
+          events.append(
+            CashEvent(
+              date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+              schedule: nil))
+        }
+      }
+    }
+
+    // 6d: Explicitly flagged payment/transfer checking debits (tx.payment == true).
+    for entry in checkingEntries
+    where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 && entry.tx.payment {
+      consumedTxIDs.insert(entry.tx.id)
+      let magnitude = -entry.tx.amount
+      if entry.tx.pending {
+        if let card = plan.cards.first(where: { cardPayoffs[$0]?.amount == magnitude })
+          ?? plan.cards.first(where: {
+            plan.posted($0) == magnitude && (cardPayoffs[$0]?.amount ?? 0) >= magnitude
+          })
+        {
+          if let existing = cardPayoffs[card] {
+            let adjustedRaw = existing.raw - magnitude
+            cardPayoffs[card] = (
+              date: existing.date, raw: adjustedRaw, amount: max(0, adjustedRaw)
+            )
+          }
+        }
+        if !useAvailableBalance {
+          events.append(
+            CashEvent(
+              date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+              schedule: nil))
+        }
+      }
+    }
+
+    // 6e: Cancel exact same-merchant posted checking debit/refund pairs in the current period.
+    let unconsumedCredits = checkingEntries.filter {
+      !consumedTxIDs.contains($0.tx.id) && !$0.tx.pending && !$0.tx.payment && $0.tx.amount > 0
+        && $0.day >= periodStart && $0.day <= periodEnd
+    }
+    for credit in unconsumedCredits {
+      if let debit =
+        checkingEntries
+        .filter({
+          !consumedTxIDs.contains($0.tx.id) && !$0.tx.pending && !$0.tx.payment
+            && $0.tx.amount == -credit.tx.amount
+            && $0.day >= periodStart && $0.day <= periodEnd
+            && $0.day <= credit.day
+            && matchesName(credit.tx.name, $0.tx.name)
+        })
+        .min(by: { daysBetween($0.day, credit.day) < daysBetween($1.day, credit.day) })
+      {
+        consumedTxIDs.insert(debit.tx.id)
+        consumedTxIDs.insert(credit.tx.id)
+      }
+    }
+
+    // 6f: Remaining unconsumed checking debits are other checking spending.
+    var checkingSpending = 0
+    var checkingSpentToday = 0
+    var checkingSpentTodayAlreadyInStart = 0
+    var checkingSpentTodayPending = 0
+    for entry in checkingEntries where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 {
+      let debit = -entry.tx.amount
+      let inPeriod = entry.day >= periodStart && entry.day <= periodEnd
+      if inPeriod {
+        checkingSpending += debit
+        if entry.day == today {
+          checkingSpentToday += debit
+          if !entry.tx.pending || useAvailableBalance {
+            checkingSpentTodayAlreadyInStart += debit
+          } else {
+            checkingSpentTodayPending += debit
+          }
+        }
+      }
+      if entry.tx.pending && !useAvailableBalance {
+        events.append(
+          CashEvent(
+            date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+            schedule: nil))
+      }
+    }
+
+    // Emit estimated card payments on nextPayment(for: card).
+    for card in plan.cards {
+      guard let payoff = cardPayoffs[card], payoff.amount > 0, payoff.date <= horizonEnd else {
+        continue
+      }
+      events.append(
+        CashEvent(
+          date: payoff.date, name: plan.cardName(card) + " · estimated payment",
+          amount: -payoff.amount, schedule: nil))
+    }
+
+    // Emit household receivables (same semantics as liveFlows).
+    for bill in plan.receivables where bill.date >= today || bill.amount < 0 {
+      let day = max(today, cal.startOfDay(for: bill.date))
+      guard day <= horizonEnd else { continue }
+      events.append(CashEvent(date: day, name: bill.name, amount: bill.amount, schedule: nil))
+    }
+
+    // Emit unmatched planned purchases (Plan.bookings) when period has not ended.
+    let bookings = plan.bookings
+    let planned = bookings.reduce(0) { $0 + $1.amount }
+    if periodEnd >= today {
+      for booking in bookings where booking.amount != 0 {
+        let day = max(today, cal.startOfDay(for: booking.date))
+        guard day <= horizonEnd else { continue }
+        events.append(
+          CashEvent(date: day, name: booking.name, amount: -booking.amount, schedule: nil))
+      }
+    }
+
+    // Personal card spending in the current period, and discretionary card spending today.
+    let periodCharges = plan.periodCharges
+    let cardSpending = periodCharges.reduce(0) { $0 + $1.mine }
+    let chargesByID = Dictionary(
+      plan.charges.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+    var cardSpentToday = 0
+    var cardSpentTodayInPayoff = [Card: Int]()
+    for charge in periodCharges where cal.startOfDay(for: charge.purchaseDate) == today {
+      // Matched planned purchases release a reserve instead of consuming today's allowance.
+      if charge.match != nil { continue }
+      if let originalID = charge.reversalOf {
+        guard let original = chargesByID[originalID],
+          cal.startOfDay(for: original.purchaseDate) == today,
+          original.match == nil
+        else { continue }
+      }
+      cardSpentToday += charge.mine
+      if !plan.manualSchedules.contains(charge.card) {
+        let inBalance =
+          plan.cardBalances[charge.card] == nil || charge.pending || charge.source != nil
+        if inBalance {
+          cardSpentTodayInPayoff[charge.card, default: 0] += charge.mine
+        }
+      }
+    }
+
+    let spending = checkingSpending + cardSpending
+    let remaining = income - bills - planned - spending
+    let spentToday = checkingSpentToday + cardSpentToday
+
+    // Build daily timeline for today ... horizonEnd.
+    let horizonCount = max(0, daysBetween(today, horizonEnd)) + 1
+    let timeline = (0..<horizonCount).map { today.plus($0) }
+    let base = buildBaseBalances(
+      timeline: timeline, startingChecking: startingChecking, events: events)
+
+    // Determine active allowance days in the current period.
+    let requestedStart = cal.startOfDay(for: plan.allowanceStart)
+    let effectiveStart = max(
+      periodStart, max(today, max(requestedStart, plan.excludeToday ? today.plus(1) : today)))
+    let activeDays: [Date]
+    if effectiveStart <= periodEnd {
+      let span = max(0, daysBetween(effectiveStart, periodEnd)) + 1
+      activeDays = (0..<span).map { effectiveStart.plus($0) }
+    } else {
+      activeDays = []
+    }
+
+    let finalPass: PassResult
+    if spentToday > 0 && activeDays.first == today {
+      // Compute what today's plan looked like before today's discretionary purchases.
+      var beforeBase = base
+      let checkingRestore = checkingSpentTodayAlreadyInStart + checkingSpentTodayPending
+      if checkingRestore != 0 {
+        for i in beforeBase.indices { beforeBase[i] += checkingRestore }
+      }
+      for (card, mineToday) in cardSpentTodayInPayoff where mineToday != 0 {
+        guard let payoff = cardPayoffs[card], payoff.date <= horizonEnd else { continue }
+        let beforeTotal = max(0, payoff.raw - mineToday)
+        let delta = payoff.amount - beforeTotal
+        if delta != 0 {
+          let startIndex = max(0, daysBetween(today, payoff.date))
+          for i in startIndex..<beforeBase.count { beforeBase[i] += delta }
+        }
+      }
+
+      let beforePass = solve(
+        timeline: timeline, base: beforeBase, activeDays: activeDays,
+        weightBasisDays: activeDays, remaining: remaining + spentToday,
+        minimumChecking: floor, weekendPercent: weekendPercent, today: today)
+
+      if spentToday <= beforePass.today {
+        var adjusted = beforePass.allocations
+        if !adjusted.isEmpty {
+          adjusted[0] = DailyStep(date: adjusted[0].date, amount: adjusted[0].amount - spentToday)
+        }
+        let adjustedProjected = projectBalances(
+          timeline: timeline, base: base, allocations: adjusted)
+        let preservesFloor = zip(beforePass.projected, adjustedProjected).allSatisfy {
+          beforeBalance, afterBalance in
+          beforeBalance < floor || afterBalance >= floor
+        }
+        if preservesFloor {
+          let low = adjustedProjected.min() ?? startingChecking
+          finalPass = PassResult(
+            available: max(0, beforePass.available - spentToday),
+            today: adjusted.first?.amount ?? 0,
+            weekday: beforePass.weekday,
+            weekend: beforePass.weekend,
+            average: beforePass.average,
+            limitingDate: beforePass.limitingDate,
+            lowestBalance: low,
+            projected: adjustedProjected,
+            allocations: adjusted)
+        } else {
+          // Rare mixed card-credit + larger checking-debit case: fall back to exact solve.
+          let restDays = Array(activeDays.dropFirst())
+          finalPass = solve(
+            timeline: timeline, base: base, activeDays: restDays,
+            weightBasisDays: activeDays, remaining: remaining,
+            minimumChecking: floor, weekendPercent: weekendPercent, today: today)
+        }
+      } else {
+        // Today's purchases exhausted today's allowance; recalculate across remaining days while
+        // keeping the period's weekday/weekend weight ratio so rates never jump upward.
+        let restDays = Array(activeDays.dropFirst())
+        finalPass = solve(
+          timeline: timeline, base: base, activeDays: restDays,
+          weightBasisDays: activeDays, remaining: remaining,
+          minimumChecking: floor, weekendPercent: weekendPercent, today: today)
+      }
+    } else {
+      finalPass = solve(
+        timeline: timeline, base: base, activeDays: activeDays,
+        weightBasisDays: activeDays, remaining: remaining,
+        minimumChecking: floor, weekendPercent: weekendPercent, today: today)
+    }
+
+    let budget = AutomaticBudget(
+      income: income,
+      bills: bills,
+      spending: spending,
+      planned: planned,
+      remaining: remaining,
+      available: finalPass.available,
+      today: finalPass.today,
+      weekday: finalPass.weekday,
+      weekend: finalPass.weekend,
+      average: finalPass.average,
+      limitingDate: finalPass.limitingDate,
+      lowestBalance: finalPass.lowestBalance)
+
+    return Projection(
+      budget: budget,
+      today: today,
+      horizonEnd: horizonEnd,
+      startingChecking: startingChecking,
+      events: events,
+      allocations: finalPass.allocations,
+      overdue: overdue.sorted { $0.date < $1.date })
+  }
+
+  private static func buildBaseBalances(
+    timeline: [Date], startingChecking: Int, events: [CashEvent]
+  ) -> [Int] {
+    guard let firstDay = timeline.first else { return [startingChecking] }
+    var deltas = Array(repeating: 0, count: timeline.count)
+    for event in events {
+      let index = daysBetween(firstDay, event.date)
+      if index >= 0 && index < deltas.count {
+        deltas[index] += event.amount
+      }
+    }
+    var balance = startingChecking
+    return deltas.map { delta in
+      balance += delta
+      return balance
+    }
+  }
+
+  private static func projectBalances(
+    timeline: [Date], base: [Int], allocations: [DailyStep]
+  ) -> [Int] {
+    guard let firstDay = timeline.first else { return base }
+    var spend = Array(repeating: 0, count: timeline.count)
+    for step in allocations {
+      let index = daysBetween(firstDay, step.date)
+      if index >= 0 && index < spend.count {
+        spend[index] += step.amount
+      }
+    }
+    var cumulative = 0
+    return base.indices.map { i in
+      cumulative += spend[i]
+      return base[i] - cumulative
+    }
+  }
+
+  private static func dayWeights(for days: [Date], weekendPercent: Int) -> (
+    weekday: Int, weekend: Int
+  ) {
+    let weekdays = days.filter { !$0.weekend }.count
+    let weekends = days.count - weekdays
+    if weekdays > 0 && weekends > 0 {
+      return (weekday: weekends * (100 - weekendPercent), weekend: weekdays * weekendPercent)
+    } else if weekdays > 0 {
+      return (weekday: 1, weekend: 0)
+    } else if weekends > 0 {
+      return (weekday: 0, weekend: 1)
+    } else {
+      return (weekday: 0, weekend: 0)
+    }
+  }
+
+  private static func solve(
+    timeline: [Date],
+    base: [Int],
+    activeDays: [Date],
+    weightBasisDays: [Date],
+    remaining: Int,
+    minimumChecking: Int,
+    weekendPercent: Int,
+    today: Date
+  ) -> PassResult {
+    guard !activeDays.isEmpty, let firstDay = timeline.first else {
+      let low = base.min() ?? 0
+      return PassResult(
+        available: 0, today: 0, weekday: 0, weekend: 0, average: 0,
+        limitingDate: nil, lowestBalance: low, projected: base, allocations: [])
+    }
+
+    var pair = dayWeights(for: weightBasisDays, weekendPercent: weekendPercent)
+    let activeWeekdays = activeDays.filter { !$0.weekend }.count
+    let activeWeekends = activeDays.count - activeWeekdays
+    var scale = activeWeekdays * pair.weekday + activeWeekends * pair.weekend
+    if scale == 0 {
+      pair = dayWeights(for: activeDays, weekendPercent: weekendPercent)
+      scale = activeWeekdays * pair.weekday + activeWeekends * pair.weekend
+    }
+    guard scale > 0 else {
+      let low = base.min() ?? 0
+      return PassResult(
+        available: 0, today: 0, weekday: 0, weekend: 0, average: 0,
+        limitingDate: nil, lowestBalance: low, projected: base, allocations: [])
+    }
+
+    var dailyWeight = Array(repeating: 0, count: timeline.count)
+    for day in activeDays {
+      let index = daysBetween(firstDay, day)
+      if index >= 0 && index < dailyWeight.count {
+        dailyWeight[index] = day.weekend ? pair.weekend : pair.weekday
+      }
+    }
+
+    var cumulative = 0
+    var allowed = max(0, remaining)
+    var limitingDate: Date? = nil
+    var fractions = Array(repeating: 0, count: timeline.count)
+
+    for i in timeline.indices {
+      cumulative += dailyWeight[i]
+      fractions[i] = cumulative
+      let room = base[i] - minimumChecking
+      let bound: Int
+      if room < 0 {
+        bound = 0
+      } else if cumulative > 0 {
+        bound = floorMulDiv(room, scale, cumulative)
+      } else {
+        bound = Int.max
+      }
+      if bound < allowed {
+        allowed = bound
+        limitingDate = timeline[i]
+      }
+    }
+
+    var projected = Array(repeating: 0, count: timeline.count)
+    var cumulativeSpent = Array(repeating: 0, count: timeline.count)
+    for i in timeline.indices {
+      let spent = roundMulDiv(allowed, fractions[i], scale)
+      cumulativeSpent[i] = spent
+      projected[i] = base[i] - spent
+    }
+
+    var allocations = [DailyStep]()
+    var todayAmount = 0
+    for day in activeDays {
+      let i = daysBetween(firstDay, day)
+      guard i >= 0 && i < timeline.count else { continue }
+      let spent = cumulativeSpent[i] - (i > 0 ? cumulativeSpent[i - 1] : 0)
+      allocations.append(DailyStep(date: day, amount: spent))
+      if day == today {
+        todayAmount = spent
+      }
+    }
+
+    let weekdayRate = activeWeekdays == 0 ? 0 : roundMulDiv(allowed, pair.weekday, scale)
+    let weekendRate = activeWeekends == 0 ? 0 : roundMulDiv(allowed, pair.weekend * 2, scale)
+    let averageRate = roundMulDiv(allowed, 1, activeDays.count)
+    let low = projected.min() ?? 0
+
+    return PassResult(
+      available: allowed,
+      today: todayAmount,
+      weekday: weekdayRate,
+      weekend: weekendRate,
+      average: averageRate,
+      limitingDate: limitingDate,
+      lowestBalance: low,
+      projected: projected,
+      allocations: allocations)
+  }
+}
+
+// MARK: - Reconciliation & Integer Math Helpers
+
+extension AutomaticBudget {
+  private static func daysBetween(_ from: Date, _ to: Date) -> Int {
+    cal.dateComponents([.day], from: from, to: to).day ?? 0
+  }
+
+  private static func upcomingTolerance(for frequency: Frequency) -> Int {
+    switch frequency {
+    case .once: 0
+    case .weekly: 2
+    case .biweekly: 3
+    case .monthly, .five: 4
+    }
+  }
+
+  private static func pastMatchMaxGap(for frequency: Frequency) -> Int {
+    switch frequency {
+    case .weekly: 3
+    case .biweekly: 6
+    case .once, .monthly, .five: 14
+    }
+  }
+
+  private static func priorTolerance(for frequency: Frequency) -> Int {
+    switch frequency {
+    case .once: 0
+    case .weekly: 3
+    case .biweekly: 5
+    case .monthly, .five: 14
+    }
+  }
+
+  private static func priorOccurrenceDates(
+    before startDay: Date, frequency: Frequency, from lower: Date, through upper: Date
+  ) -> [Date] {
+    guard frequency != .once, lower <= upper else { return [] }
+    var dates = [Date]()
+    var step = 1
+    while step <= 64 {
+      let candidate: Date
+      switch frequency {
+      case .once: return dates
+      case .weekly: candidate = startDay.plus(-7 * step)
+      case .biweekly: candidate = startDay.plus(-14 * step)
+      case .five: candidate = startDay.plus(-35 * step)
+      case .monthly:
+        guard let d = cal.date(byAdding: .month, value: -step, to: startDay) else { return dates }
+        candidate = cal.startOfDay(for: d)
+      }
+      if candidate < lower { break }
+      if candidate <= upper { dates.append(candidate) }
+      step += 1
+    }
+    return dates.reversed()
+  }
+
+  private static func cleanName(_ raw: String) -> String {
+    raw.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+  }
+
+  private static func matchesName(_ a: String, _ b: String) -> Bool {
+    let lhs = cleanName(a)
+    let rhs = cleanName(b)
+    guard !lhs.isEmpty && !rhs.isEmpty else { return false }
+    if lhs == rhs { return true }
+    return min(lhs.count, rhs.count) >= 4 && (lhs.contains(rhs) || rhs.contains(lhs))
+  }
+
+  private static func looksLikeRefund(_ name: String) -> Bool {
+    let words = cleanName(name).split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+    let tokens = Set(words.map(String.init))
+    return !tokens.isDisjoint(with: [
+      "refund", "refunded", "return", "returned", "reversal", "rebate",
+    ])
+  }
+
+  private static func looksLikeTransfer(_ name: String) -> Bool {
+    let words = cleanName(name).split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
+    let tokens = Set(words.map(String.init))
+    if !tokens.isDisjoint(with: ["transfer", "xfer", "sweep"]) { return true }
+    let text = " " + words.joined(separator: " ") + " "
+    return [" from savings ", " from saving ", " from checking ", " internal transfer "]
+      .contains { text.contains($0) }
+  }
+
+  private static func bestCheckingMatch(
+    for scheduleName: String,
+    signedAmount: Int,
+    near targetDay: Date,
+    maxGapDays: Int,
+    requireNameMatch: Bool,
+    allowSameDayAmount: Bool = false,
+    allowCloseAmountDays: Int? = nil,
+    pending: Bool,
+    minDay: Date? = nil,
+    maxDay: Date? = nil,
+    in entries: [CheckingEntry],
+    excluding consumed: Set<String>
+  ) -> CheckingEntry? {
+    var best: (entry: CheckingEntry, rank: Int, gap: Int, diff: Int)?
+    for entry in entries where !consumed.contains(entry.tx.id) && entry.tx.pending == pending {
+      guard entry.tx.amount.signum() == signedAmount.signum() else { continue }
+      if let minDay, entry.day < minDay { continue }
+      if let maxDay, entry.day > maxDay { continue }
+      let gap = abs(daysBetween(entry.day, targetDay))
+      guard gap <= maxGapDays else { continue }
+      let nameOK = matchesName(entry.tx.name, scheduleName)
+      let exactAmount = entry.tx.amount == signedAmount
+      let closeAmountOK =
+        exactAmount && !looksLikeTransfer(entry.tx.name)
+        && ((allowSameDayAmount && gap == 0) || (allowCloseAmountDays.map { gap <= $0 } ?? false))
+      let valid: Bool
+      if entry.tx.payment {
+        valid = nameOK
+      } else if requireNameMatch {
+        valid = nameOK || closeAmountOK
+      } else {
+        valid = nameOK || exactAmount
+      }
+      guard valid else { continue }
+      let rank = (nameOK && exactAmount) ? 0 : (nameOK ? 1 : 2)
+      let diff = abs(entry.tx.amount - signedAmount)
+      if let current = best {
+        let better =
+          rank != current.rank
+          ? rank < current.rank
+          : gap != current.gap
+            ? gap < current.gap
+            : diff != current.diff
+              ? diff < current.diff
+              : entry.tx.id < current.entry.tx.id
+        if better { best = (entry, rank, gap, diff) }
+      } else {
+        best = (entry, rank, gap, diff)
+      }
+    }
+    return best?.entry
+  }
+
+  // Overflow-free floor(a * b / c) for non-negative a, b and positive c.
+  private static func floorMulDiv(_ a: Int, _ b: Int, _ c: Int) -> Int {
+    guard a > 0 && b > 0 else { return 0 }
+    let ua = UInt(a)
+    let ub = UInt(b)
+    let uc = UInt(c)
+    let product = ua.multipliedFullWidth(by: ub)
+    guard product.high < uc else { return Int.max }
+    let q = uc.dividingFullWidth(product).quotient
+    return q >= UInt(Int.max) ? Int.max : Int(q)
+  }
+
+  // Overflow-free half-up round(a * b / c) for non-negative a, b and positive c.
+  private static func roundMulDiv(_ a: Int, _ b: Int, _ c: Int) -> Int {
+    guard a > 0 && b > 0 else { return 0 }
+    let ua = UInt(a)
+    let ub = UInt(b)
+    let uc = UInt(c)
+    let product = ua.multipliedFullWidth(by: ub)
+    guard product.high < uc else { return Int.max }
+    let result = uc.dividingFullWidth(product)
+    var q = result.quotient
+    if result.remainder >= uc - result.remainder, q < UInt(Int.max) {
+      q += 1
+    }
+    return q >= UInt(Int.max) ? Int.max : Int(q)
+  }
+}

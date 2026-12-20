@@ -5,10 +5,10 @@ enum BankDestination: Hashable, Codable {
   case checking
   case card(Card)
 
-  var name: String {
+  func name(in plan: Plan) -> String {
     switch self {
     case .checking: "Checking"
-    case .card(let card): card.rawValue
+    case .card(let card): plan.cardName(card)
     }
   }
 }
@@ -20,6 +20,7 @@ struct BankAccount: Identifiable, Codable {
   let balance: Int
   let available: Int?
   let updated: Date
+  var institution: String?
   var issue: String?
   var observedPending = false
   // Contiguous range queried successfully, independent of the issuer's balance timestamp.
@@ -69,6 +70,7 @@ struct BankFeed: Codable {
   var issue: String?
   var lastSync: Date?
   var statementDate: Date?
+  var statementCard: Card?
   var attempts = [Date]()
   var accounts = [BankAccount]()
   var mapping = [String: BankDestination]()
@@ -153,16 +155,18 @@ struct BankFeed: Codable {
     return true
   }
 
+  static let requestLimit = 24
+
   func canRefresh(automatically: Bool, now: Date) -> Bool {
     guard linked, !needsToken, !automatically || (automatic && !mapping.isEmpty) else {
       return false
     }
     guard !automatically || attempts.last.map({ now.timeIntervalSince($0) >= 6 * 3600 }) != false
     else { return false }
-    return attempts.filter { now.timeIntervalSince($0) < 86400 }.count < 24
+    return attempts.filter { now.timeIntervalSince($0) < 86400 }.count < Self.requestLimit
   }
 
-  // Each request spans fewer than 90 days, including daylight saving changes.
+  // Each request spans fewer than 45 days, including daylight saving changes.
   // Always refresh recent activity first, then fill older gaps newest to oldest.
   func window(start: Date, now: Date, history: Bool = false) -> DateInterval? {
     let active = accounts.filter { mapping[$0.id] != nil }
@@ -174,7 +178,7 @@ struct BankFeed: Codable {
         let edge = active.filter({ $0.issue == nil }).compactMap(\.since)
           .filter({ $0 > start }).max()
       else { return nil }
-      return DateInterval(start: max(start, edge.plus(-84)), end: min(now, edge.plus(5)))
+      return DateInterval(start: max(start, edge.plus(-39)), end: min(now, edge.plus(5)))
     }
     let earliestHold =
       records.values.filter {
@@ -183,7 +187,7 @@ struct BankFeed: Codable {
       }.map(\.transaction.date).min() ?? now
     let cursor = active.map { $0.through ?? start }.min() ?? start
     let from = min(cursor.plus(-5), earliestHold, now.plus(-5))
-    return DateInterval(start: max(now.plus(-89), from), end: now)
+    return DateInterval(start: max(now.plus(-44), from), end: now)
   }
 }
 

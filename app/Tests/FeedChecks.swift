@@ -3,15 +3,22 @@ import SwiftUI
 
 private actor MemoryVault: BankCredentials {
   var item: String?
-  func save(_ value: String, for id: UUID) { item = value }
+  private var key: UUID?
+  private let cancelOnSave: Bool
+  init(cancelOnSave: Bool = false) { self.cancelOnSave = cancelOnSave }
+  func save(_ value: String, for id: UUID) {
+    key = id
+    item = value
+    if cancelOnSave { withUnsafeCurrentTask { $0?.cancel() } }
+  }
   func read(_ id: UUID) throws -> String {
-    guard let item else { throw BankFailure.missing }
+    guard id == key, let item else { throw BankFailure.missing }
     return item
   }
-  func remove(_ id: UUID) { item = nil }
+  func remove(_ id: UUID) { if id == key { item = nil } }
 }
 
-private final class TestBook {
+@MainActor private final class TestBook {
   var value = Plan.personal(on: snapshot)
   var plan: Binding<Plan> { Binding(get: { self.value }, set: { self.value = $0 }) }
 }
@@ -51,6 +58,8 @@ private final class TestBook {
     try verifyReviewSplits()
     try verifyAppleCard()
     try await verifyCoordinator()
+    try await verifySetup()
+    await verifyCancelledSetup()
     print("SimpleFIN, reconciliation and Apple Card CSV fixtures passed")
     if CommandLine.arguments.contains("--demo") { try await publicDemo() }
   }
@@ -106,6 +115,19 @@ private final class TestBook {
       _ = try await bad.accounts(key, window: range, now: now)
       preconditionFailure()
     } catch let actual as BankFailure { precondition(actual == .response) }
+    let future = json.replacingOccurrences(
+      of: #""id":"123","description":"Deposit""#,
+      with: """
+        "id":"future","description":"Later","amount":"100","posted":\(timestamp + 120000)},
+        {"id":"123","description":"Deposit"
+        """)
+    let dated = SimpleFIN { _ in (Data(future.utf8), 200) }
+    let current = try await dated.accounts(key, window: range, now: now)
+    precondition(current.accounts[1].issue == nil && current.transactions.count == 2)
+    precondition(!current.transactions.contains { $0.name == "Later" })
+    let upcoming = try await dated.accounts(key, window: range, now: now.plus(2))
+    precondition(upcoming.transactions.contains { $0.name == "Later" })
+
     let partial = json.replacingOccurrences(
       of: "\"errlist\":[]",
       with: """
@@ -128,11 +150,11 @@ private final class TestBook {
     precondition(p.charges.isEmpty && p.checking == 0)
     precondition(!p.mapBank([cash: .checking, card: .checking]))
     precondition(!p.mapBank([batch.accounts[2].id: .checking]))
-    precondition(p.mapBank([card: .card(.marriott), cash: .checking]))
+    precondition(p.mapBank([card: .card(.primary), cash: .checking]))
     p.receiveBank(batch, window: range, now: now)
     precondition(
-      p.currentChecking == 50000 && p.posted(.marriott) == 8001 && p.pending(.marriott) == 8000)
-    precondition(p.feed.checkingLinked && p.feed.linkedCards == [.marriott])
+      p.currentChecking == 50000 && p.posted(.primary) == 8001 && p.pending(.primary) == 8000)
+    precondition(p.feed.checkingLinked && p.feed.linkedCards == [.primary])
     precondition(p.feed.accounts[0].available == 40025 && p.feed.accounts[0].observedPending)
     let data = try JSONEncoder().encode(p)
     let text = String(decoding: data, as: UTF8.self)
@@ -153,18 +175,18 @@ private final class TestBook {
     var missing = batch
     missing.accounts.removeFirst()
     p.receiveBank(missing, window: range, now: now)
-    precondition(p.feed.issue != nil && p.posted(.marriott) == 8001 && p.charges.count == 1)
+    precondition(p.feed.issue != nil && p.posted(.primary) == 8001 && p.charges.count == 1)
     p.unlinkBank()
-    precondition(!p.feed.linked && p.posted(.marriott) == 8001 && p.currentChecking == 50000)
+    precondition(!p.feed.linked && p.posted(.primary) == 8001 && p.currentChecking == 50000)
     p.feed.linked = true
     p.receiveBank(batch, window: nil, now: now)
-    precondition(p.mapBank([card: .card(.marriott), cash: .checking]))
+    precondition(p.mapBank([card: .card(.primary), cash: .checking]))
     p.receiveBank(batch, window: range, now: now)
     precondition(p.charges.count == 1)
     let start = now.plus(-360)
     var requests = 0
     while let query = p.feed.window(start: start, now: now, history: requests > 0) {
-      precondition(query.duration < 90 * 86400 && requests < 8)
+      precondition(query.duration < 45 * 86400 && requests < 12)
       p.receiveBank(batch, window: query, now: now)
       requests += 1
     }
@@ -180,13 +202,13 @@ private final class TestBook {
   static func verifyReconciliation() {
     var p = Plan.personal(on: now)
     p.members = Member.sample
-    p.cardSplits[.marriott] = p.everyone
-    let target = BankDestination.card(.marriott)
+    p.cardSplits[.primary] = p.everyone
+    let target = BankDestination.card(.primary)
     func row(_ id: String, _ cents: Int, _ pending: Bool = false) -> BankTransaction {
       BankTransaction(
         id: id, account: "a", date: snapshot, name: "Bistro", amount: cents, pending: pending)
     }
-    var original = p.newCharge(on: .marriott, name: "Bistro", amount: 8000, pending: true)
+    var original = p.newCharge(on: .primary, name: "Bistro", amount: 8000, pending: true)
     original.items = [ReceiptItem(name: "Food", cents: 8000)]
     original.overrideShare = Split(people: [0, 1], otherPercent: 38)
     original.match = "reservation"
@@ -209,7 +231,7 @@ private final class TestBook {
       p.resolveBank("payment", as: .payment(nil)) && p.payments.count == 1 && p.spent == 0)
     p.receiveTransactions([row("hold", -1000, true), row("posted", -1100)], for: target)
     precondition(p.feed.reviewCount == 1 && p.resolveBank("posted", as: .link(p.charges[0].id)))
-    precondition(p.pending(.marriott) == 0 && p.charges[0].amount == 1100)
+    precondition(p.pending(.primary) == 0 && p.charges[0].amount == 1100)
     p.rules = [Rule(name: "Bistro", amount: 1300, start: snapshot)]
     p.receiveTransactions([row("meal", -1200)], for: target)
     precondition(p.feed.reviewCount == 1 && !p.resolveBank("meal", as: .add, reserve: "wrong"))
@@ -225,13 +247,13 @@ private final class TestBook {
     precondition(other.mapBank(["a": target]))
     other.receiveTransactions([row("lost", -1100, true)], for: target)
     other.receiveBank(BankBatch(accounts: [account], transactions: []), window: range, now: now)
-    precondition(other.pending(.marriott) == 1100)
+    precondition(other.pending(.primary) == 1100)
     let later = now.plus(8)
     let fresh = BankAccount(
       id: "a", name: "Issuer", currency: "USD", balance: 0, available: nil, updated: later)
     let interval = other.feed.window(start: snapshot, now: later)!
     other.receiveBank(BankBatch(accounts: [fresh], transactions: []), window: interval, now: later)
-    precondition(other.pending(.marriott) == 0)
+    precondition(other.pending(.primary) == 0)
     other.receiveTransactions([row("lost", -1100)], for: target)
     precondition(other.feed.reviewCount == 1 && other.resolveBank("lost", as: .add))
     precondition(other.charges[0].amount == 1100)
@@ -246,7 +268,7 @@ private final class TestBook {
     other.receiveTransactions([row("new-month", -1400)], for: target)
     let id = other.charges.first(where: { $0.pending })!.id
     precondition(other.resolveBank("new-month", as: .link(id)))
-    precondition(other.pending(.marriott) == 0 && other.spent == 0)
+    precondition(other.pending(.primary) == 0 && other.spent == 0)
   }
 
   static func verifyManualPostingMatch() {
@@ -255,9 +277,11 @@ private final class TestBook {
     let card = BankAccount(
       id: "a", name: "Issuer", currency: "USD", balance: 0, available: nil, updated: now)
     p.feed.accounts = [card]
-    let destination = BankDestination.card(.chase)
+    let destination = BankDestination.card(.primary)
     precondition(p.mapBank(["a": destination]))
-    let original = p.newCharge(on: .chase, name: "Market", amount: 5000)
+    precondition(p.saveCard(.primary, name: "Everyday") == .primary)
+    precondition(p.feed.mapping["a"] == destination)
+    let original = p.newCharge(on: .primary, name: "Market", amount: 5000)
     p.charges = [original]
     func row(_ id: String, pending: Bool) -> BankTransaction {
       BankTransaction(
@@ -265,20 +289,20 @@ private final class TestBook {
     }
     p.receiveTransactions([row("bank", pending: true)], for: destination)
     precondition(p.resolveBank("bank", as: .link(original.id)))
-    precondition(p.pending(.chase) == 5000 && p.posted(.chase) == 0 && p.spent == 5000)
+    precondition(p.pending(.primary) == 5000 && p.posted(.primary) == 0 && p.spent == 5000)
     precondition(
-      p.liveFlows.contains { $0.name == "Chase · estimated payment" && $0.amount == -5000 })
+      p.liveFlows.contains { $0.name == "Everyday · estimated payment" && $0.amount == -5000 })
     let posted = BankAccount(
       id: "a", name: "Issuer", currency: "USD", balance: -5000, available: nil, updated: now)
     p.receiveBank(
       BankBatch(accounts: [posted], transactions: [row("bank", pending: false)]),
       window: range, now: now)
-    precondition(p.pending(.chase) == 0 && p.posted(.chase) == 5000 && p.spent == 5000)
+    precondition(p.pending(.primary) == 0 && p.posted(.primary) == 5000 && p.spent == 5000)
     p.receiveTransactions([row("late", pending: true)], for: destination)
     precondition(p.resolveBank("late", as: .link(original.id)))
-    precondition(p.pending(.chase) == 0 && p.charges.count == 1)
+    precondition(p.pending(.primary) == 0 && p.charges.count == 1)
     precondition(
-      p.liveFlows.filter { $0.name == "Chase · estimated payment" }.map(\.amount) == [-5000])
+      p.liveFlows.filter { $0.name == "Everyday · estimated payment" }.map(\.amount) == [-5000])
   }
 
   static func verifyLateActivity() throws {
@@ -291,7 +315,7 @@ private final class TestBook {
       id: "cash", name: "Checking", currency: "USD", balance: 10000,
       available: nil, updated: prior)
     let both = [card, cash]
-    let mapping: [String: BankDestination] = ["card": .card(.marriott), "cash": .checking]
+    let mapping: [String: BankDestination] = ["card": .card(.primary), "cash": .checking]
     let late = BankTransaction(
       id: "late", account: "card", date: prior, name: "Hotel",
       amount: -8000, pending: false)
@@ -301,7 +325,7 @@ private final class TestBook {
     let lateBatch = BankBatch(accounts: both, transactions: [late, deposit])
     var original = Plan.personal(on: prior)
     original.members = Member.sample
-    original.cardSplits[.marriott] = original.everyone
+    original.cardSplits[.primary] = original.everyone
     original.feed.linked = true
     original.feed.accounts = both
     precondition(original.mapBank(mapping))
@@ -339,7 +363,7 @@ private final class TestBook {
     var history = Plan.personal(on: prior)
     history.feed.linked = true
     history.feed.accounts = both
-    precondition(history.mapBank(["card": .card(.marriott)]))
+    precondition(history.mapBank(["card": .card(.primary)]))
     history.unlinkBank()
     let monthsLater = day(5, 7)
     history.advance(to: monthsLater)
@@ -350,16 +374,22 @@ private final class TestBook {
     precondition(recent.start > prior)
     history.receiveBank(
       BankBatch(accounts: both, transactions: []), window: recent, now: monthsLater)
-    let older = history.feed.window(start: history.periodStart, now: monthsLater, history: true)!
-    precondition(older.contains(prior))
-    history.receiveBank(lateBatch, window: older, now: monthsLater)
+    var pages = 0
+    while let older = history.feed.window(
+      start: history.periodStart, now: monthsLater, history: true)
+    {
+      pages += 1
+      precondition(older.duration < 45 * 86400 && pages <= 5)
+      let page = older.contains(prior) ? lateBatch : BankBatch(accounts: both, transactions: [])
+      history.receiveBank(page, window: older, now: monthsLater)
+    }
     precondition(history.charges.count == 1 && history.feed.checkingTransactions.isEmpty)
     precondition(
       history.feed.window(start: history.periodStart, now: monthsLater, history: true) == nil)
   }
 
   static func verifyReviewSplits() throws {
-    let destination = BankDestination.card(.marriott)
+    let destination = BankDestination.card(.primary)
     let incoming = BankTransaction(
       id: "split", account: "a", date: snapshot, name: "Market",
       amount: -5000, pending: false)
@@ -367,11 +397,11 @@ private final class TestBook {
       var p = Plan.personal(on: now)
       p.members = Member.sample
       let original = shared ? Split(people: [0, 1], otherPercent: 38) : nil
-      p.cardSplits[.marriott] = original
+      p.cardSplits[.primary] = original
       p.rules = [Rule(name: "Market", amount: 5000, start: snapshot)]
       p.receiveTransactions([incoming], for: destination)
       precondition(p.feed.reviewCount == 1 && p.feed.protectedMembers.contains(1) == shared)
-      p.cardSplits[.marriott] = shared ? nil : p.everyone
+      p.cardSplits[.primary] = shared ? nil : p.everyone
       p = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(p))
       p.receiveTransactions([incoming], for: destination)
       precondition(p.resolveBank("split", as: .add))
@@ -380,7 +410,7 @@ private final class TestBook {
     }
     var reopened = Plan.personal(on: now)
     reopened.members = Member.sample
-    reopened.cardSplits[.marriott] = reopened.everyone
+    reopened.cardSplits[.primary] = reopened.everyone
     reopened.rules = [Rule(name: "Market", amount: 5000, start: snapshot)]
     reopened.receiveTransactions([incoming], for: destination)
     precondition(reopened.resolveBank("split", as: .ignore))
@@ -400,14 +430,17 @@ private final class TestBook {
     let file = try AppleStatement(data: Data((header + meal + meal + payment + credit).utf8))
     precondition(file.rows.count == 4 && file.rows[0].name == "Sam's, \"Cafe\"")
     var p = Plan.personal(on: now)
-    _ = file.apply(to: &p)
+    let destination = p.saveCard(name: "Wallet")!
+    _ = file.apply(to: &p, card: destination)
+    precondition(p.feed.statementCard == destination)
     precondition(p.feed.reviewCount == 2 && p.charges.count == 1 && p.payments.count == 1)
     for review in p.feed.reviews { precondition(p.resolveBank(review.id, as: .add)) }
-    precondition(p.charges.count == 3 && p.spent == 8673 && p.posted(.apple) == 2673)
-    _ = file.apply(to: &p)
-    precondition(file.newRows(in: p).isEmpty && p.charges.count == 3)
+    precondition(p.charges.count == 3 && p.spent == 8673 && p.posted(destination) == 2673)
+    _ = file.apply(to: &p, card: destination)
+    precondition(file.newRows(in: p, for: destination).isEmpty && p.charges.count == 3)
+    precondition(file.newRows(in: p, for: .primary).count == 4)
     let overlap = try AppleStatement(data: Data((header + credit + meal).utf8))
-    precondition(overlap.newRows(in: p).isEmpty)
+    precondition(overlap.newRows(in: p, for: destination).isEmpty)
     for bad in [
       "", "x", "\"broken", meal.replacingOccurrences(of: "45.99", with: "45.999"),
       meal.replacingOccurrences(of: "12/12", with: "02/31"),
@@ -416,7 +449,7 @@ private final class TestBook {
       precondition((try? AppleStatement(data: Data((header + bad).utf8))) == nil)
     }
     var demo = Plan.demo
-    _ = file.apply(to: &demo)
+    _ = file.apply(to: &demo, card: .primary)
     precondition(demo.charges.isEmpty)
   }
 
@@ -425,18 +458,21 @@ private final class TestBook {
     let liveJSON = json.replacingOccurrences(
       of: String(timestamp), with: String(Int(Date().timeIntervalSince1970)))
     let client = SimpleFIN { req in
-      (Data((req.httpMethod == "POST" ? access : liveJSON).utf8), 200)
+      precondition(req.httpMethod == "GET")
+      return (Data(liveJSON.utf8), 200)
     }
     let service = BankConnection(client: client, vault: vault)
     let book = TestBook()
     book.value = Plan.personal()
+    book.value.feed.linked = true
+    await vault.save(access, for: book.value.feed.id)
     let note = Binding.constant("")
     func wait() async { while service.busy { await Task.yield() } }
-    service.refresh(plan: book.plan, notice: note, token: token)
+    service.refresh(plan: book.plan, notice: note)
     await wait()
     let stored = await vault.item
     precondition(stored == access && book.value.feed.linked && book.value.charges.isEmpty)
-    precondition(book.value.mapBank([book.value.feed.accounts[0].id: .card(.chase)]))
+    precondition(book.value.mapBank([book.value.feed.accounts[0].id: .card(.primary)]))
     service.refresh(plan: book.plan, notice: note)
     await wait()
     precondition(book.value.charges.count == 1)
@@ -458,9 +494,183 @@ private final class TestBook {
     precondition(removed == nil && !book.value.feed.linked)
   }
 
+  @MainActor static func verifySetup() async throws {
+    let vault = MemoryVault()
+    let original = Plan.personal(on: now)
+    let retry = BankSetupModel(
+      client: SimpleFIN { request in
+        request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(), 503)
+      }, vault: vault)
+    retry.start(original)
+    await retry.discover(token: "invalid", now: now)
+    precondition(
+      !retry.draft.feed.linked && retry.problem == BankFailure.token.localizedDescription)
+    await retry.discover(token: token, now: now)
+    await retry.discover(now: now)
+    precondition(retry.draft.feed.linked && retry.draft.feed.attempts.count == 2)
+    precondition(retry.problem == BankFailure.network.localizedDescription)
+    let before = await vault.item
+    precondition(before == nil)
+
+    let prior = Int(now.plus(-44).timeIntervalSince1970)
+    let history = """
+      {"connections":[{"conn_id":"x","name":"Sample"},{"conn_id":"y","name":"Local"}],
+       "accounts":[
+       {"conn_id":"x","id":"1","currency":"USD","name":"Charge card",
+        "balance":"-80.01","balance-date":\(timestamp),"transactions":[
+        {"id":"a","description":"Lunch","amount":"-20","posted":\(timestamp)},
+        {"id":"b","description":"Prior month","amount":"-80","posted":\(prior)}]},
+       {"conn_id":"y","id":"1","currency":"USD","name":"Checking",
+        "balance":"1000","balance-date":\(timestamp),"transactions":[
+        {"id":"a","description":"Pay","amount":"200","posted":\(timestamp)},
+        {"id":"b","description":"Prior pay","amount":"200","posted":\(prior)}]},
+       {"conn_id":"y","id":"2","currency":"USD","name":"Savings",
+        "balance":"100","balance-date":\(timestamp),"transactions":[
+        {"id":"a","description":"Transfer","amount":"40","posted":\(timestamp)}]},
+       {"conn_id":"y","id":"3","currency":"USD","name":"Other",
+        "balance":"100","balance-date":\(timestamp),"transactions":[
+        {"id":"a","description":"Skipped","amount":"-40","posted":\(timestamp)}]}
+      ]}
+      """
+    let fixture = SimpleFIN { request in
+      if request.httpMethod == "POST" { return (Data(access.utf8), 200) }
+      let url = request.url!.absoluteString
+      if url.contains("balances-only") {
+        let discovery = history.replacingOccurrences(
+          of: String(timestamp), with: String(timestamp + 3600))
+        return (Data(discovery.utf8), 200)
+      }
+      let middle = timestamp - 44 * 86400 - 43200
+      let earlier =
+        url.contains("start-date=\(timestamp - 89 * 86400)")
+        && url.contains("end-date=\(middle + 1)")
+      let recent = url.contains("start-date=\(middle)") && url.contains("end-date=\(timestamp)")
+      precondition(earlier || recent)
+      // The overlap deliberately repeats transaction IDs across the two responses.
+      return (Data(history.utf8), 200)
+    }
+    let setup = BankSetupModel(client: fixture, vault: vault)
+    setup.start(original)
+    await setup.discover(token: token, now: now)
+    let accounts = setup.draft.feed.accounts
+    let card = accounts[0]
+    let cash = accounts[1]
+    let savings = accounts[2]
+    let other = accounts[3]
+    precondition(card.institution == "Sample" && card.accountName == "Charge card")
+    precondition(
+      setup.choices == [
+        card.id: .newCard, cash.id: .checking, savings.id: .savings, other.id: .skip,
+      ])
+    setup.choose(.checking, for: other)
+    precondition(setup.selectionProblem != nil)
+    setup.choose(.card(.primary), for: card)
+    setup.choose(.card(.primary), for: other)
+    precondition(setup.selectionProblem != nil)
+    setup.choose(.skip, for: other)
+    setup.choose(.newCard, for: card)
+    precondition(setup.selectionProblem == nil)
+    var reviewed = original
+    await setup.review(now: now) { plan, rows, transfers in
+      precondition(rows.count == 5 && transfers == [savings.id])
+      precondition(rows.contains { $0.name == "Prior month" })
+      precondition(rows.contains { $0.name == "Transfer" })
+      precondition(!rows.contains { $0.name == "Skipped" })
+      reviewed = plan
+    }
+    precondition(!original.feed.linked && original.charges.isEmpty && setup.draft.charges.isEmpty)
+    precondition(reviewed.feed.id != original.feed.id && reviewed.feed.attempts.count == 3)
+    precondition(reviewed.feed.mapping == [card.id: .card(.primary), cash.id: .checking])
+    precondition(reviewed.cards == [.primary] && reviewed.cardName(.primary) == card.name)
+    precondition(reviewed.charges.count == 1 && reviewed.feed.records.count == 2)
+    precondition(reviewed.feed.account(for: .checking)?.since == reviewed.periodStart)
+    precondition(reviewed.feed.account(for: .card(.primary))?.since == reviewed.periodStart)
+    let encoded = String(decoding: try JSONEncoder().encode(reviewed), as: UTF8.self)
+    precondition(!encoded.contains("Prior pay") && !encoded.contains("Transfer"))
+    precondition(!encoded.contains("secret") && !encoded.contains(token))
+    let saved = try await vault.read(reviewed.feed.id)
+    precondition(saved == access)
+
+    // Going back from review must not leave charges or a renamed card behind.
+    setup.choose(.skip, for: card)
+    var revised = reviewed
+    await setup.review(now: now) { plan, _, _ in revised = plan }
+    precondition(revised.feed.mapping == [cash.id: .checking] && revised.charges.isEmpty)
+    precondition(revised.cardName(.primary) == "Card 1" && revised.feed.id == reviewed.feed.id)
+
+    // Reject partial history for a selected account, even when the other bank
+    // succeeded. Do not forward a partially imported plan to the parent.
+    let incomplete = history.replacingOccurrences(
+      of: #""id":"a","description":"Lunch""#,
+      with: #""id":"","description":"Lunch""#)
+    let missing = BankSetupModel(
+      client: SimpleFIN { _ in (Data(incomplete.utf8), 200) }, vault: vault)
+    missing.start(reviewed, updating: true)
+    await missing.review(now: now) { _, _, _ in preconditionFailure() }
+    precondition(missing.problem != nil && missing.draft.feed.mapping == reviewed.feed.mapping)
+
+    // A second institution appears on refresh. No claim may be made here.
+    let added = history.replacingOccurrences(
+      of: #""accounts":["#,
+      with: """
+        "accounts":[{"conn_id":"new","id":"1","currency":"USD","name":"Visa",
+        "balance":"0","balance-date":\(timestamp),"transactions":[]},
+        """)
+    let linked = BankSetupModel(
+      client: SimpleFIN { request in
+        precondition(request.httpMethod == "GET")
+        return (Data(added.utf8), 200)
+      }, vault: vault)
+    linked.start(reviewed, updating: true)
+    linked.choose(.savings, for: savings)
+    await linked.discover(now: now)
+    let discovered = linked.draft.feed.accounts[0]
+    precondition(linked.newAccounts == [discovered.id] && linked.choices[discovered.id] == .newCard)
+    precondition(
+      linked.choices[card.id] == .card(.primary) && linked.choices[savings.id] == .savings)
+    var updated = reviewed
+    await linked.review(now: now) { plan, _, _ in updated = plan }
+    precondition(updated.cards.count == 2 && updated.hasValidCards && updated.charges.count == 1)
+    precondition(updated.feed.mapping[card.id] == .card(.primary))
+    precondition(updated.feed.mapping[discovered.id] == .card(updated.cards[1]))
+    let reopened = BankSetupModel(client: fixture, vault: vault)
+    reopened.start(updated, updating: true)
+    precondition(reopened.choices[discovered.id] == .card(updated.cards[1]))
+    try await BankConnection.discardSetup(updated.feed, keeping: reviewed.feed, vault: vault)
+    let retained = await vault.item
+    precondition(retained == access)
+
+    var capped = reviewed
+    capped.feed.attempts = Array(repeating: now, count: BankFeed.requestLimit)
+    let limited = BankSetupModel(client: SimpleFIN { _ in preconditionFailure() }, vault: vault)
+    limited.start(capped)
+    await limited.discover(now: now)
+    await limited.review(now: now) { _, _, _ in preconditionFailure() }
+    precondition(limited.problem == BankFailure.limit.localizedDescription)
+    try await BankConnection.discardSetup(reviewed.feed, keeping: nil, vault: vault)
+    let removed = await vault.item
+    precondition(removed == nil)
+  }
+
+  @MainActor static func verifyCancelledSetup() async {
+    let vault = MemoryVault(cancelOnSave: true)
+    let setup = BankSetupModel(client: client, vault: vault)
+    setup.start(.personal(on: now))
+    await setup.discover(token: token, now: now)
+    let euro = setup.draft.feed.accounts[2]
+    setup.choose(.savings, for: euro)
+    precondition(setup.choices[euro.id] == nil)
+    let operation = Task {
+      await setup.review(now: now) { _, _, _ in preconditionFailure() }
+    }
+    await operation.value
+    let removed = await vault.item
+    precondition(operation.isCancelled && removed == nil)
+  }
+
   // Optional check against only the provider's publicly generated DEMO token.
   // No Keychain, credential printing, personal inputs or disk persistence.
-  static func publicDemo() async throws {
+  @MainActor static func publicDemo() async throws {
     let session = URLSession(configuration: .ephemeral)
     defer { session.invalidateAndCancel() }
     var request = URLRequest(url: URL(string: "https://beta-bridge.simplefin.org/info/developers")!)
@@ -475,29 +685,36 @@ private final class TestBook {
         return decoded?.hasPrefix("https://beta-bridge.simplefin.org/simplefin/claim/DEMO-") == true
       })
     else { throw BankFailure.token }
-    let service = SimpleFIN()
-    let key = try await service.claim(String(candidate))
     let current = Date()
-    let discovery = try await service.accounts(key, window: nil, now: current)
-    guard !discovery.accounts.isEmpty && discovery.transactions.isEmpty else {
-      throw BankFailure.response
+    let vault = MemoryVault()
+    let setup = BankSetupModel(vault: vault)
+    setup.start(.personal(on: current))
+    await setup.discover(token: String(candidate), now: current)
+    let accounts = setup.draft.feed.accounts
+    guard !accounts.isEmpty, setup.draft.feed.records.isEmpty,
+      let first = accounts.first(where: \.selectable)
+    else { throw BankFailure.setup(setup.problem ?? "Demo discovery failed") }
+    if !setup.choices.values.contains(.checking) { setup.choose(.checking, for: first) }
+
+    var reviewed: Plan?
+    var count = 0
+    await setup.review(now: current) { draft, history, savings in
+      count = history.count
+      var plan = draft
+      let items = plan.paymentSuggestions(from: history, savings: savings)
+      plan.applyReviewedPayments(items)
+      reviewed = plan
     }
-    let data = try await service.accounts(
-      key, window: DateInterval(start: current.plus(-10), end: current), now: current)
-    guard !data.accounts.isEmpty && !data.transactions.isEmpty else { throw BankFailure.response }
-    var plan = Plan.personal(on: current)
-    plan.feed.linked = true
-    plan.receiveBank(discovery, window: nil, now: current)
-    let first = data.transactions[0].account
-    guard plan.mapBank([first: .checking]) else { throw BankFailure.response }
-    let query = DateInterval(start: current.plus(-10), end: current)
-    plan.receiveBank(data, window: query, now: current)
-    let count = plan.feed.checkingTransactions.count
-    plan = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
-    plan.receiveBank(data, window: query, now: current)
-    guard plan.feed.checkingTransactions.count == count else { throw BankFailure.response }
-    print(
-      "Bridge public demo passed (\(data.accounts.count) accounts, \(data.transactions.count) transactions)"
-    )
+    guard let plan = reviewed, count > 0, plan.feed.checkingLinked,
+      let estimate = plan.automaticBudget, estimate.available >= 0
+    else {
+      throw BankFailure.setup(setup.problem ?? "Demo review failed, \(count) selected transactions")
+    }
+    let copy = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+    guard copy.automaticBudget == estimate else {
+      throw BankFailure.setup("Demo estimate changed on reload")
+    }
+    try await BankConnection.discardSetup(copy.feed, keeping: nil, vault: vault)
+    print("Bridge public demo passed (\(accounts.count) accounts, \(count) transactions)")
   }
 }

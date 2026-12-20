@@ -117,9 +117,10 @@ extension BudgetBackup {
       p.sharedMembers.isEmpty, !p.householdSync, p.buffer == 0,
       !p.feed.linked, !p.feed.needsToken, p.feed.accounts.isEmpty, p.feed.mapping.isEmpty,
       p.feed.statementDate.map(date) != false, p.cardBalances.isEmpty,
+      p.hasValidCards, Set(p.cards).isSuperset(of: book.finances.cardPlans.keys),
       p.cardSplits.values.allSatisfy(valid),
       [p.today, p.periodStart, p.end, p.checkingDate, p.allowanceStart].allSatisfy(date),
-      p.periodStart <= p.end, p.end <= p.limit.plus(1), input.contains(p.cap),
+      p.periodStart <= p.end, p.end <= p.limit.plus(1), input.contains(p.minimumChecking),
       amount.contains(p.checking), (0...100).contains(p.weekendPercent),
       p.paymentDay.values.allSatisfy({ (1...31).contains($0) }),
       p.manualOpening.values.allSatisfy(amount.contains),
@@ -168,7 +169,7 @@ extension BudgetBackup {
     }
     // Leave headroom for card utilization in basis points, even with a one-cent limit.
     guard
-      Card.allCases.allSatisfy({
+      p.cards.allSatisfy({
         (-100_000_000_000_000...100_000_000_000_000).contains(p.posted($0))
       })
     else { throw Problem.invalid }

@@ -25,11 +25,6 @@ struct BudgetBook: Codable {
       loan: Debt(name: "Home", owner: 0, amount: 0, apr: 0, payment: 0))
     f.second = f.home
     f.second.loan.name = "Second home"
-    f.cardPlans = f.cardPlans.mapValues {
-      var d = $0
-      d.payment = 0
-      return d
-    }
     f.modelCards = true
     return Self(plan: .personal(on: date), finances: f, ledgers: [])
   }
@@ -109,7 +104,7 @@ final class BudgetStore {
     let bytes = try AES.GCM.open(box, using: unlockedKey(creating: false))
     let book = try PropertyListDecoder().decode(BudgetBook.self, from: bytes)
     guard book.version == 1 else { throw StoreError.newerVersion }
-    guard !book.plan.isDemo, book.plan.members.first?.id == Member.owner,
+    guard !book.plan.isDemo, book.plan.hasValidCards, book.plan.members.first?.id == Member.owner,
       book.plan.periodStart <= book.plan.end
     else { throw StoreError.invalidData }
     return book

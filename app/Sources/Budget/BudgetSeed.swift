@@ -8,8 +8,19 @@ enum BudgetSeed {
   static let december = 210000
   static let january = 360000
   static let future = 450000
+  static let amex = Card()
+  static let postedOnly = Card()
+  static let cards = [
+    CardAccount(id: .sampleShared, name: "Shared card"),
+    CardAccount(id: .primary, name: "Chase"),
+    CardAccount(id: amex, name: "Amex"),
+    CardAccount(id: .apple, name: "Apple Card"),
+    CardAccount(id: postedOnly, name: "Capital One"),
+    CardAccount(id: Card(), name: "Discover"),
+    CardAccount(id: Card(), name: "Other card"),
+  ]
   static let cardBalances: [Card: Int] = [
-    .marriott: 0, .chase: 110000, .amex: 185000, .apple: 42500, .capitalOne: 22500,
+    .sampleShared: 0, .primary: 110000, amex: 185000, .apple: 42500, postedOnly: 22500,
   ]
   static var rules: [Rule] {
     [

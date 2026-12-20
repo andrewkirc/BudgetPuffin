@@ -2,14 +2,23 @@
 
 The personal budget supports read-only SimpleFIN Bridge connections and local Apple Card CSV imports. The sample household stays offline. Nothing in Activity initiates a payment or transfer.
 
+## Set up your cards
+
+A new budget starts with **Card 1**. Open **Activity → Card payments** to rename it or add more cards. Use a distinct nickname for each card. Renaming a card keeps its transactions, payment settings, bank connection and split rules together.
+
+Adding household members leaves purchases personal. To share future purchases, choose a card in **Household → Card defaults** before importing. To stop sharing new charges, select the card and choose **Turn off auto-split**.
+
 ## Connect checking and cards
 
-1. In **Activity → Connect accounts**, choose **Get a setup token**. Sign in at [SimpleFIN Bridge](https://bridge.simplefin.org/simplefin/create), check coverage and subscription terms, and choose your institutions. Authenticate with the provider in your browser.
-2. Paste the single-use setup token into BudgetPuffin. Never paste a bank password. The app retrieves account names and balances for review.
-3. Choose **Checking** and one destination per card. Leave other accounts on **Skip**. Only USD accounts can be mapped. Check the balance, date and debt sign with the issuer. A negative bank balance means positive card debt. Set any shared-card split in **Household** before importing.
-4. **Save & refresh** confirms the balances and imports transactions from the current budget period. The reported balance replaces the manual balance. Activity affects spending once, separate from that balance. **Card payments** manages manual opening balances, payments and projected due days.
+1. Choose **Connect my banks** at startup or **Connect accounts** in Activity. Select **Continue with SimpleFIN**. Sign in at [SimpleFIN Bridge](https://bridge.simplefin.org/simplefin/create), check coverage and subscription terms, and choose your institutions. Authenticate in your browser.
+2. Copy one setup token for this device, return to BudgetPuffin and choose **Paste & Connect**. Never paste a bank password. The app exchanges the token for read-only access and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
+3. Check the suggested assignments. Choose one USD checking account and one destination per card. Use **Savings** to help recognize transfers. Leave unrelated accounts on **Skip**. Check the balance, date and debt sign with the issuer. A negative card balance represents debt.
+4. **Find income and bills** checks up to 89 days of history for patterns in two requests. The amount of history varies by institution. Only activity in the current budget period is imported during setup. The reported checking balance replaces the manual balance.
+5. Check the suggested income, bills, savings, card payoff dates and planned purchases. Select a row for history and edits. Confirm uncertain pay dates or add income manually. Leave out incorrect suggestions. Confirm to see your estimate. Later, use **Cash flow → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
 
-**Refresh** or ⌘U checks for updates. With automatic refresh enabled, the app checks on launch, on return and while active when the previous attempt was at least six hours ago. It catches up after being closed. An issuer might update only daily. The requested windows overlap by at least five days, stay below 90 days and use up to four requests per refresh. The app limits this budget to 24 account requests per rolling day. Refresh again if older activity remains. See the [Bridge developer guide](https://beta-bridge.simplefin.org/info/developers).
+To link another institution, choose **Add another bank** in the account list and link it in Bridge. Return to BudgetPuffin, refresh if needed and review the new accounts. The same connection covers multiple banks. You can reopen this flow from **Activity → Add a bank or find payments**. If you disconnect or revoke access, reconnect with a fresh token.
+
+**Refresh** or ⌘U checks for updates. With automatic refresh enabled, the app checks on launch, on return and while active when the previous attempt was at least six hours ago. It catches up after being closed. An issuer might update only daily. The requested windows overlap by at least five days, stay below 45 days and use up to four requests per refresh. The app limits this budget to 24 account requests per rolling day. Refresh again if older activity remains. See the [Bridge developer guide](https://beta-bridge.simplefin.org/info/developers).
 
 ## Review activity
 
@@ -20,7 +29,7 @@ The personal budget supports read-only SimpleFIN Bridge connections and local Ap
 
 ## Import Apple Card
 
-Export transactions as CSV from Wallet or [card.apple.com](https://card.apple.com/) using [Apple's instructions](https://support.apple.com/en-us/102284). Choose **Activity → Import Apple Card CSV**. Review dates, merchants and amounts before importing. The app accepts UTF-8 exports with US transaction dates, description, merchant, type and Amount (USD). Purchases are positive in the file. Payments and refunds are negative.
+Export transactions as CSV from Wallet or [card.apple.com](https://card.apple.com/) using [Apple's instructions](https://support.apple.com/en-us/102284). Choose **Activity → Import Apple Card CSV**. Choose the destination card and review dates, merchants and amounts before importing. The app accepts UTF-8 exports with US transaction dates, description, merchant, type and Amount (USD). Purchases are positive in the file. Payments and refunds are negative.
 
 The statement adds historical activity, including earlier months. The current budget counts only purchases and credits in its date range. CSV payments lower manual card debt and leave checking unchanged. When setting a manual opening balance, use the amount owed before the first imported entry. An export has no live balance or pending feed. Repeated rows are identified by transaction date, type, description, amount, purchaser and occurrence count. Changes to exported descriptions can require manual review.
 

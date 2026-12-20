@@ -53,8 +53,8 @@ struct BankDemo {
 
     var card: Card {
       switch self {
-      case .dinner: .marriott
-      case .groceries: .chase
+      case .dinner: .sampleShared
+      case .groceries: .primary
       case .apple: .apple
       }
     }
@@ -88,7 +88,7 @@ struct BankDemo {
     }
   }
 
-  static let cards = Card.allCases.filter { $0 != .apple }
+  static let cards = BudgetSeed.cards.map(\.id).filter { $0 != .apple }
   private(set) var connection = Connection.preview
   private(set) var expired: Card?
   private(set) var updated = [Card: Date]()
@@ -139,7 +139,7 @@ struct BankDemo {
     if plan.phase < 3 {
       let event: Import = plan.phase == 2 ? .groceries : .dinner
       if expired == event.card {
-        return "Reconnect \(event.card.rawValue) to continue. Other accounts refreshed."
+        return "Reconnect \(plan.cardName(event.card)) to continue. Other accounts refreshed."
       }
       if plan.phase != 1 && !event.possibleMatches(in: plan).isEmpty {
         review = event

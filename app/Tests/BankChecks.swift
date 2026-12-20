@@ -16,22 +16,23 @@ import Foundation
     let baseline = p.spent
     bank.connect()
     precondition(p.spent == baseline && bank.updated[.apple] == nil)
-    bank.expire(.marriott)
-    let time = bank.updated[.marriott]
+    bank.expire(.sampleShared)
+    let time = bank.updated[.sampleShared]
     _ = bank.sync(&p)
     precondition(
-      p.charges.isEmpty && bank.updated[.marriott] == time && bank.updated[.chase] != time)
+      p.charges.isEmpty && bank.updated[.sampleShared] == time && bank.updated[.primary] != time)
     bank.connect()
     _ = bank.sync(&p)
-    precondition(p.pending(.marriott) == 8000 && p.spent == baseline + 4000)
+    precondition(p.pending(.sampleShared) == 8000 && p.spent == baseline + 4000)
     let dinner = p.charges[0]
     bank.disconnect()
     _ = bank.sync(&p)
-    precondition(p.phase == 1 && p.pending(.marriott) == 8000)
+    precondition(p.phase == 1 && p.pending(.sampleShared) == 8000)
     bank.connect()
     _ = bank.sync(&p)
     precondition(p.charges.count == 1 && p.charges[0].id == dinner.id)
-    precondition(p.pending(.marriott) == 0 && p.posted(.marriott) == Card.marriott.opening + 9600)
+    precondition(
+      p.pending(.sampleShared) == 0 && p.posted(.sampleShared) == Card.sampleShared.opening + 9600)
     let remainder = p.remaining
     _ = bank.sync(&p)
     precondition(p.remaining == remainder + 1350)
@@ -45,7 +46,7 @@ import Foundation
     var p = Plan()
     var bank = BankDemo()
     let startingBalance = p.remaining
-    var dinner = p.newCharge(on: .marriott, name: "Bistro", amount: 8000, pending: true)
+    var dinner = p.newCharge(on: .sampleShared, name: "Bistro", amount: 8000, pending: true)
     dinner.overrideShare = Split(people: [0, 1], otherPercent: 37)
     dinner.dueDate = day(2, 13)
     dinner.items = [

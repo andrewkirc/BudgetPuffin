@@ -3,14 +3,15 @@ import SwiftUI
 
 extension Workspace {
   @ViewBuilder var plans: some View {
+    let estimate = p.automaticBudget
     if twoColumns {
       HStack(alignment: .top, spacing: 22) {
-        allowance
-        planSummary.frame(width: sideWidth)
+        allowance(estimate)
+        planSummary(estimate).frame(width: sideWidth)
       }
     } else {
-      allowance
-      planSummary
+      allowance(estimate)
+      planSummary(estimate)
     }
     VStack(alignment: .leading, spacing: 10) {
       heading("Allowance", "Edit budget") { edit = .budget }
@@ -19,7 +20,7 @@ extension Workspace {
       )
       .font(.callout).foregroundStyle(Color.subtle)
       line(
-        "Your purchases today",
+        "Your card purchases today",
         p.charges.filter { $0.purchaseDate == p.today }.reduce(0) { $0 + $1.mine }.usd)
     }
     let suggestions = p.suggestions
@@ -109,7 +110,7 @@ extension Workspace {
       }
       VStack(alignment: .leading, spacing: 16) {
         heading("Shared purchases", "Add charge") {
-          if let card = Card.allCases.first(where: { p.cardSplits[$0] != nil }) {
+          if let card = p.cards.first(where: { p.cardSplits[$0] != nil }) {
             edit = .charge(p.newCharge(on: card))
           } else {
             var c = p.newCharge()
@@ -126,7 +127,7 @@ extension Workspace {
             VStack(alignment: .leading, spacing: 6) {
               line(c.name, c.owed.usd, true)
               Text(
-                "\(c.card.rawValue) · \(c.pending ? "Pending" : "Posted") · Due \(c.dueDate.brief)"
+                "\(p.cardName(c.card)) · \(c.pending ? "Pending" : "Posted") · Due \(c.dueDate.brief)"
               ).foregroundStyle(Color.subtle)
               Text(
                 p.members.dropFirst().compactMap { m in
@@ -200,14 +201,15 @@ extension Workspace {
       Text("Each new purchase keeps the split in effect when it arrived.").foregroundStyle(
         Color.subtle
       ).font(.callout)
-      ForEach(Card.allCases) { c in
+      if !p.isDemo { CardNameButton(plan: $p) }
+      ForEach(p.cards) { c in
         Divider()
         Button {
           edit = .split(c)
         } label: {
           HStack {
             VStack(alignment: .leading, spacing: 5) {
-              Text(c.rawValue).fontWeight(.medium)
+              Text(p.cardName(c)).fontWeight(.medium)
               Text(p.cardSplits[c]?.title(p.members) ?? "Personal").foregroundStyle(Color.inkAccent)
             }
             Spacer()
@@ -280,6 +282,7 @@ struct SettleForm: View {
 struct BudgetForm: View {
   @Binding var model: Plan
   @State private var cap = ""
+  @State private var cushion = ""
   @State private var checking = ""
   @State private var opening = Date()
   @State private var period = Date()
@@ -290,32 +293,69 @@ struct BudgetForm: View {
   @State private var exclude = false
   @State private var ready = false
 
-  var body: some View {
-    let budget = parse(cap) ?? 0
-    let valid =
-      ready && budget > 0 && parse(checking) != nil && period <= end
-      && end >= model.today && (first <= end || (exclude && end == model.today))
-    DraftSheet(title: "Spending plan", valid: valid) {
-      var copy = model
+  private var preview: Plan? {
+    let balance = model.feed.checkingLinked ? model.checking : parse(checking)
+    guard ready, let balance, let floor = parse(cushion), floor >= 0,
+      period <= end, end >= model.today, first <= end || (exclude && end == model.today)
+    else { return nil }
+    var copy = model
+    if model.isDemo {
+      guard let budget = parse(cap), budget > 0 else { return nil }
       copy.cap = budget
-      if !model.feed.checkingLinked {
-        copy.checking = parse(checking) ?? 0
-        copy.checkingDate = opening
-      }
-      copy.periodStart = period
-      copy.allowanceStart = max(first, period)
-      copy.end = end
-      copy.monthly = monthly
-      copy.excludeToday = exclude
-      copy.weekendPercent = Int(percent)
-      model = copy
+    }
+    copy.minimumChecking = floor
+    if !model.feed.checkingLinked {
+      copy.checking = balance
+      copy.checkingDate = opening
+    }
+    copy.periodStart = period
+    copy.allowanceStart = max(first, period)
+    copy.end = end
+    copy.monthly = monthly
+    copy.excludeToday = exclude
+    copy.weekendPercent = Int(percent)
+    return copy
+  }
+
+  var body: some View {
+    let draft = preview
+    DraftSheet(title: "Spending plan", valid: draft != nil) {
+      if let draft { model = draft }
     } content: {
+      if !model.isDemo {
+        Section {
+          LabeledContent("Checking cushion ($)") {
+            TextField("Checking cushion ($)", text: $cushion)
+              .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
+          }
+          if (parse(cushion) ?? -1) < 0 {
+            Text("Enter zero or a positive amount.").foregroundStyle(Color.coral)
+          }
+        } footer: {
+          Text("Keep at least this much in checking after upcoming bills and card payments.")
+        }
+      }
       Section {
-        TextField("Budget ($)", text: $cap)
+        LabeledContent("Weekdays", value: "\(100-Int(percent))%")
+        Slider(value: $percent, in: 0...100, step: 1) { Text("Weekend share") }
+        LabeledContent("Weekends", value: "\(Int(percent))%")
+        if let estimate = draft?.automaticBudget {
+          LabeledContent("Per weekday", value: estimate.weekday.usd)
+          LabeledContent("Two-day weekend", value: estimate.weekend.usd)
+          LabeledContent("Daily average", value: estimate.average.usd)
+        }
+      } header: {
+        Text("Spending split")
+      }
+      Section {
+        if model.isDemo { TextField("Budget ($)", text: $cap) }
         if model.feed.checkingLinked {
           LabeledContent("SimpleFIN checking", value: model.checking.usd)
         } else {
-          TextField("Opening checking ($)", text: $checking)
+          LabeledContent("Opening checking ($)") {
+            TextField("Opening checking ($)", text: $checking)
+              .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
+          }
           if !model.isDemo {
             DatePicker(
               "Opening date", selection: $opening, in: ...model.today, displayedComponents: .date)
@@ -367,16 +407,10 @@ struct BudgetForm: View {
         .onChange(of: first) { _, date in exclude = date == model.today.plus(1) }
         .onChange(of: end) { _, date in first = min(first, date) }
       }
-      Section {
-        LabeledContent("Weekdays", value: "\(100-Int(percent))%")
-        Slider(value: $percent, in: 0...100, step: 1) { Text("Weekend share") }
-        LabeledContent("Weekends", value: "\(Int(percent))%")
-      } header: {
-        Text("Spending split")
-      }
     }.onAppear {
       guard !ready else { return }
       cap = raw(model.cap)
+      cushion = model.minimumChecking == 0 ? "0" : raw(model.minimumChecking)
       checking = model.checking == 0 ? "0" : raw(model.checking)
       opening = model.checkingDate
       period = model.periodStart

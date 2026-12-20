@@ -271,7 +271,7 @@ struct SplitForm: View {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
           Text("Auto-split").font(.editorial(30))
-          Label(card.rawValue, systemImage: "creditcard").font(.headline)
+          Label(model.cardName(card), systemImage: "creditcard").font(.headline)
           SplitChoice(members: model.members, split: $split).frame(
             maxWidth: .infinity, alignment: .leading
           ).folio()

@@ -7,6 +7,7 @@ extension Workspace {
   var sideWidth: CGFloat { min(440, max(300, width * 0.333)) }
 
   @ViewBuilder var today: some View {
+    let estimate = p.automaticBudget
     if !p.isDemo {
       if p.end < p.today {
         Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
@@ -25,28 +26,29 @@ extension Workspace {
     if twoColumns {
       HStack(alignment: .top, spacing: 22) {
         VStack(alignment: .leading, spacing: 22) {
-          allowance
+          allowance(estimate)
           forecast
           activityPreview
         }
         VStack(alignment: .leading, spacing: 22) {
-          planSummary
+          planSummary(estimate)
           nextBills
           sharedPreview
         }.frame(width: sideWidth)
       }
     } else {
-      allowance
+      allowance(estimate)
+      if compact && !p.isDemo { planSummary(estimate) }
       forecast
       if compact {
         activityPreview
-        planSummary
+        if p.isDemo { planSummary(estimate) }
         nextBills
         sharedPreview
       } else {
         HStack(alignment: .top, spacing: 20) {
           VStack(spacing: 20) {
-            planSummary
+            planSummary(estimate)
             sharedPreview
           }
           VStack(spacing: 20) {
@@ -58,11 +60,65 @@ extension Workspace {
     }
   }
 
-  var allowance: some View {
-    Allowance(p: p, small: compact, open: { edit = .budget })
+  func allowance(_ estimate: AutomaticBudget?) -> some View {
+    Allowance(p: p, estimate: estimate, small: compact, open: { edit = .budget })
   }
 
-  var planSummary: some View {
+  @ViewBuilder func planSummary(_ estimate: AutomaticBudget?) -> some View {
+    if let estimate {
+      VStack(alignment: .leading, spacing: 12) {
+        heading("Your estimate", "Adjust") { edit = .budget }
+        Text("\(p.periodStart.brief) – \(p.end.brief)").font(.callout).foregroundStyle(Color.subtle)
+        line("Take-home income", estimate.income.usd, true)
+        line("Bills & savings", estimate.bills.usd)
+        line("Other spending", estimate.spending.usd)
+        line("Planned purchases", estimate.planned.usd)
+        Divider()
+        line("Income left", estimate.remaining.usd, true)
+          .foregroundStyle(estimate.remaining < 0 ? Color.coral : Color.primary)
+        line("Checking cushion", p.minimumChecking.usd)
+        HStack(alignment: .firstTextBaseline) {
+          Text(estimate.available.usd).font(.editorial(32)).lineLimit(1).minimumScaleFactor(0.6)
+            .foregroundStyle(Color.inkAccent)
+          Text("to spend").foregroundStyle(Color.subtle)
+        }.accessibilityElement(children: .combine)
+        Group {
+          if estimate.lowestBalance < p.minimumChecking {
+            Text(
+              "Checking could fall to \(estimate.lowestBalance.usd) even with no extra spending."
+            )
+            .foregroundStyle(Color.coral)
+          } else if estimate.income == 0 {
+            Text("No income counts toward this period yet. Check your pay dates in Cash flow.")
+          } else if estimate.remaining < 0 {
+            Text("Your spending and commitments exceed this period’s income.")
+              .foregroundStyle(Color.coral)
+          } else if let date = estimate.limitingDate {
+            Text("We reduced the estimate to protect your checking cushion on \(date.brief).")
+          } else {
+            Text("The weekend amount covers Saturday and Sunday together.")
+          }
+        }.font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+        Divider()
+        Button("Review income and bills", systemImage: "calendar") {
+          cashMode = 1
+          page = .cash
+        }
+        if current != .plan {
+          Button("Planned purchases", systemImage: "list.bullet") { page = .plan }
+        }
+        if p.feed.linked && !p.feed.needsToken {
+          Button("Add another bank", systemImage: "building.columns") {
+            edit = .bankSetup
+          }.disabled(connection.busy)
+        }
+      }.buttonStyle(.borderless).folio()
+    } else {
+      sampleSummary
+    }
+  }
+
+  private var sampleSummary: some View {
     let holds = p.periodCharges.filter(\.pending).reduce(0) { $0 + $1.mine }
     let spent = p.spent - holds
     let reserve = p.planned
@@ -116,7 +172,7 @@ extension Workspace {
   }
   var nextBills: some View {
     let rows = p.flows.filter {
-      ($0.date > p.today || (!p.isDemo && $0.date == p.today)) && !$0.cleared
+      ($0.date > p.today || (!p.isDemo && $0.date == p.today)) && !$0.cleared && !$0.isAllowance
     }.prefix(compact ? 4 : 5)
     return VStack(alignment: .leading, spacing: twoColumns ? 13 : 15) {
       jump("Up next", .cash)
@@ -196,9 +252,13 @@ extension Workspace {
   }
   @ViewBuilder var runUpdate: some View {
     if !p.isDemo {
-      Button(p.feed.reviewCount > 0 ? "Review entries" : updateTitle) {
-        if p.feed.reviewCount > 0 { page = .bank } else { sync() }
-      }.buttonStyle(.bordered).disabled(connection.busy)
+      if !p.feed.linked && !phone {
+        Button("Add a charge") { edit = .charge(p.newCharge()) }.buttonStyle(.bordered)
+      } else {
+        Button(p.feed.reviewCount > 0 ? "Review entries" : updateTitle) {
+          if p.feed.reviewCount > 0 { page = .bank } else { sync() }
+        }.buttonStyle(.bordered).disabled(connection.busy)
+      }
     } else {
       Button(bank.review == nil ? "Simulate update" : "Review match") {
         if bank.review != nil { page = .bank } else { sync() }
@@ -259,6 +319,7 @@ extension Workspace {
 
 struct Allowance: View {
   let p: Plan
+  let estimate: AutomaticBudget?
   let small: Bool
   let open: () -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
@@ -274,7 +335,8 @@ struct Allowance: View {
               : p.allowanceStart == p.today ? "To spend today" : "From \(p.allowanceStart.brief)"
           )
           .font(.headline)
-          let rate = p.allowanceStart.weekend ? (p.weekend + 1) / 2 : p.weekday
+          let today = p.allowanceStart == p.today ? estimate?.today : nil
+          let rate = today ?? (p.allowanceStart.weekend ? (p.weekend + 1) / 2 : p.weekday)
           Text(rate.usd).font(.editorial(small ? 55 : 74)).tracking(-1.75)
             .lineLimit(1).minimumScaleFactor(0.32).frame(
               maxWidth: small ? 175 : 280, alignment: .leading
@@ -319,11 +381,11 @@ struct Allowance: View {
       VStack(spacing: 0) {
         Divider()
         HStack(spacing: small ? 9 : 20) {
-          rate("Weekday", p.weekday)
+          rate("Weekday", estimate?.weekday ?? p.weekday)
           Divider()
-          rate("Weekend", p.weekend)
+          rate("Weekend", estimate?.weekend ?? p.weekend)
           Divider()
-          rate("Daily avg.", p.average)
+          rate("Daily avg.", estimate?.average ?? p.average)
         }.fixedSize(horizontal: false, vertical: true).padding(.vertical, small ? 13 : 18)
           .padding(.horizontal, small ? 18 : 24)
       }.background(Color.panel.opacity(0.32))

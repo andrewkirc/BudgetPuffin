@@ -129,9 +129,6 @@ extension Plan {
         members.contains { !ids.contains($0.id) && charge.involves($0.id) }
       })
     else { return }
-    if !isDemo && isSolo && people.count >= 2 && cardSplits[.marriott] == nil {
-      cardSplits[.marriott] = Split(people: [Member.owner, people[1].id])
-    }
     sharedMembers.formIntersection(ids)
     members = people
     if !ids.contains(1) {
