@@ -17,6 +17,57 @@ struct PaymentSuggestion: Identifiable {
   var history = [BankTransaction]()
   var card: Card? = nil
   var variable = false
+  // The selected savings account this suggestion's bank evidence points to, if any.
+  var account: String? = nil
+  // Why the suggestion needs a closer look, shown in review.
+  var note: String? = nil
+}
+
+// What setup found for each account chosen as "Savings · transfers only".
+enum SavingsTransferOutcome: Equatable {
+  case scheduled  // A recurring transfer was suggested and included.
+  case needsReview  // Possible transfers were found and left out until reviewed.
+  case flagged  // Checking payments in other sections may be transfers to this account.
+  case alreadyPlanned  // Matching transfers are already covered by a schedule.
+  case stopped  // Matching transfers exist but none recently.
+  case noMatch  // Deposits exist but none matched checking.
+  case withdrawalsOnly  // Only money leaving the account was shared.
+  case noActivity  // The bank shared no recent activity for the account.
+}
+
+struct SavingsTransferReport: Equatable {
+  let account: String
+  let name: String
+  let outcome: SavingsTransferOutcome
+  // A savings suggestion exists that bank activity didn't tie to any account.
+  var unlinkedSavings = false
+
+  var message: String? {
+    if unlinkedSavings && [.noMatch, .withdrawalsOnly, .noActivity].contains(outcome) {
+      return "We couldn’t link the savings above to \(name). Check it before adding more."
+    }
+    return switch outcome {
+    case .scheduled: nil
+    case .needsReview:
+      "Check the possible transfers to \(name) before including them."
+    case .flagged:
+      "Some checking payments may be transfers to \(name). Select them to check."
+    case .alreadyPlanned: "Transfers to \(name) are already in your plan."
+    case .stopped:
+      "Transfers to \(name) haven’t happened recently, so we left them out. Add savings if you still make them."
+    case .noMatch:
+      "We couldn’t match deposits in \(name) to checking. Add savings if you move money there."
+    case .withdrawalsOnly:
+      "\(name) shows only withdrawals recently. Add savings if you also move money there."
+    case .noActivity:
+      "\(name) didn’t share recent activity, so we couldn’t look for transfers. Add savings if you move money there."
+    }
+  }
+}
+
+struct PaymentAnalysis {
+  var suggestions: [PaymentSuggestion]
+  var savings: [SavingsTransferReport]
 }
 
 extension Plan {
@@ -24,7 +75,15 @@ extension Plan {
     from history: [BankTransaction],
     savings: Set<String> = []
   ) -> [PaymentSuggestion] {
-    guard !isDemo else { return [] }
+    analyzePayments(from: history, savings: savings).suggestions
+  }
+
+  func analyzePayments(
+    from history: [BankTransaction],
+    savings: Set<String> = []
+  ) -> PaymentAnalysis {
+    let empty = PaymentAnalysis(suggestions: [], savings: [])
+    guard !isDemo else { return empty }
 
     let checkingIDs = feed.checkingIDs
     var cardByAccount = [String: Card]()
@@ -39,7 +98,7 @@ extension Plan {
     let loanIDs = feed.loans.subtracting(savingsIDs)
     let relevantAccounts = Set(cardByAccount.keys).union(savingsIDs).union(loanIDs).union(
       checkingIDs)
-    guard !relevantAccounts.isEmpty || !cardByAccount.isEmpty else { return [] }
+    guard !relevantAccounts.isEmpty || !cardByAccount.isEmpty else { return empty }
 
     let currentDay = cal.startOfDay(for: today)
     let sanitized = sanitizeHistory(history, allowedAccounts: relevantAccounts, through: currentDay)
@@ -55,50 +114,64 @@ extension Plan {
     let cardPairings = matchCheckingToCards(
       in: activePosted, checkingIDs: checkingIDs, cardByAccount: cardByAccount)
 
-    // Pair checking <-> user-selected loans. A repayment stays one checking bill and
-    // the loan-side credit is never counted again. A draw into checking isn't income.
-    let loanPairings = matchCheckingToTransferAccounts(
+    // Pair checking <-> user-selected loans, exact amounts only. A repayment stays one
+    // checking bill and the loan-side credit is never counted again. A draw into checking
+    // isn't income. Loans go before savings so a repayment is never read as savings.
+    let loanPairings = matchCheckingToLoans(
       in: activePosted,
       checkingIDs: checkingIDs,
-      accountIDs: loanIDs,
+      loanIDs: loanIDs,
       excludingCheckingIDs: cardPairings.matchedCheckingIDs)
+    let loanMatched = Set(loanPairings.outflows.keys).union(loanPairings.inflows.keys)
 
     // Pair checking <-> information-only savings transfers in both directions.
-    let savingsPairings = matchCheckingToTransferAccounts(
+    var savingsPairings = matchCheckingToSavings(
       in: activePosted,
       checkingIDs: checkingIDs,
-      accountIDs: savingsIDs,
-      excludingCheckingIDs: cardPairings.matchedCheckingIDs.union(loanPairings.outflows.keys)
-        .union(loanPairings.inflows.keys))
+      savingsIDs: savingsIDs,
+      excludingCheckingIDs: cardPairings.matchedCheckingIDs.union(loanMatched))
 
-    var result = [PaymentSuggestion]()
-
-    // Money moved between checking accounts stays in the combined balance.
+    // Money moved between checking accounts stays in the combined balance. Rows already
+    // explained as card, loan or confirmed savings transfers are not considered.
     let transfers = checkingTransferIDs(
       in: activePosted.filter {
-        !cardPairings.matchedCheckingIDs.contains($0.id)
-          && savingsPairings.outflows[$0.id] == nil
-          && savingsPairings.inflows[$0.id] == nil
-          && loanPairings.outflows[$0.id] == nil
-          && loanPairings.inflows[$0.id] == nil
+        !cardPairings.matchedCheckingIDs.contains($0.id) && !loanMatched.contains($0.id)
+          && !savingsPairings.outflowToSavingsIDs.contains($0.id)
+          && !savingsPairings.inflowFromSavingsIDs.contains($0.id)
       }, pool: checkingIDs)
+    // A move between checking accounts is not weaker evidence of a savings transfer.
+    savingsPairings.links = savingsPairings.links.filter { !transfers.contains($0.key) }
+
+    var result = [PaymentSuggestion]()
+    var savingsProgress = SavingsProgress()
 
     // 1. Checking patterns: income, savings set-asides, bills, and uncertain items.
     if !checkingIDs.isEmpty {
       let checkingRows = activePosted.filter { row in
         checkingIDs.contains(row.account)
           && !cardPairings.matchedCheckingIDs.contains(row.id)
-          && savingsPairings.inflows[row.id] == nil
+          && !savingsPairings.inflowFromSavingsIDs.contains(row.id)
           && loanPairings.inflows[row.id] == nil
           && !transfers.contains(row.id)
       }
       let matchedCardCheckingPayments = cardPairings.checkingPaymentsByCard.values.flatMap { $0 }
-      result += detectCheckingSuggestions(
+      var checking = detectCheckingSuggestions(
         rows: checkingRows,
-        confirmedSavingsIDs: Set(savingsPairings.outflows.keys),
+        savings: savingsPairings,
         loanPayments: loanPairings.outflows,
         matchedCardPayments: matchedCardCheckingPayments,
         today: currentDay)
+      flagPossibleTransfers(in: &checking, links: savingsPairings.links)
+
+      // 1b. Transfers to selected savings accounts that checking descriptions alone missed.
+      let covered = Set(checking.flatMap { $0.history.map(\.id) })
+      let uncovered = checkingRows.filter {
+        $0.amount < 0 && !covered.contains($0.id) && savingsPairings.links[$0.id] != nil
+      }
+      checking += detectSavingsTransfers(
+        rows: uncovered, links: savingsPairings.links, existing: checking,
+        today: currentDay, progress: &savingsProgress)
+      result += checking
     }
 
     // 2. Recurring card purchases -> Plan.rules reserves.
@@ -154,7 +227,7 @@ extension Plan {
 
     let kindOrder = Dictionary(
       uniqueKeysWithValues: PaymentKind.allCases.enumerated().map { ($1, $0) })
-    return result.sorted { lhs, rhs in
+    let sorted = result.sorted { lhs, rhs in
       let lk = kindOrder[lhs.kind, default: 0]
       let rk = kindOrder[rhs.kind, default: 0]
       if lk != rk { return lk < rk }
@@ -164,6 +237,15 @@ extension Plan {
       if ln != rn { return ln < rn }
       return lhs.amount < rhs.amount
     }
+    let reports = savingsIDs.sorted().map { id in
+      SavingsTransferReport(
+        account: id, name: savingsAccountName(id),
+        outcome: savingsOutcome(
+          for: id, suggestions: sorted, links: savingsPairings.links, progress: savingsProgress,
+          rows: sanitized.filter { $0.account == id }),
+        unlinkedSavings: sorted.contains { $0.kind == .savings && $0.account == nil })
+    }
+    return PaymentAnalysis(suggestions: sorted, savings: reports)
   }
 
   mutating func applyReviewedPayments(_ suggestions: [PaymentSuggestion]) {
@@ -327,6 +409,309 @@ extension Plan {
       }
     }
   }
+}
+
+// MARK: - Savings Transfers
+
+private let sameAmountNote =
+  "Your plan already has a payment of this amount on these dates. Include this only if it’s a different transfer."
+
+private enum SavingsSeriesOutcome {
+  case suggestion(PaymentSuggestion)
+  case stopped
+  case planned
+}
+
+extension Plan {
+  // Add notes to income and bills whose rows may be savings transfers. Their kind and
+  // inclusion stay as detected: money moved to savings still leaves checking.
+  fileprivate func flagPossibleTransfers(
+    in suggestions: inout [PaymentSuggestion], links: [String: SavingsLink]
+  ) {
+    for index in suggestions.indices {
+      let item = suggestions[index]
+      guard item.kind == .income || item.kind == .bill else { continue }
+      let linked = item.history.compactMap { links[$0.id] }
+      guard !linked.isEmpty else { continue }
+      let income = item.kind == .income
+      let transferLike =
+        isSavingsDescription(item.name)
+        || (income
+          ? isSelfOrAmbiguousInflowTransfer(item.name) : isAmbiguousOutflowTransfer(item.name))
+      let strong = linked.contains { $0.evidence == .exact || $0.evidence == .ambiguous }
+      guard strong || transferLike || linked.count >= 2 else { continue }
+      let counts = Dictionary(grouping: linked, by: \.account).mapValues(\.count)
+      let account = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+        .first!.key
+      let name = savingsAccountName(account)
+      suggestions[index].account = account
+      suggestions[index].note =
+        income
+        ? "This may include money moved from \(name). Leave it out if it isn’t income."
+        : "This may be a transfer to \(name). Keep it here or under Savings, not both."
+    }
+  }
+
+  // Look for transfers to each selected savings account among checking outflows that no
+  // description-based suggestion used. Every row feeds at most one suggestion.
+  fileprivate func detectSavingsTransfers(
+    rows: [BankTransaction],
+    links: [String: SavingsLink],
+    existing: [PaymentSuggestion],
+    today: Date,
+    progress: inout SavingsProgress
+  ) -> [PaymentSuggestion] {
+    var result = [PaymentSuggestion]()
+    for account in Set(rows.compactMap { links[$0.id]?.account }).sorted() {
+      // Skip rows that repeat an amount already suggested for this account.
+      let echoed = Set(
+        existing.filter { $0.account == account }.flatMap(\.history)
+          .filter { $0.amount < 0 }.compactMap { safeMagnitude($0.amount) })
+      let mine = rows.filter {
+        links[$0.id]?.account == account && !echoed.contains(safeMagnitude($0.amount) ?? 0)
+      }.sorted(by: chronological)
+      guard !mine.isEmpty else { continue }
+
+      var used = Set<String>()
+      for series in savingsSeries(mine.filter { links[$0.id]?.evidence == .exact }) {
+        used.formUnion(series.map(\.id))
+        switch savingsSeriesSuggestion(series, account: account, links: links, today: today) {
+        case .suggestion(let item): result.append(item)
+        case .stopped: progress.stopped.insert(account)
+        case .planned: progress.planned.insert(account)
+        }
+      }
+
+      // Anything left is shown for review only. Weak matches need a transfer-like
+      // description or a repeat before they are worth a row.
+      let rest = mine.filter { !used.contains($0.id) }
+      let weak = rest.filter { links[$0.id]!.evidence > .ambiguous }
+      let evidence = rest.filter { row in
+        links[row.id]!.evidence <= .ambiguous || weak.count >= 2
+          || isSavingsDescription(row.name) || isAmbiguousOutflowTransfer(row.name)
+      }
+      guard let last = evidence.last else { continue }
+      guard daysBetween(last.date, today) <= 62 else {
+        progress.stopped.insert(account)
+        continue
+      }
+      if let item = savingsReviewSuggestion(evidence, account: account, links: links, today: today)
+      {
+        result.append(item)
+      }
+    }
+    return result
+  }
+
+  private func savingsSeriesSuggestion(
+    _ rows: [BankTransaction], account: String, links: [String: SavingsLink], today: Date
+  ) -> SavingsSeriesOutcome {
+    let dates = rows.map(\.date)
+    guard let frequency = detectFrequency(dates),
+      let next = resolveUpcomingDate(from: dates, frequency: frequency, today: today)
+    else { return .stopped }
+    let values = rows.compactMap { safeMagnitude($0.amount) }
+    let amount = averageCents(values)
+    guard values.count == rows.count, amount > 0 else { return .stopped }
+    let shared = sharedDescription(rows)
+    let name = shared ?? "Transfer to \(savingsAccountName(account))"
+    if hasExistingScheduleMatching(
+      key: normalizedRecurringName(name), inflow: false, date: next, frequency: frequency)
+    {
+      return .planned
+    }
+    // The live budget matches bank rows to schedules by name. Without a description that
+    // future rows share, include the transfer only after the user confirms it. The same
+    // applies when a schedule with another name has the same amount and dates.
+    let duplicate = hasScheduledAmount(-amount, date: next, frequency: frequency)
+    let matchable = shared != nil && !duplicate
+    return .suggestion(
+      PaymentSuggestion(
+        kind: .savings,
+        name: name,
+        amount: amount,
+        date: next,
+        frequency: frequency,
+        included: matchable,
+        uncertain: !matchable,
+        history: transferHistory(rows, links: links),
+        card: nil,
+        variable: Set(values).count > 1,
+        account: account,
+        note: duplicate
+          ? sameAmountNote
+          : shared == nil
+            ? "Checking describes these transfers differently each time. Use the name on your next statement."
+            : nil
+      ))
+  }
+
+  private func savingsReviewSuggestion(
+    _ rows: [BankTransaction], account: String, links: [String: SavingsLink], today: Date
+  ) -> PaymentSuggestion? {
+    guard let last = rows.last else { return nil }
+    let values = rows.compactMap { safeMagnitude($0.amount) }
+    guard values.count == rows.count else { return nil }
+    var frequency = Frequency.once
+    var date = max(today, cal.date(byAdding: .month, value: 1, to: last.date) ?? today)
+    var amount = values.last ?? 0
+    let dates = rows.map(\.date)
+    if rows.count >= 2, let detected = detectFrequency(dates),
+      let next = resolveUpcomingDate(from: dates, frequency: detected, today: today)
+    {
+      frequency = detected
+      date = next
+      amount = averageCents(values)
+    }
+    guard amount > 0 else { return nil }
+
+    let kinds = Set(rows.compactMap { links[$0.id]?.evidence })
+    var reasons = [String]()
+    if schedules.contains(where: { $0.rule.amount == -amount }) {
+      reasons.append("Your plan already has a payment of this amount.")
+    }
+    if kinds.contains(.ambiguous) {
+      reasons.append("Another checking payment matches the same savings deposit.")
+    }
+    if kinds.contains(.split) {
+      reasons.append("One checking payment matches several savings deposits.")
+    }
+    if kinds.contains(.amount) {
+      reasons.append("The savings deposit doesn’t exactly match the checking amount.")
+    }
+    if kinds.contains(.delayed) {
+      reasons.append("The checking and savings dates are more than 5 days apart.")
+    }
+    if rows.count == 1 {
+      reasons.append("We found only one transfer.")
+    } else if frequency == .once {
+      reasons.append("The transfers don’t repeat on a schedule we recognize.")
+    }
+    return PaymentSuggestion(
+      kind: .savings,
+      name: sharedDescription(rows) ?? "Transfer to \(savingsAccountName(account))",
+      amount: amount,
+      date: date,
+      frequency: frequency,
+      included: false,
+      uncertain: true,
+      history: transferHistory(rows, links: links),
+      card: nil,
+      variable: Set(values).count > 1,
+      account: account,
+      note: reasons.prefix(2).joined(separator: " "))
+  }
+
+  private func hasScheduledAmount(_ signedAmount: Int, date: Date, frequency: Frequency) -> Bool {
+    schedules.contains {
+      $0.rule.amount == signedAmount
+        && cadenceAligned(existing: $0.rule, with: date, frequency: frequency)
+    }
+  }
+
+  fileprivate func savingsAccountName(_ id: String) -> String {
+    func short(_ account: BankAccount) -> String {
+      guard let institution = account.institution, account.name.hasPrefix(institution + " · ")
+      else { return account.name }
+      return String(account.name.dropFirst(institution.count + 3))
+    }
+    guard let account = feed.accounts.first(where: { $0.id == id }) else { return "Savings" }
+    let name = short(account)
+    // Two banks can both call an account "Savings". Keep the bank's name then.
+    let clash = feed.accounts.contains {
+      $0.id != id && short($0).lowercased() == name.lowercased()
+    }
+    return clash ? account.name : name
+  }
+
+  fileprivate func savingsOutcome(
+    for id: String,
+    suggestions: [PaymentSuggestion],
+    links: [String: SavingsLink],
+    progress: SavingsProgress,
+    rows: [BankTransaction]
+  ) -> SavingsTransferOutcome {
+    // A split deposit can reach a second account that the suggestion does not name.
+    let linked = suggestions.filter { item in
+      item.account == id
+        || (item.account != nil
+          && item.history.contains { row in
+            row.account == id || links[row.id]?.legs.contains { $0.account == id } == true
+          })
+    }
+    if linked.contains(where: { $0.kind == .savings && $0.included && !$0.uncertain }) {
+      return .scheduled
+    }
+    if linked.contains(where: { $0.kind == .savings }) { return .needsReview }
+    if progress.planned.contains(id) { return .alreadyPlanned }
+    if !linked.isEmpty { return .flagged }
+    if progress.stopped.contains(id) { return .stopped }
+    if rows.isEmpty { return .noActivity }
+    if !rows.contains(where: { $0.amount > 0 }) { return .withdrawalsOnly }
+    return .noMatch
+  }
+}
+
+// Splits confirmed transfers to one account into series that repeat on a supported cadence.
+private func savingsSeries(_ rows: [BankTransaction]) -> [[BankTransaction]] {
+  guard rows.count >= 2 else { return [] }
+  if detectFrequency(rows.map(\.date)) != nil { return [rows] }
+  // Twice a month, such as the 1st and 15th, becomes two monthly transfers.
+  if rows.count >= 4 {
+    let first = rows.enumerated().filter { $0.offset % 2 == 0 }.map(\.element)
+    let second = rows.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
+    if detectFrequency(first.map(\.date)) == .monthly
+      && detectFrequency(second.map(\.date)) == .monthly
+    {
+      return [first, second]
+    }
+  }
+  // Separate amounts, such as a weekly and a monthly transfer to the same account.
+  let byAmount = Dictionary(grouping: rows) { safeMagnitude($0.amount) ?? 0 }
+  return byAmount.keys.sorted().compactMap { key in
+    let group = byAmount[key]!
+    return group.count >= 2 && detectFrequency(group.map(\.date)) != nil ? group : nil
+  }
+}
+
+private func transferHistory(
+  _ rows: [BankTransaction], links: [String: SavingsLink]
+) -> [BankTransaction] {
+  var seen = Set<String>()
+  return (rows + rows.flatMap { links[$0.id]?.legs ?? [] })
+    .filter { seen.insert($0.id).inserted }.sorted(by: chronological)
+}
+
+// The longest run of words every description shares, so the live budget can match future rows
+// by name. Generic banking words alone are not enough to identify a transfer.
+private func sharedDescription(_ rows: [BankTransaction]) -> String? {
+  let names = rows.map { row -> String in
+    let clean = cleanDisplayName(row.name)
+    let stripped = stripVariableTokens(clean)
+    return stripped.isEmpty ? clean : stripped
+  }
+  guard let last = names.last, !last.isEmpty else { return nil }
+  if Set(names.map { $0.lowercased() }).count == 1 { return last }
+  let generic: Set<String> = [
+    "a", "account", "acct", "ach", "app", "at", "bank", "banking", "conf", "credit", "debit",
+    "deposit", "electronic", "ext", "external", "for", "from", "id", "internal", "mobile", "of",
+    "on", "online", "p2p", "payment", "pmt", "ppd", "recurring", "ref", "tfr", "the", "to",
+    "transfer", "trnsfr", "web", "withdrawal", "xfer",
+  ]
+  let words = last.split(separator: " ").map(String.init)
+  let others = names.dropLast().map { " " + $0.lowercased() + " " }
+  for length in stride(from: words.count, through: 1, by: -1) {
+    for start in 0...(words.count - length) {
+      let run = words[start..<(start + length)].joined(separator: " ")
+      guard others.allSatisfy({ $0.contains(" " + run.lowercased() + " ") }) else { continue }
+      let tokens = normalizedWords(run).tokens
+      guard !tokens.subtracting(generic).isEmpty,
+        run.count >= 8 || (length >= 2 && run.count >= 4)
+      else { continue }
+      return run
+    }
+  }
+  return nil
 }
 
 // MARK: - Review Carryover
@@ -495,6 +880,9 @@ extension Plan {
         merged.id = found.id
         merged.card = found.card
         merged.history = found.history
+        // The new scan decides which savings account the activity reached.
+        merged.account = found.account
+        merged.note = found.note
         if found.kind == .payoff {
           // The card balance sets a payoff. The user sets its day and inclusion.
           merged.name = found.name
@@ -570,7 +958,38 @@ private struct CardPairings {
   var checkingPaymentsByCard = [Card: [BankTransaction]]()
 }
 
-// Checking transaction ID -> the information-only account on the other side.
+// How a checking row relates to deposits or withdrawals in selected savings accounts.
+// Only `exact` is strong enough to change how a row is classified. The rest only add notes
+// or review-only suggestions.
+private enum TransferEvidence: Int, Comparable {
+  case exact  // Same amount within 5 days, with no equally good rival.
+  case ambiguous  // Same amount, but another checking row fits the same savings row as well.
+  case delayed  // Same amount, 6 to 10 days apart.
+  case amount  // Within 5 days, amounts differ by up to 1% (at least $1, at most $10).
+  case split  // One checking row equals 2 or 3 savings rows within 5 days.
+
+  static func < (lhs: Self, rhs: Self) -> Bool { lhs.rawValue < rhs.rawValue }
+}
+
+private struct SavingsLink {
+  let evidence: TransferEvidence
+  let legs: [BankTransaction]
+  let account: String
+}
+
+private struct SavingsPairings {
+  var outflowToSavingsIDs = Set<String>()
+  var inflowFromSavingsIDs = Set<String>()
+  // Checking row ID to its savings counterpart, for every tier of evidence, in both directions.
+  var links = [String: SavingsLink]()
+}
+
+private struct SavingsProgress {
+  var stopped = Set<String>()
+  var planned = Set<String>()
+}
+
+// Checking transaction ID -> the loan account on the other side.
 private struct TransferPairings {
   var outflows = [String: String]()
   var inflows = [String: String]()
@@ -644,7 +1063,7 @@ extension Plan {
 
   private func detectCheckingSuggestions(
     rows: [BankTransaction],
-    confirmedSavingsIDs: Set<String>,
+    savings: SavingsPairings,
     loanPayments: [String: String],
     matchedCardPayments: [BankTransaction],
     today: Date
@@ -660,8 +1079,7 @@ extension Plan {
     var suggestions = [PaymentSuggestion]()
 
     for key in grouped.keys.sorted(by: {
-      ($0.name, $0.inflow ? 0 : 1, $0.account ?? "")
-        < ($1.name, $1.inflow ? 0 : 1, $1.account ?? "")
+      ($0.name, $0.inflow ? 0 : 1, $0.account ?? "") < ($1.name, $1.inflow ? 0 : 1, $1.account ?? "")
     }) {
       let list = grouped[key]!.sorted(by: chronological)
       if key.inflow {
@@ -678,7 +1096,7 @@ extension Plan {
         suggestions += detectCheckingOutflows(
           key: key.name,
           list: list,
-          confirmedSavingsIDs: confirmedSavingsIDs,
+          savings: savings,
           loanPayments: loanPayments,
           matchedCardPayments: matchedCardPayments,
           postedChecking: postedChecking,
@@ -767,7 +1185,7 @@ extension Plan {
   private func detectCheckingOutflows(
     key: String,
     list: [BankTransaction],
-    confirmedSavingsIDs: Set<String>,
+    savings: SavingsPairings,
     loanPayments: [String: String],
     matchedCardPayments: [BankTransaction],
     postedChecking: [BankTransaction],
@@ -778,9 +1196,8 @@ extension Plan {
     let loans = Set(list.compactMap { loanPayments[$0.id] })
     guard !loans.isEmpty else {
       return detectCheckingOutflows(
-        key: key, list: list, confirmedSavingsIDs: confirmedSavingsIDs,
-        matchedCardPayments: matchedCardPayments, postedChecking: postedChecking,
-        periodStart: periodStart, today: today)
+        key: key, list: list, savings: savings, matchedCardPayments: matchedCardPayments,
+        postedChecking: postedChecking, periodStart: periodStart, today: today)
     }
     func loanPayment(_ rows: [BankTransaction]) -> PaymentSuggestion? {
       buildCheckingOutflowSuggestion(
@@ -790,7 +1207,7 @@ extension Plan {
     }
     // One series that repays one loan on a steady cadence stays whole, even if a
     // single occurrence's loan credit fell outside the fetched history.
-    if loans.count == 1, !list.contains(where: { confirmedSavingsIDs.contains($0.id) }),
+    if loans.count == 1, !list.contains(where: { savings.links[$0.id] != nil }),
       detectFrequency(list.map(\.date)) != nil
     {
       return loanPayment(list).map { [$0] } ?? []
@@ -802,64 +1219,73 @@ extension Plan {
     }
     let rest = list.filter { loanPayments[$0.id] == nil }
     results += detectCheckingOutflows(
-      key: key, list: rest, confirmedSavingsIDs: confirmedSavingsIDs,
-      matchedCardPayments: matchedCardPayments, postedChecking: postedChecking,
-      periodStart: periodStart, today: today)
+      key: key, list: rest, savings: savings, matchedCardPayments: matchedCardPayments,
+      postedChecking: postedChecking, periodStart: periodStart, today: today)
     return results
   }
 
   private func detectCheckingOutflows(
     key: String,
     list: [BankTransaction],
-    confirmedSavingsIDs: Set<String>,
+    savings: SavingsPairings,
     matchedCardPayments: [BankTransaction],
     postedChecking: [BankTransaction],
     periodStart: Date,
     today: Date
   ) -> [PaymentSuggestion] {
     guard list.count >= 2 else { return [] }
-    let matchedSavings = list.filter { confirmedSavingsIDs.contains($0.id) }
-    let unmatched = list.filter { !confirmedSavingsIDs.contains($0.id) }
+    let confirmed = savings.outflowToSavingsIDs
+    let matchedSavings = list.filter { confirmed.contains($0.id) }
+    let unmatched = list.filter { !confirmed.contains($0.id) }
+    let accounts = Set(matchedSavings.compactMap { savings.links[$0.id]?.account })
+
+    func build(_ rows: [BankTransaction], confirmed: Bool) -> PaymentSuggestion? {
+      guard
+        var item = buildCheckingOutflowSuggestion(
+          key: key,
+          list: rows,
+          isConfirmedSavings: confirmed,
+          matchedCardPayments: matchedCardPayments,
+          postedChecking: postedChecking,
+          periodStart: periodStart,
+          today: today)
+      else { return nil }
+      if item.kind == .savings {
+        let linked = Set(rows.compactMap { savings.links[$0.id]?.account })
+        item.account = linked.count == 1 ? linked.first : nil
+      }
+      return item
+    }
+
+    // Checking often describes transfers to different savings accounts the same way.
+    // Keep each account's confirmed transfers as their own series.
+    if accounts.count > 1 {
+      var results = [PaymentSuggestion]()
+      for account in accounts.sorted() {
+        let rows = matchedSavings.filter { savings.links[$0.id]?.account == account }
+        if let item = build(rows, confirmed: true) { results.append(item) }
+      }
+      if let other = build(unmatched, confirmed: false) { results.append(other) }
+      return results
+    }
 
     // If a generic name like "Online Transfer" mixes confirmed savings transfers and
     // separate unmatched transfers on different schedules, try the whole series first;
     // if that does not form one cadence, evaluate the matched and unmatched subsets apart.
     if !matchedSavings.isEmpty && !unmatched.isEmpty && detectFrequency(list.map(\.date)) == nil {
       var results = [PaymentSuggestion]()
-      if let savingsItem = buildCheckingOutflowSuggestion(
-        key: key,
-        list: matchedSavings,
-        isConfirmedSavings: true,
-        matchedCardPayments: matchedCardPayments,
-        postedChecking: postedChecking,
-        periodStart: periodStart,
-        today: today)
-      {
-        results.append(savingsItem)
-      }
-      if let otherItem = buildCheckingOutflowSuggestion(
-        key: key,
-        list: unmatched,
-        isConfirmedSavings: false,
-        matchedCardPayments: matchedCardPayments,
-        postedChecking: postedChecking,
-        periodStart: periodStart,
-        today: today)
-      {
-        results.append(otherItem)
-      }
+      if let savingsItem = build(matchedSavings, confirmed: true) { results.append(savingsItem) }
+      if let otherItem = build(unmatched, confirmed: false) { results.append(otherItem) }
       return results
     }
 
-    if let item = buildCheckingOutflowSuggestion(
-      key: key,
-      list: list,
-      isConfirmedSavings: !matchedSavings.isEmpty,
-      matchedCardPayments: matchedCardPayments,
-      postedChecking: postedChecking,
-      periodStart: periodStart,
-      today: today)
-    {
+    // A transfer-like series with any confirmed deposit is savings: the savings feed may
+    // cover less history than checking. Other names need most rows to match, so one
+    // coincidental deposit does not relabel a bill series.
+    let transferLike = isSavingsDescription(key) || isAmbiguousOutflowTransfer(key)
+    let confirmedSeries =
+      !matchedSavings.isEmpty && (transferLike || matchedSavings.count * 2 > list.count)
+    if let item = build(list, confirmed: confirmedSeries) {
       return [item]
     }
     return []
@@ -938,6 +1364,9 @@ extension Plan {
     if hasExistingScheduleMatching(key: key, inflow: false, date: nextDate, frequency: frequency) {
       return nil
     }
+    // A schedule with another name may already cover this transfer. Show it left out.
+    let duplicate =
+      kind == .savings && hasScheduledAmount(-amount, date: nextDate, frequency: frequency)
 
     return PaymentSuggestion(
       kind: kind,
@@ -945,11 +1374,12 @@ extension Plan {
       amount: amount,
       date: nextDate,
       frequency: frequency,
-      included: included,
-      uncertain: uncertain,
+      included: included && !duplicate,
+      uncertain: uncertain || duplicate,
       history: list,
       card: nil,
-      variable: Set(values).count > 1)
+      variable: Set(values).count > 1,
+      note: duplicate ? sameAmountNote : nil)
   }
 
   private func detectCardReserveSuggestions(
@@ -1159,28 +1589,62 @@ private func matchCheckingToCards(
   return result
 }
 
-private func matchCheckingToTransferAccounts(
+private func matchCheckingToSavings(
   in posted: [BankTransaction],
   checkingIDs: Set<String>,
-  accountIDs: Set<String>,
+  savingsIDs: Set<String>,
+  excludingCheckingIDs: Set<String>
+) -> SavingsPairings {
+  var result = SavingsPairings()
+  guard !checkingIDs.isEmpty, !savingsIDs.isEmpty else { return result }
+
+  for outflow in [true, false] {
+    // Paychecks are never treated as money moved from savings, even when amounts coincide.
+    let checking = posted.filter {
+      checkingIDs.contains($0.account) && ($0.amount < 0) == outflow
+        && !excludingCheckingIDs.contains($0.id) && (outflow || !isPayrollDescription($0.name))
+    }
+    let savings = posted.filter { savingsIDs.contains($0.account) && ($0.amount > 0) == outflow }
+    let links = linkSavingsTransfers(checking: checking, savings: savings) { row in
+      isSavingsDescription(row.name)
+        || (outflow
+          ? isAmbiguousOutflowTransfer(row.name) : isSelfOrAmbiguousInflowTransfer(row.name))
+    }
+    result.links.merge(links) { first, _ in first }
+    // Only exact, uncontested pairs change classification. Weaker evidence never hides
+    // income or relabels a bill; it is shown for review instead.
+    let exact = Set(links.filter { $0.value.evidence == .exact }.keys)
+    if outflow {
+      result.outflowToSavingsIDs = exact
+    } else {
+      result.inflowFromSavingsIDs = exact
+    }
+  }
+  return result
+}
+
+private func matchCheckingToLoans(
+  in posted: [BankTransaction],
+  checkingIDs: Set<String>,
+  loanIDs: Set<String>,
   excludingCheckingIDs: Set<String>
 ) -> TransferPairings {
   var result = TransferPairings()
-  guard !checkingIDs.isEmpty, !accountIDs.isEmpty else { return result }
+  guard !checkingIDs.isEmpty, !loanIDs.isEmpty else { return result }
 
   let checkingOutflows = posted.filter {
     checkingIDs.contains($0.account) && $0.amount < 0 && !excludingCheckingIDs.contains($0.id)
   }
-  let accountInflows = posted.filter { accountIDs.contains($0.account) && $0.amount > 0 }
+  let loanInflows = posted.filter { loanIDs.contains($0.account) && $0.amount > 0 }
   result.outflows = matchOppositeSignPairs(
-    primary: checkingOutflows, counterpart: accountInflows, maxGapDays: 5)
+    primary: checkingOutflows, counterpart: loanInflows, maxGapDays: 5)
 
   let checkingInflows = posted.filter {
     checkingIDs.contains($0.account) && $0.amount > 0 && !excludingCheckingIDs.contains($0.id)
   }
-  let accountOutflows = posted.filter { accountIDs.contains($0.account) && $0.amount < 0 }
+  let loanOutflows = posted.filter { loanIDs.contains($0.account) && $0.amount < 0 }
   result.inflows = matchOppositeSignPairs(
-    primary: checkingInflows, counterpart: accountOutflows, maxGapDays: 5)
+    primary: checkingInflows, counterpart: loanOutflows, maxGapDays: 5)
 
   return result
 }
@@ -1225,6 +1689,136 @@ private func matchOppositeSignPairs(
     usedCounterpart.insert(pair.b.id)
   }
   return matchedPrimary
+}
+
+// Links each checking row to at most one savings counterpart, and each savings row to at most
+// one checking row. Exact pairs are decided first, then delayed, near-amount and split pairs.
+private func linkSavingsTransfers(
+  checking: [BankTransaction],
+  savings: [BankTransaction],
+  transferLike: (BankTransaction) -> Bool
+) -> [String: SavingsLink] {
+  var links = [String: SavingsLink]()
+  guard !checking.isEmpty && !savings.isEmpty else { return links }
+  var usedSavings = Set<String>()
+
+  // 1. Exact amount within 5 days. Prefer the closer date, then a transfer-like description.
+  struct Pair {
+    let checking: BankTransaction
+    let savings: BankTransaction
+    let gap: Int
+    let preferred: Bool
+  }
+  var pairs = [Pair]()
+  for a in checking {
+    guard let magnitude = safeMagnitude(a.amount) else { continue }
+    for b in savings where safeMagnitude(b.amount) == magnitude {
+      let gap = abs(daysBetween(a.date, b.date))
+      guard gap <= 5 else { continue }
+      pairs.append(Pair(checking: a, savings: b, gap: gap, preferred: transferLike(a)))
+    }
+  }
+  pairs.sort { lhs, rhs in
+    if lhs.gap != rhs.gap { return lhs.gap < rhs.gap }
+    if lhs.preferred != rhs.preferred { return lhs.preferred }
+    if lhs.checking.date != rhs.checking.date { return lhs.checking.date < rhs.checking.date }
+    if lhs.checking.id != rhs.checking.id { return lhs.checking.id < rhs.checking.id }
+    return lhs.savings.id < rhs.savings.id
+  }
+  var chosen = [String: Pair]()
+  for pair in pairs where chosen[pair.checking.id] == nil && !usedSavings.contains(pair.savings.id) {
+    chosen[pair.checking.id] = pair
+    usedSavings.insert(pair.savings.id)
+  }
+  // A pair is contested when a checking row left without a counterpart fits the same savings
+  // row equally well. Row IDs are arbitrary, so neither row is confirmed.
+  for pair in chosen.values.sorted(by: { chronological($0.checking, $1.checking) }) {
+    let rivals = pairs.filter {
+      $0.savings.id == pair.savings.id && $0.checking.id != pair.checking.id
+        && chosen[$0.checking.id] == nil && $0.gap == pair.gap && $0.preferred == pair.preferred
+    }
+    let evidence: TransferEvidence = rivals.isEmpty ? .exact : .ambiguous
+    links[pair.checking.id] = SavingsLink(
+      evidence: evidence, legs: [pair.savings], account: pair.savings.account)
+    for rival in rivals where links[rival.checking.id] == nil {
+      links[rival.checking.id] = SavingsLink(
+        evidence: .ambiguous, legs: [pair.savings], account: pair.savings.account)
+    }
+  }
+
+  // 2. Delayed or slightly different amounts. Small rows such as interest are ignored.
+  let minimum = 1_000
+  struct Candidate {
+    let checking: BankTransaction
+    let savings: BankTransaction
+    let evidence: TransferEvidence
+    let gap: Int
+    let difference: Int
+  }
+  var candidates = [Candidate]()
+  for a in checking where links[a.id] == nil {
+    guard let magnitude = safeMagnitude(a.amount), magnitude >= minimum else { continue }
+    let tolerance = min(1_000, max(100, magnitude / 100))
+    for b in savings where !usedSavings.contains(b.id) {
+      guard let other = safeMagnitude(b.amount) else { continue }
+      let gap = abs(daysBetween(a.date, b.date))
+      let difference = abs(magnitude - other)
+      if difference == 0 && (6...10).contains(gap) {
+        candidates.append(
+          Candidate(checking: a, savings: b, evidence: .delayed, gap: gap, difference: 0))
+      } else if difference > 0 && difference <= tolerance && gap <= 5 {
+        candidates.append(
+          Candidate(checking: a, savings: b, evidence: .amount, gap: gap, difference: difference))
+      }
+    }
+  }
+  candidates.sort { lhs, rhs in
+    if lhs.evidence != rhs.evidence { return lhs.evidence < rhs.evidence }
+    if lhs.gap != rhs.gap { return lhs.gap < rhs.gap }
+    if lhs.difference != rhs.difference { return lhs.difference < rhs.difference }
+    if lhs.checking.date != rhs.checking.date { return lhs.checking.date < rhs.checking.date }
+    if lhs.checking.id != rhs.checking.id { return lhs.checking.id < rhs.checking.id }
+    return lhs.savings.id < rhs.savings.id
+  }
+  for item in candidates
+  where links[item.checking.id] == nil && !usedSavings.contains(item.savings.id) {
+    links[item.checking.id] = SavingsLink(
+      evidence: item.evidence, legs: [item.savings], account: item.savings.account)
+    usedSavings.insert(item.savings.id)
+  }
+
+  // 3. One checking row that exactly equals 2 or 3 savings rows within 5 days.
+  for a in checking.sorted(by: chronological) where links[a.id] == nil {
+    guard let magnitude = safeMagnitude(a.amount), magnitude >= minimum else { continue }
+    let pool = savings.filter {
+      !usedSavings.contains($0.id) && abs(daysBetween(a.date, $0.date)) <= 5
+        && (safeMagnitude($0.amount) ?? Int.max) < magnitude
+    }.sorted(by: chronological).prefix(8)
+    guard let legs = exactSubset(Array(pool), total: magnitude) else { continue }
+    // Name the account that received the largest share.
+    let largest = legs.max { lhs, rhs in
+      let l = safeMagnitude(lhs.amount) ?? 0
+      let r = safeMagnitude(rhs.amount) ?? 0
+      return l != r ? l < r : lhs.account > rhs.account
+    }!
+    links[a.id] = SavingsLink(evidence: .split, legs: legs, account: largest.account)
+    usedSavings.formUnion(legs.map(\.id))
+  }
+  return links
+}
+
+private func exactSubset(_ rows: [BankTransaction], total: Int) -> [BankTransaction]? {
+  let values = rows.map { safeMagnitude($0.amount) ?? Int.max }
+  for i in rows.indices {
+    for j in rows.indices where j > i {
+      let pair = saturatingAdd(values[i], values[j])
+      if pair == total { return [rows[i], rows[j]] }
+      for k in rows.indices where k > j && saturatingAdd(pair, values[k]) == total {
+        return [rows[i], rows[j], rows[k]]
+      }
+    }
+  }
+  return nil
 }
 
 // MARK: - Current-Period Matching & Cadence Alignment

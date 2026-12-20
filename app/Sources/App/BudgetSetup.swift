@@ -14,6 +14,7 @@ struct BudgetSetup: View {
   // Where each reviewed item came from, and the review kept while the user changes accounts.
   @State private var shown = MergedPaymentReview(fresh: [])
   @State private var carryover: PaymentReviewCarryover?
+  @State private var savingsNotes: [String] = []
   @State private var checking = ""
   @State private var leaving = false
   @State private var cleanupFailed = false
@@ -44,12 +45,16 @@ struct BudgetSetup: View {
           let earlier = carryover
           analyzing = true
           Task {
-            let review = await Task.detached(priority: .userInitiated) {
-              candidate.mergeReview(
-                candidate.paymentSuggestions(from: history, savings: savings), keeping: earlier)
+            let (review, notes) = await Task.detached(priority: .userInitiated) {
+              let analysis = candidate.analyzePayments(from: history, savings: savings)
+              return (
+                candidate.mergeReview(analysis.suggestions, keeping: earlier),
+                analysis.savings.compactMap(\.message)
+              )
             }.value
             shown = review
             suggestions = review.suggestions
+            savingsNotes = notes
             carryover = nil
             analyzing = false
             reviewing = true
@@ -65,7 +70,7 @@ struct BudgetSetup: View {
       if reviewing {
         PaymentReview(
           plan: draft, suggestions: $suggestions, manual: path == .manual,
-          updating: updating, onBack: goBack, onConfirm: confirm)
+          updating: updating, savingsNotes: savingsNotes, onBack: goBack, onConfirm: confirm)
       }
     }
     .background(Color.paper.ignoresSafeArea()).disabled(leaving)
@@ -129,6 +134,7 @@ struct BudgetSetup: View {
       draft = clean
       suggestions = []
       shown = MergedPaymentReview(fresh: [])
+      savingsNotes = []
     }
     reviewing = false
   }
@@ -146,6 +152,7 @@ struct BudgetSetup: View {
           suggestions = []
           shown = MergedPaymentReview(fresh: [])
           carryover = nil
+          savingsNotes = []
         } else {
           onCancel(draft.feed)
         }
