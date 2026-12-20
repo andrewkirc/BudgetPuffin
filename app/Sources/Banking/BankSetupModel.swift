@@ -255,12 +255,19 @@ struct SelectionIssue: Equatable {
   // fits only one account, and checking, investment and loan stay per-account
   // choices. Cards keep a match to an existing card, and checking, investment
   // and loan accounts keep their choice unless the bank is set to Skip.
-  func chooseAll(_ use: BankUse, at bank: String) {
-    guard progress == nil, [.skip, .savings, .newCard].contains(use) else { return }
-    for account in bulkAccounts(at: bank) {
+  func bulkChanges(_ use: BankUse, at bank: String) -> [BankAccount] {
+    guard [.skip, .savings, .newCard].contains(use) else { return [] }
+    return bulkAccounts(at: bank).filter { account in
       let current = choices[account.id] ?? .skip
-      if use != .skip && [.checking, .investment, .loan].contains(current) { continue }
-      if use == .newCard, case .card = current { continue }
+      if use != .skip && [.checking, .investment, .loan].contains(current) { return false }
+      if use == .newCard, case .card = current { return false }
+      return current != use
+    }
+  }
+
+  func chooseAll(_ use: BankUse, at bank: String) {
+    guard progress == nil else { return }
+    for account in bulkChanges(use, at: bank) {
       choices[account.id] = use
     }
     problem = nil

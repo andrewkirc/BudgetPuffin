@@ -1229,7 +1229,9 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       ])
     setup.choose(.loan, for: loan)
     setup.choose(.investment, for: brokerage)
+    precondition(setup.bulkChanges(.savings, at: "Sample").map(\.id) == [rewards.id])
     setup.chooseAll(.savings, at: "Sample")
+    precondition(setup.bulkChanges(.savings, at: "Sample").isEmpty)
     precondition(
       setup.choices == [
         joint.id: .checking, personal.id: .checking, loan.id: .loan,
@@ -1239,7 +1241,9 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     setup.chooseAll(.newCard, at: "Sample")
     precondition(setup.choices[loan.id] == .loan && setup.choices[brokerage.id] == .investment)
     // Skip all is the one bank-wide choice that clears them, and then checking is missing.
+    precondition(setup.bulkChanges(.skip, at: "Sample").count == 5)
     setup.chooseAll(.skip, at: "Sample")
+    precondition(setup.bulkChanges(.skip, at: "Sample").isEmpty)
     precondition(setup.choices.values.allSatisfy { $0 == .skip })
     precondition(setup.selectionIssue != nil && setup.draft.feed.mapping.isEmpty)
   }

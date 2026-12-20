@@ -349,10 +349,13 @@ struct BankSetup: View {
   // Changes every open account at one bank. Each row stays editable afterward.
   private func setAll(_ bank: String) -> some View {
     Menu {
-      Section("Accounts already in your budget keep their choice.") {
+      Section("Existing budget accounts keep their choice. Only Skip all clears checking, investment and loan.") {
         Button("New card for each") { model.chooseAll(.newCard, at: bank) }
+          .disabled(model.bulkChanges(.newCard, at: bank).isEmpty)
         Button("Savings") { model.chooseAll(.savings, at: bank) }
+          .disabled(model.bulkChanges(.savings, at: bank).isEmpty)
         Button("Skip all") { model.chooseAll(.skip, at: bank) }
+          .disabled(model.bulkChanges(.skip, at: bank).isEmpty)
       }
     } label: {
       Text("Set all").setupTarget()
