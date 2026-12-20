@@ -138,6 +138,7 @@ struct StartBudget: View {
       "Connect your banks and we’ll find your paychecks and bills. Review them before we estimate what you can spend."
     )
     .font(.title3).fixedSize(horizontal: false, vertical: true)
+    .householdInvitations(plan: nil)
     Button {
       start = .banks
     } label: {
@@ -158,7 +159,6 @@ struct StartBudget: View {
     Group {
       Button("Explore a sample household", systemImage: "play.circle") { session.demo() }
       BackupImportButton(session: session)
-      StatementReaderButton()
     }.buttonStyle(.borderless).font(.callout)
   }
 

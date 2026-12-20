@@ -20,7 +20,7 @@ const stories = {
   "emergency-fund": ["How long would savings last?", "Set aside cash for card balances, account for prepaid bills and see how many months of expenses your liquid reserves could cover."],
   mortgage: ["Look past the next payment.", "Follow principal, interest and equity year by year. Compare homes or see what happens if you pay a little extra each month."],
   retirement: ["What if you retire earlier?", "Change the year you stop working, the amount you contribute or the return you expect. Compare projections in today’s dollars."],
-  welcome: ["Start with a sample.", "Try the fictional household, create your own budget, import an encrypted backup or open a statement someone shared with you."],
+  welcome: ["Start with a sample.", "Try the fictional household, create your own budget, or import an encrypted backup."],
   "today-dark": ["Check in after dark.", "Choose light or dark mode, or follow the appearance of your device. The allowance and the first checking shortfall stay together."],
 };
 

@@ -14,7 +14,7 @@ The balance is the sum of that member’s assigned amounts less their payments. 
 
 Choose **Export statement** and save the JSON file. Use a private channel to send it. Anyone with a copy can read or change it. Copies cannot be recalled.
 
-On the receiving device choose **Open a household statement** on the start screen, or **Set up → Statements** in an existing budget. Choose **Open statement file**. The app validates the format, calendar dates and totals, then displays the copy without merging anything into the personal budget. Check the source separately because a valid file can still be edited. Open a newer copy to see updates.
+On the receiving device choose **Set up → Statements** in a budget. Choose **Open statement file**. The app validates the format, calendar dates and totals, then displays the copy without merging anything into the personal budget. Check the source separately because a valid file can still be edited. Open a newer copy to see updates.
 
 ## Share through iCloud
 
