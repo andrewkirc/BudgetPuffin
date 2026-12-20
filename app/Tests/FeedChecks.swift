@@ -677,6 +677,25 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(revised.feed.mapping == [cash.id: .checking] && revised.charges.isEmpty)
     precondition(revised.cardName(.primary) == "Card 1" && revised.feed.id == reviewed.feed.id)
 
+    // Updating a manual budget can claim a new key. Back keeps that key through
+    // the next review. Cancelling the entire setup discards only the new key.
+    let manualVault = MemoryVault()
+    let updating = BankSetupModel(client: fixture, vault: manualVault)
+    updating.start(original, updating: true)
+    await updating.discover(token: token, now: now)
+    var candidate = original
+    await updating.review(now: now) { plan, _, _ in candidate = plan }
+    let claimed = candidate.feed.id
+    precondition(claimed != original.feed.id)
+    updating.choose(.skip, for: card)
+    await updating.review(now: now) { plan, _, _ in candidate = plan }
+    precondition(candidate.feed.id == claimed && candidate.charges.isEmpty)
+    let kept = try await manualVault.read(claimed)
+    precondition(kept == access)
+    try await BankConnection.discardSetup(candidate.feed, keeping: original.feed, vault: manualVault)
+    let discarded = await manualVault.item
+    precondition(discarded == nil)
+
     // Reject partial history for a selected account, even when the other bank
     // succeeded. Do not forward a partially imported plan to the parent.
     let incomplete = history.replacingOccurrences(

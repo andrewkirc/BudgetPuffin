@@ -120,13 +120,15 @@ struct BudgetSetup: View {
   }
 
   private func goBack() {
-    if updating {
+    if updating && path != .banks {
       leave()
       return
     }
     if path == .banks {
       // Keep the user's additions and changes for the next scan.
       carryover = draft.reviewCarryover(shown, reviewed: suggestions)
+      // Undo the trial import, retaining the connection for another scan. Only
+      // leaving setup should discard a new key for a previously manual budget.
       var clean = original
       clean.feed.id = draft.feed.id
       clean.feed.linked = draft.feed.linked
