@@ -6,8 +6,7 @@ struct PaymentReview: View {
   @Binding var suggestions: [PaymentSuggestion]
   let manual: Bool
   let updating: Bool
-  // What setup found for each account chosen as "Savings · transfers only".
-  var savingsNotes: [String] = []
+  var savingsReports: [SavingsTransferReport] = []
   let onBack: () -> Void
   let onConfirm: () -> Void
 
@@ -92,7 +91,7 @@ struct PaymentReview: View {
 
   @ViewBuilder private var otherPayments: some View {
     group(
-      .savings, "Savings", "Add savings", "Set aside money from checking.", notes: savingsNotes)
+      .savings, "Savings", "Add savings", "Set aside money from checking.", notes: savingsReports.compactMap { $0.message(for: suggestions) })
     group(.payoff, "Card payoffs")
   }
 
@@ -128,6 +127,7 @@ struct PaymentReview: View {
             if item.id != items.first?.id { Divider().padding(.vertical, 10) }
             row(item)
           }
+          if !items.isEmpty && !notes.isEmpty { Divider().padding(.top, 10) }
           ForEach(Array(notes.enumerated()), id: \.offset) { index, note in
             Text(note).font(.callout).foregroundStyle(Color.subtle)
               .fixedSize(horizontal: false, vertical: true)
@@ -370,6 +370,7 @@ private struct PaymentEditor: View {
               var excluded = original
               excluded.included = false
               excluded.uncertain = false
+              excluded.reviewedTransfer = excluded.account != nil
               save(excluded)
             }
           }
@@ -474,6 +475,7 @@ private struct PaymentEditor: View {
       draft.date = cal.startOfDay(for: draft.date)
       draft.included = true
       draft.uncertain = false
+      draft.reviewedTransfer = draft.account != nil
       save(draft)
     }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
       .disabled(name.isEmpty || (cents ?? 0) <= 0)

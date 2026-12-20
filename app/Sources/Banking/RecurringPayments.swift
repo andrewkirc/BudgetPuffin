@@ -28,6 +28,7 @@ struct PaymentSuggestion: Identifiable {
   var account: String? = nil
   // Why the suggestion needs a closer look, shown in review.
   var note: String? = nil
+  var reviewedTransfer = false
 }
 
 // What setup found for each account chosen as "Savings · transfers only".
@@ -45,9 +46,30 @@ enum SavingsTransferOutcome: Equatable {
 struct SavingsTransferReport: Equatable {
   let account: String
   let name: String
-  let outcome: SavingsTransferOutcome
+  var outcome: SavingsTransferOutcome
   // A savings suggestion exists that bank activity didn't tie to any account.
   var unlinkedSavings = false
+
+  // Keep the bank evidence, but derive prompts from the post-merge, editable rows.
+  var linkedRows = Set<String>()
+
+  func message(for suggestions: [PaymentSuggestion]) -> String? {
+    var report = self
+    report.unlinkedSavings = suggestions.contains { $0.kind == .savings && $0.account == nil }
+    let linked = suggestions.filter { item in
+      item.account == account || (item.account != nil && item.history.contains {
+        $0.account == account || linkedRows.contains($0.id)
+      })
+    }
+    if linked.contains(where: { $0.kind == .savings && $0.uncertain }) {
+      report.outcome = .needsReview
+    } else if linked.contains(where: { $0.kind != .savings && !$0.reviewedTransfer }) {
+      report.outcome = .flagged
+    } else if !linked.isEmpty || [.flagged, .needsReview, .scheduled].contains(outcome) {
+      return nil
+    }
+    return report.message
+  }
 
   var message: String? {
     if unlinkedSavings && [.noMatch, .withdrawalsOnly, .noActivity].contains(outcome) {
@@ -254,7 +276,10 @@ extension Plan {
         outcome: savingsOutcome(
           for: id, suggestions: sorted, links: savingsPairings.links, progress: savingsProgress,
           rows: sanitized.filter { $0.account == id }),
-        unlinkedSavings: sorted.contains { $0.kind == .savings && $0.account == nil })
+        unlinkedSavings: sorted.contains { $0.kind == .savings && $0.account == nil },
+        linkedRows: Set(savingsPairings.links.compactMap { key, link in
+          link.legs.contains { $0.account == id } ? key : nil
+        }))
     }
     // Some newly explained rows (e.g. a loan draw) leave no visible suggestion.
     let excluded = transfers.union(loanMatched).union(cardPairings.matchedCheckingIDs)
@@ -773,6 +798,7 @@ extension PaymentSuggestion {
     kind == other.kind && name == other.name && amount == other.amount && date == other.date
       && frequency == other.frequency && included == other.included
       && uncertain == other.uncertain && variable == other.variable && card == other.card
+      && reviewedTransfer == other.reviewedTransfer
   }
 
   fileprivate var markedForReview: PaymentSuggestion {

@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyLiveTransferNotes()
     verifySplitReviewIdentity()
     verifyExplicitMatchBeforeTransfers()
     verifyFlaggedBillAndSeparateTransfer()
@@ -2346,6 +2347,29 @@ import Foundation
     precondition(replacement.count == 2)
     precondition(replacement.contains { $0.amount == 200_000 && !$0.included && $0.uncertain })
     precondition(replacement.contains { $0.amount == 50_000 && $0.included && $0.incomeAccount == "joint" })
+  }
+
+  static func verifyLiveTransferNotes() {
+    let plan = splitPlan()
+    let rows = series("bank", "Online transfer", -10_000, [-9])
+      + series("save", "Deposit", 10_000, [-9])
+    let scan = plan.analyzePayments(from: rows, savings: ["save"])
+    let report = scan.savings[0]
+    precondition(report.message(for: scan.suggestions) != nil)
+    var reviewed = scan.suggestions
+    reviewed[0].included = true
+    reviewed[0].uncertain = false
+    precondition(report.message(for: reviewed) == nil)
+    let carry = plan.reviewCarryover(MergedPaymentReview(fresh: scan.suggestions), reviewed: reviewed)
+    let merged = plan.mergeReview(plan.paymentSuggestions(from: rows, savings: ["save"]), keeping: carry)
+    precondition(report.message(for: merged.suggestions) == nil)
+
+    let empty = plan.analyzePayments(from: [], savings: ["save"])
+    let added = added(.savings, "Rainy day", 10_000, juneDay(15))
+    let manual = plan.reviewCarryover(MergedPaymentReview(fresh: []), reviewed: [added])
+    let restored = plan.mergeReview([], keeping: manual)
+    let note = empty.savings[0].message(for: restored.suggestions)
+    precondition(note?.contains("couldn’t link") == true && note?.contains("Add a transfer") == false)
   }
 }
 

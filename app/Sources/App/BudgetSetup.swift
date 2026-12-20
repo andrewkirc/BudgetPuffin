@@ -14,7 +14,7 @@ struct BudgetSetup: View {
   // Where each reviewed item came from, and the review kept while the user changes accounts.
   @State private var shown = MergedPaymentReview(fresh: [])
   @State private var carryover: PaymentReviewCarryover?
-  @State private var savingsNotes: [String] = []
+  @State private var savingsReports: [SavingsTransferReport] = []
   @State private var checking = ""
   @State private var leaving = false
   @State private var cleanupFailed = false
@@ -45,17 +45,17 @@ struct BudgetSetup: View {
           let earlier = carryover
           analyzing = true
           Task {
-            let (review, notes) = await Task.detached(priority: .userInitiated) {
+            let (review, reports) = await Task.detached(priority: .userInitiated) {
               let analysis = candidate.analyzePayments(from: history, savings: savings)
               return (
                 candidate.mergeReview(
                   analysis.suggestions, keeping: earlier, excludedIDs: analysis.excludedIDs),
-                analysis.savings.compactMap(\.message)
+                analysis.savings
               )
             }.value
             shown = review
             suggestions = review.suggestions
-            savingsNotes = notes
+            savingsReports = reports
             carryover = nil
             analyzing = false
             reviewing = true
@@ -71,7 +71,7 @@ struct BudgetSetup: View {
       if reviewing {
         PaymentReview(
           plan: draft, suggestions: $suggestions, manual: path == .manual,
-          updating: updating, savingsNotes: savingsNotes, onBack: goBack, onConfirm: confirm)
+          updating: updating, savingsReports: savingsReports, onBack: goBack, onConfirm: confirm)
       }
     }
     .background(Color.paper.ignoresSafeArea()).disabled(leaving)
@@ -137,7 +137,7 @@ struct BudgetSetup: View {
       draft = clean
       suggestions = []
       shown = MergedPaymentReview(fresh: [])
-      savingsNotes = []
+      savingsReports = []
     }
     reviewing = false
   }
@@ -155,7 +155,7 @@ struct BudgetSetup: View {
           suggestions = []
           shown = MergedPaymentReview(fresh: [])
           carryover = nil
-          savingsNotes = []
+          savingsReports = []
         } else {
           onCancel(draft.feed)
         }
