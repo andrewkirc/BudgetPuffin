@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyLoanWithWeakSavings()
     verifyBankFirstFixture()
     verifyCadencesStalePendingRefundsAndTransfers()
     verifyMidMonthLinkedAndNoDoubleCounting()
@@ -127,6 +128,25 @@ import Foundation
       precondition(p.posted(coast) == 64_000 && p.pending(coast) == 4_000)
     }
     return (p, coast, travel)
+  }
+
+  static func splitPlan() -> Plan {
+    var (plan, _, _) = makeBankFirstPlan(includeCoast: false)
+    for id in ["joint", "loan", "second"] {
+      plan.feed.accounts.append(
+        BankAccount(id: id, name: id, currency: "USD", balance: 0, available: nil, updated: plan.today))
+    }
+    precondition(plan.mapBank(["bank": .checking, "joint": .checking]))
+    plan.feed.setLoans(["loan"])
+    return plan
+  }
+
+  static func series(
+    _ account: String, _ name: String, _ amount: Int, _ days: [Int] = [-74, -44, -14]
+  ) -> [BankTransaction] {
+    days.map {
+      tx("\(account)-\(name)-\($0)", account: account, date: juneDay($0), name: name, amount: amount)
+    }
   }
 
   // Synthetic loan: a generic "Online transfer" both funds savings and repays the
@@ -2120,6 +2140,19 @@ import Foundation
         window: DateInterval(start: live.periodStart, end: now), now: now)
       let budget = live.automaticBudget!
       precondition(budget.bills == 40_000 && budget.spending == 0, "\(posted)")
+    }
+  }
+
+  static func verifyLoanWithWeakSavings() {
+    let plan = splitPlan()
+    let rows = series("bank", "Online transfer", -35_000, [-44, -14])
+      + series("loan", "Payment", 35_000, [-14])
+      + series("save", "Deposit", 34_900, [-44])
+    for savings: Set<String> in [[], ["save"]] {
+      let bills = plan.paymentSuggestions(from: rows, savings: savings).filter {
+        $0.kind == .bill && $0.included
+      }
+      precondition(bills.count == 1 && bills[0].history.count == 2 && bills[0].frequency == .monthly)
     }
   }
 }

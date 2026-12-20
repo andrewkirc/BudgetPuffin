@@ -1207,7 +1207,7 @@ extension Plan {
     }
     // One series that repays one loan on a steady cadence stays whole, even if a
     // single occurrence's loan credit fell outside the fetched history.
-    if loans.count == 1, !list.contains(where: { savings.links[$0.id] != nil }),
+    if loans.count == 1, !list.contains(where: { savings.outflowToSavingsIDs.contains($0.id) }),
       detectFrequency(list.map(\.date)) != nil
     {
       return loanPayment(list).map { [$0] } ?? []
