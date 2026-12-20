@@ -7,8 +7,8 @@ import struct
 import unittest
 from urllib.parse import unquote
 
-ROOT = Path(__file__).resolve().parents[1]
-SITE = ROOT / "site"
+ROOT = Path(__file__).resolve().parents[2]
+SITE = ROOT / "site" / "public"
 SIZES = {"mac": (1310, 845), "iphone": (1206, 2622), "ipad": (1640, 2360)}
 
 
@@ -43,7 +43,7 @@ class Tour(HTMLParser):
 class MarketingSite(unittest.TestCase):
     def test_screen_matrix(self):
         # Name the screenshots after the app's actual Page cases.
-        native = (ROOT / "Budget.swift").read_text(encoding="utf-8")
+        native = (ROOT / "app/Sources/App/Budget.swift").read_text(encoding="utf-8")
         pages = native.split("enum Page:", 1)[1].split("var everyday:", 1)[0]
         names = re.findall(r'case \w+ = "([^"]+)"', pages)
         slugs = [name.lower().replace(" ", "-") for name in names]
@@ -108,12 +108,13 @@ class MarketingSite(unittest.TestCase):
             self.assertNotIn(b"mdat", header.split(b"moov", 1)[0])
 
     def test_documentation_links(self):
-        for doc in [ROOT / "README.md", ROOT / "docs/screenshots.md", ROOT / "docs/website.md"]:
+        docs = [ROOT / "README.md", ROOT / "LICENSING.md", *sorted((ROOT / "docs").rglob("*.md"))]
+        for doc in docs:
             text = doc.read_text(encoding="utf-8")
             for link in re.findall(r'(?:\]\(|(?:href|src)=")([^)"]+)', text):
                 if not link.startswith(("https://", "#")):
                     path = unquote(link.split("#")[0])
-                    self.assertTrue((doc.parent / path).exists(), f"{doc.name}: {link}")
+                    self.assertTrue((doc.parent / path).exists(), f"{doc.relative_to(ROOT)}: {link}")
 
 
 if __name__ == "__main__":

@@ -65,7 +65,7 @@ A coastal field guide for a daily money decision. The first spread pairs a spend
 
 ## Colors
 
-Green marks spendable money and actions. Amber means reserved, coral signals a hold or shortfall. Pair every state with words, amounts or symbols. Use the adaptive colors in Coast.swift for both appearances. A second series uses a dashed line for distinction without color.
+Green marks spendable money and actions. Amber means reserved, coral signals a hold or shortfall. Pair every state with words, amounts or symbols. Use the adaptive colors in [Coast.swift](../app/Sources/App/Coast.swift) for both appearances. A second series uses a dashed line for distinction without color.
 
 ## Typography
 

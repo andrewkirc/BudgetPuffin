@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: MPL-2.0
 # Local apps use an ad hoc signature. Distribution signing runs separately.
 set -eu
-cd "$(dirname "$0")"
+APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+REPO_ROOT="$(cd "$APP_DIR/.." && pwd)"
 platform=${1:-mac}
-base="${BUDGETPUFFIN_BUILD_DIR:-$PWD/.build/budgetpuffin}/$platform"
-set -- ./*.swift
+base="${BUDGETPUFFIN_BUILD_DIR:-$REPO_ROOT/.build/budgetpuffin}/$platform"
+set -- "$APP_DIR"/Sources/*/*.swift
 if [ "${REVIEW:-0}" = 1 ]; then
-  set -- "$@" -D BUDGETPUFFIN_REVIEW Tests/Review.swift
+  set -- "$@" -D BUDGETPUFFIN_REVIEW "$APP_DIR/Tests/Review.swift"
   base="$base-review"
 fi
 if [ "${BUDGETPUFFIN_CLOUD:-0}" = 1 ]; then
@@ -20,7 +21,7 @@ case "$platform" in
   mac) sdk=macosx; triple=arm64-apple-macosx15.0;;
   sim) sdk=iphonesimulator; triple=arm64-apple-ios18.0-simulator;;
   device) sdk=iphoneos; triple=arm64-apple-ios18.0;;
-  *) echo 'Usage: ./build.sh mac|sim|device' >&2; exit 2;;
+  *) echo 'Usage: ./app/scripts/build.sh mac|sim|device' >&2; exit 2;;
 esac
 
 # Always assemble a fresh bundle, including when rebuilding after signing.
@@ -31,10 +32,10 @@ name='BudgetPuffin.app'
 app="$stage/$name"
 if [ "$platform" = mac ]; then
   root="$app/Contents"; bin="$root/MacOS"; assets="$root/Resources"
-  plist=Info.plist
+  plist="$APP_DIR/Config/Info.plist"
 else
   root="$app"; bin="$app"; assets="$app"
-  plist=Simulator.plist
+  plist="$APP_DIR/Config/Simulator.plist"
 fi
 mkdir -p "$bin" "$assets"
 info="$root/Info.plist"
@@ -59,14 +60,14 @@ if [ "${BUDGETPUFFIN_CLOUD:-0}" = 1 ]; then
 fi
 if [ -n "${BUDGETPUFFIN_VERSION:-}" ]; then plutil -replace CFBundleShortVersionString -string "$BUDGETPUFFIN_VERSION" "$info"; fi
 if [ -n "${BUDGETPUFFIN_BUILD_NUMBER:-}" ]; then plutil -replace CFBundleVersion -string "$BUDGETPUFFIN_BUILD_NUMBER" "$info"; fi
-cp "Sample receipt.png" "$assets/"
-cp LICENSE "$assets/LICENSE.txt"
+cp "$APP_DIR/Resources/Sample receipt.png" "$assets/"
+cp "$REPO_ROOT/LICENSE" "$assets/LICENSE.txt"
 # Release builds point to the exact source revision that was packaged.
 repository=${GITHUB_REPOSITORY:-andrewkirc/BudgetPuffin}
-revision=${GITHUB_SHA:-$(git rev-parse --verify HEAD 2>/dev/null || echo main)}
+revision=${GITHUB_SHA:-$(git -C "$REPO_ROOT" rev-parse --verify HEAD 2>/dev/null || echo main)}
 plutil -insert BudgetPuffinSource -string "https://github.com/$repository/tree/$revision" "$info"
-if [ ! -e "$base/icon-stamp" ] || [ Art/Puffin.png -nt "$base/icon-stamp" ] || [ Art/icons.sh -nt "$base/icon-stamp" ]; then
-  sh Art/icons.sh "$base" "$platform"
+if [ ! -e "$base/icon-stamp" ] || [ "$APP_DIR/Art/Puffin.png" -nt "$base/icon-stamp" ] || [ "$APP_DIR/Art/icons.sh" -nt "$base/icon-stamp" ]; then
+  sh "$APP_DIR/Art/icons.sh" "$base" "$platform"
   touch "$base/icon-stamp"
 fi
 if [ "$platform" = mac ]; then cp "$base/BudgetPuffin.icns" "$assets/"

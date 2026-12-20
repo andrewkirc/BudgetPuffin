@@ -1,6 +1,6 @@
 # BudgetPuffin for Mac, iPhone and iPad
 
-> **Historical reference.** This guide describes the original Mac prototype. For current Mac, iPhone and iPad workflows, sample totals, simulations and limits, see the [current checklist](README.md).
+> **Historical reference.** This guide describes the original Mac prototype. For current Mac, iPhone and iPad workflows, sample totals, simulations and limits, see the [current checklist](../../README.md).
 
 **Primary question**  How much can I spend, and will checking still cover the next bill? The two answers can disagree. Keep both visible.
 
@@ -42,11 +42,11 @@ The macOS prototype is the first app in this repository. The iOS and iPadOS apps
 
 ## Planning and events in the Mac prototype
 
-The sidebar now includes Net worth, Savings goals, Debt payoff, Emergency fund, Mortgage, Retirement and Group ledgers. The [planning guide](Planning%20guide.md) covers examples, assumptions, verification and remaining gaps. Inventory, donations, PTO, rewards and travel history stay in Numbers.
+The sidebar now includes Net worth, Savings goals, Debt payoff, Emergency fund, Mortgage, Retirement and Group ledgers. The [planning guide](planning-guide.md) covers examples, assumptions, verification and remaining gaps. Inventory, donations, PTO, rewards and travel history stay in Numbers.
 
 ## Bank integration experiment
 
-1. See [bank sync research](Bank%20sync%20research.md) for the proposed app-only SimpleFIN pilot. Keep the prototype disconnected until the pilot is authorized.
+1. See [bank sync research](bank-sync-research.md) for the proposed app-only SimpleFIN pilot. Keep the prototype disconnected until the pilot is authorized.
 2. Process [transaction updates](https://plaid.com/docs/transactions/) by cursor, applying additions, modifications and removals together after all pages arrive. Use the provider's previous pending ID when available. Preserve manual edits. Review uncertain matches.
 3. Validate coverage with one card and one checking account before expanding. Check posted balance, holds, statement obligations and actual refresh times against the issuer. Plaid documents institution-dependent updates and gaps in pending coverage, including Capital One. Offer manual holds with a match or release action.
 4. Run beside Numbers for one complete settlement cycle. Reconcile the budget remainder, each person's share, the amount due on the 21st and the forecast low. Explain discrepancies before relying on an alert.

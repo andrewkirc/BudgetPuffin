@@ -24,9 +24,9 @@ def configuration():
         if not any(values.values()):
             continue
         if not all(values.values()):
-            raise SystemExit(f"Incomplete {prefix} signing secrets. See Distribution.md.")
+            raise SystemExit(f"Incomplete {prefix} signing secrets. See docs/distribution.md.")
         if target == "device" and os.environ.get("ALLOW_IPA") != "true":
-            raise SystemExit("Ad Hoc profiles expose registered device IDs. See Distribution.md.")
+            raise SystemExit("Ad Hoc profiles expose registered device IDs. See docs/distribution.md.")
         profiles[target] = values
     return profiles
 

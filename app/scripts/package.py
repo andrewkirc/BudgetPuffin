@@ -11,19 +11,38 @@ from pathlib import Path
 
 from signing import configuration, sign
 
-ROOT = Path(__file__).resolve().parents[1]
+APP_DIR = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUDGETPUFFIN_BUILD_DIR", ROOT / ".build/distribution")).resolve()
 
 
-def build(target, signed):
+def config_version():
+    versions = {}
+    for name in ("Info.plist", "Simulator.plist"):
+        with (APP_DIR / "Config" / name).open("rb") as file:
+            versions[name] = plistlib.load(file)["CFBundleShortVersionString"]
+    if versions["Info.plist"] != versions["Simulator.plist"]:
+        raise SystemExit(
+            f"Mismatched CFBundleShortVersionString: "
+            f"Info.plist={versions['Info.plist']} vs Simulator.plist={versions['Simulator.plist']}"
+        )
+    return versions["Info.plist"]
+
+
+def build(target, signed, expected_version=None):
     env = dict(os.environ, BUDGETPUFFIN_BUILD_DIR=str(BUILD), BUDGETPUFFIN_CLOUD=str(int(signed)),
                BUDGETPUFFIN_RELEASE="1", REVIEW="0")
-    result = subprocess.check_output([ROOT / "build.sh", target], env=env, text=True)
+    result = subprocess.check_output([APP_DIR / "scripts" / "build.sh", target], env=env, text=True)
     app = Path(result.strip())
     mac = target == "mac"
     contents = app / "Contents" if mac else app
     with (contents / "Info.plist").open("rb") as file:
         info = plistlib.load(file)
+    if expected_version and info.get("CFBundleShortVersionString") != expected_version:
+        raise SystemExit(
+            f"Unexpected CFBundleShortVersionString for {target}: "
+            f"{info.get('CFBundleShortVersionString')} != {expected_version}"
+        )
     resources = contents / "Resources" if mac else contents
     if (resources / "LICENSE.txt").read_bytes() != (ROOT / "LICENSE").read_bytes():
         raise SystemExit(f"Wrong license in {target} package")
@@ -58,12 +77,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="Enable configured distribution signing for vMAJOR.MINOR.PATCH")
     args = parser.parse_args()
+    version = config_version()
     credentials = {}
+    expected_version = version
     if args.tag:
         if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", args.tag):
             parser.error("Expected a version tag like v1.2.3")
         os.environ["BUDGETPUFFIN_VERSION"] = args.tag[1:]
         credentials = configuration()
+        expected_version = None
     if "GITHUB_RUN_NUMBER" in os.environ:
         os.environ["BUDGETPUFFIN_BUILD_NUMBER"] = os.environ["GITHUB_RUN_NUMBER"]
 
@@ -76,7 +98,7 @@ def main():
                           ("device", "iPhone-iPad-unsigned")):
         signed = target in credentials
         print(f"Building {target}, distribution signing = {signed}", flush=True)
-        app = build(target, signed)
+        app = build(target, signed, expected_version)
         if signed:
             with tempfile.TemporaryDirectory() as folder:
                 work = Path(folder)
