@@ -77,6 +77,7 @@ private actor ClaimGate {
     try await verifySetup()
     await verifyConnect()
     await verifyCancelledSetup()
+    await verifyInvestmentSetup()
     print("SimpleFIN, reconciliation and Apple Card CSV fixtures passed")
     if CommandLine.arguments.contains("--demo") { try await publicDemo() }
   }
@@ -736,6 +737,110 @@ private actor ClaimGate {
     await operation.value
     let removed = await vault.item
     precondition(operation.isCancelled && removed == nil)
+  }
+
+  // Investment and retirement accounts are chosen one by one and stay
+  // transfers-only. They never become checking, a card or imported activity.
+  @MainActor static func verifyInvestmentSetup() async {
+    let vault = MemoryVault()
+    let day = 86400
+    func posted(_ days: Int) -> Int { timestamp - days * day }
+    let fixture = """
+      {"errlist":[],"connections":[{"conn_id":"b","name":"Bank"},
+       {"conn_id":"r","name":"Robo"},{"conn_id":"h","name":"Hood"}],
+       "accounts":[
+       {"conn_id":"b","id":"c","currency":"USD","name":"Checking",
+        "balance":"1200","balance-date":\(timestamp),"transactions":[
+        {"id":"c1","description":"ACH Debit","amount":"-250","posted":\(posted(60))},
+        {"id":"c2","description":"ACH Debit","amount":"-250","posted":\(posted(30))},
+        {"id":"c3","description":"ACH Debit","amount":"-250","posted":\(posted(0))},
+        {"id":"c4","description":"ACH Credit","amount":"400","posted":\(posted(45))},
+        {"id":"c5","description":"ACH Credit","amount":"400","posted":\(posted(15))}]},
+       {"conn_id":"r","id":"g","currency":"USD","name":"General Investing",
+        "balance":"25000","balance-date":\(timestamp),"transactions":[
+        {"id":"g1","description":"Deposit","amount":"250","posted":\(posted(58))},
+        {"id":"g2","description":"Deposit","amount":"250","posted":\(posted(28))},
+        {"id":"g3","description":"Dividend","amount":"12.34","posted":\(posted(20))}]},
+       {"conn_id":"r","id":"i","currency":"USD","name":"Roth IRA",
+        "balance":"9000","balance-date":\(timestamp),"transactions":[
+        {"id":"i1","description":"Market Buy","amount":"-100","posted":\(posted(10))}]},
+       {"conn_id":"h","id":"h","currency":"USD","name":"Individual",
+        "balance":"5000","balance-date":\(timestamp),"transactions":[
+        {"id":"h1","description":"Withdrawal","amount":"-400","posted":\(posted(47))},
+        {"id":"h2","description":"Withdrawal","amount":"-400","posted":\(posted(17))}]},
+       {"conn_id":"h","id":"e","currency":"EUR","name":"Euro Brokerage",
+        "balance":"10","balance-date":\(timestamp),"transactions":[]}
+      ]}
+      """
+    let setup = BankSetupModel(
+      client: SimpleFIN { request in
+        request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(fixture.utf8), 200)
+      }, vault: vault)
+    let original = Plan.personal(on: now)
+    setup.start(original)
+    await setup.discover(token: token, now: now)
+    let accounts = setup.draft.feed.accounts
+    guard let checking = accounts.first(where: { $0.accountName == "Checking" }),
+      let robo = accounts.first(where: { $0.accountName == "General Investing" }),
+      let ira = accounts.first(where: { $0.accountName == "Roth IRA" }),
+      let hood = accounts.first(where: { $0.accountName == "Individual" }),
+      let euro = accounts.first(where: { $0.accountName == "Euro Brokerage" })
+    else { preconditionFailure() }
+    let investments: Set<String> = [robo.id, ira.id, hood.id]
+
+    // Nothing guesses an investment. The user chooses each account.
+    precondition(setup.choices[checking.id] == .checking)
+    precondition(investments.allSatisfy { setup.choices[$0] == .skip })
+    for account in [robo, ira, hood] { setup.choose(.investment, for: account) }
+    setup.choose(.investment, for: euro)
+    precondition(setup.choices[euro.id] == nil)
+    precondition(setup.selectionProblem == nil)
+
+    // Investments don't stand in for checking.
+    setup.choose(.skip, for: checking)
+    precondition(setup.selectionProblem != nil)
+    setup.choose(.checking, for: checking)
+    precondition(setup.selectionProblem == nil)
+
+    // A refresh keeps each choice.
+    await setup.discover(now: now)
+    precondition(investments.allSatisfy { setup.choices[$0] == .investment })
+    precondition(setup.choices[checking.id] == .checking)
+
+    var reviewed: Plan?
+    var history = [BankTransaction]()
+    var selected = Set<String>()
+    await setup.review(now: now) { plan, rows, transfers in
+      reviewed = plan
+      history = rows
+      selected = transfers
+    }
+    guard let plan = reviewed else { preconditionFailure(setup.problem ?? "Review failed") }
+    precondition(selected == investments)
+    precondition(history.contains { $0.account == robo.id && $0.name == "Deposit" })
+    precondition(history.contains { $0.account == hood.id && $0.name == "Withdrawal" })
+    precondition(!history.contains { $0.account == euro.id })
+    precondition(plan.feed.mapping == [checking.id: .checking] && plan.cards == original.cards)
+    // Discovery keeps every account's name and balance as connection metadata,
+    // as it does for skipped accounts. Nothing maps or totals them.
+    precondition(investments.allSatisfy { plan.feed.mapping[$0] == nil })
+    precondition(plan.feed.records.values.allSatisfy { $0.transaction.account == checking.id })
+    precondition(plan.charges.isEmpty && plan.cardBalances == original.cardBalances)
+    precondition(plan.checking == checking.balance)
+    let encoded = String(decoding: (try? JSONEncoder().encode(plan)) ?? Data(), as: UTF8.self)
+    for text in ["Dividend", "Withdrawal", "Market Buy"] {
+      precondition(!encoded.contains(text), "Saved \(text)")
+    }
+
+    // Contributions become money set aside. Withdrawals aren't income.
+    let items = plan.paymentSuggestions(from: history, savings: selected)
+    let contribution = items.first { $0.name == "ACH Debit" }
+    precondition(contribution?.kind == .savings && contribution?.amount == 25_000)
+    precondition(!items.contains { $0.kind == .income })
+    precondition(items.allSatisfy { $0.card == nil && $0.kind != .reserve })
+    let unselected = plan.paymentSuggestions(from: history)
+    precondition(unselected.first { $0.name == "ACH Debit" }?.kind == .bill)
+    precondition(unselected.contains { $0.name == "ACH Credit" && $0.kind == .income })
   }
 
   // Optional check against only the provider's publicly generated DEMO token.
