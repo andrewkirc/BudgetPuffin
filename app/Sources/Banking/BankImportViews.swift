@@ -119,7 +119,7 @@ struct BridgeSettings: View {
         }
         if feed.linked && !feed.needsToken { mappings }
         Section {
-          Link("Manage or revoke access at Bridge", destination: SimpleFIN.manage)
+          Link("Manage or revoke access in Bridge", destination: SimpleFIN.manage)
           if feed.linked {
             Button("Disconnect this device", role: .destructive) { disconnect = true }
           }
@@ -179,7 +179,7 @@ struct BridgeSettings: View {
         )
         CardNameButton(plan: $plan)
         if feed.accounts.isEmpty {
-          Text("No accounts available. Check access at Bridge and refresh.")
+          Text("No accounts available. Check access in Bridge and refresh.")
         }
         ForEach(feed.accounts) { account in
           VStack(alignment: .leading, spacing: 8) {

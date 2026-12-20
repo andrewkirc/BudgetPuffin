@@ -292,7 +292,7 @@ struct BankSetup: View {
       } else {
         if model.checkingTotal.count > 1 {
           Label(
-            "\(model.checkingTotal.count) checking accounts count as one balance of \(model.checkingTotal.balance.usd). Transfers between them aren’t income or spending.",
+            "\(model.checkingTotal.count) checking accounts count as one balance of \(model.checkingTotal.balance.usd). Matched transfers between them aren’t income or spending.",
             systemImage: "info.circle"
           ).font(.callout).foregroundStyle(Color.subtle)
         }
