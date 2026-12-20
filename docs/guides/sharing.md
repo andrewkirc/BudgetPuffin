@@ -18,7 +18,7 @@ On the receiving device choose **Open a household statement** on the start scree
 
 ## Share through iCloud
 
-Use [builds configured for CloudKit](Distribution.md) on both devices. Sign in to iCloud through the operating system. BudgetPuffin does not ask for an Apple Account password.
+Use [builds configured for CloudKit](../distribution.md) on both devices. Sign in to iCloud through the operating system. BudgetPuffin does not ask for an Apple Account password.
 
 1. In **Statements**, choose **Check iCloud**. Select the member and enter their Apple Account email. Verify the address before confirming **Create invitation**. This saves the reviewed statement to the cardholder’s private iCloud database. The invitation restricts access to one recipient. Apple handles identity checks, including [verification of email addresses](https://developer.apple.com/documentation/cloudkit/ckcontainer/shareparticipant%28foremailaddress%3A%29).
 2. Choose **Send invitation link** and send it to the intended recipient. The recipient opens the link and chooses **Accept invitation**. If the system does not route the link into the app, open **Statements → Have an invitation link?**, paste it and choose **Review invitation**. Accept only invitations you recognize.
@@ -31,7 +31,7 @@ Use [builds configured for CloudKit](Distribution.md) on both devices. Sign in t
 - Both file and cloud paths encode the same versioned statement. The limit is 750,000 bytes and 10,000 combined purchase and payment rows. The app rejects an invalid or oversized statement as a whole.
 - Each member has a random persistent identifier. The app creates a separate custom zone with a single `MemberStatement` record and a [zone-wide private CKShare](https://developer.apple.com/documentation/cloudkit/ckshare). The share has no public access and one read-only participant. No personal budget record belongs in this zone. The owner can delete the entire statement zone. Recipients leave by deleting the share from their shared database, following [Apple’s shared records model](https://developer.apple.com/documentation/cloudkit/shared-records).
 - Automatic publication is off initially. Local preferences record the member identifier, invited participant identifier and last approved record version. Updates check that the member name, recipient and server revision still match. Concurrent changes require review. A change of iCloud account or recovery from a previous save disables automatic publication. This feature shares individual statements, and each device keeps its own personal budget.
-- `sh Tests/run.sh` includes `Tests/SharingChecks.swift`. It checks member isolation, exact allocations, receipts, partial payments, credits, approval changes, file round trips and malformed inputs without using iCloud.
+- `sh app/Tests/run.sh` includes `app/Tests/SharingChecks.swift`. It checks member isolation, exact allocations, receipts, partial payments, credits, approval changes, file round trips and malformed inputs without using iCloud.
 
 ### Signed-device acceptance check
 

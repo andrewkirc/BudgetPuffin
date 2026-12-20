@@ -4,16 +4,9 @@ name: BudgetPuffin
 on:
   pull_request:
     paths: &app-inputs
-      - '*.swift'
-      - '*.plist'
-      - Art/**
-      - Sample receipt.png
+      - app/**
       - LICENSE
-      - build.sh
-      - launch.sh
-      - scripts/**
-      - Tests/**
-      - '!Tests/test_site.py'
+      - .github/workflows/budgetpuffin.yml
   push:
     branches: [main]
     paths: *app-inputs
@@ -28,28 +21,65 @@ jobs:
   checks:
     runs-on: macos-26
     timeout-minutes: 35
+    outputs:
+      release_tag: ${{ steps.release-check.outputs.release_tag }}
+      should_release: ${{ steps.release-check.outputs.should_release }}
     steps:
-      # Cone mode also includes the root files. Skip website media on Mac.
+      # Cone mode also includes root LICENSE while skipping website media and docs.
       - &checkout-app
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           sparse-checkout: |
-            Art
-            Tests
-            scripts
+            app
       - run: xcodebuild -version
-      - run: sh Tests/run.sh
-      - run: python3 scripts/test_signing.py
+      - run: sh app/Tests/run.sh
+      - run: python3 app/scripts/test_signing.py
       - name: Compile CloudKit variants without credentials
         run: |
-          BUDGETPUFFIN_CLOUD=1 ./build.sh mac
-          BUDGETPUFFIN_CLOUD=1 ./build.sh device
+          BUDGETPUFFIN_CLOUD=1 ./app/scripts/build.sh mac
+          BUDGETPUFFIN_CLOUD=1 ./app/scripts/build.sh device
+      - id: release-check
+        name: Determine whether this run should publish a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF: ${{ github.ref }}
+        shell: bash
+        run: |
+          if [[ "$EVENT_NAME" == "push" && "$REF_TYPE" == "tag" ]]; then
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "release_tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          elif [[ "$EVENT_NAME" == "push" && "$REF" == "refs/heads/main" ]]; then
+            version=$(plutil -extract CFBundleShortVersionString raw app/Config/Info.plist)
+            sim_version=$(plutil -extract CFBundleShortVersionString raw app/Config/Simulator.plist)
+            if [[ "$version" != "$sim_version" ]]; then
+              echo "::error::Version mismatch: app/Config/Info.plist has '$version' but app/Config/Simulator.plist has '$sim_version'"
+              exit 1
+            fi
+            if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Version '$version' does not match semantic version format X.Y.Z"
+              exit 1
+            fi
+            tag="v$version"
+            if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" --jq '.ref' 2>/dev/null | grep -Fxq "refs/tags/$tag" || gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              echo "Tag or release $tag already exists; skipping release."
+              echo "should_release=false" >> "$GITHUB_OUTPUT"
+              echo "release_tag=" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+              echo "release_tag=$tag" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "release_tag=" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build Apple Silicon, Simulator and device packages
-        if: github.event_name != 'push' || github.ref_type != 'tag'
-        run: python3 scripts/package.py
+        if: steps.release-check.outputs.should_release != 'true'
+        run: python3 app/scripts/package.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name != 'push' || github.ref_type != 'tag'
+        if: steps.release-check.outputs.should_release != 'true'
         with:
           name: BudgetPuffin-test-packages
           path: .build/distribution/packages/BudgetPuffin-*.zip
@@ -58,7 +88,7 @@ jobs:
 
   distribution:
     needs: checks
-    if: github.event_name == 'push' && github.ref_type == 'tag'
+    if: needs.checks.outputs.should_release == 'true'
     environment: apple-release
     runs-on: macos-26
     timeout-minutes: 60
@@ -75,7 +105,8 @@ jobs:
           MAC_PROFILE_BASE64: ${{ secrets.MAC_PROFILE_BASE64 }}
           MAC_APPLE_ID: ${{ secrets.MAC_APPLE_ID }}
           MAC_APP_PASSWORD: ${{ secrets.MAC_APP_PASSWORD }}
-        run: python3 scripts/package.py --tag "$GITHUB_REF_NAME"
+          RELEASE_TAG: ${{ needs.checks.outputs.release_tag }}
+        run: python3 app/scripts/package.py --tag "$RELEASE_TAG"
       - name: Checksum packaged files
         working-directory: .build/distribution/packages
         run: shasum -a 256 BudgetPuffin-* > SHA256SUMS
@@ -89,7 +120,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: distribution
+    needs: [checks, distribution]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -99,13 +130,22 @@ jobs:
         with:
           name: BudgetPuffin-release
           path: packages
-      - name: Publish verified archives to the existing tag
+      - name: Publish verified archives to release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.checks.outputs.release_tag }}
+          REF_TYPE: ${{ github.ref_type }}
         working-directory: packages
         run: |
           sha256sum --check SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" BudgetPuffin-* SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "BudgetPuffin $GITHUB_REF_NAME" \
-            --notes "[Source for this build](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA) · [MPL 2.0](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/LICENSE) · [Installation](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/Distribution.md). Device ZIPs are build checks only."
+          if [ "$REF_TYPE" = "tag" ]; then
+            gh release create "$RELEASE_TAG" BudgetPuffin-* SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+              --title "BudgetPuffin $RELEASE_TAG" \
+              --notes "[Source for this build](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA) · [MPL 2.0](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/LICENSE) · [Installation](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/distribution.md). Device ZIPs are build checks only."
+          else
+            gh release create "$RELEASE_TAG" BudgetPuffin-* SHA256SUMS \
+              --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes \
+              --title "BudgetPuffin $RELEASE_TAG" \
+              --notes "[Source for this build](https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_SHA) · [MPL 2.0](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/LICENSE) · [Installation](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA/docs/distribution.md). Device ZIPs are build checks only."
+          fi

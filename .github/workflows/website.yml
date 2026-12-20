@@ -6,15 +6,14 @@ on:
     paths:
       - site/**
       # The site tests compare the tour with the app and check documentation links.
-      - Budget.swift
+      - app/Sources/App/Budget.swift
       - README.md
-      - docs/screenshots.md
-      - docs/website.md
-      - Tests/test_site.py
+      - LICENSING.md
+      - docs/**
       - .github/workflows/website.yml
   push:
     branches: [main]
-    paths: ['site/**']
+    paths: ['site/public/**']
 
 permissions:
   contents: read
@@ -34,12 +33,12 @@ jobs:
           persist-credentials: false
       - name: Check website, film and screenshot coverage
         run: |
-          node --check site/app.js
-          python3 Tests/test_site.py
+          node --check site/public/app.js
+          python3 site/tests/test_site.py
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
-          path: site
+          path: site/public
           include-hidden-files: true
 
   deploy:

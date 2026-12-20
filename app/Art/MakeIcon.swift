@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
-// Compile with Coast.swift on macOS to regenerate the app icon from the masthead.
+// Compile with app/Sources/App/Coast.swift on macOS to regenerate the app icon from the masthead.
 import SwiftUI
 
 @main struct MakeIcon {
@@ -14,6 +14,6 @@ import SwiftUI
     let output = ImageRenderer(content: icon)
     let rep = NSBitmapImageRep(cgImage: output.cgImage!)
     try rep.representation(using: .png, properties: [:])!.write(
-      to: URL(fileURLWithPath: "Art/Puffin.png"))
+      to: URL(fileURLWithPath: "app/Art/Puffin.png"))
   }
 }

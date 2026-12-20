@@ -6,45 +6,47 @@
 
 [Browse all 46 screenshots](docs/screenshots.md) · [Run the apps](#run) · [Try the sample](#three-quick-checks-in-the-sample) · [Feature checklist](#feature-checklist)
 
-[![Today on Mac shows a $13.29 Friday allowance, $198 per weekend and a $510 checking shortfall on June 21](site/screens/mac/today.png)](site/screens/mac/today.png)
+[![Today on Mac shows a $13.29 Friday allowance, $198 per weekend and a $510 checking shortfall on June 21](site/public/screens/mac/today.png)](site/public/screens/mac/today.png)
 
 In this fictional household, **$7,392 remains in the spending plan**. A card payment still takes checking **$510 below zero** on June 21. Try a transfer in the forecast to see how much would close the gap.
 
 <p>
-  <a href="site/screens/iphone/today-dark.png"><img width="27%" src="site/screens/iphone/today-dark.png" alt="iPhone in dark mode with weekday and weekend allowances"></a>
-  <a href="site/screens/iphone/receipt.png"><img width="27%" src="site/screens/iphone/receipt.png" alt="iPhone itemizing a $96 dinner with one split per line"></a>
-  <a href="site/screens/ipad/retirement.png"><img width="41%" src="site/screens/ipad/retirement.png" alt="iPad comparing retirement projections and monthly contributions"></a>
+  <a href="site/public/screens/iphone/today-dark.png"><img width="27%" src="site/public/screens/iphone/today-dark.png" alt="iPhone in dark mode with weekday and weekend allowances"></a>
+  <a href="site/public/screens/iphone/receipt.png"><img width="27%" src="site/public/screens/iphone/receipt.png" alt="iPhone itemizing a $96 dinner with one split per line"></a>
+  <a href="site/public/screens/ipad/retirement.png"><img width="41%" src="site/public/screens/ipad/retirement.png" alt="iPad comparing retirement projections and monthly contributions"></a>
 </p>
 
 On **iPhone**, check today's allowance or split a dinner receipt by item. On **iPad**, change contributions and compare two retirement projections. Select any screenshot to see it at full size.
 
-[Banking](Banking.md) · [Household statements](Sharing.md) · [Encrypted backups](Backup.md) · [Builds and releases](Distribution.md) · [Implementation plan](Implementation%20plan.md)
+[Banking](docs/guides/banking.md) · [Household statements](docs/guides/sharing.md) · [Encrypted backups](docs/guides/backup.md) · [Builds and releases](docs/distribution.md) · [Documentation index](docs/README.md)
 
 ## First launch
 
-**Upgrading from an earlier preview?** The new app and iCloud container IDs keep this installation separate. [Export an encrypted backup](Backup.md) in the old app and save its recovery code. Import it on the new welcome screen before starting a budget. Keep the old app until you verify your balances and review any existing shares.
+**Upgrading from an earlier preview?** The new app and iCloud container IDs keep this installation separate. [Export an encrypted backup](docs/guides/backup.md) in the old app and save its recovery code. Import it on the new welcome screen before starting a budget. Keep the old app until you verify your balances and review any existing shares.
 
 - **Start my budget** creates a blank personal budget with the local calendar. Enter a monthly spending target, opening checking balance and household names. Add checking bills and income in **Cash flow → Schedules**. Select **Card payments** to set manual starting debt and payment dates.
 - **Activity → Connect accounts** connects directly to SimpleFIN Bridge. A Bridge account and supported institution are required. Paste a single-use token in the app and confirm which USD accounts to import. The access URL stays in Keychain. Apple Card CSV import and manual entry work without Bridge.
 - **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in the profile menu or **More** to leave it. Only sample edits reset on quit.
 - **Import encrypted backup** opens a separate copy on a device without an existing budget. **Open a household statement** lets a recipient review their own shares without setting up a budget.
 
-[Welcome screen](site/screens/iphone/welcome.png) · [SimpleFIN setup](site/screens/ipad/simplefin.png) · [Posted charges](site/screens/iphone/activity-posted.png) · [Household balances](site/screens/mac/household.png) · [Weekend trip ledger](site/screens/ipad/group-ledgers.png)
+[Welcome screen](site/public/screens/iphone/welcome.png) · [SimpleFIN setup](site/public/screens/ipad/simplefin.png) · [Posted charges](site/public/screens/iphone/activity-posted.png) · [Household balances](site/public/screens/mac/household.png) · [Weekend trip ledger](site/public/screens/ipad/group-ledgers.png)
 
 ## Run
 
 Use Apple Silicon, Xcode with macOS and iPhone Simulator SDKs, and the installed iOS 27.0 runtime for the assigned devices. Run from this checkout.
 
 ```sh
-sh Tests/run.sh
-./build.sh mac
-./launch.sh mac
-./build.sh sim
-./launch.sh phone
-./launch.sh tablet
+sh app/Tests/run.sh
+./app/scripts/build.sh mac
+./app/scripts/launch.sh mac
+./app/scripts/build.sh sim
+./app/scripts/launch.sh phone
+./app/scripts/launch.sh tablet
 ```
 
-The script uses Swift 5 language mode and ad hoc signs local apps. The minimum targets are macOS 15 and iOS/iPadOS 18. Products and caches live under `.build/budgetpuffin/`. No Xcode project, external packages or Apple Developer account are needed to run locally. `./build.sh device` cross-compiles the universal device app. A physical device requires provisioning. The [app workflow](.github/workflows/budgetpuffin.yml) builds app changes and produces a GitHub Release for version tags. The [website workflow](.github/workflows/website.yml) publishes validated changes to `site/` on `main`. See [installation, signing and notarization](Distribution.md).
+Root `Makefile` shortcuts are also available: `make test`, `make mac`, `make sim`, `make launch-mac` and `make test-site`.
+
+The script uses Swift 5 language mode and ad hoc signs local apps. The minimum targets are macOS 15 and iOS/iPadOS 18. Products and caches live under `.build/budgetpuffin/`. No Xcode project, external packages or Apple Developer account are needed to run locally. `./app/scripts/build.sh device` cross-compiles the universal device app. A physical device requires provisioning. The [app workflow](.github/workflows/budgetpuffin.yml) builds app changes and produces a GitHub Release when a new version is merged to `main` or tagged. The [website workflow](.github/workflows/website.yml) publishes validated changes to `site/public/` on `main`. See [installation, signing and notarization](docs/distribution.md).
 
 | Target | Bundle ID | Assigned simulator |
 | --- | --- | --- |
@@ -52,7 +54,7 @@ The script uses Swift 5 language mode and ad hoc signs local apps. The minimum t
 | iPhone 17 | local.budgetpuffin.mobile | 2E54381E-7DE2-48B1-A440-D5AC808EA89E |
 | iPad Air 11-inch (M4) | local.budgetpuffin.mobile | 519F7058-8788-4C81-A548-9E078206CF07 |
 
-The launch helper installs on the specified simulator only. On Xcode 27, select that device in Device Hub to view its screen. Use **Switch to compact window** for a separate window. To run on another machine, replace the two UDIDs in your local launch script with your own simulator IDs.
+The launch helper installs on the specified simulator only. On Xcode 27, select that device in Device Hub to view its screen. Use **Switch to compact window** for a separate window. To run on another machine, replace the two UDIDs in your local `app/scripts/launch.sh` with your own simulator IDs.
 
 ## Three quick checks in the sample
 
@@ -89,16 +91,16 @@ On Mac, ⌘U opens or refreshes the bank connection in a personal budget and sim
 
 ## Storage and sharing
 
-Each device stores one personal budget. CryptoKit encrypts it with AES-GCM using a local Keychain key. Atomic saves preserve one previous encrypted revision. If opening fails, the app offers retry and recovery where possible. It will not silently replace a budget. Export an [encrypted backup](Backup.md) before changing builds or devices. A signed sandboxed Mac build and the local development build can use different storage locations.
+Each device stores one personal budget. CryptoKit encrypts it with AES-GCM using a local Keychain key. Atomic saves preserve one previous encrypted revision. If opening fails, the app offers retry and recovery where possible. It will not silently replace a budget. Export an [encrypted backup](docs/guides/backup.md) before changing builds or devices. A signed sandboxed Mac build and the local development build can use different storage locations.
 
-Read-only household statements are private by default. A manually exported statement file is readable by anyone with a copy. [CloudKit invitations](Sharing.md) require signed builds and a configured container. Each participant sees only the statement for which they were invited. The full personal budget and bank connection are local to each device.
+Read-only household statements are private by default. A manually exported statement file is readable by anyone with a copy. [CloudKit invitations](docs/guides/sharing.md) require signed builds and a configured container. Each participant sees only the statement for which they were invited. The full personal budget and bank connection are local to each device.
 
 ## Verification
 
-`sh Tests/run.sh` runs eight offline Swift suites covering planning, allocations, receipt parsing, sample banking, forecasts, personal persistence, member privacy, encrypted backups, SimpleFIN and CSV import. `sh Tests/feed.sh --demo` additionally exercises the [public Bridge demo](https://beta-bridge.simplefin.org/info/developers) without a personal token. It requires network access and is excluded from CI.
+`sh app/Tests/run.sh` runs eight offline Swift suites covering planning, allocations, receipt parsing, sample banking, forecasts, personal persistence, member privacy, encrypted backups, SimpleFIN and CSV import. `sh app/Tests/feed.sh --demo` additionally exercises the [public Bridge demo](https://beta-bridge.simplefin.org/info/developers) without a personal token. It requires network access and is excluded from CI.
 
-Native QA included Mac and simulator launches, encrypted save and reopen, and the synthetic $96 dinner and $186.50 grocery match. Compare the [current screenshot gallery](docs/screenshots.md) with the [original prototype captures](prototype-renders). The optional `REVIEW=1` builds use isolated temporary budget data. Launch with `storage-check` to verify Keychain storage, `live-check Activity` to review groceries, `live-check resolve` to match them or `live-check bridge` to see the connection form. Review hooks are excluded from normal builds.
+Native QA included Mac and simulator launches, encrypted save and reopen, and the synthetic $96 dinner and $186.50 grocery match. Compare the [current screenshot gallery](docs/screenshots.md) with the [original prototype captures](docs/archive/prototype-renders). The optional `REVIEW=1` builds use isolated temporary budget data. Launch with `storage-check` to verify Keychain storage, `live-check Activity` to review groceries, `live-check resolve` to match them or `live-check bridge` to see the connection form. Review hooks are excluded from normal builds.
 
-Personal bank coverage, physical-device camera capture, signed distribution, notarization and delivery between two Apple Accounts need separate verification with the relevant accounts and hardware. The [release guide](Distribution.md) lists the required configuration.
+Personal bank coverage, physical-device camera capture, signed distribution, notarization and delivery between two Apple Accounts need separate verification with the relevant accounts and hardware. The [release guide](docs/distribution.md) lists the required configuration.
 
-[Website and publishing](docs/website.md) · [Historical calculation background](Planning%20guide.md) · [Feature history](Feature%20map.md) · [Bank research](Bank%20sync%20research.md) · [Product](PRODUCT.md) · [Design](DESIGN.md)
+[Website and publishing](docs/website.md) · [Historical calculation background](docs/archive/planning-guide.md) · [Feature history](docs/archive/feature-map.md) · [Bank research](docs/archive/bank-sync-research.md) · [Delivery plan](docs/archive/implementation-plan.md) · [Product](docs/product.md) · [Design](docs/design.md)

@@ -1,6 +1,6 @@
 # BudgetPuffin planning and events
 
-> **Historical reference.** This guide describes the original Mac prototype. For current Mac, iPhone and iPad workflows, sample totals, simulations and limits, see the [current checklist](README.md).
+> **Historical reference.** This guide describes the original Mac prototype. For current Mac, iPhone and iPad workflows, sample totals, simulations and limits, see the [current checklist](../../README.md).
 
 The local Mac prototype opens on Daily spending. Planning and Events are in the sidebar. Everything uses the December 18, 2026 demo clock. The repository uses fictional amounts. Keep any build made with private inputs on your own Mac. Quitting or resetting the demo discards changes. Starting a daily spending scenario resets the spending and checking model, including linked checking and card values, while preserving the separate planning inputs and events.
 
@@ -30,7 +30,7 @@ The app reads no workbook at runtime. It uses local sample data, simulated card 
 
 ## Verification
 
-Run `sh Tests/run.sh` from this directory for the model checks. Run `./build.sh` to rebuild the Apple Silicon app with Xcode. The native UI and Apple Vision checks below were separate local smoke tests.
+Run `sh app/Tests/run.sh` from this directory for the model checks. Run `./app/scripts/build.sh` to rebuild the Apple Silicon app with Xcode. The native UI and Apple Vision checks below were separate local smoke tests.
 
 - Checked cash eligibility, goal rounding and pooling, individual totals adding to household totals, and the hold-to-post transition. The original spending, household, receipt allocation, recurring expense match and checking regressions passed.
 - Checked interest and principal, zero APR, inadequate payments and partial years. Compared the retirement projection to an independent annuity-due calculation. Checked stop ages, inflation, one-time adjustments, prepaid bills and benefit caps.

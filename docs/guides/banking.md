@@ -30,4 +30,4 @@ The app accepts HTTPS claims and access URLs from Bridge and its beta host only.
 
 **Activity → Manage → Disconnect this device** removes the local key and retains recorded balances and transactions. To revoke authorization, also sign in at [Bridge](https://bridge.simplefin.org/) and disable this app's token. If a claim fails, disable the token and generate a fresh one. For a single bank's authentication error, renew that institution's access in Bridge and refresh.
 
-Run `sh Tests/feed.sh` for offline fixtures. The optional `sh Tests/feed.sh --demo` checks a freshly generated public Bridge demo token in memory. It uses no personal accounts or Keychain entries.
+Run `sh app/Tests/feed.sh` for offline fixtures. The optional `sh app/Tests/feed.sh --demo` checks a freshly generated public Bridge demo token in memory. It uses no personal accounts or Keychain entries.
