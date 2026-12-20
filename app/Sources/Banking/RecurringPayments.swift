@@ -33,6 +33,7 @@ extension Plan {
         cardByAccount[accountID] = card
       }
     }
+    // Transfers-only accounts: savings plus any investment or retirement accounts.
     let savingsIDs = savings.subtracting(feed.mapping.keys)
     let relevantAccounts = Set(cardByAccount.keys).union(savingsIDs).union(
       checkingID.map { [$0] } ?? [])

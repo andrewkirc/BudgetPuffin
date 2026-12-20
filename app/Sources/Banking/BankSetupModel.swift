@@ -10,8 +10,11 @@ extension BankAccount {
   var selectable: Bool { currency == "USD" && issue == nil }
 }
 
+// Savings and investment accounts are information-only. They are never mapped,
+// so their balances, holdings and own activity stay out of the budget. Setup only
+// uses their history to recognize transfers with checking.
 enum BankUse: Hashable {
-  case skip, checking, savings, newCard
+  case skip, checking, savings, investment, newCard
   case card(Card)
 
   init(_ destination: BankDestination) {
@@ -226,8 +229,12 @@ enum BankUse: Hashable {
         window: DateInterval(start: startOfHistory, end: middle.addingTimeInterval(1)), now: now)
       let batch = try await fetch(window: DateInterval(start: middle, end: now), now: now)
       plan.feed.attempts = draft.feed.attempts
-      let savings = Set(choices.compactMap { $0.value == .savings ? $0.key : nil })
-      let selected = savings.union(plan.feed.mapping.keys)
+      // Investment and retirement accounts follow the same transfers-only path as
+      // savings. A contribution from checking is money set aside, and a withdrawal
+      // into checking isn't income. Neither is a bill, card debt or spendable cash.
+      let transfers = Set(
+        choices.compactMap { [.savings, .investment].contains($0.value) ? $0.key : nil })
+      let selected = transfers.union(plan.feed.mapping.keys)
       for response in [earlier, batch] {
         if let issue = response.accounts.first(where: { selected.contains($0.id) && !$0.selectable }
         )?.issue {
@@ -270,7 +277,7 @@ enum BankUse: Hashable {
         }
         self.pendingAccess = nil
       }
-      onReady(plan, rows, savings)
+      onReady(plan, rows, transfers)
     } catch {
       report(error)
     }

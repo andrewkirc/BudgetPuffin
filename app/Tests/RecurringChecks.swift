@@ -11,6 +11,7 @@ import Foundation
     verifyAddAnotherBankAndNoOverwrite()
     verifyFarFutureSharedCardsAndOverflowProtection()
     verifyNormalizedNameReconciliationAndControls()
+    verifyInvestmentTransfers()
     print("Recurring payment detection, review application, midmonth and overflow checks passed")
   }
 
@@ -1152,4 +1153,130 @@ import Foundation
         && guardBudget.income == 210_000)
     precondition(guardCtrl.flows.contains { $0.name == "ACME PAYROLL" && $0.date == jul10 })
   }
+
+  // Investment and retirement accounts are transfers-only, like savings. Setup
+  // passes their IDs in the same set. Descriptions stay neutral here so that
+  // only the account choice, not a brokerage word, changes the result.
+  static func verifyInvestmentTransfers() {
+    let today = makeDate(2027, 3, 15)
+    var p = Plan.personal(on: today)
+    p.feed.linked = true
+    p.feed.accounts = [
+      BankAccount(
+        id: "chk", name: "Checking", currency: "USD", balance: 300_000, available: nil,
+        updated: today)
+    ]
+    precondition(p.mapBank(["chk": .checking]))
+    let before = p.currentChecking
+
+    var rows = [BankTransaction]()
+    for (month, day) in [(1, 5), (2, 5), (3, 5)] {
+      // Two accounts receive the same amount on the same day. Each checking
+      // debit may pair with only one deposit.
+      rows += [
+        tx("n\(month)", account: "chk", date: makeDate(2027, month, day),
+          name: "Northwind Debit", amount: -20_000),
+        tx("s\(month)", account: "chk", date: makeDate(2027, month, day),
+          name: "Southwind Debit", amount: -20_000),
+        // Same day and amount, but no third deposit. Sorts last, so it would take
+        // a deposit only if one could pair twice.
+        tx("t\(month)", account: "chk", date: makeDate(2027, month, day),
+          name: "Tailwind Debit", amount: -20_000),
+        tx("ira\(month)", account: "ira", date: makeDate(2027, month, day + 2),
+          name: "Deposit", amount: 20_000),
+        tx("brk\(month)", account: "brk", date: makeDate(2027, month, day + 3),
+          name: "Deposit", amount: 20_000),
+      ]
+      // Savings stays transfers-only alongside investments.
+      rows += [
+        tx("e\(month)", account: "chk", date: makeDate(2027, month, 10),
+          name: "Eastwind Debit", amount: -10_000),
+        tx("sv\(month)", account: "sav", date: makeDate(2027, month, 11),
+          name: "Credit", amount: 10_000),
+      ]
+      // Everything below falls after the 11th. March rows would be in the future.
+      if month == 3 { continue }
+      // A withdrawal leaves the brokerage before it reaches checking.
+      rows += [
+        tx("wd\(month)", account: "brk", date: makeDate(2027, month, 17),
+          name: "Withdrawal", amount: -30_000),
+        tx("wc\(month)", account: "chk", date: makeDate(2027, month, 20),
+          name: "Westwind Credit", amount: 30_000),
+      ]
+      // Activity inside investment accounts never becomes a suggestion.
+      rows += [
+        tx("div\(month)", account: "brk", date: makeDate(2027, month, 12),
+          name: "Dividend Received", amount: 1_234),
+        tx("buy\(month)", account: "brk", date: makeDate(2027, month, 13),
+          name: "Market Buy", amount: -20_000),
+        tx("emp\(month)", account: "k401", date: makeDate(2027, month, 15),
+          name: "Employer Match", amount: 15_000),
+        tx("fee\(month)", account: "k401", date: makeDate(2027, month, 25),
+          name: "Advisory Fee", amount: -500),
+      ]
+      // Same amount as a contribution, but nothing arrives in an investment.
+      rows += [
+        tx("g\(month)", account: "chk", date: makeDate(2027, month, 26),
+          name: "Gym Debit", amount: -20_000)
+      ]
+    }
+
+    func item(_ list: [PaymentSuggestion], _ name: String) -> PaymentSuggestion? {
+      list.first { $0.name == name }
+    }
+
+    // Unselected, the same history looks like bills and income.
+    let skipped = p.paymentSuggestions(from: rows)
+    precondition(item(skipped, "Northwind Debit")?.kind == .bill)
+    precondition(item(skipped, "Southwind Debit")?.kind == .bill)
+    precondition(item(skipped, "Westwind Credit")?.kind == .income)
+
+    let investments: Set<String> = ["ira", "brk", "k401"]
+    let found = p.paymentSuggestions(from: rows, savings: investments.union(["sav"]))
+    for name in ["Northwind Debit", "Southwind Debit"] {
+      let contribution = item(found, name)!
+      precondition(
+        contribution.kind == .savings && contribution.amount == 20_000
+          && contribution.frequency == .monthly && contribution.included
+          && contribution.date == makeDate(2027, 4, 5))
+      precondition(contribution.history.allSatisfy { $0.account == "chk" })
+    }
+    precondition(item(found, "Eastwind Debit")?.kind == .savings)
+    precondition(item(found, "Gym Debit")?.kind == .bill)
+    precondition(item(found, "Tailwind Debit")?.kind == .bill)
+    // A withdrawal into checking is not income or a bill.
+    precondition(item(found, "Westwind Credit") == nil)
+    precondition(!found.contains { $0.kind == .income })
+    for name in ["Deposit", "Withdrawal", "Credit", "Dividend Received", "Market Buy",
+      "Employer Match", "Advisory Fee"]
+    {
+      precondition(item(found, name) == nil, "Should omit \(name)")
+    }
+    precondition(found.allSatisfy { $0.kind != .reserve && $0.kind != .payoff && $0.card == nil })
+    precondition(found.flatMap(\.history).allSatisfy { $0.account == "chk" })
+
+    // Only investment accounts selected: savings transfers revert to a bill.
+    let onlyInvestments = p.paymentSuggestions(from: rows, savings: investments)
+    precondition(item(onlyInvestments, "Northwind Debit")?.kind == .savings)
+    precondition(item(onlyInvestments, "Eastwind Debit")?.kind == .bill)
+
+    // A mapped account can't also be a transfers-only account.
+    let mapped = p.paymentSuggestions(from: rows, savings: ["chk"])
+    precondition(
+      mapped.map { "\($0.kind)\($0.name)\($0.amount)" }
+        == skipped.map { "\($0.kind)\($0.name)\($0.amount)" })
+
+    // Applying the review adds set-asides only. Nothing becomes card debt or
+    // spendable cash, and today's checking balance doesn't move.
+    var applied = p
+    let schedules = applied.schedules.count
+    applied.applyReviewedPayments(found)
+    precondition(applied.charges.isEmpty && applied.rules.count == p.rules.count)
+    precondition(applied.cards == p.cards && applied.feed.mapping == ["chk": .checking])
+    precondition(applied.currentChecking == before)
+    let added = applied.schedules.dropFirst(schedules).map(\.rule)
+    precondition(added.count == 5 && added.allSatisfy { $0.amount < 0 })
+    precondition(!added.contains { $0.name == "Westwind Credit" })
+  }
+
 }
