@@ -137,7 +137,7 @@ extension Workspace {
       } else {
         Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
         line("Checking cushion", p.minimumChecking.usd)
-        if let amount = p.feed.account(for: .checking)?.available {
+        if let amount = p.feed.checkingAvailable {
           Toggle("Use available balance · \(amount.usd)", isOn: $p.useAvailable)
         }
         line("Checking", p.currentChecking.usd)

@@ -152,14 +152,23 @@ extension AutomaticBudget {
     let weekendPercent = min(100, max(0, plan.weekendPercent))
 
     let availableAccountBalance =
-      plan.useAvailable ? plan.feed.account(for: .checking)?.available : nil
+      plan.useAvailable ? plan.feed.checkingAvailable : nil
     let useAvailableBalance = availableAccountBalance != nil
     let startingChecking = availableAccountBalance ?? plan.currentChecking
 
     // Gather checking transactions recorded from the feed (kept across disconnect/backups).
+    // Transfers between checking accounts stay in the combined balance, so both
+    // sides are left out. A pair with a side the user matched to a schedule stays in.
+    let transferPairs = checkingTransfers(
+      in: plan.feed.records.values.filter { $0.status == .checking }.map(\.transaction),
+      pool: plan.feed.checkingPool
+    ).filter {
+      plan.feed.checkingMatches[$0.out.id] == nil && plan.feed.checkingMatches[$0.in.id] == nil
+    }
+    let transfers = Set(transferPairs.flatMap { [$0.out.id, $0.in.id] })
     let checkingEntries: [CheckingEntry] = plan.feed.records.values.compactMap { record in
       guard record.status == .checking, record.transaction.amount != 0,
-        record.transaction.amount != Int.min
+        record.transaction.amount != Int.min, !transfers.contains(record.id)
       else { return nil }
       let day = cal.startOfDay(for: record.transaction.date)
       guard day <= today else { return nil }
@@ -200,6 +209,16 @@ extension AutomaticBudget {
     var income = 0
     var bills = 0
     var events = [CashEvent]()
+    // A posted arrival is already in the receiving balance while a pending
+    // departure is not yet out of the sending one. Hold that amount today.
+    for pair in transferPairs
+    where pair.out.pending && !pair.in.pending && !useAvailableBalance
+      && cal.startOfDay(for: pair.out.date) <= today
+    {
+      events.append(
+        CashEvent(
+          date: today, name: "Pending · " + pair.out.name, amount: pair.out.amount, schedule: nil))
+    }
     var overdue = [Booking]()
     var consumedTxIDs = Set<String>()
     var handledOccKeys = Set<String>()

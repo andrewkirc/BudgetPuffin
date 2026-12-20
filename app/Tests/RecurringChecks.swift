@@ -17,6 +17,7 @@ import Foundation
     verifyReclassifiedPaymentIsNotCountedTwice()
     verifyInvestmentTransfers()
     try verifyLoanRepaymentsAndDraws()
+    verifyMultipleChecking()
     print("Recurring payment detection, review application, midmonth and overflow checks passed")
   }
 
@@ -206,6 +207,73 @@ import Foundation
     precondition(reloaded.feed.loans == ["loan"])
     reloaded.feed.disconnect()
     precondition(reloaded.feed.loans.isEmpty)
+  }
+
+  // A second checking account joins the first. Synthetic history only.
+  static func verifyMultipleChecking() {
+    var (plan, _, _) = makeBankFirstPlan()
+    let joint = BankAccount(
+      id: "joint", name: "Harbor CU · Joint checking", currency: "USD", balance: 90_000,
+      available: nil, updated: juneDay(1))
+    plan.feed.accounts.append(joint)
+    var mapping = plan.feed.mapping
+    mapping["joint"] = .checking
+    precondition(plan.mapBank(mapping) && plan.checking == 398_000)
+
+    var rows = bankFirstHistory()
+    var seq = 0
+    func add(
+      _ account: String, _ name: String, _ days: [Int], _ amount: Int, payment: Bool = false
+    ) {
+      for day in days {
+        seq += 1
+        rows.append(
+          tx("m\(seq)", account: account, date: juneDay(day), name: name, amount: amount,
+            payment: payment))
+      }
+    }
+    // The paycheck is split between the two accounts on the same days.
+    add("joint", "Harbor Studio payroll", [-79, -65, -51, -37, -23, -9], 50_000)
+    // A monthly move between them must not look like a bill or income.
+    add("bank", "Online transfer to checking", [-70, -40, -10], -20_000)
+    add("joint", "Transfer from checking", [-70, -40, -10], 20_000)
+    // The joint account pays a bill and a card payment.
+    add("joint", "Water utility", [-80, -50, -20], -4_000)
+    add("joint", "Card payment", [-3], -12_000)
+    add("card", "Payment received", [-3], 12_000, payment: true)
+
+    let found = plan.paymentSuggestions(from: rows, savings: ["save"])
+    let payroll = found.filter { $0.name == "Harbor Studio payroll" }
+    precondition(payroll.count == 2 && payroll.allSatisfy { $0.kind == .income })
+    precondition(Set(payroll.map(\.amount)) == [250_000, 50_000])
+    precondition(payroll.allSatisfy { $0.frequency == .biweekly && $0.history.count == 6 })
+    let water = found.first { $0.name == "Water utility" }
+    precondition(water?.kind == .bill && water?.amount == 4_000 && water?.frequency == .monthly)
+    let moved = Set(rows.filter { $0.name.contains("transfer") || $0.name.contains("Transfer") }
+      .filter { $0.account == "joint" || $0.name == "Online transfer to checking" }.map(\.id))
+    precondition(moved.count == 6)
+    precondition(!found.contains { item in item.history.contains { moved.contains($0.id) } })
+    let jointPayment = rows.first { $0.account == "joint" && $0.name == "Card payment" }!
+    precondition(
+      !found.contains { $0.kind != .payoff && $0.history.contains { $0.id == jointPayment.id } })
+    // The first account's own suggestions are unchanged.
+    let rent = found.first { $0.name == "Cedar Hill rent" }
+    precondition(rent?.amount == 160_000 && rent?.frequency == .monthly)
+
+    // Applying the split paycheck makes two schedules. When this period's two
+    // deposits post, each counts once against its own schedule.
+    plan.applyReviewedPayments(payroll)
+    let pay = plan.schedules.filter { $0.rule.name == "Harbor Studio payroll" }
+    precondition(pay.count == 2 && Set(pay.map(\.rule.amount)) == [250_000, 50_000])
+    precondition(plan.automaticBudget!.income == 600_000)
+    plan.today = juneDay(6)
+    plan.receiveTransactions(
+      [
+        tx("d1", account: "bank", date: juneDay(5), name: "Harbor Studio payroll", amount: 250_000),
+        tx("d2", account: "joint", date: juneDay(5), name: "Harbor Studio payroll", amount: 50_000),
+      ], for: .checking)
+    let paid = plan.automaticBudget!
+    precondition(paid.income == 600_000 && plan.overdueCash.isEmpty)
   }
 
   static func verifyBankFirstFixture() {
