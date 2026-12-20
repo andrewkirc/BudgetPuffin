@@ -18,6 +18,7 @@ import Foundation
     verifyInvestmentTransfers()
     try verifyLoanRepaymentsAndDraws()
     verifyMultipleChecking()
+    verifyLoanFromSecondChecking()
     print("Recurring payment detection, review application, midmonth and overflow checks passed")
   }
 
@@ -274,6 +275,52 @@ import Foundation
       ], for: .checking)
     let paid = plan.automaticBudget!
     precondition(paid.income == 600_000 && plan.overdueCash.isEmpty)
+  }
+
+  // Integration of a loan with several checking accounts. A repayment from the
+  // second account is one bill, and a move between checking accounts is neither
+  // a loan payment, a bill nor income. Synthetic history only.
+  static func verifyLoanFromSecondChecking() {
+    var (plan, _, _) = makeBankFirstPlan(includeCoast: false)
+    let today = juneDay(1)
+    plan.feed.accounts += [
+      BankAccount(
+        id: "joint", name: "Harbor CU · Joint checking", currency: "USD", balance: 90_000,
+        available: nil, updated: today),
+      BankAccount(
+        id: "loan", name: "Juniper Lending · Auto loan", currency: "USD",
+        balance: -1_250_000, available: nil, updated: today),
+    ]
+    var mapping = plan.feed.mapping
+    mapping["joint"] = .checking
+    precondition(plan.mapBank(mapping))
+    plan.feed.setLoans(["loan"])
+    precondition(plan.feed.loans == ["loan"] && plan.feed.checkingIDs.contains("joint"))
+
+    var rows = [BankTransaction]()
+    var seq = 0
+    func add(_ account: String, _ name: String, _ days: [Int], _ amount: Int) {
+      for day in days {
+        seq += 1
+        rows.append(
+          tx("x\(seq)", account: account, date: juneDay(day), name: name, amount: amount))
+      }
+    }
+    add("bank", "Harbor Studio payroll", [-79, -65, -51, -37, -23, -9], 250_000)
+    add("joint", "Online transfer", [-75, -44, -14], -35_500)
+    add("loan", "Payment received", [-74, -43, -13], 35_500)
+    add("bank", "Online transfer to checking", [-70, -40, -10], -20_000)
+    add("joint", "Transfer from checking", [-70, -40, -10], 20_000)
+
+    let found = plan.paymentSuggestions(from: rows)
+    let repayment = found.filter { $0.kind == .bill && $0.amount == 35_500 }
+    precondition(
+      repayment.count == 1 && repayment[0].included && !repayment[0].uncertain
+        && repayment[0].history.count == 3
+        && repayment[0].history.allSatisfy { $0.account == "joint" })
+    precondition(!found.contains { $0.history.contains { $0.account == "loan" } })
+    precondition(!found.contains { $0.amount == 20_000 })
+    precondition(found.contains { $0.kind == .income && $0.name == "Harbor Studio payroll" })
   }
 
   static func verifyBankFirstFixture() {

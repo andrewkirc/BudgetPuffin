@@ -83,6 +83,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     await verifyInvestmentSetup()
     try await verifyLoanSetup()
     await verifySuggestions()
+    await verifyCombinedChoices()
     print("SimpleFIN, reconciliation and Apple Card CSV fixtures passed")
     if CommandLine.arguments.contains("--demo") { try await publicDemo() }
   }
@@ -1178,6 +1179,48 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(refreshing.newAccounts == [added.id] && refreshing.choices[added.id] == .skip)
     precondition(refreshing.selectionIssue == nil && refreshing.checkingTotal == (2, 2000))
     precondition(refreshing.draft.feed.mapping.isEmpty && refreshing.draft.feed.records.isEmpty)
+  }
+
+  // Integration of several checking accounts, Investment and Loan. Bank-wide
+  // choices leave those per-account choices alone. Offline, synthetic accounts.
+  @MainActor static func verifyCombinedChoices() async {
+    func account(_ id: String, _ name: String) -> BankAccount {
+      BankAccount(
+        id: id, name: "Sample · \(name)", currency: "USD", balance: 0, available: nil,
+        updated: now, institution: "Sample")
+    }
+    let joint = account("1", "Joint Checking")
+    let personal = account("2", "Personal Checking")
+    let loan = account("3", "Auto Loan")
+    let brokerage = account("4", "Brokerage")
+    let rewards = account("5", "Rewards")
+    var plan = Plan.personal(on: now)
+    plan.feed.linked = true
+    plan.feed.accounts = [joint, personal, loan, brokerage, rewards]
+    let setup = BankSetupModel(
+      client: SimpleFIN { _ in preconditionFailure() }, vault: MemoryVault())
+    setup.start(plan)
+    // Loans and investments are never guessed from a name.
+    precondition(
+      setup.choices == [
+        joint.id: .checking, personal.id: .checking, loan.id: .skip, brokerage.id: .skip,
+        rewards.id: .skip,
+      ])
+    setup.choose(.loan, for: loan)
+    setup.choose(.investment, for: brokerage)
+    setup.chooseAll(.savings, at: "Sample")
+    precondition(
+      setup.choices == [
+        joint.id: .checking, personal.id: .checking, loan.id: .loan,
+        brokerage.id: .investment, rewards.id: .savings,
+      ])
+    precondition(setup.selectionIssue == nil && setup.checkingTotal.count == 2)
+    setup.chooseAll(.newCard, at: "Sample")
+    precondition(setup.choices[loan.id] == .loan && setup.choices[brokerage.id] == .investment)
+    // Skip all is the one bank-wide choice that clears them, and then checking is missing.
+    setup.chooseAll(.skip, at: "Sample")
+    precondition(setup.choices.values.allSatisfy { $0 == .skip })
+    precondition(setup.selectionIssue != nil && setup.draft.feed.mapping.isEmpty)
   }
 
   // Optional check against only the provider's publicly generated DEMO token.
