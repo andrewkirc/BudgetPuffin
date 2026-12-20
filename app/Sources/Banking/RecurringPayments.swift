@@ -17,6 +17,13 @@ struct PaymentSuggestion: Identifiable {
   var history = [BankTransaction]()
   var card: Card? = nil
   var variable = false
+  var incomeAccount: String? {
+    guard kind == .income, let first = history.first,
+      history.allSatisfy({ $0.account == first.account })
+    else { return nil }
+    return first.account
+  }
+
   // The selected savings account this suggestion's bank evidence points to, if any.
   var account: String? = nil
   // Why the suggestion needs a closer look, shown in review.
@@ -259,6 +266,8 @@ extension Plan {
       $0.amount > 0 && $0.reversalOf == nil && !reversedChargeIDs.contains($0.id)
     }
 
+    // Suggestions in one review can be distinct payments with identical terms.
+    let priorSchedules = schedules
     for suggestion in suggestions {
       switch suggestion.kind {
       case .payoff:
@@ -281,6 +290,7 @@ extension Plan {
         let requested = cal.startOfDay(for: suggestion.date)
         let key = normalizedRecurringName(name)
 
+        let account = suggestion.incomeAccount
         if feed.checkingLinked {
           // Linked checking already imported current-period posted actuals via receiveBank.
           // Schedule only upcoming occurrences so past entries never inflate or double count.
@@ -295,7 +305,7 @@ extension Plan {
             occurrenceDate: start,
             frequency: suggestion.frequency,
             historyIDs: Set(suggestion.history.map(\.id)),
-            in: postedChecking,
+            in: postedChecking.filter { account == nil || $0.account == account },
             periodStart: periodFloor,
             today: currentDay)
           {
@@ -308,6 +318,7 @@ extension Plan {
 
           guard
             !hasEquivalentSchedule(
+              in: priorSchedules, account: account,
               key: key, signedAmount: signedAmount, start: start, frequency: suggestion.frequency)
           else { continue }
 
@@ -318,7 +329,7 @@ extension Plan {
             frequency: suggestion.frequency,
             until: max(limit, start),
             active: true)
-          schedules.append(CashSchedule(rule: rule))
+          schedules.append(CashSchedule(rule: rule, incomeAccount: account))
         } else {
           // Unlinked / manual checking: occurrences in periodStart..<today already landed in
           // today's opening checking balance. Record them once in cleared + cashHistory with
@@ -337,6 +348,7 @@ extension Plan {
 
           guard
             !hasEquivalentSchedule(
+              in: priorSchedules, account: account,
               key: key, signedAmount: signedAmount, start: start, frequency: suggestion.frequency)
           else { continue }
 
@@ -1005,36 +1017,46 @@ private struct CheckingGroupKey: Hashable {
 }
 
 extension Plan {
+  // Preserve legacy name matching for manual schedules and disconnected accounts.
+  private func matchesIncomeAccount(_ schedule: CashSchedule, _ account: String?) -> Bool {
+    guard let account, let source = schedule.incomeAccount, feed.checkingIDs.contains(source)
+    else { return true }
+    return source == account
+  }
+
   private func hasExistingScheduleMatching(
+    account: String? = nil,
     key: String,
     inflow: Bool,
     date: Date,
     frequency: Frequency
   ) -> Bool {
     schedules.contains { existing in
-      existing.rule.amount != 0
+      matchesIncomeAccount(existing, account) && existing.rule.amount != 0
         && (existing.rule.amount > 0) == inflow
         && normalizedRecurringName(existing.rule.name) == key
         && cadenceAligned(existing: existing.rule, with: date, frequency: frequency)
     }
   }
 
-  private func hasExistingScheduleName(key: String, inflow: Bool) -> Bool {
+  private func hasExistingScheduleName(account: String, key: String, inflow: Bool) -> Bool {
     schedules.contains { existing in
-      existing.rule.amount != 0
+      matchesIncomeAccount(existing, account) && existing.rule.amount != 0
         && (existing.rule.amount > 0) == inflow
         && normalizedRecurringName(existing.rule.name) == key
     }
   }
 
   private func hasEquivalentSchedule(
+    in schedules: [CashSchedule],
+    account: String?,
     key: String,
     signedAmount: Int,
     start: Date,
     frequency: Frequency
   ) -> Bool {
     schedules.contains { existing in
-      normalizedRecurringName(existing.rule.name) == key
+      matchesIncomeAccount(existing, account) && normalizedRecurringName(existing.rule.name) == key
         && existing.rule.amount == signedAmount
         && cadenceAligned(existing: existing.rule, with: start, frequency: frequency)
     }
@@ -1127,7 +1149,7 @@ extension Plan {
       guard isPayrollDescription(displayName), daysBetween(last.date, today) <= 35 else {
         return nil
       }
-      if hasExistingScheduleName(key: key, inflow: true) { return nil }
+      if hasExistingScheduleName(account: last.account, key: key, inflow: true) { return nil }
       let suggestedDate = max(today, last.date.plus(14))
       return PaymentSuggestion(
         kind: .income,
@@ -1156,7 +1178,7 @@ extension Plan {
       occurrenceDate: nextDate,
       frequency: frequency,
       after: last.date,
-      in: postedChecking,
+      in: postedChecking.filter { $0.account == last.account },
       periodStart: periodStart,
       today: today)
     {
@@ -1165,7 +1187,9 @@ extension Plan {
       }
     }
 
-    if hasExistingScheduleMatching(key: key, inflow: true, date: nextDate, frequency: frequency) {
+    if hasExistingScheduleMatching(
+      account: last.account, key: key, inflow: true, date: nextDate, frequency: frequency)
+    {
       return nil
     }
 

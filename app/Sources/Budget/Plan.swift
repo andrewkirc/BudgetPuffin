@@ -314,6 +314,8 @@ struct Plan: Codable {
 struct CashSchedule: Identifiable, Codable {
   var rule: Rule
   var exceptions: Set<Date> = []
+  // Bank-detected income can share a name, amount and payday across checking accounts.
+  var incomeAccount: String? = nil
   var id: UUID { rule.id }
   static func key(scheduleID: UUID, date: Date) -> String {
     scheduleID.uuidString + String(Int(date.timeIntervalSince1970))

@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyEqualSplitSchedules()
     verifyLoanWithWeakSavings()
     verifyBankFirstFixture()
     verifyCadencesStalePendingRefundsAndTransfers()
@@ -2154,6 +2155,54 @@ import Foundation
       }
       precondition(bills.count == 1 && bills[0].history.count == 2 && bills[0].frequency == .monthly)
     }
+  }
+
+  static func verifyEqualSplitSchedules() {
+    let days = [-51, -37, -23, -9]
+    let first = series("bank", "Acme Payroll", 50_000, days)
+    let second = series("joint", "Acme Payroll", 50_000, days)
+    let deposits = series("bank", "Acme Payroll", 50_000, [5])
+      + series("joint", "Acme Payroll", 50_000, [5])
+    var plan = splitPlan()
+    let found = plan.paymentSuggestions(from: first + second)
+    precondition(found.count == 2 && found.allSatisfy { $0.included })
+    plan.applyReviewedPayments(found)
+    precondition(plan.schedules.count == 2 && plan.automaticBudget!.income == 200_000)
+    for count in [2, 1] {
+      var live = plan
+      live.today = juneDay(5)
+      live.receiveTransactions(Array(deposits.prefix(count)), for: .checking)
+      precondition(live.automaticBudget!.income == 200_000)
+      live.today = juneDay(6)
+      precondition(live.automaticBudget!.income == 100_000 + count * 50_000)
+
+      // Also scan and apply on payday with an import newer than the scan history.
+      var joining = splitPlan()
+      joining.today = juneDay(5)
+      joining.receiveTransactions(Array(deposits.prefix(count)), for: .checking)
+      let scanned = joining.paymentSuggestions(from: first + second)
+      precondition(scanned.filter { $0.date == juneDay(5) }.count == 2 - count)
+      joining.applyReviewedPayments(found)
+      precondition(joining.automaticBudget!.income == 200_000)
+    }
+
+    var later = splitPlan()
+    precondition(later.mapBank(["bank": .checking]))
+    later.applyReviewedPayments(later.paymentSuggestions(from: first))
+    precondition(later.mapBank(["bank": .checking, "joint": .checking]))
+    let added = later.paymentSuggestions(from: first + second)
+    precondition(added.count == 1 && added[0].history.first?.account == "joint")
+    later.applyReviewedPayments(added)
+    precondition(later.automaticBudget!.income == 200_000)
+
+    var saving = splitPlan()
+    let debits = series("bank", "Online transfer", -25_000)
+      + series("joint", "Online transfer", -25_000)
+    let credits = series("save", "Deposit", 25_000) + series("second", "Deposit", 25_000)
+    let transfers = saving.paymentSuggestions(from: debits + credits, savings: ["save", "second"])
+    precondition(Set(transfers.compactMap(\.account)) == ["save", "second"])
+    saving.applyReviewedPayments(transfers)
+    precondition(saving.schedules.count == 2 && saving.automaticBudget!.bills == 50_000)
   }
 }
 
