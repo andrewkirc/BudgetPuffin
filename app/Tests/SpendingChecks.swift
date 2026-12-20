@@ -10,7 +10,7 @@ import Foundation
     p.setHousehold(p.members + [member])
     _ = p.sync()
     precondition(p.charges[0].owed == 4000)
-    p.cardSplits[.marriott] = p.everyone
+    p.cardSplits[.sampleShared] = p.everyone
     let rows = ReceiptScan.parseLines([
       "Cafe", "Mushroom pasta $24.00", "Salmon $32.00", "Garlic bread $8.00", "Lemonade $10.00",
       "Subtotal $74.00", "Sales tax $6.00", "VISA 80.00", "Total $80.00",

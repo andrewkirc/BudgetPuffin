@@ -90,7 +90,7 @@ enum Editor: Identifiable {
   case charge(Charge)
   case split(Card)
   case rule(Rule)
-  case budget, reset, household, examples, cardPayments, backup, bridge
+  case budget, reset, household, examples, cardPayments, backup, bridge, bankSetup
   case settlement(Member)
   case schedule(CashSchedule)
   case receipt(UUID?)
@@ -117,6 +117,7 @@ enum Editor: Identifiable {
     case .cardPayments: 15
     case .backup: 16
     case .bridge: 17
+    case .bankSetup: 18
     }
   }
 }
@@ -503,6 +504,20 @@ struct Workspace: View {
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
         EntryEditor(l: $ledgers[index], e: e)
       }
+    case .bankSetup:
+      BudgetSetup(plan: p, path: .banks, updating: true) { feed in
+        if p.feed.id == feed.id && p.feed.attempts != feed.attempts {
+          p.feed.attempts = feed.attempts
+        }
+        edit = nil
+      } onSave: { plan in
+        p = plan
+        edit = nil
+        page = .today
+      }
+      #if os(macOS)
+        .frame(width: 840, height: 610)
+      #endif
     case .bridge: BridgeSettings(plan: $p, notice: $note, connection: connection)
     case .backup: BackupExportView(book: session.book)
     case .cardPayments: CardPaymentsEditor(model: $p)
@@ -561,7 +576,8 @@ struct Workspace: View {
 
   func manageBank() {
     page = .bank
-    edit = .bridge
+    guard !connection.busy else { return }
+    edit = p.feed.linked ? .bridge : .bankSetup
   }
 
   func sync() {

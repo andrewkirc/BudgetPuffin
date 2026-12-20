@@ -115,15 +115,25 @@ struct AppleStatement: Identifiable {
     return result
   }
 
-  func newRows(in plan: Plan) -> [BankTransaction] {
-    rows.filter { plan.feed.records[$0.id] == nil && $0.date <= plan.today }
+  func newRows(in plan: Plan, for card: Card?) -> [BankTransaction] {
+    let prefix = card.map { $0.id.uuidString + "-" } ?? ""
+    return rows.compactMap { row in
+      guard row.date <= plan.today else { return nil }
+      let id = prefix + row.id
+      guard card == nil || plan.feed.records[id] == nil else { return nil }
+      return BankTransaction(
+        id: id, account: row.account, date: row.date, name: row.name, amount: row.amount,
+        pending: row.pending, payment: row.payment)
+    }
   }
 
-  func apply(to plan: inout Plan) -> String {
+  func apply(to plan: inout Plan, card: Card) -> String {
     guard !plan.isDemo else { return "Open your personal budget before importing a statement." }
-    let pending = newRows(in: plan)
+    let pending = newRows(in: plan, for: card)
     guard !pending.isEmpty else { return "No new Apple Card transactions through today." }
-    plan.receiveTransactions(pending, for: .card(.apple))
+    guard plan.cards.contains(card) else { return "Choose a card before importing." }
+    plan.receiveTransactions(pending, for: .card(card))
+    plan.feed.statementCard = card
     plan.feed.statementDate = .now
     let review = pending.filter { plan.feed.records[$0.id]?.status == .review }.count
     return "Imported \(pending.count) Apple Card entries."

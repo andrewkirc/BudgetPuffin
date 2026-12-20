@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+
+// A card's identity stays fixed across renames, including in bank records and split rules.
+struct Card: Identifiable, Hashable, Codable {
+  let id: UUID
+  init(id: UUID = UUID()) { self.id = id }
+
+  static let primary = Card(id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)))
+  static let sampleShared = Card()
+  static let apple = Card()
+
+  var opening: Int { BudgetSeed.cardBalances[self, default: 0] }
+}
+
+struct CardAccount: Identifiable, Codable {
+  let id: Card
+  var name: String
+}
+
+extension Plan {
+  var cards: [Card] { cardAccounts.map(\.id) }
+  func cardName(_ card: Card) -> String {
+    cardAccounts.first { $0.id == card }?.name ?? "Card"
+  }
+
+  static let cardLimit = 256
+
+  var hasValidCards: Bool {
+    guard cardAccounts.count <= Self.cardLimit else { return false }
+    let ids = Set(cards)
+    return ids.contains(.primary) && ids.count == cardAccounts.count
+      && cardAccounts.allSatisfy {
+        $0.name == $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
+          && canNameCard($0.name, replacing: $0.id)
+      }
+      && ids.isSuperset(of: cardBalances.keys) && ids.isSuperset(of: manualOpening.keys)
+      && ids.isSuperset(of: paymentDay.keys) && ids.isSuperset(of: manualSchedules)
+      && ids.isSuperset(of: cardSplits.keys) && ids.isSuperset(of: feed.linkedCards)
+      && feed.statementCard.map(ids.contains) != false
+      && charges.allSatisfy { ids.contains($0.card) }
+      && payments.allSatisfy { ids.contains($0.card) }
+      && feed.records.values.allSatisfy {
+        if case .card(let card) = $0.destination { return ids.contains(card) }
+        return true
+      }
+  }
+
+  func canNameCard(_ name: String, replacing card: Card? = nil) -> Bool {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    return (card != nil || cardAccounts.count < Self.cardLimit)
+      && !name.isEmpty && name.count <= 64 && name.lowercased() != "checking"
+      && !cardAccounts.contains { $0.id != card && $0.name.lowercased() == name.lowercased() }
+  }
+
+  @discardableResult
+  mutating func saveCard(_ card: Card? = nil, name: String) -> Card? {
+    guard !isDemo, canNameCard(name, replacing: card) else { return nil }
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    var updated = cardAccounts
+    let id = card ?? Card()
+    if let card {
+      guard let i = updated.firstIndex(where: { $0.id == card }) else { return nil }
+      updated[i].name = name
+    } else {
+      updated.append(CardAccount(id: id, name: name))
+    }
+    cardAccounts = updated
+    return id
+  }
+}

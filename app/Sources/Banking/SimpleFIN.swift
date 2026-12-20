@@ -4,6 +4,7 @@ import Foundation
 enum BankFailure: LocalizedError, Equatable {
   case token, claim, revoked, subscription, limit, network, response, missing, keychain
   case statement(String)
+  case setup(String)
 
   var errorDescription: String? {
     switch self {
@@ -20,7 +21,7 @@ enum BankFailure: LocalizedError, Equatable {
     case .missing:
       "This device is missing the SimpleFIN connection. Disconnect and use a new setup token."
     case .keychain: "Couldn't use Keychain. Unlock the device and check Keychain access."
-    case .statement(let reason): reason
+    case .statement(let reason), .setup(let reason): reason
     }
   }
 }
@@ -237,7 +238,7 @@ private struct AccountSet: Decodable {
       let updated = Date(timeIntervalSince1970: Double(account.updated ?? 0))
       var info = BankAccount(
         id: key, name: display, currency: account.currency, balance: balance ?? 0,
-        available: account.available.flatMap(bankCents), updated: updated)
+        available: account.available.flatMap(bankCents), updated: updated, institution: bank)
       info.issue =
         notices.first {
           ($0.conn_id == nil || $0.conn_id == account.conn_id)
@@ -263,14 +264,18 @@ private struct AccountSet: Decodable {
   {
     guard let rows else { throw BankFailure.response }
     var seen = Set<String>()
-    return try rows.map { tx in
+    let tomorrow = cal.startOfDay(for: now).plus(1)
+    return try rows.compactMap { tx in
       guard !tx.id.isEmpty, seen.insert(tx.id).inserted, let amount = bankCents(tx.amount)
       else { throw BankFailure.response }
       let pending = tx.pending == true
       let when = [tx.transacted_at, tx.posted].compactMap { $0 }.first { $0 > 0 }
       guard pending || when != nil else { throw BankFailure.response }
       let date = when.map { Date(timeIntervalSince1970: Double($0)) } ?? now
-      guard date <= now.plus(1) else { throw BankFailure.response }
+      // Some institutions return future-dated rows even with end-date set.
+      // The next overlapping refresh can pick them up on their effective day.
+      guard date <= now.plus(7) else { throw BankFailure.response }
+      guard date < tomorrow else { return nil }
       return BankTransaction(
         id: Self.key(key, tx.id), account: key, date: cal.startOfDay(for: date),
         name: tx.description.isEmpty ? "Card transaction" : tx.description, amount: amount,

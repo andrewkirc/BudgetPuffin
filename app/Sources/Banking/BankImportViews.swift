@@ -6,8 +6,7 @@ struct BankPanel: View {
   @Binding var plan: Plan
   @Binding var notice: String
   @ObservedObject var connection: BankConnection
-  let payments: () -> Void
-  @State private var manage = false
+  let open: (Editor) -> Void
   @State private var filePicker = false
   @State private var reading = false
   @State private var statement: AppleStatement?
@@ -39,23 +38,24 @@ struct BankPanel: View {
           Button("Refresh", systemImage: "arrow.clockwise") {
             connection.refresh(plan: $plan, notice: $notice)
           }.buttonStyle(.borderedProminent)
-          Button("Manage") { manage = true }.buttonStyle(.bordered)
+          Button("Manage") { open(.bridge) }.buttonStyle(.bordered)
         } else {
           Button(
             feed.needsToken ? "Manage access" : feed.linked ? "Choose accounts" : "Connect accounts"
           ) {
-            manage = true
+            open(feed.linked ? .bridge : .bankSetup)
           }.buttonStyle(.borderedProminent)
         }
+      }
+      if feed.linked && !feed.needsToken {
+        Button("Add a bank or find payments", systemImage: "building.columns") { open(.bankSetup) }
+          .disabled(reading || connection.busy).font(.callout).buttonStyle(.borderless)
       }
       Button(reading ? "Reading file…" : "Import Apple Card CSV", systemImage: "doc.badge.plus") {
         filePicker = true
       }.disabled(reading || connection.busy).font(.callout).buttonStyle(.borderless)
-      Button("Card payments", systemImage: "creditcard", action: payments)
+      Button("Card payments", systemImage: "creditcard") { open(.cardPayments) }
         .font(.callout).buttonStyle(.borderless)
-    }
-    .sheet(isPresented: $manage) {
-      BridgeSettings(plan: $plan, notice: $notice, connection: connection)
     }
     .fileImporter(isPresented: $filePicker, allowedContentTypes: [.commaSeparatedText, .plainText])
     { result in
@@ -92,7 +92,6 @@ struct BridgeSettings: View {
   @Binding var notice: String
   @ObservedObject var connection: BankConnection
   @Environment(\.dismiss) private var dismiss
-  @State private var token = ""
   @State private var mapping = [String: BankDestination]()
   @State private var disconnect = false
   @State private var invalidMapping = false
@@ -114,31 +113,7 @@ struct BridgeSettings: View {
             Label(issue, systemImage: "exclamationmark.triangle").foregroundStyle(Color.coral)
           }
         }
-        if !feed.linked {
-          Section {
-            Text(
-              "Sign in to SimpleFIN Bridge in your browser. Choose your banks and create a one-time setup token. Bridge may require a subscription."
-            )
-            Link("Get a setup token", destination: SimpleFIN.create)
-            SecureField("Paste setup token", text: $token)
-              .autocorrectionDisabled()
-              #if os(iOS)
-                .textInputAutocapitalization(.never)
-              #endif
-            Button("Connect read only") {
-              connection.refresh(plan: $plan, notice: $notice, token: token)
-              token = ""
-            }.buttonStyle(.borderedProminent).disabled(token.isEmpty)
-          } header: {
-            Text("Connect accounts")
-          } footer: {
-            Text(
-              "Never paste a bank password. The access key stays in Keychain on this device. You'll choose which balances and activity to import next."
-            )
-          }
-        } else if !feed.needsToken {
-          mappings
-        }
+        if feed.linked && !feed.needsToken { mappings }
         Section {
           Link("Manage or revoke access at Bridge", destination: SimpleFIN.manage)
           if feed.linked {
@@ -168,7 +143,7 @@ struct BridgeSettings: View {
       }
     }
     .onAppear { mapping = feed.mapping }
-    .onChange(of: feed.linked) { _, _ in mapping = feed.mapping }
+    .onChange(of: feed.linked) { _, linked in if !linked { dismiss() } }
     .confirmationDialog(
       "Disconnect this device?", isPresented: $disconnect, titleVisibility: .visible
     ) {
@@ -198,6 +173,7 @@ struct BridgeSettings: View {
         Text(
           "Match one account to each card or checking. Saving replaces its balance and imports activity from \(plan.periodStart.formatted(date: .abbreviated, time: .omitted))."
         )
+        CardNameButton(plan: $plan)
         if feed.accounts.isEmpty {
           Text("No accounts available. Check access at Bridge and refresh.")
         }
@@ -227,8 +203,8 @@ struct BridgeSettings: View {
               ) {
                 Text("Skip").tag(BankDestination?.none)
                 Text("Checking").tag(Optional(BankDestination.checking))
-                ForEach(Card.allCases) { card in
-                  Text(card.rawValue).tag(Optional(BankDestination.card(card)))
+                ForEach(plan.cards) { card in
+                  Text(plan.cardName(card)).tag(Optional(BankDestination.card(card)))
                 }
               }.disabled(account.issue != nil && feed.mapping[account.id] == nil)
               if case .card(let card) = mapping[account.id], account.issue == nil {
@@ -260,10 +236,11 @@ private struct BankStatementPreview: View {
   @Binding var plan: Plan
   @Binding var notice: String
   let file: AppleStatement
+  @State private var card: Card?
   @Environment(\.dismiss) private var dismiss
 
   var body: some View {
-    let rows = file.newRows(in: plan)
+    let rows = file.newRows(in: plan, for: card)
     let payments = rows.filter(\.payment).count
     let credits = rows.filter { !$0.payment && $0.amount > 0 }.count
     VStack(alignment: .leading, spacing: 14) {
@@ -279,9 +256,16 @@ private struct BankStatementPreview: View {
         "All dates shown will be saved. Only this period's spending counts against your budget. Payments lower card debt. Checking stays unchanged."
       )
       .font(.callout)
-      if plan.feed.linkedCards.contains(.apple) {
+      HStack {
+        Picker("Import to", selection: $card) {
+          Text("Choose a card").tag(Card?.none)
+          ForEach(plan.cards) { id in Text(plan.cardName(id)).tag(Optional(id)) }
+        }
+        CardNameButton(plan: $plan) { card = $0 }
+      }
+      if let card, plan.feed.linkedCards.contains(card) {
         Label(
-          "Apple Card is linked. Check possible duplicates in Activity.",
+          "This card is linked. Check possible duplicates in Activity.",
           systemImage: "exclamationmark.triangle"
         )
         .foregroundStyle(Color.coral)
@@ -302,13 +286,19 @@ private struct BankStatementPreview: View {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("Import \(rows.count)") {
-          notice = file.apply(to: &plan)
+          guard let card else { return }
+          notice = file.apply(to: &plan, card: card)
           dismiss()
-        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(rows.isEmpty)
+        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(
+          rows.isEmpty || card == nil)
       }.controlSize(.large)
     }.padding(20)
+      .onAppear {
+        guard card == nil else { return }
+        card = plan.feed.statementCard
+      }
       #if os(macOS)
-        .frame(width: 490, height: 560)
+        .frame(width: 490, height: 600)
       #endif
   }
 }
@@ -328,7 +318,7 @@ struct BankReview: View {
         .font(.headline).foregroundStyle(Color.coral)
       LabeledContent(row.name, value: (-row.amount).usd).font(.headline).monospacedDigit()
       Text(
-        "\(record.destination.name) · \(row.source) · \(row.date.formatted(date: .abbreviated, time: .omitted))"
+        "\(record.destination.name(in: plan)) · \(row.source) · \(row.date.formatted(date: .abbreviated, time: .omitted))"
       )
       .foregroundStyle(Color.subtle)
       if row.amount < 0 {
@@ -452,7 +442,8 @@ struct CheckingActivity: View {
 
 func bankSource(_ plan: Plan, target: BankDestination) -> String {
   guard let account = plan.feed.account(for: target) else {
-    if target == .card(.apple), let last = plan.feed.statementDate {
+    if let card = plan.feed.statementCard, target == .card(card), let last = plan.feed.statementDate
+    {
       return "CSV imported \(last.formatted(date: .abbreviated, time: .shortened)) · Manual holds"
     }
     if target == .checking {

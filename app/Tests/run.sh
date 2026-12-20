@@ -5,12 +5,15 @@ APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$APP_DIR/.." && pwd)"
 CACHE="$REPO_ROOT/.build/swift-cache"
 mkdir -p "$CACHE"
-for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks SharingChecks BackupChecks; do
+for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks SharingChecks BackupChecks AutomaticChecks RecurringChecks OnboardingChecks; do
   swiftc -module-cache-path "$CACHE" \
     "$APP_DIR/Sources/Budget/BudgetSeed.swift" \
     "$APP_DIR/Sources/Budget/Plan.swift" \
+    "$APP_DIR/Sources/Budget/AutomaticBudget.swift" \
+    "$APP_DIR/Sources/Budget/Cards.swift" \
     "$APP_DIR/Sources/Banking/BankModel.swift" \
     "$APP_DIR/Sources/Banking/BankFeed.swift" \
+    "$APP_DIR/Sources/Banking/RecurringPayments.swift" \
     "$APP_DIR/Sources/Storage/BudgetStore.swift" \
     "$APP_DIR/Sources/Storage/BudgetBackup.swift" \
     "$APP_DIR/Sources/Sharing/Sharing.swift" \

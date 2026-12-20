@@ -138,7 +138,7 @@ private struct BackupImportView: View {
         if let preview {
           Divider()
           LabeledContent("Cardholder", value: preview.plan.members.first?.name ?? "")
-          LabeledContent("Spending budget", value: preview.plan.cap.usd)
+          LabeledContent("Minimum checking", value: preview.plan.minimumChecking.usd)
           LabeledContent("Card activity", value: String(preview.plan.charges.count))
           LabeledContent("Group ledgers", value: String(preview.ledgers.count))
           Button("Import this budget") {

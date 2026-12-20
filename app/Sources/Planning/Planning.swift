@@ -137,18 +137,20 @@ struct FuturePoint: Identifiable {
 struct Finances: Codable {
   var accounts = BudgetSeed.accounts
   var debts = BudgetSeed.debts
-  var cardPlans = Dictionary(
-    uniqueKeysWithValues: Card.allCases.map {
-      ($0, Debt(name: $0.rawValue, owner: 0, amount: 0, apr: 0, payment: 20000, card: $0))
-    })
+  var cardPlans = [Card: Debt]()
   var modelCards = false
   func payoffDebts(_ p: Plan, owner: Int?) -> [Debt] {
     let standalone = debts.filter { owner == nil || $0.owner == owner }
     guard modelCards, owner == nil || owner == 0 else { return standalone }
     return standalone
-      + Card.allCases.compactMap { card -> Debt? in
-        guard var terms = cardPlans[card], p.posted(card) > 0 else { return nil }
-        terms.amount = p.posted(card)
+      + p.cards.compactMap { card -> Debt? in
+        let balance = p.posted(card)
+        guard balance > 0 else { return nil }
+        var terms = cardPlans[card] ?? Debt(
+          id: card.id, name: "", owner: 0, amount: 0, apr: 0,
+          payment: p.isDemo ? 20000 : 0, card: card)
+        terms.name = p.cardName(card)
+        terms.amount = balance
         return terms
       }
   }
@@ -185,8 +187,8 @@ struct Finances: Codable {
       accounts: accounts.filter { owner == nil || $0.owner == owner },
       debts: debts.filter { owner == nil || $0.owner == owner },
       checking: primary ? p.currentChecking : 0,
-      cards: primary ? Card.allCases.map(p.posted).reduce(0, +) : 0,
-      pending: primary ? Card.allCases.map(p.pending).reduce(0, +) : 0,
+      cards: primary ? p.cards.map(p.posted).reduce(0, +) : 0,
+      pending: primary ? p.cards.map(p.pending).reduce(0, +) : 0,
       property: part(home.value, owner), mortgage: part(home.loan.amount, owner))
   }
   func safety(_ s: Statement, owner: Int?) -> Safety {

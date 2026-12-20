@@ -7,19 +7,24 @@ extension BudgetBook {
     var sample = BudgetBook.personal()
     var p = sample.plan
     p.setHousehold(p.members + [Member(id: 1, name: "Member 2")])
-    p.cap = 150000
+    let shared = p.saveCard(name: "Shared card")!
+    p.cardSplits[shared] = p.everyone
+    p.schedules = [
+      CashSchedule(
+        rule: Rule(name: "Take-home pay", amount: 150000, start: p.today, until: p.today))
+    ]
     p.checking = 120000
     p.rules = [Rule(name: "Groceries", amount: 20000, start: p.today, until: p.limit)]
     let hold = BankTransaction(
       id: "dinner", account: "test", date: p.today, name: "Dinner", amount: -8000, pending: true)
-    p.receiveTransactions([hold], for: .card(.marriott))
+    p.receiveTransactions([hold], for: .card(shared))
     let final = BankTransaction(
       id: "dinner", account: "test", date: p.today, name: "Dinner", amount: -9600, pending: false)
-    p.receiveTransactions([final], for: .card(.marriott))
+    p.receiveTransactions([final], for: .card(shared))
     let grocery = BankTransaction(
       id: "grocery", account: "test2", date: p.today, name: "Groceries", amount: -18650,
       pending: false)
-    p.receiveTransactions([grocery], for: .card(.chase))
+    p.receiveTransactions([grocery], for: .card(.primary))
     precondition(p.charges.count == 1 && p.charges[0].mine == 4800 && p.feed.reviewCount == 1)
     sample.plan = p
     sample.finances.reconcile(p.members.map(\.id))
@@ -52,16 +57,18 @@ extension Workspace {
       try "started".write(to: marker, atomically: true, encoding: .utf8)
       let store = newStore()
       var book = BudgetBook.personal()
-      book.plan.cap = 100000
+      book.plan.minimumChecking = 30_000
       book.plan.checking = 132000
       book.plan.charges = [book.plan.newCharge(name: "Market", amount: 1003)]
       let test = BudgetSession(store: store)
       test.start(book)
-      test.book.plan.cap += 100
+      test.book.plan.minimumChecking += 100
       guard test.failure == nil else { throw StoreError.invalidData }
       try "saved".write(to: marker, atomically: true, encoding: .utf8)
       let reopened = try newStore().open()
-      guard reopened.plan.remaining == 99097 else { throw StoreError.invalidData }
+      guard reopened.plan.minimumChecking == 30_100, reopened.plan.spent == 1003 else {
+        throw StoreError.invalidData
+      }
       try "passed".write(to: marker, atomically: true, encoding: .utf8)
       return true
     } catch {
@@ -77,7 +84,7 @@ extension Workspace {
     }
     if args.contains("live-check") && args.contains("resolve") && !p.isDemo {
       precondition(p.resolveBank("grocery", as: .add, reserve: p.bookings.first?.key))
-      precondition(p.remaining == 126550 && p.planned == 0 && p.tab == 4800)
+      precondition(p.automaticBudget?.remaining == 126550 && p.planned == 0 && p.tab == 4800)
     }
     if !p.isDemo && args.contains("bridge") { sync() }
     if args.contains("dark") { scheme = .dark }

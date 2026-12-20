@@ -93,107 +93,88 @@ import SwiftUI
 
 struct StartBudget: View {
   @ObservedObject var session: BudgetSession
-  @State private var creating = false
-  @State private var cap = ""
-  @State private var checking = ""
-  @State private var name = ""
-  @State private var size = 1
-  @State private var other = ""
-  @State private var third = ""
+  @State private var start: BudgetSetup.Path?
   @State private var recover = false
-
-  private var names: [String] {
-    let names = [name, other, third].prefix(size).map {
-      $0.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    return names.enumerated().map { i, name in
-      name.isEmpty ? (i == 0 ? "You" : "Member \(i + 1)") : name
-    }
-  }
-  private var valid: Bool {
-    (parse(cap) ?? 0) > 0 && (checking.isEmpty || parse(checking) != nil)
-      && Set(names.map { $0.lowercased() }).count == size
-  }
+  @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
-        Coast().frame(height: creating ? 116 : 195).background(Color.tide)
-          .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
-        Text(creating ? "Your first month" : "BudgetPuffin").font(.editorial(40))
-        if session.screen == .locked {
-          Text(session.failure ?? "Opening your budget…")
-          Button("Try again") { session.load() }.buttonStyle(.borderedProminent)
-          if session.canRecover {
-            Button("Recover previous save") { recover = true }
-              .confirmationDialog(
-                "Restore the previous save? The unreadable file will be kept.",
-                isPresented: $recover
-              ) {
-                Button("Recover previous save") {
-                  HouseholdSharing.pauseUpdates()
-                  session.load(recover: true)
-                }
+    if let start, session.screen == .start {
+      BudgetSetup(plan: .personal(), path: start, updating: false) { _ in
+        self.start = nil
+      } onSave: { plan in
+        var book = BudgetBook.personal(on: plan.today)
+        book.plan = plan
+        session.start(book)
+      }
+    } else {
+      GeometryReader { geo in
+        let wide = geo.size.width > 810 && type <= .xxLarge
+        let layout =
+          wide ? AnyLayout(HStackLayout(spacing: 44)) : AnyLayout(VStackLayout(spacing: 24))
+        ScrollView {
+          layout {
+            VStack(alignment: .leading, spacing: 18) {
+              Coast().frame(height: wide ? 218 : 142).background(Color.tide)
+                .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
+              Text(session.screen == .locked ? "BudgetPuffin" : "What can I\nspend today?")
+                .font(.editorial(wide ? 51 : 39)).tracking(-1).accessibilityAddTraits(.isHeader)
+            }.frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 16) {
+              if session.screen == .locked {
+                locked
+              } else {
+                welcome
               }
-          }
-        } else if creating {
-          setup
-        } else {
-          Text("See what you can spend today and how far checking will stretch.").font(.title3)
-          Button {
-            creating = true
-          } label: {
-            Text("Start my budget").frame(maxWidth: .infinity)
-          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-          Button {
-            session.demo()
-          } label: {
-            Text("Explore a sample household").frame(maxWidth: .infinity)
-          }.buttonStyle(.bordered)
-          BackupImportButton(session: session)
-          StatementReaderButton()
-          Label(
-            "Your budget is saved on this device. Connecting a bank and sharing are optional.",
-            systemImage: "lock"
-          )
-          .foregroundStyle(Color.subtle).font(.callout)
-        }
-      }.textFieldStyle(.roundedBorder).controlSize(.large)
-        .frame(maxWidth: 440).padding(24).frame(maxWidth: .infinity)
-    }.defaultScrollAnchor(.center, for: .alignment)
-      .scrollDismissesKeyboard(.interactively).background(Color.paper.ignoresSafeArea())
+            }.frame(maxWidth: .infinity, alignment: .leading)
+          }.frame(maxWidth: wide ? 870 : 440).padding(24).frame(maxWidth: .infinity)
+        }.defaultScrollAnchor(.center, for: .alignment)
+          .background(Color.paper.ignoresSafeArea())
+      }
+    }
   }
 
-  @ViewBuilder var setup: some View {
-    Picker("Household", selection: $size) {
-      Text("Solo").tag(1)
-      Text("Couple").tag(2)
-      Text("Family").tag(3)
-    }.pickerStyle(.segmented).labelsHidden()
-    TextField("Your name · optional", text: $name)
-    if size >= 2 { TextField("Member 2", text: $other) }
-    if size >= 3 { TextField("Member 3", text: $third) }
-    if size >= 2 {
-      Text(
-        "Use distinct names. Add more people in Household. Marriott AMEX Business starts with a 50/50 split between the first two members."
-      ).font(.callout)
-    }
-    TextField("Monthly spending budget ($)", text: $cap)
-    TextField("Opening checking ($) · optional", text: $checking)
+  @ViewBuilder private var welcome: some View {
     Text(
-      "The budget renews on the first of each month. Edit dates anytime. Add bills in Cash flow and connect SimpleFIN in Activity."
-    ).foregroundStyle(Color.subtle).font(.callout)
-    HStack {
-      Button("Back") { creating = false }.keyboardShortcut(.cancelAction)
-      Spacer()
-      Button("Create budget") {
-        var book = BudgetBook.personal()
-        book.plan.cap = parse(cap) ?? 0
-        book.plan.checking = parse(checking) ?? 0
-        book.plan.setHousehold(names.enumerated().map { Member(id: $0.offset, name: $0.element) })
-        book.finances.reconcile(book.plan.members.map(\.id))
-        session.start(book)
-      }.disabled(!valid).buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+      "Connect your banks and we’ll find your paychecks and bills. Review them before we estimate what you can spend."
+    )
+    .font(.title3).fixedSize(horizontal: false, vertical: true)
+    Button {
+      start = .banks
+    } label: {
+      Label("Connect my banks", systemImage: "building.columns")
+        .frame(maxWidth: .infinity, minHeight: 32)
+    }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+    Button {
+      start = .manual
+    } label: {
+      Text("Set up manually").frame(maxWidth: .infinity, minHeight: 32)
+    }.buttonStyle(.bordered).controlSize(.large)
+    Label(
+      "Read-only access through SimpleFIN. Your budget is saved on this device.",
+      systemImage: "lock"
+    )
+    .foregroundStyle(Color.subtle).font(.callout).fixedSize(horizontal: false, vertical: true)
+    Divider()
+    Group {
+      Button("Explore a sample household", systemImage: "play.circle") { session.demo() }
+      BackupImportButton(session: session)
+      StatementReaderButton()
+    }.buttonStyle(.borderless).font(.callout)
+  }
+
+  @ViewBuilder private var locked: some View {
+    Text(session.failure ?? "Opening your budget…")
+    Button("Try again") { session.load() }.buttonStyle(.borderedProminent)
+    if session.canRecover {
+      Button("Recover previous save") { recover = true }
+        .confirmationDialog(
+          "Restore the previous save? The unreadable file will be kept.", isPresented: $recover
+        ) {
+          Button("Recover previous save") {
+            HouseholdSharing.pauseUpdates()
+            session.load(recover: true)
+          }
+        }
     }
   }
 }

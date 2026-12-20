@@ -6,7 +6,7 @@ To build any revision on demand, select **Actions → BudgetPuffin → Run workf
 
 ## Install a build
 
-**Earlier preview builds use different app and CloudKit identifiers.** Follow the [encrypted backup instructions](guides/backup.md) before removing the old app. Reconnect SimpleFIN and set up sharing again after import. To revoke an existing invitation, use **Stop sharing** in the old app.
+Personal budgets use the current preview’s storage format. Earlier development saves and backups are unsupported. Use the [encrypted backup instructions](guides/backup.md) to move between devices on the same version.
 
 | Download | How to use it |
 | --- | --- |
@@ -32,7 +32,7 @@ The packager compiles the Swift sources under `app/Sources/` with optimization, 
 
 ## Release a version
 
-To release a new version, bump `CFBundleShortVersionString` in both [app/Config/Info.plist](../app/Config/Info.plist) and [app/Config/Simulator.plist](../app/Config/Simulator.plist) (currently `0.1.0`) and merge to `main`. When the matching `vMAJOR.MINOR.PATCH` tag does not exist yet, the workflow automatically builds and publishes that GitHub Release.
+To release a new version, bump `CFBundleShortVersionString` in both [app/Config/Info.plist](../app/Config/Info.plist) and [app/Config/Simulator.plist](../app/Config/Simulator.plist) and merge to `main`. When the matching `vMAJOR.MINOR.PATCH` tag does not exist yet, the workflow automatically builds and publishes that GitHub Release.
 
 Pushing a `vMAJOR.MINOR.PATCH` tag directly still works as before and starts distribution after checks pass. Only `vMAJOR.MINOR.PATCH` with numeric components is accepted. The tag or plist version supplies the app version and the workflow run number supplies the build number. The publish job checks SHA-256 sums and creates a GitHub Release with generated notes and the archives. It cannot overwrite an existing release. Download all assets together to run `shasum -a 256 -c SHA256SUMS`.
 

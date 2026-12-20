@@ -9,7 +9,9 @@ import Foundation
     book.ledgers = Ledger.samples()
     var p = book.plan
     p.setHousehold(p.members + [Member(id: 1, name: "Private member")])
-    p.cap = 500_000
+    p.cardSplits[.primary] = p.everyone
+    p.saveCard(.primary, name: "Private card")
+    p.minimumChecking = 50_000
     p.buffer = 9500
     p.householdSync = true
     p.sharedMembers = [1]
@@ -23,13 +25,13 @@ import Foundation
         id: "card", name: "Business", currency: "USD", balance: -25000, available: nil,
         updated: date),
     ]
-    let mapping: [String: BankDestination] = ["bank": .checking, "card": .card(.marriott)]
+    let mapping: [String: BankDestination] = ["bank": .checking, "card": .card(.primary)]
     precondition(p.mapBank(mapping))
     let rows = ["a", "b"].map {
       BankTransaction(
         id: $0, account: "card", date: date, name: "Private dinner", amount: -8001, pending: false)
     }
-    p.receiveTransactions(rows, for: .card(.marriott))
+    p.receiveTransactions(rows, for: .card(.primary))
     precondition(p.charges.count == 1 && p.feed.reviewCount == 1)
     p.charges[0].items = [ReceiptItem(name: "Private receipt", cents: 8001)]
     book.plan = p
@@ -44,19 +46,21 @@ import Foundation
     var restored = try BudgetBackup.open(first.file, code: " \(first.code)\n")
     let another = try BudgetBackup.open(first.file, code: first.code)
     var copy = restored.plan
+    precondition(copy.minimumChecking == 50_000)
     precondition(copy.buffer == 0 && !copy.householdSync && copy.sharedMembers.isEmpty)
     precondition(!copy.feed.linked && copy.feed.mapping.isEmpty && copy.feed.accounts.isEmpty)
     precondition(copy.feed.id != p.feed.id && copy.feed.id != another.plan.feed.id)
     precondition(copy.members[1].sharingID != p.members[1].sharingID)
     precondition(copy.members[1].sharingID != another.plan.members[1].sharingID)
     precondition(restored.ledgers[0].people[0].sharingID != book.ledgers[0].people[0].sharingID)
-    precondition(copy.posted(.marriott) == 25000 && copy.currentChecking == 41500)
+    precondition(copy.posted(.primary) == 25000 && copy.currentChecking == 41500)
+    precondition(copy.cardName(.primary) == "Private card" && copy.cardSplits == p.cardSplits)
     precondition(copy.charges == p.charges && copy.tab == p.tab)
     precondition(restored.ledgers[0].spent == book.ledgers[0].spent)
     copy.feed.linked = true
     copy.feed.accounts = p.feed.accounts
     precondition(copy.mapBank(mapping))
-    copy.receiveTransactions(rows, for: .card(.marriott))
+    copy.receiveTransactions(rows, for: .card(.primary))
     precondition(copy.charges.count == 1 && copy.feed.reviewCount == 1)
     precondition(copy.resolveBank(copy.feed.reviews[0].id, as: .add))
     precondition(copy.charges[0].mine == p.charges[0].mine)
@@ -84,10 +88,12 @@ import Foundation
       fails(header + box.combined!, first.code)
     }
     try reject { $0.version += 1 }
+    try reject { $0.plan.minimumChecking = -1 }
     try reject { $0.plan.members = [] }
     try reject { $0.plan.members.append($0.plan.members[0]) }
     try reject { $0.plan.feed.linked = true }
     try reject { $0.plan.householdSync = true }
+    try reject { $0.plan.manualOpening[Card()] = 123 }
     try reject { $0.plan.charges[0].amount = .min }
     try reject { $0.plan.charges[0].items[0].cents = 32 }
     try reject { $0.plan.feed.records["a"]?.splitAtArrival?.otherPercent = .max }
