@@ -14,47 +14,64 @@ struct BankSetup: View {
   @Environment(\.openURL) private var openURL
   @Environment(\.scenePhase) private var scenePhase
   @Environment(\.bankSetupUpdating) private var updating
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @StateObject private var model = BankSetupModel()
   @State private var enteringToken = false
   @State private var awaitingReturn = false
   @State private var work: Task<Void, Never>?
+  @State private var jump: String?
+  @AccessibilityFocusState private var focusedRow: String?
   @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 34
 
   private var feed: BankFeed { model.draft.feed }
   private var busy: Bool { model.progress != nil }
 
   var body: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
-        HStack {
-          Button {
-            if enteringToken && !feed.linked {
-              model.problem = nil
-              enteringToken = false
-            } else {
-              onBack()
-            }
-          } label: {
-            Label("Back", systemImage: "chevron.left")
-          }.keyboardShortcut(.cancelAction)
-          Spacer()
-          Text(feed.linked ? "Accounts" : "Connect").foregroundStyle(Color.subtle)
-        }.buttonStyle(.borderless)
-        if feed.linked {
-          accounts
-        } else {
-          Coast().frame(height: 130).background(Color.tide)
-            .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
-          if enteringToken { token } else { connect }
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          HStack {
+            Button {
+              if enteringToken && !feed.linked {
+                model.problem = nil
+                enteringToken = false
+              } else {
+                onBack()
+              }
+            } label: {
+              Label("Back", systemImage: "chevron.left")
+            }.keyboardShortcut(.cancelAction)
+            Spacer()
+            Text(feed.linked ? "Accounts" : "Connect").foregroundStyle(Color.subtle)
+          }.buttonStyle(.borderless)
+          if feed.linked {
+            accounts
+          } else {
+            Coast().frame(height: 130).background(Color.tide)
+              .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
+            if enteringToken { token } else { connect }
+          }
+          Button(updating || model.existing ? "Cancel" : "Set up manually", action: onManual)
+            .buttonStyle(.borderless).frame(maxWidth: .infinity, minHeight: 44)
         }
-        Button(updating || model.existing ? "Cancel" : "Set up manually", action: onManual)
-          .buttonStyle(.borderless).frame(maxWidth: .infinity, minHeight: 44)
+        .disabled(busy || plan.isDemo)
+        .controlSize(.large)
+        .frame(maxWidth: feed.linked ? 550 : 440).padding(22).frame(maxWidth: .infinity)
       }
-      .disabled(busy || plan.isDemo)
-      .controlSize(.large)
-      .frame(maxWidth: feed.linked ? 550 : 440).padding(22).frame(maxWidth: .infinity)
+      .defaultScrollAnchor(.center, for: .alignment)
+      // Bring a row named in a problem into view and move VoiceOver to it.
+      .onChange(of: jump) { _, id in
+        guard let id else { return }
+        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .center) }
+        focusedRow = id
+        jump = nil
+      }
+      .onChange(of: model.selectionProblem) { old, new in
+        if let new, new != old, feed.linked, !busy {
+          AccessibilityNotification.Announcement(new).post()
+        }
+      }
     }
-    .defaultScrollAnchor(.center, for: .alignment)
     .background(Color.paper.ignoresSafeArea())
     .interactiveDismissDisabled(busy)
     .onAppear {
@@ -170,18 +187,22 @@ struct BankSetup: View {
   }
 
   @ViewBuilder private var accounts: some View {
-    let groups = Dictionary(grouping: feed.accounts) { $0.institution ?? "Other accounts" }
+    let groups = Dictionary(grouping: feed.accounts, by: \.bank)
     heading(
       "Which accounts should we use?",
-      "Choose one checking account and the cards you use. Savings helps identify transfers and won’t count toward spending."
+      "Choose your checking accounts and the cards you use. Checking accounts add up to one balance. Savings helps identify transfers and won’t count toward spending."
     )
     if feed.accounts.isEmpty && !busy && model.problem == nil {
       Text("No accounts found. Link a bank in SimpleFIN Bridge, then refresh.")
     }
     ForEach(groups.keys.sorted(), id: \.self) { bank in
       VStack(alignment: .leading, spacing: 14) {
-        Label(bank, systemImage: "building.columns")
-          .font(.headline).foregroundStyle(Color.inkAccent).accessibilityAddTraits(.isHeader)
+        HStack {
+          Label(bank, systemImage: "building.columns")
+            .font(.headline).foregroundStyle(Color.inkAccent).accessibilityAddTraits(.isHeader)
+          Spacer()
+          if model.bulkAccounts(at: bank).count > 1 { setAll(bank) }
+        }
         ForEach(groups[bank] ?? []) { account in
           Divider()
           row(account)
@@ -201,11 +222,20 @@ struct BankSetup: View {
     if !feed.needsToken {
       Button("Refresh accounts", action: refresh)
         .buttonStyle(.borderless).frame(maxWidth: .infinity, minHeight: 44)
-      Label(
-        model.selectionProblem
-          ?? "We’ll look for repeating payments over the last 89 days. Only activity from this budget period will be imported.",
-        systemImage: "lock"
-      ).font(.callout).foregroundStyle(Color.subtle)
+      if let issue = model.selectionIssue {
+        issueBox(issue)
+      } else {
+        if model.checkingTotal.count > 1 {
+          Label(
+            "\(model.checkingTotal.count) checking accounts count as one balance of \(model.checkingTotal.balance.usd). Transfers between them aren’t income or spending.",
+            systemImage: "info.circle"
+          ).font(.callout).foregroundStyle(Color.subtle)
+        }
+        Label(
+          "We’ll look for repeating payments over the last 89 days. Only activity from this budget period will be imported.",
+          systemImage: "lock"
+        ).font(.callout).foregroundStyle(Color.subtle)
+      }
       Button {
         work = Task {
           await model.review { candidate, history, savings in
@@ -217,6 +247,7 @@ struct BankSetup: View {
         Label("Find income and bills", systemImage: "arrow.right").frame(maxWidth: .infinity)
       }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
         .disabled(model.selectionProblem != nil)
+        .accessibilityHint(model.selectionProblem ?? "")
     }
     Link("Manage or revoke access in Bridge", destination: SimpleFIN.manage)
       .frame(maxWidth: .infinity, minHeight: 44)
@@ -224,6 +255,45 @@ struct BankSetup: View {
       Text("If you leave setup, revoke this token in Bridge. You’ll need a new token next time.")
         .font(.callout).foregroundStyle(Color.subtle)
     }
+  }
+
+  // Says what blocks the next step and links to each row to fix. Choices only
+  // change when the user changes them.
+  private func issueBox(_ issue: SelectionIssue) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Label(issue.message, systemImage: "exclamationmark.triangle.fill")
+        .font(.body.weight(.semibold)).foregroundStyle(Color.coral)
+        .fixedSize(horizontal: false, vertical: true)
+      ForEach(feed.accounts.filter { issue.accounts.contains($0.id) }) { account in
+        Button {
+          jump = account.id
+        } label: {
+          Label("Show \(account.accountName) · \(account.bank)", systemImage: "arrow.down.right")
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        }.buttonStyle(.borderless)
+          .accessibilityHint("Moves to this account in the list.")
+      }
+    }
+    .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+    .background(Color.coral.opacity(0.1), in: RoundedRectangle(cornerRadius: 14))
+    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.coral, lineWidth: 1.5))
+    .accessibilityElement(children: .contain)
+  }
+
+  // Changes every open account at one bank. Each row stays editable afterward.
+  private func setAll(_ bank: String) -> some View {
+    Menu {
+      Section("Accounts already in your budget keep their choice.") {
+        Button("New card for each") { model.chooseAll(.newCard, at: bank) }
+        Button("Savings") { model.chooseAll(.savings, at: bank) }
+        Button("Skip all") { model.chooseAll(.skip, at: bank) }
+      }
+    } label: {
+      Text("Set all")
+    }
+    .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+    .accessibilityLabel("Set all accounts at \(bank)")
+    .disabled(feed.needsToken)
   }
 
   private func row(_ account: BankAccount) -> some View {
@@ -254,6 +324,11 @@ struct BankSetup: View {
       if model.newAccounts.contains(account.id) {
         Text("New account").font(.callout.bold()).foregroundStyle(Color.inkAccent)
       }
+      if let issue = model.selectionIssue, issue.accounts.contains(account.id) {
+        Label(issue.note, systemImage: "exclamationmark.triangle.fill")
+          .font(.callout.weight(.semibold)).foregroundStyle(Color.coral)
+          .fixedSize(horizontal: false, vertical: true)
+      }
       if account.selectable || use != .skip {
         Picker(
           "Use \(account.accountName) as",
@@ -263,7 +338,7 @@ struct BankSetup: View {
         ) {
           Text("Skip").tag(BankUse.skip)
           Text("Checking").tag(BankUse.checking)
-          Text("Savings · transfers only").tag(BankUse.savings)
+          Text("Savings").tag(BankUse.savings)
           Text("New card").tag(BankUse.newCard)
           ForEach(model.draft.cards) { card in
             Text(model.draft.cardName(card)).tag(BankUse.card(card))
@@ -271,6 +346,7 @@ struct BankSetup: View {
         }.labelsHidden().pickerStyle(.menu).disabled(feed.needsToken)
       }
     }.accessibilityElement(children: .contain).privacySensitive()
+      .id(account.id).accessibilityFocused($focusedRow, equals: account.id)
   }
 }
 
