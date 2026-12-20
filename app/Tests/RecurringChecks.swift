@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyPayrollCollisions()
     verifyCheckingBeforeOtherTransfers()
     verifyExcludedDrawOnRescan()
     verifyEqualSplitSchedules()
@@ -2260,6 +2261,22 @@ import Foundation
       + series("joint", "Deposit", 50_000) + deposit
     let tied = plan.paymentSuggestions(from: rivals, savings: ["save"])
     precondition(tied.count == 3 && tied.allSatisfy { $0.uncertain && !$0.included })
+  }
+
+  static func verifyPayrollCollisions() {
+    let pay = series("bank", "Acme Payroll", 50_000)
+    let rent = series("joint", "Rent transfer", -50_000)
+    var plan = splitPlan()
+    let found = plan.paymentSuggestions(from: pay + rent)
+    precondition(found.contains { $0.kind == .income && $0.included })
+    precondition(found.contains { $0.kind == .bill && $0.included })
+    let loan = series("loan", "Adjustment", -50_000)
+    let retained = plan.paymentSuggestions(from: pay + loan)
+    precondition(retained.count == 1 && retained[0].kind == .income && retained[0].included)
+    plan.receiveTransactions(
+      series("bank", "Acme Payroll", 50_000, [1])
+        + series("joint", "Rent transfer", -50_000, [1]), for: .checking)
+    precondition(plan.automaticBudget!.spending == 50_000)
   }
 }
 

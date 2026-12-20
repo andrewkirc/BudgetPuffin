@@ -637,7 +637,7 @@ func checkingTransfers(in rows: [BankTransaction], pool: Set<String>, reviewing:
   guard pool.count > 1 else { return result }
   let inPool = rows.filter { pool.contains($0.account) && $0.amount != 0 && $0.amount != Int.min }
   let outflows = inPool.filter { $0.amount < 0 }
-  let inflows = inPool.filter { $0.amount > 0 }
+  let inflows = inPool.filter { $0.amount > 0 && !isPayrollDescription($0.name) }
   var pairs = [(out: BankTransaction, in: BankTransaction, gap: Int, score: Int)]()
   for out in outflows {
     for inflow in inflows

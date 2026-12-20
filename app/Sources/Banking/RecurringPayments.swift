@@ -1675,6 +1675,7 @@ private func matchCheckingToLoans(
 
   let checkingInflows = posted.filter {
     checkingIDs.contains($0.account) && $0.amount > 0 && !excludingCheckingIDs.contains($0.id)
+      && !isPayrollDescription($0.name)
   }
   let loanOutflows = posted.filter { loanIDs.contains($0.account) && $0.amount < 0 }
   result.inflows = matchOppositeSignPairs(
@@ -2289,7 +2290,7 @@ private func merchantsRelated(_ a: String, _ b: String) -> Bool {
   return !keyA.isEmpty && !keyB.isEmpty && (keyA.contains(keyB) || keyB.contains(keyA))
 }
 
-private func isPayrollDescription(_ name: String) -> Bool {
+func isPayrollDescription(_ name: String) -> Bool {
   let (text, tokens) = normalizedWords(name)
   let exactTokens: Set<String> = [
     "payroll", "paycheck", "salary", "wages", "paystub",
