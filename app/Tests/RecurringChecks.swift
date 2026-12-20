@@ -3,6 +3,8 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyFlaggedBillAndSeparateTransfer()
+    verifyConfirmedDestinationWins()
     verifyPayrollCollisions()
     verifyCheckingBeforeOtherTransfers()
     verifyExcludedDrawOnRescan()
@@ -2277,6 +2279,28 @@ import Foundation
       series("bank", "Acme Payroll", 50_000, [1])
         + series("joint", "Rent transfer", -50_000, [1]), for: .checking)
     precondition(plan.automaticBudget!.spending == 50_000)
+  }
+
+  static func verifyFlaggedBillAndSeparateTransfer() {
+    let plan = splitPlan()
+    let bills = series("bank", "Landlord Co", -40_000)
+      + series("save", "Unrelated", 39_900)
+    let transfers = [-84, -54, -24].flatMap { day in
+      series("bank", "WEB XFER TO SAV 4821 \(-day)15", -40_000, [day])
+        + series("save", "Deposit", 40_000, [day])
+    }
+    let found = plan.paymentSuggestions(from: bills + transfers, savings: ["save"])
+    precondition(found.contains { $0.kind == .bill && $0.account == "save" })
+    precondition(found.contains { $0.kind == .savings && $0.account == "save" })
+  }
+
+  static func verifyConfirmedDestinationWins() {
+    let rows = series("bank", "Online transfer", -40_000)
+      + series("save", "Deposit", 40_000, [-44, -14])
+      + series("second", "Unrelated", 39_900, [-74])
+    let scan = splitPlan().analyzePayments(from: rows, savings: ["save", "second"])
+    precondition(scan.suggestions.count == 1 && scan.suggestions[0].account == "save")
+    precondition(scan.savings.first { $0.account == "save" }?.outcome == .scheduled)
   }
 }
 

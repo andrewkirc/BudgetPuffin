@@ -485,7 +485,7 @@ extension Plan {
     for account in Set(rows.compactMap { links[$0.id]?.account }).sorted() {
       // Skip rows that repeat an amount already suggested for this account.
       let echoed = Set(
-        existing.filter { $0.account == account }.flatMap(\.history)
+        existing.filter { $0.kind == .savings && $0.account == account }.flatMap(\.history)
           .filter { $0.amount < 0 }.compactMap { safeMagnitude($0.amount) })
       let mine = rows.filter {
         links[$0.id]?.account == account && !echoed.contains(safeMagnitude($0.amount) ?? 0)
@@ -1285,7 +1285,8 @@ extension Plan {
           today: today)
       else { return nil }
       if item.kind == .savings {
-        let linked = Set(rows.compactMap { savings.links[$0.id]?.account })
+        let exact = rows.filter { savings.outflowToSavingsIDs.contains($0.id) }
+        let linked = Set((exact.isEmpty ? rows : exact).compactMap { savings.links[$0.id]?.account })
         item.account = linked.count == 1 ? linked.first : nil
       }
       return item
