@@ -31,7 +31,7 @@ struct PaymentSuggestion: Identifiable {
   var reviewedTransfer = false
 }
 
-// What setup found for each account chosen as "Savings · transfers only".
+// What setup found for each account chosen as "Savings".
 enum SavingsTransferOutcome: Equatable {
   case scheduled  // A recurring transfer was suggested and included.
   case needsReview  // Possible transfers were found and left out until reviewed.

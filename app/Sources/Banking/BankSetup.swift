@@ -5,6 +5,16 @@ extension EnvironmentValues {
   @Entry var bankSetupUpdating = false
 }
 
+private extension View {
+  @ViewBuilder func setupTarget() -> some View {
+    #if os(iOS)
+      frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    #else
+      self
+    #endif
+  }
+}
+
 struct BankSetup: View {
   @Binding var plan: Plan
   let onManual: () -> Void
@@ -43,7 +53,7 @@ struct BankSetup: View {
                 onBack()
               }
             } label: {
-              Label("Back", systemImage: "chevron.left")
+              Label("Back", systemImage: "chevron.left").setupTarget()
             }.keyboardShortcut(.cancelAction)
             Spacer()
             Text(feed.linked ? "Accounts" : "Connect").foregroundStyle(Color.subtle)
@@ -56,7 +66,7 @@ struct BankSetup: View {
             if enteringToken { token } else { connect }
           }
           Button(updating || model.existing ? "Cancel" : "Set up manually", action: onManual)
-            .buttonStyle(.borderless).frame(maxWidth: .infinity, minHeight: 44)
+            .buttonStyle(.borderless).frame(maxWidth: .infinity).setupTarget()
         }
         .disabled(busy || plan.isDemo)
         .controlSize(.large)
@@ -155,7 +165,7 @@ struct BankSetup: View {
         .frame(maxWidth: .infinity)
     }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
     Button("I already have a setup token") { enteringToken = true }
-      .buttonStyle(.borderless).frame(maxWidth: .infinity, minHeight: 44)
+      .buttonStyle(.borderless).frame(maxWidth: .infinity).setupTarget()
   }
 
   private func claim(_ entries: [String], from entry: TokenEntry) {
@@ -212,9 +222,9 @@ struct BankSetup: View {
     )
     .font(.callout).foregroundStyle(Color.subtle)
     Link("Get a new setup token", destination: SimpleFIN.create)
-      .frame(maxWidth: .infinity, minHeight: 44)
+      .frame(maxWidth: .infinity).setupTarget()
     Link("Manage or revoke access in Bridge", destination: SimpleFIN.manage)
-      .frame(maxWidth: .infinity, minHeight: 44)
+      .frame(maxWidth: .infinity).setupTarget()
   }
 
   private var canConnectTyped: Bool {
@@ -241,11 +251,22 @@ struct BankSetup: View {
     }
     ForEach(groups.keys.sorted(), id: \.self) { bank in
       VStack(alignment: .leading, spacing: 14) {
-        HStack {
-          Label(bank, systemImage: "building.columns")
-            .font(.headline).foregroundStyle(Color.inkAccent).accessibilityAddTraits(.isHeader)
-          Spacer()
-          if model.bulkAccounts(at: bank).count > 1 { setAll(bank) }
+        let title = Label(bank, systemImage: "building.columns")
+          .font(.headline).foregroundStyle(Color.inkAccent).accessibilityAddTraits(.isHeader)
+        if model.bulkAccounts(at: bank).count > 1 {
+          ViewThatFits(in: .horizontal) {
+            HStack {
+              title.fixedSize()
+              Spacer()
+              setAll(bank)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+              title.fixedSize(horizontal: false, vertical: true)
+              setAll(bank)
+            }
+          }
+        } else {
+          title
         }
         ForEach(groups[bank] ?? []) { account in
           Divider()
@@ -265,7 +286,7 @@ struct BankSetup: View {
     status
     if !feed.needsToken {
       Button("Refresh accounts", action: refresh)
-        .buttonStyle(.borderless).frame(maxWidth: .infinity, minHeight: 44)
+        .buttonStyle(.borderless).frame(maxWidth: .infinity).setupTarget()
       if let issue = model.selectionIssue {
         issueBox(issue)
       } else {
@@ -294,7 +315,7 @@ struct BankSetup: View {
         .accessibilityHint(model.selectionProblem ?? "")
     }
     Link("Manage or revoke access in Bridge", destination: SimpleFIN.manage)
-      .frame(maxWidth: .infinity, minHeight: 44)
+      .frame(maxWidth: .infinity).setupTarget()
     if !model.existing {
       Text("If you leave setup, revoke this token in Bridge. You’ll need a new token next time.")
         .font(.callout).foregroundStyle(Color.subtle)
@@ -313,7 +334,8 @@ struct BankSetup: View {
           jump = account.id
         } label: {
           Label("Show \(account.accountName) · \(account.bank)", systemImage: "arrow.up")
-            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading).setupTarget()
         }.buttonStyle(.borderless)
           .accessibilityHint("Moves to this account in the list.")
       }
@@ -333,7 +355,7 @@ struct BankSetup: View {
         Button("Skip all") { model.chooseAll(.skip, at: bank) }
       }
     } label: {
-      Text("Set all")
+      Text("Set all").setupTarget()
     }
     .menuStyle(.button).buttonStyle(.borderless).fixedSize()
     .accessibilityLabel("Set all accounts at \(bank)")
@@ -382,16 +404,21 @@ struct BankSetup: View {
         ) {
           Text("Skip").tag(BankUse.skip)
           Text("Checking").tag(BankUse.checking)
-          Text("Savings · transfers only").tag(BankUse.savings)
-          Text("Investment · transfers only").tag(BankUse.investment)
-          Text("Loan · payments only").tag(BankUse.loan)
+          Text("Savings").tag(BankUse.savings)
+          Text("Investment").tag(BankUse.investment)
+          Text("Loan").tag(BankUse.loan)
           Text("New card").tag(BankUse.newCard)
           ForEach(model.draft.cards) { card in
             Text(model.draft.cardName(card)).tag(BankUse.card(card))
           }
         }.labelsHidden().pickerStyle(.menu).disabled(feed.needsToken)
+          .setupTarget()
           .focused($keyboardRow, equals: account.id)
           .accessibilityFocused($focusedRow, equals: account.id)
+        if use == .savings {
+          Text("Transfers from checking help identify money you set aside. This balance stays out of checking.")
+            .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+        }
         if use == .investment {
           Text(
             "Transfers with checking are recognized as money set aside, not bills or income. Holdings, trades and this balance aren’t tracked."

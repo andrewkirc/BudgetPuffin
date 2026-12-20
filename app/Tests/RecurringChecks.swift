@@ -1790,7 +1790,7 @@ import Foundation
     precondition(!added.contains { $0.name == "Westwind Credit" })
   }
 
-  // Transfers to accounts chosen as "Savings · transfers only". Synthetic rows only.
+  // Transfers to accounts chosen as "Savings". Synthetic rows only.
   static func verifySavingsTransferRecovery() {
     let today = makeDate(2027, 4, 10)
     func d(_ month: Int, _ day: Int) -> Date { makeDate(2027, month, day) }

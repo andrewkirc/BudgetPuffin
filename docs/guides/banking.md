@@ -18,7 +18,7 @@ Adding household members leaves purchases personal. To share future purchases, c
 
 ### Investment and retirement accounts
 
-Choose **Investment · transfers only** for brokerage, robo-advisor, IRA, 401(k) and similar accounts, such as Betterment or Robinhood. The app doesn't pick this for you. Choose it for each account you want to use.
+Choose **Investment** for brokerage, robo-advisor, IRA, 401(k) and similar accounts, such as Betterment or Robinhood. The app doesn't pick this for you. Choose it for each account you want to use.
 
 - A repeating transfer from checking into an investment account is suggested as savings. That means money set aside, not a bill. You can still edit or leave it out on the review screen.
 - Money moved from an investment account into checking isn't suggested as income.
