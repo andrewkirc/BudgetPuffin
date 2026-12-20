@@ -158,13 +158,12 @@ extension AutomaticBudget {
 
     // Gather checking transactions recorded from the feed (kept across disconnect/backups).
     // Transfers between checking accounts stay in the combined balance, so both
-    // sides are left out. A pair with a side the user matched to a schedule stays in.
+    // sides are left out. Reserve explicit schedule matches before pairing the rest.
     let transferPairs = checkingTransfers(
-      in: plan.feed.records.values.filter { $0.status == .checking }.map(\.transaction),
-      pool: plan.feed.checkingPool
-    ).pairs.filter {
-      plan.feed.checkingMatches[$0.out.id] == nil && plan.feed.checkingMatches[$0.in.id] == nil
-    }
+      in: plan.feed.records.values.filter {
+        $0.status == .checking && plan.feed.checkingMatches[$0.id] == nil
+      }.map(\.transaction),
+      pool: plan.feed.checkingPool).pairs
     let transfers = Set(transferPairs.flatMap { [$0.out.id, $0.in.id] })
     let checkingEntries: [CheckingEntry] = plan.feed.records.values.compactMap { record in
       guard record.status == .checking, record.transaction.amount != 0,

@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyExplicitMatchBeforeTransfers()
     verifyFlaggedBillAndSeparateTransfer()
     verifyConfirmedDestinationWins()
     verifyPayrollCollisions()
@@ -2301,6 +2302,22 @@ import Foundation
     let scan = splitPlan().analyzePayments(from: rows, savings: ["save", "second"])
     precondition(scan.suggestions.count == 1 && scan.suggestions[0].account == "save")
     precondition(scan.savings.first { $0.account == "save" }?.outcome == .scheduled)
+  }
+
+  static func verifyExplicitMatchBeforeTransfers() {
+    var plan = splitPlan()
+    plan.applyReviewedPayments([
+      PaymentSuggestion(kind: .savings, name: "Savings", amount: 50_000,
+        date: plan.today, frequency: .once)
+    ])
+    let debit = tx("a", account: "bank", date: plan.today, name: "Online transfer", amount: -50_000)
+    let move = tx("b", account: "bank", date: plan.today, name: "Online transfer", amount: -50_000)
+    let credit = tx("c", account: "joint", date: plan.today, name: "Deposit", amount: 50_000)
+    plan.receiveTransactions([debit, move, credit], for: .checking)
+    let occurrence = plan.bankOccurrences(for: debit).first!
+    precondition(plan.matchChecking("a", occurrence: occurrence))
+    let budget = plan.automaticBudget!
+    precondition(budget.bills == 50_000 && budget.spending == 0)
   }
 }
 
