@@ -22,6 +22,7 @@ struct BankSetup: View {
   @State private var awaitingReturn = false
   @State private var work: Task<Void, Never>?
   @State private var jump: String?
+  @FocusState private var keyboardRow: String?
   @AccessibilityFocusState private var focusedRow: String?
   @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 34
 
@@ -64,16 +65,19 @@ struct BankSetup: View {
       .scrollDismissesKeyboard(.interactively)
       .defaultScrollAnchor(.center, for: .alignment)
       // Bring a row named in a problem into view and move VoiceOver to it.
-      .onChange(of: jump) { _, id in
-        guard let id else { return }
-        withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(id, anchor: .center) }
+      .task(id: jump) {
+        guard let id = jump else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+          proxy.scrollTo(id, anchor: .center)
+        }
+        if !reduceMotion { try? await Task.sleep(for: .milliseconds(300)) }
+        guard !Task.isCancelled else { return }
+        keyboardRow = id
         focusedRow = id
         jump = nil
       }
-      .onChange(of: model.selectionProblem) { old, new in
-        if let new, new != old, feed.linked, !busy {
-          AccessibilityNotification.Announcement(new).post()
-        }
+      .onChange(of: feed.linked && !busy ? model.selectionProblem : nil) { _, problem in
+        if let problem { AccessibilityNotification.Announcement(problem).post() }
       }
     }
     .background(Color.paper.ignoresSafeArea())
@@ -308,7 +312,7 @@ struct BankSetup: View {
         Button {
           jump = account.id
         } label: {
-          Label("Show \(account.accountName) · \(account.bank)", systemImage: "arrow.down.right")
+          Label("Show \(account.accountName) · \(account.bank)", systemImage: "arrow.up")
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
         }.buttonStyle(.borderless)
           .accessibilityHint("Moves to this account in the list.")
@@ -386,6 +390,8 @@ struct BankSetup: View {
             Text(model.draft.cardName(card)).tag(BankUse.card(card))
           }
         }.labelsHidden().pickerStyle(.menu).disabled(feed.needsToken)
+          .focused($keyboardRow, equals: account.id)
+          .accessibilityFocused($focusedRow, equals: account.id)
         if use == .investment {
           Text(
             "Transfers with checking are recognized as money set aside, not bills or income. Holdings, trades and this balance aren’t tracked."
@@ -398,7 +404,7 @@ struct BankSetup: View {
         }
       }
     }.accessibilityElement(children: .contain).privacySensitive()
-      .id(account.id).accessibilityFocused($focusedRow, equals: account.id)
+      .id(account.id)
   }
 }
 
