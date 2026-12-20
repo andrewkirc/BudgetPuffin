@@ -3,6 +3,7 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyNewTransferRivalsOnRescan()
     verifyLiveTransferNotes()
     verifySplitReviewIdentity()
     verifyExplicitMatchBeforeTransfers()
@@ -2371,6 +2372,33 @@ import Foundation
     let restored = plan.mergeReview([], keeping: manual)
     let note = empty.savings[0].message(for: restored.suggestions)
     precondition(note?.contains("couldn’t link") == true && note?.contains("Add a transfer") == false)
+  }
+
+  static func verifyNewTransferRivalsOnRescan() {
+    var plan = splitPlan()
+    let deposit = series("joint", "Deposit", 50_000)
+    let rivals = series("bank", "Online transfer", -50_000)
+      + series("bank", "Other transfer", -50_000)
+    precondition(plan.mapBank(["joint": .checking]))
+    let shown = MergedPaymentReview(fresh: plan.paymentSuggestions(from: deposit))
+    var edited = shown.suggestions
+    precondition(edited.count == 1 && edited[0].included)
+    edited[0].date = juneDay(25)
+    let carry = plan.reviewCarryover(shown, reviewed: edited)
+    precondition(plan.mapBank(["joint": .checking, "bank": .checking]))
+    let fresh = plan.paymentSuggestions(from: deposit + rivals)
+    let merged = plan.mergeReview(fresh, keeping: carry)
+    let income = merged.suggestions.first { $0.kind == .income }!
+    precondition(income.uncertain && !income.included && income.date == juneDay(25))
+    var confirmed = merged.suggestions
+    edit(&confirmed, "Deposit") {
+      $0.uncertain = false
+      $0.included = true
+    }
+    let again = plan.mergeReview(
+      plan.paymentSuggestions(from: deposit + rivals),
+      keeping: plan.reviewCarryover(merged, reviewed: confirmed))
+    precondition(again.suggestions.contains { $0.kind == .income && $0.included && !$0.uncertain })
   }
 }
 

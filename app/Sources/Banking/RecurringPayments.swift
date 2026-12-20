@@ -952,6 +952,12 @@ extension Plan {
         // The new scan decides which savings account the activity reached.
         merged.account = found.account
         merged.note = found.note
+        // A decision made before the bank evidence became ambiguous cannot
+        // confirm it. Keep edits, but ask again when uncertainty first appears.
+        if found.uncertain && base?.uncertain == false && merged.included {
+          merged.included = false
+          merged.uncertain = true
+        }
         if found.kind == .payoff {
           // The card balance sets a payoff. The user sets its day and inclusion.
           merged.name = found.name
