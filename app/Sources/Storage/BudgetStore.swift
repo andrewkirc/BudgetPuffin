@@ -37,7 +37,7 @@ enum StoreError: Error {
 // One device-local key per installation. Never generate a replacement for a
 // budget that already exists. Losing the key must not overwrite that budget.
 enum LocalKey {
-  static func load(create: Bool, account: String = "budget-v1") throws -> SymmetricKey {
+  private static func query(_ account: String) -> [String: Any] {
     let service = (Bundle.main.bundleIdentifier ?? "local.budgetpuffin") + ".storage"
     var query: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
@@ -47,6 +47,18 @@ enum LocalKey {
     #if os(macOS) && BUDGETPUFFIN_CLOUD
       query[kSecUseDataProtectionKeychain as String] = true
     #endif
+    return query
+  }
+
+  static func remove(account: String = "budget-v1") throws {
+    let status = SecItemDelete(query(account) as CFDictionary)
+    guard status == errSecSuccess || status == errSecItemNotFound else {
+      throw StoreError.cannotUnlock
+    }
+  }
+
+  static func load(create: Bool, account: String = "budget-v1") throws -> SymmetricKey {
+    var query = query(account)
     var result: CFTypeRef?
     var lookup = query
     lookup[kSecReturnData as String] = true
@@ -72,17 +84,26 @@ enum LocalKey {
 final class BudgetStore {
   private let folder: URL
   private let obtainKey: (Bool) throws -> SymmetricKey
+  private let removeKey: () throws -> Void
   private var key: SymmetricKey?
   private var previous: Data?
   private var primary: URL { folder.appendingPathComponent("budget.sealed") }
   private var backup: URL { folder.appendingPathComponent("previous.sealed") }
 
+  convenience init() {
+    self.init(
+      folder: URL.applicationSupportDirectory.appendingPathComponent(
+        "BudgetPuffin", isDirectory: true),
+      removeKey: { try LocalKey.remove() },
+      keyProvider: { try LocalKey.load(create: $0) })
+  }
+
   init(
-    folder: URL = URL.applicationSupportDirectory.appendingPathComponent(
-      "BudgetPuffin", isDirectory: true),
-    keyProvider: @escaping (Bool) throws -> SymmetricKey = { try LocalKey.load(create: $0) }
+    folder: URL, removeKey: @escaping () throws -> Void = {},
+    keyProvider: @escaping (Bool) throws -> SymmetricKey
   ) {
     self.folder = folder
+    self.removeKey = removeKey
     self.obtainKey = keyProvider
   }
 
@@ -137,22 +158,60 @@ final class BudgetStore {
     #endif
   }
 
+  private func checkRevision() throws {
+    if let previous {
+      guard FileManager.default.fileExists(atPath: primary.path),
+        try Data(contentsOf: primary) == previous
+      else { throw StoreError.changedElsewhere }
+    } else if exists {
+      throw StoreError.changedElsewhere
+    }
+  }
+
   func save(_ book: BudgetBook) throws {
     guard !book.plan.isDemo else { throw StoreError.invalidData }
     var copy = book
     copy.plan.buffer = 0  // A what-if transfer never survives a relaunch.
     let data = try PropertyListEncoder().encode(copy)
     try locked {
-      if let previous {
-        guard try Data(contentsOf: primary) == previous else { throw StoreError.changedElsewhere }
-      } else if exists {
-        throw StoreError.changedElsewhere
-      }
+      try checkRevision()
       let sealed = try AES.GCM.seal(data, using: unlockedKey(creating: !exists))
       guard let bytes = sealed.combined else { throw StoreError.invalidData }
       if let previous { try write(previous, to: backup) }
       try write(bytes, to: primary)
       previous = bytes
+    }
+  }
+
+  // Check the same revision as a save before removing any credentials. Keep
+  // write.lock in place so a second process cannot acquire a different lock.
+  func erase(removeBankAccess: () throws -> Void) throws {
+    try locked {
+      try checkRevision()
+      let files = FileManager.default
+      let entries = try files.contentsOfDirectory(
+        at: folder, includingPropertiesForKeys: [.isRegularFileKey])
+      try removeBankAccess()
+      for url in entries
+      where url.lastPathComponent.hasPrefix("unreadable-") && url.pathExtension == "sealed" {
+        let id = url.deletingPathExtension().lastPathComponent.dropFirst("unreadable-".count)
+        if UUID(uuidString: String(id)) != nil,
+          try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+        {
+          try files.removeItem(at: url)
+        }
+      }
+      if hasBackup { try files.removeItem(at: backup) }
+      if previous != nil { try files.removeItem(at: primary) }
+      do {
+        try removeKey()
+      } catch {
+        // Keep the budget usable and allow a retry if Keychain denies removal.
+        if let previous { try write(previous, to: primary) }
+        throw error
+      }
+      previous = nil
+      key = nil
     }
   }
 

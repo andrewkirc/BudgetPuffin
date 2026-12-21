@@ -11,13 +11,13 @@ protocol BankCredentials: Sendable {
 // SecItem queries can block for a Keychain prompt. Keep them off the UI actor.
 // The Mac's login Keychain supports the local build without a provisioning profile.
 actor BankKeychain: BankCredentials {
-  private func query(_ id: UUID) -> [String: Any] {
+  private static func query(_ id: UUID? = nil) -> [String: Any] {
     let service = (Bundle.main.bundleIdentifier ?? "BudgetPuffin") + ".SimpleFIN"
     var attributes: [String: Any] = [
       kSecClass as String: kSecClassGenericPassword,
       kSecAttrService as String: service,
-      kSecAttrAccount as String: id.uuidString,
     ]
+    if let id { attributes[kSecAttrAccount as String] = id.uuidString }
     #if os(macOS) && BUDGETPUFFIN_CLOUD
       attributes[kSecUseDataProtectionKeychain as String] = true
     #endif
@@ -25,7 +25,7 @@ actor BankKeychain: BankCredentials {
   }
 
   func save(_ access: String, for id: UUID) throws {
-    var item = query(id)
+    var item = Self.query(id)
     item[kSecValueData as String] = Data(access.utf8)
     #if os(iOS) || BUDGETPUFFIN_CLOUD
       item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
@@ -34,7 +34,7 @@ actor BankKeychain: BankCredentials {
     let result = SecItemAdd(item as CFDictionary, nil)
     if result == errSecDuplicateItem {
       let data = [kSecValueData as String: Data(access.utf8)]
-      guard SecItemUpdate(query(id) as CFDictionary, data as CFDictionary) == errSecSuccess
+      guard SecItemUpdate(Self.query(id) as CFDictionary, data as CFDictionary) == errSecSuccess
       else { throw BankFailure.keychain }
     } else if result != errSecSuccess {
       throw BankFailure.keychain
@@ -42,7 +42,7 @@ actor BankKeychain: BankCredentials {
   }
 
   func read(_ id: UUID) throws -> String {
-    var item = query(id)
+    var item = Self.query(id)
     item[kSecReturnData as String] = true
     item[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: CFTypeRef?
@@ -55,7 +55,16 @@ actor BankKeychain: BankCredentials {
   }
 
   func remove(_ id: UUID) throws {
-    let status = SecItemDelete(query(id) as CFDictionary)
+    try Self.delete(Self.query(id))
+  }
+
+  // Include abandoned setup drafts, which may have a different feed ID.
+  static func removeAll() throws {
+    try delete(query())
+  }
+
+  private static func delete(_ attributes: [String: Any]) throws {
+    let status = SecItemDelete(attributes as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
       throw BankFailure.keychain
     }
@@ -75,6 +84,10 @@ actor BankKeychain: BankCredentials {
   // A cancelled draft must not reset the rolling limit for the same connection.
   // Accepted drafts and ordinary refreshes also persist their attempts in the feed.
   private static var requests: [UUID: [Date]] = [:]
+
+  static func clearRequests() {
+    requests.removeAll()
+  }
 
   static func reserveRequest(for feed: inout BankFeed, now: Date) throws {
     let recent = requests[feed.id, default: []].filter { now.timeIntervalSince($0) < 86400 }

@@ -54,6 +54,6 @@ Each platform can be configured independently. With no secrets, the release cont
 
 **Device privacy.** The IPA includes its profile and registered device IDs. Configure ad hoc iOS signing only in a private repository with trusted readers. The public workflow refuses to package an ad hoc IPA. Leave the iOS signing values unset to produce an unsigned device build.
 
-**Source availability.** Each bundle contains the [MPL 2.0 license](../LICENSE) and a link to the source in the Settings menu. Release notes point to the exact commit. If you redistribute modified builds, provide the matching covered source to recipients and update the source location. See [licensing](../LICENSING.md).
+**Source availability.** Each bundle contains the [MPL 2.0 license](../LICENSE) and a link to the source in Settings. Release notes point to the exact commit. If you redistribute modified builds, provide the matching covered source to recipients and update the source location. See [licensing](../LICENSING.md).
 
 The signing script uses a temporary keychain, selects a valid certificate listed in the profile and generates minimal production entitlements. The Mac app permits outbound networking and user-selected file access. The job enables hardened runtime, submits the Mac archive for notarization and verifies the stapled ticket before packaging. The iPhone and iPad build is one universal IPA for registered devices. This workflow does not submit to TestFlight or the App Store.

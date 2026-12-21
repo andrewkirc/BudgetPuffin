@@ -52,6 +52,14 @@ import SwiftUI
     #endif
   }
 
+  static func resetDevice() {
+    #if BUDGETPUFFIN_CLOUD
+      pauseUpdates()
+      shared.pending = nil
+      UserDefaults.standard.removeObject(forKey: key)
+    #endif
+  }
+
   func pause(_ id: UUID) {
     #if BUDGETPUFFIN_CLOUD
       automatic[id] = nil
