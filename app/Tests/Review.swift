@@ -41,18 +41,15 @@ extension Workspace {
       "budget-storage-check.txt")
     let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let account = "BudgetPuffin-test-" + UUID().uuidString
-    let service = Bundle.main.bundleIdentifier! + ".storage"
     defer {
       try? FileManager.default.removeItem(at: directory)
-      SecItemDelete(
-        [
-          kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-          kSecAttrAccount as String: account,
-        ] as CFDictionary)
+      try? LocalKey.remove(account: account)
     }
     do {
       func newStore() -> BudgetStore {
-        BudgetStore(folder: directory) { try LocalKey.load(create: $0, account: account) }
+        BudgetStore(folder: directory, removeKey: { try LocalKey.remove(account: account) }) {
+          try LocalKey.load(create: $0, account: account)
+        }
       }
       try "started".write(to: marker, atomically: true, encoding: .utf8)
       let store = newStore()
@@ -69,6 +66,13 @@ extension Workspace {
       guard reopened.plan.minimumChecking == 30_100, reopened.plan.spent == 1003 else {
         throw StoreError.invalidData
       }
+      try store.erase {}
+      guard !newStore().exists,
+        (try? LocalKey.load(create: false, account: account)) == nil
+      else { throw StoreError.invalidData }
+      try store.save(.personal())
+      let fresh = try newStore().open()
+      guard fresh.plan.charges.isEmpty, !store.hasBackup else { throw StoreError.invalidData }
       try "passed".write(to: marker, atomically: true, encoding: .utf8)
       return true
     } catch {
@@ -87,8 +91,8 @@ extension Workspace {
       precondition(p.automaticBudget?.remaining == 126550 && p.planned == 0 && p.tab == 4800)
     }
     if !p.isDemo && args.contains("bridge") { sync() }
-    if args.contains("dark") { scheme = .dark }
-    if args.contains("light") { scheme = .light }
+    if args.contains("dark") { UserDefaults.standard.set("dark", forKey: "appearance") }
+    if args.contains("light") { UserDefaults.standard.set("light", forKey: "appearance") }
     if args.contains("post") {
       for _ in 1...3 { sync() }
       note = ""

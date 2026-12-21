@@ -22,6 +22,9 @@ import SwiftUI
       }.defaultSize(width: 1310, height: 875)
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
+      Settings {
+        BudgetSettings(session: session, connection: session.connection) { session.editor = $0 }
+      }
     #else
       WindowGroup { Root(session: session) }
     #endif
@@ -30,6 +33,7 @@ import SwiftUI
 
 struct Root: View {
   @ObservedObject var session: BudgetSession
+  @AppStorage("appearance") private var appearance = Appearance.system
   @Environment(\.dynamicTypeSize) var type
   var body: some View {
     GeometryReader { geo in
@@ -41,7 +45,8 @@ struct Root: View {
       if session.screen == .book {
         Workspace(
           p: $session.book.plan, finances: $session.book.finances, ledgers: $session.book.ledgers,
-          session: session, rail: rail, gutter: gutter, width: content
+          session: session, connection: session.connection, edit: $session.editor,
+          rail: rail, gutter: gutter, width: content
         )
         .environment(\.compactCanvas, content < 660 || type.isAccessibilitySize)
         .id(session.book.plan.isDemo)
@@ -51,6 +56,7 @@ struct Root: View {
     }
     .background(Color.paper.ignoresSafeArea())
     .tint(Color.inkAccent)
+    .preferredColorScheme(appearance.scheme)
   }
 }
 
@@ -90,7 +96,7 @@ enum Editor: Identifiable {
   case charge(Charge)
   case split(Card)
   case rule(Rule)
-  case budget, reset, household, examples, cardPayments, backup, bridge, bankSetup
+  case budget, reset, household, examples, cardPayments, backup, bridge, bankSetup, erase
   case settlement(Member)
   case schedule(CashSchedule)
   case receipt(UUID?)
@@ -118,6 +124,7 @@ enum Editor: Identifiable {
     case .backup: 16
     case .bridge: 17
     case .bankSetup: 18
+    case .erase: 19
     }
   }
 }
@@ -129,10 +136,14 @@ struct Workspace: View {
   @Binding var ledgers: [Ledger]
   @ObservedObject var session: BudgetSession
   @Environment(\.scenePhase) var scenePhase
-  @StateObject var connection = BankConnection()
+  @ObservedObject var connection: BankConnection
   @State var eventID: UUID?
   @State var page: Page? = .today
-  @State var edit: Editor?
+  @Binding var edit: Editor?
+  @State private var showSettings = false
+  #if os(iOS)
+    @State private var pendingEditor: Editor?
+  #endif
   @State var note = ""
   @State var focusLow = false
   @State var bank = BankDemo()
@@ -140,13 +151,6 @@ struct Workspace: View {
   @State var planMode = 0
   @State var activeDay: Date?
   @State var showMore = false
-  @AppStorage("appearance") private var appearance = "system"
-  var scheme: ColorScheme? {
-    get { appearance == "dark" ? .dark : appearance == "light" ? .light : nil }
-    nonmutating set {
-      appearance = newValue == .dark ? "dark" : newValue == .light ? "light" : "system"
-    }
-  }
   @Environment(\.compactCanvas) var compact
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   let rail: CGFloat
@@ -168,13 +172,24 @@ struct Workspace: View {
     #if BUDGETPUFFIN_REVIEW
       .task { await runReview() }
     #endif
-    .preferredColorScheme(scheme)
+    #if os(iOS)
+      .sheet(isPresented: $showSettings, onDismiss: {
+        if let pendingEditor {
+          edit = pendingEditor
+          self.pendingEditor = nil
+        }
+      }) {
+        BudgetSettings(session: session, connection: connection) { pendingEditor = $0 }
+      }
+    #endif
     .task(id: scenePhase) {
       guard !p.isDemo, scenePhase == .active else { return }
       if session.failure != nil { session.save() }
-      while !Task.isCancelled {
-        if p.today != cal.startOfDay(for: Date()) { p.advance(to: .now) }
-        if session.failure == nil && p.feed.linked && !connection.busy && edit == nil {
+      while !Task.isCancelled && session.screen == .book {
+        if !session.erasing && p.today != cal.startOfDay(for: Date()) { p.advance(to: .now) }
+        if session.failure == nil && p.feed.linked && !connection.busy && edit == nil
+          && !showSettings && !session.erasing
+        {
           refreshBank(automatic: true)
         }
         do { try await Task.sleep(for: .seconds(60)) } catch { return }
@@ -337,19 +352,15 @@ struct Workspace: View {
         ).foregroundStyle(Color.subtle)
           .padding(.horizontal, 8).padding(.bottom, 12)
       }
-      Menu {
-        options
-      } label: {
-        HStack {
-          Image(systemName: "person.crop.circle.fill").font(.title2)
-          if full {
-            Text(p.members[0].name).lineLimit(1)
-            Spacer()
-            Image(systemName: "ellipsis")
-          }
-        }.frame(maxWidth: .infinity, minHeight: 40)
-      }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .accessibilityLabel("Settings and demo").padding(.horizontal, 8).padding(.bottom, 14)
+      Group {
+        #if os(macOS)
+          SettingsLink { sidebarSettingsLabel }
+        #else
+          Button { showSettings = true } label: { sidebarSettingsLabel }
+        #endif
+      }
+      .buttonStyle(.plain).help("Settings").accessibilityLabel("Settings")
+      .padding(.bottom, 14)
     }
     .padding(.horizontal, 14).frame(width: rail).background(Color.rail.ignoresSafeArea())
   }
@@ -358,35 +369,21 @@ struct Workspace: View {
     session.hasPersonalBook ? "Return to my budget" : "Start my budget"
   }
 
-  @ViewBuilder var dataOptions: some View {
-    if p.isDemo {
-      Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
-      Button("Try a scenario", systemImage: "play.circle") { edit = .examples }
-      Button("Reset demo", systemImage: "arrow.counterclockwise") { edit = .reset }
-    } else {
-      Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
-      Button("Export encrypted backup", systemImage: "square.and.arrow.up") { edit = .backup }
-      Button("Explore sample household", systemImage: "play.circle") { session.demo() }
-        .disabled(session.failure != nil || connection.busy)
-    }
+  private var sidebarSettingsLabel: some View {
+    HStack(spacing: 12) {
+      Image(systemName: "gearshape").frame(width: 22)
+      if rail > 100 {
+        Text("Settings")
+        Spacer()
+      }
+    }.font(.headline)
+      .padding(.horizontal, rail > 100 ? 12 : 0)
+      .frame(maxWidth: .infinity, minHeight: 44)
+      .contentShape(Rectangle())
   }
 
-  @ViewBuilder var options: some View {
-    Button("Manage household", systemImage: "person.2") { edit = .household }
-    Button("Edit budget", systemImage: "slider.horizontal.3") { edit = .budget }
-    Picker("Appearance", selection: Binding(get: { scheme }, set: { scheme = $0 })) {
-      Text("System").tag(ColorScheme?.none)
-      Text("Light").tag(Optional(ColorScheme.light))
-      Text("Dark").tag(Optional(ColorScheme.dark))
-    }
-    Divider()
-    dataOptions
-    if let source = Bundle.main.object(forInfoDictionaryKey: "BudgetPuffinSource") as? String,
-      let url = URL(string: source)
-    {
-      Divider()
-      Link(destination: url) { Label("Source code · MPL 2.0", systemImage: "chevron.left.forwardslash.chevron.right") }
-    }
+  private var settingsButton: some View {
+    Button("Settings", systemImage: "gearshape") { showSettings = true }
   }
 
   var directory: some View {
@@ -394,7 +391,7 @@ struct Workspace: View {
       HStack {
         Text("More").font(.editorial(35))
         Spacer()
-        Menu("Settings", systemImage: "gearshape") { options }.labelStyle(.iconOnly).font(.title2)
+        settingsButton.frame(minHeight: 44)
       }
       ForEach(Page.allCases.filter { !tabs.contains($0) }) { item in
         Button {
@@ -409,8 +406,9 @@ struct Workspace: View {
         }
       }
       Divider()
-      Button("Manage household", systemImage: "person.2") { edit = .household }
-      dataOptions
+      if p.isDemo {
+        Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
+      }
       Text(
         p.isDemo
           ? "BudgetPuffin\nLocal sample. Demo edits reset on quit."
@@ -473,7 +471,7 @@ struct Workspace: View {
           Button("Income or bill", systemImage: "banknote") { newSchedule() }
           Button(updateTitle, systemImage: "arrow.clockwise") { sync() }
           Divider()
-          options
+          settingsButton
         }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent).font(
           .largeTitle
         ).frame(minWidth: 44, minHeight: 44)
@@ -521,6 +519,7 @@ struct Workspace: View {
         .presentationSizing(.page)
       #endif
     case .bridge: BridgeSettings(plan: $p, notice: $note, connection: connection)
+    case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
     case .cardPayments: CardPaymentsEditor(model: $p)
     case .household:

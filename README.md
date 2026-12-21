@@ -26,10 +26,16 @@ On **iPhone**, check today's allowance or split a dinner receipt by item. On **i
 - **Set up manually** starts with the opening checking balance. Enter your income and bills in the same review screen. You can connect banks later in **Activity**.
 - **Review payments** before your first estimate. Edit payment amounts, dates and repeats, confirm uncertain income, leave out a suggestion or add anything missing. **Today** shows what you can spend today, per weekday, per two-day weekend and per day on average.
 - Use **Card payments** to rename cards, add cards and set opening balances and payment dates. Purchases are personal by default. Add people and choose any automatic splits in **Household**.
-- **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in the profile menu or **More** to leave it. Only sample edits reset on quit.
+- **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in **Settings**, the sidebar or **More** to leave it. Only sample edits reset on quit.
 - **Import encrypted backup** opens a separate copy on a device without an existing budget.
 
 [Welcome screen](site/public/screens/iphone/welcome.png) · [SimpleFIN setup](site/public/screens/ipad/simplefin.png) · [Posted charges](site/public/screens/iphone/activity-posted.png) · [Household balances](site/public/screens/mac/household.png) · [Weekend trip ledger](site/public/screens/ipad/group-ledgers.png)
+
+## Settings and starting over
+
+Open **Settings** from the sidebar on Mac or iPad, or **More → Settings** in a compact layout. On Mac, you can also press **⌘,**. Settings brings together appearance, budget dates and balances, household, cards, bank accounts, backups and the sample household.
+
+To test onboarding again, open your personal budget and choose **Settings → Erase data and start over… → Erase all local data**. [Export an encrypted backup](docs/guides/backup.md) first if you want to keep a copy. Erasing removes the budget and local recovery copies, Keychain credentials and sharing preferences on this device. It restores System appearance and immediately opens the welcome screen. Exported files, other devices, existing iCloud shares and SimpleFIN Bridge authorizations stay in place.
 
 ## Run
 
@@ -62,7 +68,7 @@ The launch helper installs on the specified simulator only. On Xcode 27, select 
 2. Select **Simulate update** twice. The $80 hold on the shared card becomes one $96 dinner, including tip. Each person’s share changes from $40 to $48. Open **Receipt → Try a sample receipt → Match Dinner → Update charge** to attach the six lines.
 3. Simulate one more update. Groceries replace a $200 reserve with $186.50, freeing $13.50. Replay to check for duplicates. After dinner and groceries the personal remainder is $7,357.50.
 
-On Mac, ⌘U opens or refreshes the bank connection in a personal budget and simulates an update in the sample, ⌘N adds a charge, ⌘R opens a receipt, ⌘P plans an expense and ⌘1–9 switches pages in sidebar order. On iPhone, use the bottom tabs, **More**, and the plus menu. The profile menu on Mac and iPad or **More** on iPhone offers **Try a scenario**, **Reset demo** and appearance options in the sample. A scenario restarts the spending and bank sample while keeping members, card rules, planning and group events. Reset clears everything except the current appearance.
+On Mac, ⌘U opens or refreshes the bank connection in a personal budget and simulates an update in the sample, ⌘N adds a charge, ⌘R opens a receipt, ⌘P plans an expense and ⌘1–9 switches pages in sidebar order. On iPhone, use the bottom tabs, **More**, and the plus menu. Open **Settings** in the sample for **Try a scenario**, **Reset demo** and appearance options. A scenario restarts the spending and bank sample while keeping members, card rules, planning and group events. **Reset demo** discards sample edits and keeps your appearance and personal budget.
 
 ## Feature checklist
 

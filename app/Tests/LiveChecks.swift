@@ -100,7 +100,9 @@ import Foundation
     precondition(aging.receivables.first?.amount == -5000 && aging.daily.last?.balance == 20000)
     aging.settlements.append(Settlement(date: date, member: 1, amount: -5000))
     precondition(aging.tab == 0 && aging.currentChecking == 20000 && aging.receivables.isEmpty)
-    print("Live periods, month-end payments, reconciliation, encrypted restart and recovery passed")
+    print(
+      "Live periods, month-end payments, reconciliation, encrypted restart, recovery and reset passed"
+    )
   }
 
   static func testStore(_ book: BudgetBook) throws {
@@ -147,7 +149,53 @@ import Foundation
       _ = try reader.open()
       fatalError("Accepted corrupted file")
     } catch {}
-    let recover = try store().recover()
+    let recoveredStore = store()
+    let recover = try recoveredStore.recover()
     precondition(recover.plan.minimumChecking == book.plan.minimumChecking)
+
+    do {
+      try reader.erase { fatalError("Removed credentials for a newer revision") }
+      fatalError("Erased a newer save")
+    } catch StoreError.changedElsewhere {}
+    precondition(recoveredStore.hasBackup)
+    let unrelated = dir.appendingPathComponent("keep.puffin")
+    try bytes.write(to: unrelated)
+    var keyRemoved = false
+    var denyRemoval = true
+    var currentKey = key
+    let reset = BudgetStore(
+      folder: dir,
+      removeKey: {
+        if denyRemoval { throw StoreError.cannotUnlock }
+        keyRemoved = true
+        currentKey = SymmetricKey(size: .bits256)
+      }
+    ) { _ in currentKey }
+    _ = try reset.open()
+    do {
+      try reset.erase { throw StoreError.cannotUnlock }
+      fatalError("Ignored credential removal failure")
+    } catch StoreError.cannotUnlock {}
+    _ = try store().open()
+    precondition(reset.hasBackup)
+    do {
+      try reset.erase {}
+      fatalError("Ignored key removal failure")
+    } catch StoreError.cannotUnlock {}
+    _ = try store().open()
+    denyRemoval = false
+    var bankRemoved = false
+    try reset.erase { bankRemoved = true }
+    precondition(keyRemoved && bankRemoved && !reset.exists && !store().exists)
+    let remaining = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+    precondition(Set(remaining) == ["write.lock", "keep.puffin"])
+    do {
+      try recoveredStore.save(book)
+      fatalError("A stale window recreated the erased budget")
+    } catch StoreError.changedElsewhere {}
+    try reset.save(.personal())
+    precondition(!reset.hasBackup)
+    let fresh = try BudgetStore(folder: dir) { _ in currentKey }.open()
+    precondition(fresh.ledgers.isEmpty && fresh.plan.charges.isEmpty && !fresh.plan.feed.linked)
   }
 }

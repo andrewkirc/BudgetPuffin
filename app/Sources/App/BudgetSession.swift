@@ -10,6 +10,9 @@ import SwiftUI
   @Published private(set) var screen: Screen = .start
   @Published private(set) var failure: String?
   @Published private(set) var canRecover = false
+  let connection = BankConnection()
+  @Published var editor: Editor?
+  @Published private(set) var erasing = false
   @Published var book = BudgetBook.demo {
     didSet {
       if screen == .book && !book.plan.isDemo { save() }
@@ -61,6 +64,7 @@ import SwiftUI
   }
 
   func save() {
+    guard !erasing else { return }
     do {
       try store.save(book)
       if failure != nil { failure = nil }
@@ -72,6 +76,31 @@ import SwiftUI
     } catch {
       failure = "Changes are unsaved. Check available storage and retry before closing."
     }
+  }
+
+  func erase() async throws {
+    guard screen == .book, !book.plan.isDemo, !connection.busy, !erasing else {
+      throw StoreError.invalidData
+    }
+    erasing = true
+    defer { erasing = false }
+    // Keychain can prompt. Keep the confirmation open and suspend autosaves
+    // until the store has finished checking and removing this revision.
+    try await Task.detached { [store] in
+      try store.erase {
+        #if !BUDGETPUFFIN_REVIEW
+          try BankKeychain.removeAll()
+        #endif
+      }
+    }.value
+    HouseholdSharing.resetDevice()
+    BankConnection.clearRequests()
+    UserDefaults.standard.removeObject(forKey: "appearance")
+    screen = .start
+    editor = nil
+    book = .demo
+    failure = nil
+    canRecover = false
   }
 
   func start(_ newBook: BudgetBook) {
