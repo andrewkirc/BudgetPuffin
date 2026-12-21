@@ -85,8 +85,40 @@ struct BankFeed: Codable {
   private var importStarts: [String: Date]? = [:]
   var records = [String: BankRecord]()
   var checkingMatches = [String: CheckingMatch]()
+  // Loan accounts the user chose during setup. They are never mapped, so their
+  // balances and rows never reach checking, cards or spending. Setup only uses
+  // their history to recognize repayments and draws. Optional for older saves.
+  private var loanAccounts: Set<String>? = []
+  var loans: Set<String> { (loanAccounts ?? []).subtracting(mapping.keys) }
+  mutating func setLoans(_ ids: Set<String>) {
+    loanAccounts = ids.subtracting(mapping.keys)
+  }
 
   var checkingLinked: Bool { linked && mapping.values.contains(.checking) }
+  // Several checking accounts count as one checking balance.
+  var checkingIDs: Set<String> { Set(mapping.filter { $0.value == .checking }.keys) }
+  var linkedChecking: [BankAccount] {
+    guard linked else { return [] }
+    return accounts.filter { mapping[$0.id] == .checking }
+  }
+  // Available balance counts only when every linked checking account reports
+  // one. Mixing available and posted balances would count holds twice.
+  var checkingAvailable: Int? {
+    let rows = linkedChecking
+    guard !rows.isEmpty else { return nil }
+    var total = 0
+    for row in rows {
+      guard let available = row.available else { return nil }
+      total += available
+    }
+    return total
+  }
+  // The accounts whose transfers stay inside the checking balance. After a
+  // disconnect, the accounts that supplied checking history.
+  var checkingPool: Set<String> {
+    if checkingLinked { return checkingIDs }
+    return Set(records.values.filter { $0.destination == .checking }.map(\.transaction.account))
+  }
   var linkedCards: Set<Card> {
     guard linked else { return [] }
     return Set(
@@ -139,10 +171,13 @@ struct BankFeed: Codable {
     issue = nil
     mapping.removeAll()
     accounts.removeAll()
+    loanAccounts = []
   }
 
   mutating func setMapping(_ proposed: [String: BankDestination]) -> Bool {
-    guard linked, Set(proposed.values).count == proposed.count else { return false }
+    // Each card has one account. Any number of accounts can be checking.
+    let cards = proposed.values.filter { $0 != .checking }
+    guard linked, Set(cards).count == cards.count else { return false }
     for (id, target) in proposed where mapping[id] != target {
       guard accounts.contains(where: { $0.id == id && $0.currency == "USD" && $0.issue == nil })
       else { return false }
@@ -158,6 +193,7 @@ struct BankFeed: Codable {
       accounts[i].through = nil
     }
     mapping = proposed
+    loanAccounts?.subtract(proposed.keys)
     return true
   }
 
@@ -210,6 +246,7 @@ extension Plan {
     let existing = Dictionary(uniqueKeysWithValues: feed.accounts.map { ($0.id, $0) })
     let grouped = Dictionary(grouping: batch.transactions, by: \.account)
     var updated = [BankAccount]()
+    var checkingSynced = false
     for var account in batch.accounts {
       let old = existing[account.id]
       if let old {
@@ -243,11 +280,8 @@ extension Plan {
           account.through = window.end
         }
         switch target {
-        case .checking:
-          checking = account.balance
-          checkingDate = cal.startOfDay(for: account.updated)
-        case .card(let card):
-          cardBalances[card] = -account.balance
+        case .checking: checkingSynced = true
+        case .card(let card): cardBalances[card] = -account.balance
         }
         receiveTransactions(rows, for: target)
         if window.end >= now, account.updated >= now.plus(-2) {
@@ -264,6 +298,7 @@ extension Plan {
       updated.append(missing)
     }
     feed.accounts = updated
+    if checkingSynced { totalLinkedChecking() }
     feed.issue = batch.issue ?? updated.first(where: { $0.issue != nil })?.issue
     if window != nil
       && updated.contains(where: {
@@ -272,6 +307,16 @@ extension Plan {
     {
       feed.lastSync = now
     }
+  }
+
+  // The checking balance is the sum of every linked checking account's latest
+  // reported balance, dated by the oldest of those reports. An account with a
+  // problem keeps its last good balance until it updates.
+  fileprivate mutating func totalLinkedChecking() {
+    let rows = feed.linkedChecking
+    guard let oldest = rows.map(\.updated).min() else { return }
+    checking = rows.reduce(0) { $0 + $1.balance }
+    checkingDate = cal.startOfDay(for: oldest)
   }
 
   mutating func receiveTransactions(_ rows: [BankTransaction], for target: BankDestination) {
@@ -543,6 +588,7 @@ extension Plan {
     let prior = feed.mapping
     let cards = feed.linkedCards
     let checkingWasLinked = feed.checkingLinked
+    let checkingBefore = feed.checkingIDs
     guard !isDemo, feed.setMapping(next) else { return false }
     for id in next.keys { feed.rememberStart(for: id, period: periodStart) }
     for card in cards.subtracting(feed.linkedCards) {
@@ -556,18 +602,98 @@ extension Plan {
     }
     // Saving the mapping confirms the preview, even if the history request fails.
     for account in feed.accounts {
-      guard let target = next[account.id], prior[account.id] != target else { continue }
-      switch target {
-      case .checking:
-        checking = account.balance
-        checkingDate = cal.startOfDay(for: account.updated)
-      case .card(let card): cardBalances[card] = -account.balance
-      }
+      guard let target = next[account.id], prior[account.id] != target,
+        case .card(let card) = target
+      else { continue }
+      cardBalances[card] = -account.balance
     }
+    // Adding or removing a checking account changes the combined balance.
+    if feed.checkingLinked && feed.checkingIDs != checkingBefore { totalLinkedChecking() }
     return true
   }
 
   mutating func unlinkBank() {
     if mapBank([:]) { feed.disconnect() }
+  }
+}
+
+// Money moved between two checking accounts in the same checking balance is
+// neither income, a bill nor spending. Pair equal and opposite rows in
+// different accounts of the pool, at most three days apart, when at least one
+// side reads like a transfer. With a single checking account nothing is paired.
+func checkingTransferIDs(in rows: [BankTransaction], pool: Set<String>) -> Set<String> {
+  Set(checkingTransfers(in: rows, pool: pool).pairs.flatMap { [$0.out.id, $0.in.id] })
+}
+
+struct CheckingTransferMatches {
+  var pairs = [(out: BankTransaction, in: BankTransaction)]()
+  var uncertain = Set<String>()
+}
+
+func checkingTransfers(in rows: [BankTransaction], pool: Set<String>, reviewing: Bool = false)
+  -> CheckingTransferMatches
+{
+  var result = CheckingTransferMatches()
+  guard pool.count > 1 else { return result }
+  let inPool = rows.filter { pool.contains($0.account) && $0.amount != 0 && $0.amount != Int.min }
+  let outflows = inPool.filter { $0.amount < 0 }
+  let inflows = inPool.filter { $0.amount > 0 && !isPayrollDescription($0.name) }
+  var pairs = [(out: BankTransaction, in: BankTransaction, gap: Int, score: Int)]()
+  for out in outflows {
+    for inflow in inflows
+    where inflow.account != out.account && inflow.amount == -out.amount
+      && (looksLikeAccountTransfer(out.name) || looksLikeAccountTransfer(inflow.name))
+    {
+      let gap = abs(cal.dateComponents([.day], from: out.date, to: inflow.date).day ?? .max)
+      guard gap <= 3 else { continue }
+      // An explicit checking destination distinguishes two otherwise equal transfers.
+      let score = [out.name, inflow.name].reduce(0) { score, name in
+        let words = name.lowercased().split { !$0.isLetter }
+        return score + (words.contains("checking") || words.contains("chk") ? 2 :
+          looksLikeAccountTransfer(name) ? 1 : 0)
+      }
+      pairs.append((out, inflow, gap, score))
+    }
+  }
+  pairs.sort {
+    if $0.gap != $1.gap { return $0.gap < $1.gap }
+    if $0.score != $1.score { return $0.score > $1.score }
+    return ($0.out.date, $0.out.id, $0.in.id) < ($1.out.date, $1.out.id, $1.in.id)
+  }
+  var paired = Set<String>()
+  var remaining = pairs[...]
+  while let first = remaining.first {
+    let tier = remaining.prefix { $0.gap == first.gap && $0.score == first.score }
+    remaining = remaining.dropFirst(tier.count)
+    let available = tier.filter { !paired.contains($0.out.id) && !paired.contains($0.in.id) }
+    // During setup never use arbitrary IDs to decide which schedule to include.
+    var counts = [String: Int]()
+    if reviewing {
+      for pair in available {
+        counts[pair.out.id, default: 0] += 1
+        counts[pair.in.id, default: 0] += 1
+      }
+    }
+    for pair in available {
+      if counts[pair.out.id, default: 0] > 1 || counts[pair.in.id, default: 0] > 1 {
+        result.uncertain.formUnion([pair.out.id, pair.in.id])
+      } else if !paired.contains(pair.out.id) && !paired.contains(pair.in.id) {
+        result.pairs.append((pair.out, pair.in))
+      } else { continue }
+      paired.insert(pair.out.id)
+      paired.insert(pair.in.id)
+    }
+  }
+  return result
+}
+
+func looksLikeAccountTransfer(_ name: String) -> Bool {
+  let words = name.lowercased().split { !($0.isLetter || $0.isNumber) }.map(String.init)
+  if !Set(words).isDisjoint(with: ["transfer", "transfers", "xfer", "trnsfr", "sweep"]) {
+    return true
+  }
+  let text = " " + words.joined(separator: " ") + " "
+  return [" to checking ", " from checking ", " to chk ", " from chk "].contains {
+    text.contains($0)
   }
 }

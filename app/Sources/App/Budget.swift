@@ -517,6 +517,8 @@ struct Workspace: View {
       }
       #if os(macOS)
         .frame(width: 840, height: 610)
+      #elseif os(iOS)
+        .presentationSizing(.page)
       #endif
     case .bridge: BridgeSettings(plan: $p, notice: $note, connection: connection)
     case .backup: BackupExportView(book: session.book)

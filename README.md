@@ -27,7 +27,7 @@ On **iPhone**, check today's allowance or split a dinner receipt by item. On **i
 - **Review payments** before your first estimate. Edit payment amounts, dates and repeats, confirm uncertain income, leave out a suggestion or add anything missing. **Today** shows what you can spend today, per weekday, per two-day weekend and per day on average.
 - Use **Card payments** to rename cards, add cards and set opening balances and payment dates. Purchases are personal by default. Add people and choose any automatic splits in **Household**.
 - **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in the profile menu or **More** to leave it. Only sample edits reset on quit.
-- **Import encrypted backup** opens a separate copy on a device without an existing budget. **Open a household statement** lets a recipient review their own shares without setting up a budget.
+- **Import encrypted backup** opens a separate copy on a device without an existing budget.
 
 [Welcome screen](site/public/screens/iphone/welcome.png) · [SimpleFIN setup](site/public/screens/ipad/simplefin.png) · [Posted charges](site/public/screens/iphone/activity-posted.png) · [Household balances](site/public/screens/mac/household.png) · [Weekend trip ledger](site/public/screens/ipad/group-ledgers.png)
 

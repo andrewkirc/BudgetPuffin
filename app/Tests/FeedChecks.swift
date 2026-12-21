@@ -18,6 +18,25 @@ private actor MemoryVault: BankCredentials {
   func remove(_ id: UUID) { if id == key { item = nil } }
 }
 
+// Holds the claim request open so a test can tap again while it runs.
+private actor ClaimGate {
+  private(set) var claims = 0
+  private var waiting: CheckedContinuation<Void, Never>?
+  private var open = false
+  func enter() async {
+    claims += 1
+    if !open { await withCheckedContinuation { waiting = $0 } }
+  }
+  func release() {
+    open = true
+    waiting?.resume()
+    waiting = nil
+  }
+}
+
+// A synthetic Bridge response the test can change between refreshes.
+private final class FakeBridge: @unchecked Sendable { var json = "" }
+
 @MainActor private final class TestBook {
   var value = Plan.personal(on: snapshot)
   var plan: Binding<Plan> { Binding(get: { self.value }, set: { self.value = $0 }) }
@@ -59,7 +78,12 @@ private actor MemoryVault: BankCredentials {
     try verifyAppleCard()
     try await verifyCoordinator()
     try await verifySetup()
+    await verifyConnect()
     await verifyCancelledSetup()
+    await verifyInvestmentSetup()
+    try await verifyLoanSetup()
+    await verifySuggestions()
+    await verifyCombinedChoices()
     print("SimpleFIN, reconciliation and Apple Card CSV fixtures passed")
     if CommandLine.arguments.contains("--demo") { try await publicDemo() }
   }
@@ -148,7 +172,8 @@ private actor MemoryVault: BankCredentials {
     precondition(card != cash && batch.transactions[0].id != batch.transactions[1].id)
     p.receiveBank(batch, window: nil, now: now)
     precondition(p.charges.isEmpty && p.checking == 0)
-    precondition(!p.mapBank([cash: .checking, card: .checking]))
+    // Any number of accounts can be checking. A card still has one account.
+    precondition(!p.mapBank([cash: .card(.primary), card: .card(.primary)]))
     precondition(!p.mapBank([batch.accounts[2].id: .checking]))
     precondition(p.mapBank([card: .card(.primary), cash: .checking]))
     p.receiveBank(batch, window: range, now: now)
@@ -494,6 +519,61 @@ private actor MemoryVault: BankCredentials {
     precondition(removed == nil && !book.value.feed.linked)
   }
 
+  // Paste & Connect and the typed field share connect(). No outcome may be
+  // silent, and repeated taps during a claim must not spend the token twice.
+  @MainActor static func verifyConnect() async {
+    let refusing = BankSetupModel(
+      client: SimpleFIN { _ in preconditionFailure("refused input reached the network") },
+      vault: MemoryVault())
+    refusing.start(Plan.personal(on: now))
+    // The dimmed button gives the app no signal, so the hint is always shown.
+    // It must name the cause and the typed alternative.
+    let hint = TokenEntry.pasteHint
+    precondition(hint.contains("Paste button dimmed?") && hint.contains("enter it below"))
+    precondition(TokenEntry.pasted.refusal.contains("enter it below"))
+    precondition(TokenEntry.pasted.refusal != TokenEntry.typed.refusal)
+    let bridgeLink = Data("https://beta-bridge.simplefin.org/simplefin/".utf8).base64EncodedString()
+    let shapes = [[], [""], [" \n\t"], [token, token], ["not a setup token"], [bridgeLink]]
+    for entry in [TokenEntry.pasted, .typed] {
+      for entries in shapes {
+        refusing.problem = nil
+        await refusing.connect(entries, from: entry, now: now) {
+          preconditionFailure("Local rejection must preserve typed input")
+        }
+        precondition(refusing.problem == entry.refusal)
+        precondition(refusing.progress == nil && !refusing.draft.feed.linked)
+      }
+    }
+
+    let gate = ClaimGate()
+    let setup = BankSetupModel(
+      client: SimpleFIN { request in
+        if request.httpMethod == "POST" {
+          await gate.enter()
+          return (Data(access.utf8), 200)
+        }
+        return (Data(json.utf8), 200)
+      }, vault: MemoryVault())
+    setup.start(Plan.personal(on: now))
+    setup.problem = "Earlier problem"
+    let first = Task { await setup.connect([" \n" + token + "\n "], from: .pasted, now: now) }
+    var spins = 0
+    while await gate.claims == 0 {
+      spins += 1
+      precondition(spins < 10_000, "claim never started")
+      await Task.yield()
+    }
+    precondition(setup.progress == "Finding accounts…" && setup.problem == nil)
+    await setup.connect([token], from: .pasted, now: now)
+    await setup.connect(["not a setup token"], from: .typed, now: now)
+    precondition(setup.progress == "Finding accounts…" && setup.problem == nil)
+    await gate.release()
+    await first.value
+    let claims = await gate.claims
+    precondition(claims == 1 && setup.progress == nil && setup.problem == nil)
+    precondition(setup.draft.feed.linked && !setup.draft.feed.accounts.isEmpty)
+  }
+
   @MainActor static func verifySetup() async throws {
     let vault = MemoryVault()
     let original = Plan.personal(on: now)
@@ -562,11 +642,12 @@ private actor MemoryVault: BankCredentials {
       setup.choices == [
         card.id: .newCard, cash.id: .checking, savings.id: .savings, other.id: .skip,
       ])
+    // A second checking account is allowed and joins the combined balance.
     setup.choose(.checking, for: other)
-    precondition(setup.selectionProblem != nil)
+    precondition(setup.selectionProblem == nil && setup.checkingTotal == (2, 110000))
     setup.choose(.card(.primary), for: card)
     setup.choose(.card(.primary), for: other)
-    precondition(setup.selectionProblem != nil)
+    precondition(setup.selectionIssue?.accounts == [card.id, other.id])
     setup.choose(.skip, for: other)
     setup.choose(.newCard, for: card)
     precondition(setup.selectionProblem == nil)
@@ -597,6 +678,25 @@ private actor MemoryVault: BankCredentials {
     await setup.review(now: now) { plan, _, _ in revised = plan }
     precondition(revised.feed.mapping == [cash.id: .checking] && revised.charges.isEmpty)
     precondition(revised.cardName(.primary) == "Card 1" && revised.feed.id == reviewed.feed.id)
+
+    // Updating a manual budget can claim a new key. Back keeps that key through
+    // the next review. Cancelling the entire setup discards only the new key.
+    let manualVault = MemoryVault()
+    let updating = BankSetupModel(client: fixture, vault: manualVault)
+    updating.start(original, updating: true)
+    await updating.discover(token: token, now: now)
+    var candidate = original
+    await updating.review(now: now) { plan, _, _ in candidate = plan }
+    let claimed = candidate.feed.id
+    precondition(claimed != original.feed.id)
+    updating.choose(.skip, for: card)
+    await updating.review(now: now) { plan, _, _ in candidate = plan }
+    precondition(candidate.feed.id == claimed && candidate.charges.isEmpty)
+    let kept = try await manualVault.read(claimed)
+    precondition(kept == access)
+    try await BankConnection.discardSetup(candidate.feed, keeping: original.feed, vault: manualVault)
+    let discarded = await manualVault.item
+    precondition(discarded == nil)
 
     // Reject partial history for a selected account, even when the other bank
     // succeeded. Do not forward a partially imported plan to the parent.
@@ -636,6 +736,56 @@ private actor MemoryVault: BankCredentials {
     let reopened = BankSetupModel(client: fixture, vault: vault)
     reopened.start(updated, updating: true)
     precondition(reopened.choices[discovered.id] == .card(updated.cards[1]))
+
+    // Reopening while connected: a seen but unmapped savings account is now
+    // suggested. Saved mappings stay, and a bank-wide choice leaves them alone.
+    let again = BankSetupModel(client: fixture, vault: vault)
+    again.start(reviewed, updating: true)
+    precondition(
+      again.choices == [
+        card.id: .card(.primary), cash.id: .checking, savings.id: .savings, other.id: .skip,
+      ])
+    precondition(again.bulkAccounts(at: "Local").map(\.id) == [savings.id, other.id])
+    precondition(again.bulkAccounts(at: "Sample").isEmpty)
+    again.chooseAll(.newCard, at: "Local")
+    precondition(
+      again.choices[cash.id] == .checking && again.choices[savings.id] == .newCard
+        && again.choices[other.id] == .newCard && again.selectionProblem == nil)
+    again.choose(.savings, for: savings)
+    precondition(again.choices[savings.id] == .savings)
+    precondition(again.draft.feed.mapping == reviewed.feed.mapping)
+
+    // While connected, imported activity without a mapping means the user took
+    // the account out of the budget. A card-like name must not bring it back.
+    var removedCard = reviewed
+    precondition(removedCard.mapBank([cash.id: .checking]))
+    precondition(removedCard.feed.records.values.contains { $0.transaction.account == card.id })
+    let unmapped = BankSetupModel(client: fixture, vault: vault)
+    unmapped.start(removedCard, updating: true)
+    precondition(unmapped.choices[card.id] == .skip && unmapped.choices[cash.id] == .checking)
+
+    // Reconnecting clears the mapping but keeps the records. Earlier imports win
+    // over names, even when a checking-named account is listed first.
+    var reconnected = reviewed
+    reconnected.unlinkBank()
+    precondition(!reconnected.feed.linked && reconnected.feed.mapping.isEmpty)
+    reconnected.feed.linked = true
+    let everyday = BankAccount(
+      id: "9:Everyday", name: "Local · Everyday Checking", currency: "USD", balance: 0,
+      available: nil, updated: now, institution: "Local")
+    reconnected.feed.accounts = [everyday] + reviewed.feed.accounts
+    let returning = BankSetupModel(client: fixture, vault: vault)
+    returning.start(reconnected)
+    precondition(
+      returning.choices == [
+        everyday.id: .skip, card.id: .card(.primary), cash.id: .checking,
+        savings.id: .savings, other.id: .skip,
+      ])
+    precondition(returning.selectionProblem == nil)
+    precondition(
+      returning.bulkAccounts(at: "Local").map(\.id) == [everyday.id, savings.id, other.id])
+    precondition(returning.draft.feed.mapping.isEmpty)
+
     try await BankConnection.discardSetup(updated.feed, keeping: reviewed.feed, vault: vault)
     let retained = await vault.item
     precondition(retained == access)
@@ -650,6 +800,24 @@ private actor MemoryVault: BankCredentials {
     try await BankConnection.discardSetup(reviewed.feed, keeping: nil, vault: vault)
     let removed = await vault.item
     precondition(removed == nil)
+
+    // Onboarding with two checking accounts maps both, adds their balances and
+    // keeps activity from each. Nothing is saved until the parent accepts it.
+    let pairVault = MemoryVault()
+    let pair = BankSetupModel(client: fixture, vault: pairVault)
+    pair.start(original)
+    await pair.discover(token: token, now: now)
+    pair.choose(.checking, for: other)
+    precondition(pair.selectionIssue == nil && pair.checkingTotal == (2, 110000))
+    var combined: Plan?
+    await pair.review(now: now) { plan, _, _ in combined = plan }
+    guard let combined else { preconditionFailure(pair.problem ?? "review failed") }
+    precondition(combined.feed.mapping[cash.id] == .checking)
+    precondition(combined.feed.mapping[other.id] == .checking)
+    precondition(combined.checking == 110000 && combined.currentChecking == 110000)
+    precondition(Set(combined.feed.checkingTransactions.map(\.account)) == [cash.id, other.id])
+    precondition(!original.feed.linked && original.feed.mapping.isEmpty)
+    try await BankConnection.discardSetup(combined.feed, keeping: nil, vault: pairVault)
   }
 
   @MainActor static func verifyCancelledSetup() async {
@@ -666,6 +834,418 @@ private actor MemoryVault: BankCredentials {
     await operation.value
     let removed = await vault.item
     precondition(operation.isCancelled && removed == nil)
+  }
+
+  // Investment and retirement accounts are chosen one by one and stay
+  // transfers-only. They never become checking, a card or imported activity.
+  @MainActor static func verifyInvestmentSetup() async {
+    let vault = MemoryVault()
+    let day = 86400
+    func posted(_ days: Int) -> Int { timestamp - days * day }
+    let fixture = """
+      {"errlist":[],"connections":[{"conn_id":"b","name":"Bank"},
+       {"conn_id":"r","name":"Robo"},{"conn_id":"h","name":"Hood"}],
+       "accounts":[
+       {"conn_id":"b","id":"c","currency":"USD","name":"Checking",
+        "balance":"1200","balance-date":\(timestamp),"transactions":[
+        {"id":"c1","description":"ACH Debit","amount":"-250","posted":\(posted(60))},
+        {"id":"c2","description":"ACH Debit","amount":"-250","posted":\(posted(30))},
+        {"id":"c3","description":"ACH Debit","amount":"-250","posted":\(posted(0))},
+        {"id":"c4","description":"ACH Credit","amount":"400","posted":\(posted(45))},
+        {"id":"c5","description":"ACH Credit","amount":"400","posted":\(posted(15))}]},
+       {"conn_id":"r","id":"g","currency":"USD","name":"General Investing",
+        "balance":"25000","balance-date":\(timestamp),"transactions":[
+        {"id":"g1","description":"Deposit","amount":"250","posted":\(posted(58))},
+        {"id":"g2","description":"Deposit","amount":"250","posted":\(posted(28))},
+        {"id":"g3","description":"Dividend","amount":"12.34","posted":\(posted(20))}]},
+       {"conn_id":"r","id":"i","currency":"USD","name":"Roth IRA",
+        "balance":"9000","balance-date":\(timestamp),"transactions":[
+        {"id":"i1","description":"Market Buy","amount":"-100","posted":\(posted(10))}]},
+       {"conn_id":"h","id":"h","currency":"USD","name":"Individual",
+        "balance":"5000","balance-date":\(timestamp),"transactions":[
+        {"id":"h1","description":"Withdrawal","amount":"-400","posted":\(posted(47))},
+        {"id":"h2","description":"Withdrawal","amount":"-400","posted":\(posted(17))}]},
+       {"conn_id":"h","id":"e","currency":"EUR","name":"Euro Brokerage",
+        "balance":"10","balance-date":\(timestamp),"transactions":[]}
+      ]}
+      """
+    let setup = BankSetupModel(
+      client: SimpleFIN { request in
+        request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(fixture.utf8), 200)
+      }, vault: vault)
+    let original = Plan.personal(on: now)
+    setup.start(original)
+    await setup.discover(token: token, now: now)
+    let accounts = setup.draft.feed.accounts
+    guard let checking = accounts.first(where: { $0.accountName == "Checking" }),
+      let robo = accounts.first(where: { $0.accountName == "General Investing" }),
+      let ira = accounts.first(where: { $0.accountName == "Roth IRA" }),
+      let hood = accounts.first(where: { $0.accountName == "Individual" }),
+      let euro = accounts.first(where: { $0.accountName == "Euro Brokerage" })
+    else { preconditionFailure() }
+    let investments: Set<String> = [robo.id, ira.id, hood.id]
+
+    // Nothing guesses an investment. The user chooses each account.
+    precondition(setup.choices[checking.id] == .checking)
+    precondition(investments.allSatisfy { setup.choices[$0] == .skip })
+    for account in [robo, ira, hood] { setup.choose(.investment, for: account) }
+    setup.choose(.investment, for: euro)
+    precondition(setup.choices[euro.id] == nil)
+    precondition(setup.selectionProblem == nil)
+
+    // Investments don't stand in for checking.
+    setup.choose(.skip, for: checking)
+    precondition(setup.selectionProblem != nil)
+    setup.choose(.checking, for: checking)
+    precondition(setup.selectionProblem == nil)
+
+    // A refresh keeps each choice.
+    await setup.discover(now: now)
+    precondition(investments.allSatisfy { setup.choices[$0] == .investment })
+    precondition(setup.choices[checking.id] == .checking)
+
+    var reviewed: Plan?
+    var history = [BankTransaction]()
+    var selected = Set<String>()
+    await setup.review(now: now) { plan, rows, transfers in
+      reviewed = plan
+      history = rows
+      selected = transfers
+    }
+    guard let plan = reviewed else { preconditionFailure(setup.problem ?? "Review failed") }
+    precondition(selected == investments)
+    precondition(history.contains { $0.account == robo.id && $0.name == "Deposit" })
+    precondition(history.contains { $0.account == hood.id && $0.name == "Withdrawal" })
+    precondition(!history.contains { $0.account == euro.id })
+    precondition(plan.feed.mapping == [checking.id: .checking] && plan.cards == original.cards)
+    // Discovery keeps every account's name and balance as connection metadata,
+    // as it does for skipped accounts. Nothing maps or totals them.
+    precondition(investments.allSatisfy { plan.feed.mapping[$0] == nil })
+    precondition(plan.feed.records.values.allSatisfy { $0.transaction.account == checking.id })
+    precondition(plan.charges.isEmpty && plan.cardBalances == original.cardBalances)
+    precondition(plan.checking == checking.balance)
+    let encoded = String(decoding: (try? JSONEncoder().encode(plan)) ?? Data(), as: UTF8.self)
+    for text in ["Dividend", "Withdrawal", "Market Buy"] {
+      precondition(!encoded.contains(text), "Saved \(text)")
+    }
+
+    // Contributions become money set aside. Withdrawals aren't income.
+    let items = plan.paymentSuggestions(from: history, savings: selected)
+    let contribution = items.first { $0.name == "ACH Debit" }
+    precondition(contribution?.kind == .savings && contribution?.amount == 25_000)
+    precondition(!items.contains { $0.kind == .income })
+    precondition(items.allSatisfy { $0.card == nil && $0.kind != .reserve })
+    let unselected = plan.paymentSuggestions(from: history)
+    precondition(unselected.first { $0.name == "ACH Debit" }?.kind == .bill)
+    precondition(unselected.contains { $0.name == "ACH Credit" && $0.kind == .income })
+  }
+
+  // Synthetic accounts only. A loan is an explicit choice that is remembered,
+  // never mapped, and never moves its balance or rows into the budget.
+  @MainActor static func verifyLoanSetup() async throws {
+    let vault = MemoryVault()
+    let prior = Int(now.plus(-31).timeIntervalSince1970)
+    let history = """
+      {"connections":[{"conn_id":"y","name":"Local"}],
+       "accounts":[
+       {"conn_id":"y","id":"1","currency":"USD","name":"Everyday checking",
+        "balance":"1000","balance-date":\(timestamp),"transactions":[
+        {"id":"c1","description":"Online transfer","amount":"-350","posted":\(prior)},
+        {"id":"c2","description":"Online transfer","amount":"-350","posted":\(timestamp)}]},
+       {"conn_id":"y","id":"2","currency":"USD","name":"Auto loan",
+        "balance":"-12500","balance-date":\(timestamp),"transactions":[
+        {"id":"l1","description":"Payment received","amount":"350","posted":\(prior)},
+        {"id":"l2","description":"Interest accrued","amount":"-48.20","posted":\(timestamp)},
+        {"id":"l3","description":"Payment received","amount":"350","posted":\(timestamp)}]}
+      ]}
+      """
+    let fixture = SimpleFIN { request in
+      request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(history.utf8), 200)
+    }
+    let original = Plan.personal(on: snapshot)
+    let setup = BankSetupModel(client: fixture, vault: vault)
+    setup.start(original)
+    await setup.discover(token: token, now: now)
+    let accounts = setup.draft.feed.accounts
+    guard let cash = accounts.first(where: { $0.accountName == "Everyday checking" }),
+      let loan = accounts.first(where: { $0.accountName == "Auto loan" })
+    else { preconditionFailure() }
+    // Never inferred from a name. The user picks Loan.
+    precondition(setup.choices[cash.id] == .checking && setup.choices[loan.id] == .skip)
+    setup.choose(.loan, for: loan)
+    precondition(setup.selectionProblem == nil)
+
+    var reviewed: Plan?
+    var selected = [BankTransaction]()
+    await setup.review(now: now) { plan, rows, savings in
+      precondition(savings.isEmpty)
+      selected = rows
+      reviewed = plan
+    }
+    guard var plan = reviewed else { preconditionFailure(setup.problem ?? "review failed") }
+    precondition(selected.contains { $0.account == loan.id && $0.name == "Payment received" })
+    precondition(plan.feed.mapping == [cash.id: .checking] && plan.feed.loans == [loan.id])
+    precondition(plan.checking == 100_000 && plan.charges.isEmpty)
+    precondition(!plan.feed.records.values.contains { $0.transaction.account == loan.id })
+    precondition(original.feed.loans.isEmpty && !original.feed.linked)
+    let encoded = String(decoding: try JSONEncoder().encode(plan), as: UTF8.self)
+    precondition(!encoded.contains("Interest accrued") && !encoded.contains("Payment received"))
+    let copy = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+    precondition(copy.feed.loans == [loan.id])
+
+    // The repayment is one confirmed bill on checking. Loan-side rows add nothing.
+    let found = plan.paymentSuggestions(from: selected)
+    precondition(!found.contains { $0.history.contains { $0.account == loan.id } })
+    precondition(!found.contains { $0.kind == .income })
+    precondition(
+      found.contains {
+        $0.kind == .bill && $0.amount == 35_000 && $0.included && !$0.uncertain
+          && $0.history.count == 2 && $0.history.allSatisfy { $0.account == cash.id }
+      })
+    let budgetBefore = plan.currentChecking
+    plan.applyReviewedPayments(found)
+    precondition(plan.currentChecking == budgetBefore)
+
+    // Updating accounts keeps the loan choice instead of falling back to Skip.
+    let reopened = BankSetupModel(client: fixture, vault: vault)
+    reopened.start(plan, updating: true)
+    precondition(reopened.choices[loan.id] == .loan && reopened.choices[cash.id] == .checking)
+    reopened.choose(.skip, for: loan)
+    var cleared: Plan?
+    await reopened.review(now: now) { next, _, _ in cleared = next }
+    precondition(cleared?.feed.loans.isEmpty == true)
+
+    plan.feed.disconnect()
+    precondition(plan.feed.loans.isEmpty)
+    try await BankConnection.discardSetup(copy.feed, keeping: nil, vault: vault)
+  }
+
+  // Synthetic accounts only. No network, Keychain or saved data.
+  @MainActor static func verifySuggestions() async {
+    func account(
+      _ id: String, _ name: String, bank: String? = "Sample", currency: String = "USD",
+      issue: String? = nil
+    ) -> BankAccount {
+      BankAccount(
+        id: id, name: [bank, name].compactMap { $0 }.joined(separator: " · "),
+        currency: currency, balance: 0, available: nil, updated: now, institution: bank,
+        issue: issue)
+    }
+    func use(_ name: String) -> BankUse? { account("x", name).likelyUse }
+    // Any request or Keychain read here would be a bug.
+    func offline() -> BankSetupModel {
+      BankSetupModel(client: SimpleFIN { _ in preconditionFailure() }, vault: MemoryVault())
+    }
+
+    // Whole words only. Conflicting or unusable kinds stay for the user.
+    for name in [
+      "Everyday Checking", "CHECKING-1234", "Chequing", "Share Draft", "Credit Union Checking",
+      "Discover Cashback Checking",
+    ] {
+      precondition(use(name) == .checking, name)
+    }
+    for name in [
+      "High-Yield Savings", "Money Market", "Savings Plus", "HYSA", "Discover Online Savings",
+      "American Express High Yield Savings",
+    ] {
+      precondition(use(name) == .savings, name)
+    }
+    for name in ["Freedom Card", "Amex Gold", "Visa Signature", "Discover it", "Blue Cash® Card"] {
+      precondition(use(name) == .newCard, name)
+    }
+    for name in [
+      "Visa Debit", "Debit Card", "Prepaid Card", "ATM Card", "Gift Card", "Check Card",
+      "Checking & Savings", "Savings Secured Visa",
+      "Cardinal Account", "Auto Loan", "Personal Line of Credit", "Roth IRA",
+      "Health Savings Account", "12-Month CD", "Primary Share", "Account 1234", "",
+    ] {
+      precondition(use(name) == nil, name)
+    }
+    // The bank's name is not part of the account's name.
+    precondition(account("x", "Rewards", bank: "Card Bank").likelyUse == nil)
+    precondition(account("x", "Card", bank: nil).bank == "Other accounts")
+
+    // A first setup suggests every supported checking-like account. They add up
+    // to one balance. Unsupported accounts are never suggested or selectable.
+    let joint = account("1", "Joint Checking")
+    let personal = account("2", "Personal Checking")
+    let euro = account("3", "Euro Checking", currency: "EUR")
+    let broken = account("4", "Business Checking", issue: "Reconnect in Bridge.")
+    let reserve = account("5", "Savings")
+    var plan = Plan.personal(on: now)
+    plan.feed.linked = true
+    plan.feed.accounts = [joint, personal, euro, broken, reserve]
+    let several = offline()
+    several.start(plan)
+    precondition(
+      several.choices == [joint.id: .checking, personal.id: .checking, reserve.id: .savings])
+    precondition(several.selectionIssue == nil && several.checkingTotal.count == 2)
+    several.choose(.checking, for: euro)
+    several.choose(.checking, for: broken)
+    precondition(several.choices[euro.id] == nil && several.choices[broken.id] == nil)
+
+    // No checking: the issue points at the checking-like rows and nothing is
+    // changed for the user. Choosing one resolves it.
+    several.choose(.skip, for: joint)
+    several.choose(.skip, for: personal)
+    let none = several.selectionIssue
+    precondition(none?.message.hasPrefix("Choose Checking for at least one") == true)
+    precondition(none?.accounts == [joint.id, personal.id])
+    precondition(several.choices[joint.id] == .skip && several.choices[personal.id] == .skip)
+    several.choose(.checking, for: personal)
+    precondition(several.selectionIssue == nil && several.checkingTotal == (1, 0))
+    precondition(several.draft.feed.mapping.isEmpty && several.draft.feed.records.isEmpty)
+
+    // A linked checking account that became unavailable is named, and Skip
+    // resolves it.
+    var lapsed = plan
+    lapsed.feed.mapping = [broken.id: .checking, joint.id: .checking]
+    let stuck = offline()
+    stuck.start(lapsed)
+    precondition(stuck.choices[broken.id] == .checking && stuck.choices[joint.id] == .checking)
+    precondition(stuck.selectionIssue?.accounts == [broken.id])
+    precondition(stuck.selectionIssue?.message.contains("Business Checking") == true)
+    stuck.choose(.skip, for: broken)
+    precondition(stuck.selectionIssue == nil)
+
+    // One supported checking account is chosen even beside unsupported ones.
+    plan.feed.accounts = [joint, euro, broken]
+    let single = offline()
+    single.start(plan)
+    precondition(single.choices == [joint.id: .checking] && single.selectionProblem == nil)
+
+    // An existing card with the same name is reused once. Bank-wide choices
+    // keep that match, skip unsupported accounts, and stay editable per row.
+    guard plan.saveCard(.primary, name: "Freedom Card") != nil else { preconditionFailure() }
+    let freedom = account("6", "Freedom Card", bank: "Issuer")
+    let second = account("7", "Freedom Card", bank: "Other")
+    let gold = account("8", "Gold", bank: "Issuer")
+    let platinum = account("9", "Platinum", bank: "Issuer")
+    let stale = account("10", "Corporate Card", bank: "Issuer", issue: "Try again later.")
+    plan.feed.accounts = [joint, freedom, second, gold, platinum, stale]
+    let cards = offline()
+    cards.start(plan)
+    precondition(
+      cards.choices == [
+        joint.id: .checking, freedom.id: .card(.primary), second.id: .newCard,
+        gold.id: .skip, platinum.id: .skip,
+      ])
+    precondition(cards.bulkAccounts(at: "Issuer").map(\.id) == [freedom.id, gold.id, platinum.id])
+    cards.chooseAll(.checking, at: "Issuer")
+    cards.chooseAll(.card(.primary), at: "Issuer")
+    precondition(cards.choices[gold.id] == .skip && cards.choices[platinum.id] == .skip)
+    cards.chooseAll(.newCard, at: "Issuer")
+    precondition(
+      cards.choices[freedom.id] == .card(.primary) && cards.choices[gold.id] == .newCard
+        && cards.choices[platinum.id] == .newCard && cards.choices[stale.id] == nil
+        && cards.choices[second.id] == .newCard)
+    cards.choose(.skip, for: platinum)
+    precondition(cards.choices[platinum.id] == .skip && cards.choices[gold.id] == .newCard)
+    // The checking account keeps its role for cards and savings, but not for Skip.
+    cards.chooseAll(.savings, at: "Sample")
+    precondition(cards.choices[joint.id] == .checking)
+    cards.chooseAll(.skip, at: "Issuer")
+    precondition(cards.choices[freedom.id] == .skip && cards.choices[gold.id] == .skip)
+    precondition(cards.selectionProblem == nil && cards.draft.feed.mapping.isEmpty)
+
+    // A card an earlier bank-wide choice created is reused by its full name, even
+    // when the account name alone says nothing about its kind.
+    guard let created = plan.saveCard(name: "Issuer · Gold") else { preconditionFailure() }
+    plan.feed.accounts = [joint, gold]
+    let reused = offline()
+    reused.start(plan)
+    precondition(reused.choices == [joint.id: .checking, gold.id: .card(created)])
+
+    // Known limit: Skip and Savings are not saved. A card-named account the user
+    // skipped in an earlier setup is suggested again on the next visit.
+    let travel = account("11", "Travel Card")
+    plan.feed.accounts = [joint, travel]
+    plan.feed.mapping = [joint.id: .checking]
+    let revisit = offline()
+    revisit.start(plan)
+    precondition(revisit.choices == [joint.id: .checking, travel.id: .newCard])
+
+    // A refresh that adds a checking-like account once checking is chosen leaves
+    // it for the user, so the combined balance never grows by itself.
+    let vault = MemoryVault()
+    var fresh = Plan.personal(on: now)
+    fresh.feed.linked = true
+    await vault.save(access, for: fresh.feed.id)
+    let bridge = FakeBridge()
+    func respond(_ rows: [(String, String, String)]) -> String {
+      let accounts = rows.map {
+        #"{"conn_id":"\#($0.0)","id":"\#($0.1)","currency":"USD","name":"\#($0.2)","#
+          + #""balance":"10","balance-date":\#(timestamp),"transactions":[]}"#
+      }
+      return #"{"errlist":[],"connections":[{"conn_id":"a","name":"Bank A"},"#
+        + #"{"conn_id":"b","name":"Bank B"}],"accounts":["#
+        + accounts.joined(separator: ",") + "]}"
+    }
+    let refreshing = BankSetupModel(
+      client: SimpleFIN { request in
+        precondition(request.httpMethod == "GET")
+        return (Data(bridge.json.utf8), 200)
+      }, vault: vault)
+    bridge.json = respond([("a", "1", "Joint Checking"), ("a", "2", "Personal Checking")])
+    refreshing.start(fresh)
+    await refreshing.discover(now: now)
+    precondition(refreshing.problem == nil && refreshing.draft.feed.accounts.count == 2)
+    precondition(
+      refreshing.choices.count == 2 && refreshing.choices.values.allSatisfy { $0 == .checking })
+    bridge.json = respond([
+      ("a", "1", "Joint Checking"), ("a", "2", "Personal Checking"), ("b", "1", "Main Checking"),
+    ])
+    await refreshing.discover(now: now)
+    let added = refreshing.draft.feed.accounts.first { $0.bank == "Bank B" }!
+    precondition(refreshing.newAccounts == [added.id] && refreshing.choices[added.id] == .skip)
+    precondition(refreshing.selectionIssue == nil && refreshing.checkingTotal == (2, 2000))
+    precondition(refreshing.draft.feed.mapping.isEmpty && refreshing.draft.feed.records.isEmpty)
+  }
+
+  // Integration of several checking accounts, Investment and Loan. Bank-wide
+  // choices leave those per-account choices alone. Offline, synthetic accounts.
+  @MainActor static func verifyCombinedChoices() async {
+    func account(_ id: String, _ name: String) -> BankAccount {
+      BankAccount(
+        id: id, name: "Sample · \(name)", currency: "USD", balance: 0, available: nil,
+        updated: now, institution: "Sample")
+    }
+    let joint = account("1", "Joint Checking")
+    let personal = account("2", "Personal Checking")
+    let loan = account("3", "Auto Loan")
+    let brokerage = account("4", "Brokerage")
+    let rewards = account("5", "Rewards")
+    var plan = Plan.personal(on: now)
+    plan.feed.linked = true
+    plan.feed.accounts = [joint, personal, loan, brokerage, rewards]
+    let setup = BankSetupModel(
+      client: SimpleFIN { _ in preconditionFailure() }, vault: MemoryVault())
+    setup.start(plan)
+    // Loans and investments are never guessed from a name.
+    precondition(
+      setup.choices == [
+        joint.id: .checking, personal.id: .checking, loan.id: .skip, brokerage.id: .skip,
+        rewards.id: .skip,
+      ])
+    setup.choose(.loan, for: loan)
+    setup.choose(.investment, for: brokerage)
+    precondition(setup.bulkChanges(.savings, at: "Sample").map(\.id) == [rewards.id])
+    setup.chooseAll(.savings, at: "Sample")
+    precondition(setup.bulkChanges(.savings, at: "Sample").isEmpty)
+    precondition(
+      setup.choices == [
+        joint.id: .checking, personal.id: .checking, loan.id: .loan,
+        brokerage.id: .investment, rewards.id: .savings,
+      ])
+    precondition(setup.selectionIssue == nil && setup.checkingTotal.count == 2)
+    setup.chooseAll(.newCard, at: "Sample")
+    precondition(setup.choices[loan.id] == .loan && setup.choices[brokerage.id] == .investment)
+    // Skip all is the one bank-wide choice that clears them, and then checking is missing.
+    precondition(setup.bulkChanges(.skip, at: "Sample").count == 5)
+    setup.chooseAll(.skip, at: "Sample")
+    precondition(setup.bulkChanges(.skip, at: "Sample").isEmpty)
+    precondition(setup.choices.values.allSatisfy { $0 == .skip })
+    precondition(setup.selectionIssue != nil && setup.draft.feed.mapping.isEmpty)
   }
 
   // Optional check against only the provider's publicly generated DEMO token.

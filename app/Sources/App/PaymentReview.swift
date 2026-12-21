@@ -6,6 +6,7 @@ struct PaymentReview: View {
   @Binding var suggestions: [PaymentSuggestion]
   let manual: Bool
   let updating: Bool
+  var savingsReports: [SavingsTransferReport] = []
   let onBack: () -> Void
   let onConfirm: () -> Void
 
@@ -89,7 +90,8 @@ struct PaymentReview: View {
   }
 
   @ViewBuilder private var otherPayments: some View {
-    group(.savings, "Savings", "Add savings", "Set aside money from checking.")
+    group(
+      .savings, "Savings", "Add savings", "Set aside money from checking.", notes: savingsReports.compactMap { $0.message(for: suggestions) })
     group(.payoff, "Card payoffs")
   }
 
@@ -113,7 +115,8 @@ struct PaymentReview: View {
 
   @ViewBuilder
   private func group(
-    _ kind: PaymentKind, _ title: String, _ add: String? = nil, _ hint: String = ""
+    _ kind: PaymentKind, _ title: String, _ add: String? = nil, _ hint: String = "",
+    notes: [String] = []
   ) -> some View {
     let items = suggestions.filter { $0.kind == kind }.sorted { $0.date < $1.date }
     if !items.isEmpty || add != nil {
@@ -124,8 +127,14 @@ struct PaymentReview: View {
             if item.id != items.first?.id { Divider().padding(.vertical, 10) }
             row(item)
           }
+          if !items.isEmpty && !notes.isEmpty { Divider().padding(.top, 10) }
+          ForEach(Array(notes.enumerated()), id: \.offset) { index, note in
+            Text(note).font(.callout).foregroundStyle(Color.subtle)
+              .fixedSize(horizontal: false, vertical: true)
+              .padding(.top, items.isEmpty && index == 0 ? 0 : 10)
+          }
           if let add {
-            if items.isEmpty {
+            if items.isEmpty && notes.isEmpty {
               Text(hint).font(.callout).foregroundStyle(Color.subtle)
             } else {
               Divider().padding(.top, 10)
@@ -173,6 +182,15 @@ struct PaymentReview: View {
         stack {
           VStack(alignment: .leading, spacing: 4) {
             Text(item.name).fontWeight(.medium).strikethrough(excluded)
+            if let id = item.incomeAccount ?? item.account,
+              let account = plan.feed.accounts.first(where: { $0.id == id }),
+              (income && plan.feed.checkingIDs.count > 1) || item.kind == .savings
+            {
+              Text(account.name).font(.subheadline).foregroundStyle(Color.subtle)
+            }
+            if item.kind == .bill, item.account == nil, let note = item.note {
+              Text(note).font(.callout).foregroundStyle(Color.subtle)
+            }
             Text(item.reviewDetail(in: plan)).font(.subheadline)
               .foregroundStyle(item.uncertain ? Color.coral : Color.subtle)
           }.frame(maxWidth: .infinity, alignment: .leading)
@@ -237,14 +255,19 @@ extension PaymentSuggestion {
   fileprivate var linkedPayoff: Bool { kind == .payoff && card != nil }
 
   fileprivate func reviewDetail(in plan: Plan) -> String {
-    if uncertain { return kind == .income ? "Confirm pay dates" : "Check amount and date" }
+    if uncertain {
+      if kind == .income { return "Confirm pay dates" }
+      return kind == .savings && note != nil ? "Possible transfer · Check details" : "Check amount and date"
+    }
     if !included { return "Excluded · Review to restore" }
     if linkedPayoff { return "Due \(paymentDate(in: plan).brief)" }
     let first =
       cal.isDate(date, equalTo: plan.today, toGranularity: .year)
       ? date.brief : date.formatted(date: .abbreviated, time: .omitted)
     let basis = variable ? "Average · " : ""
-    return "\(basis)\(frequency.rawValue) · \(first)"
+    let flag =
+      account != nil && kind != .savings ? " · May be a transfer" : ""
+    return "\(basis)\(frequency.rawValue) · \(first)\(flag)"
   }
 
   fileprivate func paymentDate(in plan: Plan) -> Date {
@@ -324,8 +347,16 @@ private struct PaymentEditor: View {
           } else if draft.uncertain {
             Text(
               draft.kind == .income
-                ? "Check your take-home pay, first payday and repeat schedule before including this income."
-                : "We couldn’t verify this payment. Check the amount and date before including it.")
+                ? [draft.note, "Check your take-home pay, first payday and repeat schedule before including this income."]
+                  .compactMap { $0 }.joined(separator: " ")
+                : [
+                  "We couldn’t verify this payment.", draft.note,
+                  draft.kind == .savings
+                    ? "Check the amount, date and repeat before including it."
+                    : "Check the amount and date before including it.",
+                ].compactMap { $0 }.joined(separator: " "))
+          } else if let note = draft.note {
+            Text(note)
           } else if draft.variable {
             Text(
               "The suggested amount is based on the average of your recent payments. Edit it if you expect a different amount."
@@ -342,6 +373,7 @@ private struct PaymentEditor: View {
               var excluded = original
               excluded.included = false
               excluded.uncertain = false
+              excluded.reviewedTransfer = excluded.account != nil
               save(excluded)
             }
           }
@@ -446,6 +478,7 @@ private struct PaymentEditor: View {
       draft.date = cal.startOfDay(for: draft.date)
       draft.included = true
       draft.uncertain = false
+      draft.reviewedTransfer = draft.account != nil
       save(draft)
     }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
       .disabled(name.isEmpty || (cents ?? 0) <= 0)

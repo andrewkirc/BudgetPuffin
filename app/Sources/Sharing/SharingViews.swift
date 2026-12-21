@@ -2,16 +2,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct StatementReaderButton: View {
-  @State private var opened = false
-
-  var body: some View {
-    Button("Open a household statement", systemImage: "doc.text") { opened = true }
-      .sheet(isPresented: $opened) { StatementCenter(plan: nil) }
-      .householdInvitations(plan: nil)
-  }
-}
-
 private struct StatementDocument: FileDocument {
   static let readableContentTypes: [UTType] = [.json]
   let data: Data

@@ -97,7 +97,11 @@ struct BridgeSettings: View {
   @State private var invalidMapping = false
 
   private var feed: BankFeed { plan.feed }
-  private var duplicates: Bool { Set(mapping.values).count != mapping.count }
+  // Any number of accounts can be checking. Each card has one account.
+  private var duplicates: Bool {
+    let cards = mapping.values.filter { $0 != .checking }
+    return Set(cards).count != cards.count
+  }
   var body: some View {
     VStack(spacing: 0) {
       HStack {
@@ -115,7 +119,7 @@ struct BridgeSettings: View {
         }
         if feed.linked && !feed.needsToken { mappings }
         Section {
-          Link("Manage or revoke access at Bridge", destination: SimpleFIN.manage)
+          Link("Manage or revoke access in Bridge", destination: SimpleFIN.manage)
           if feed.linked {
             Button("Disconnect this device", role: .destructive) { disconnect = true }
           }
@@ -171,11 +175,11 @@ struct BridgeSettings: View {
       }
       Section {
         Text(
-          "Match one account to each card or checking. Saving replaces its balance and imports activity from \(plan.periodStart.formatted(date: .abbreviated, time: .omitted))."
+          "Match one account to each card. Any number of accounts can be checking, and they add up to one balance. Saving replaces its balance and imports activity from \(plan.periodStart.formatted(date: .abbreviated, time: .omitted))."
         )
         CardNameButton(plan: $plan)
         if feed.accounts.isEmpty {
-          Text("No accounts available. Check access at Bridge and refresh.")
+          Text("No accounts available. Check access in Bridge and refresh.")
         }
         ForEach(feed.accounts) { account in
           VStack(alignment: .leading, spacing: 8) {
@@ -207,6 +211,10 @@ struct BridgeSettings: View {
                   Text(plan.cardName(card)).tag(Optional(BankDestination.card(card)))
                 }
               }.disabled(account.issue != nil && feed.mapping[account.id] == nil)
+              if mapping[account.id] == nil && feed.loans.contains(account.id) {
+                Text("Loan · payments only. Not imported.").font(.callout)
+                  .foregroundStyle(Color.subtle)
+              }
               if case .card(let card) = mapping[account.id], account.issue == nil {
                 let split = plan.cardSplits[card]?.title(plan.members) ?? "Personal"
                 Text("Card debt \((-account.balance).usd) · \(split)").font(.callout)
@@ -215,7 +223,7 @@ struct BridgeSettings: View {
           }
         }
         if duplicates {
-          Text("Each destination can only be selected once.").foregroundStyle(Color.coral)
+          Text("Each card can be linked to only one account.").foregroundStyle(Color.coral)
         }
         if invalidMapping {
           Text("Keep each account's previous assignment or skip it. Check for connection errors.")
@@ -441,6 +449,16 @@ struct CheckingActivity: View {
 }
 
 func bankSource(_ plan: Plan, target: BankDestination) -> String {
+  let checking = plan.feed.linkedChecking
+  if target == .checking && checking.count > 1 {
+    // The checking balance adds up every linked checking account.
+    let oldest = checking.map(\.updated).min() ?? plan.checkingDate
+    let time = oldest.formatted(date: .abbreviated, time: .shortened)
+    let available = plan.feed.checkingAvailable.map { " · Available \($0.usd)" } ?? ""
+    let issue = checking.compactMap(\.issue).first.map { " · \($0)" } ?? ""
+    let count = "\(checking.count) checking accounts combined"
+    return "\(count) · Oldest update \(time)\(available)\(issue)"
+  }
   guard let account = plan.feed.account(for: target) else {
     if let card = plan.feed.statementCard, target == .card(card), let last = plan.feed.statementDate
     {

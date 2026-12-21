@@ -17,11 +17,161 @@ import Foundation
     try checkExplicitCheckingMatches()
     checkTransfersAndCardPayments()
     try checkEditsCapBufferAndCodable()
+    try checkMultipleChecking()
     print("Automatic budget invariants, timing, rounding, reconciliation and edge cases passed")
   }
 
   private static func date(_ y: Int, _ m: Int, _ d: Int) -> Date {
     cal.date(from: DateComponents(year: y, month: m, day: d))!
+  }
+
+  // Synthetic accounts only. Several checking accounts count as one balance.
+  static func checkMultipleChecking() throws {
+    let jun10 = date(2026, 6, 10)
+    let jun9 = date(2026, 6, 9)
+    func checking(_ id: String, _ balance: Int, available: Int? = nil, updated: Date)
+      -> BankAccount
+    {
+      BankAccount(
+        id: id, name: "Bank · \(id)", currency: "USD", balance: balance, available: available,
+        updated: updated)
+    }
+    func row(_ id: String, _ account: String, _ day: Int, _ name: String, _ amount: Int,
+      pending: Bool = false) -> BankTransaction {
+      BankTransaction(
+        id: id, account: account, date: date(2026, 6, day), name: name, amount: amount,
+        pending: pending)
+    }
+    let a = checking("a", 200_000, available: 190_000, updated: jun10)
+    let b = checking("b", 50_000, available: 45_000, updated: jun9)
+    func linked(_ accounts: [BankAccount], _ ids: [String]) -> Plan {
+      var plan = Plan.personal(on: jun10)
+      plan.feed.linked = true
+      plan.feed.accounts = accounts
+      precondition(plan.mapBank(Dictionary(uniqueKeysWithValues: ids.map { ($0, .checking) })))
+      return plan
+    }
+
+    // One checking account behaves as before.
+    let single = linked([a, b], ["a"])
+    precondition(single.checking == 200_000 && single.checkingDate == jun10)
+    precondition(single.feed.checkingAvailable == 190_000)
+
+    // Two add up in either order, dated by the older balance.
+    var both = linked([a, b], ["a", "b"])
+    let reversed = linked([b, a], ["b", "a"])
+    precondition(both.checking == 250_000 && reversed.checking == 250_000)
+    precondition(both.checkingDate == jun9 && both.currentChecking == 250_000)
+    precondition(both.feed.checkingIDs == ["a", "b"] && both.feed.checkingLinked)
+    precondition(both.feed.checkingAvailable == 235_000)
+    // Available counts only when every checking account reports it.
+    let mixed = linked([a, checking("b", 50_000, updated: jun9)], ["a", "b"])
+    precondition(mixed.feed.checkingAvailable == nil && mixed.checking == 250_000)
+
+    // Adding a second account to an existing budget adds its balance.
+    var grown = single
+    precondition(grown.mapBank(["a": .checking, "b": .checking]) && grown.checking == 250_000)
+
+    // A sync updates the total. A missing account keeps its last balance.
+    let window = DateInterval(start: both.periodStart, end: jun10)
+    both.receiveBank(
+      BankBatch(
+        accounts: [checking("a", 210_000, updated: jun10), checking("b", 40_000, updated: jun10)],
+        transactions: []), window: window, now: jun10)
+    precondition(both.checking == 250_000 && both.checkingDate == jun10)
+    both.receiveBank(
+      BankBatch(accounts: [checking("a", 220_000, updated: jun10)], transactions: []),
+      window: window, now: jun10)
+    precondition(both.checking == 260_000 && both.feed.accounts.count == 2)
+    precondition(both.feed.accounts.first { $0.id == "b" }?.issue != nil)
+
+    // Removing one account leaves the other's balance. Removing all keeps
+    // today's total, as with one account.
+    var shrunk = both
+    precondition(shrunk.mapBank(["a": .checking]) && shrunk.checking == 220_000)
+    var cleared = both
+    precondition(cleared.mapBank([:]) && cleared.currentChecking == 260_000)
+
+    // A transfer between the two accounts is neither spending nor a pending
+    // outflow: the budget matches the same budget without it.
+    let grocer = row("g", "a", 8, "Grocer", -5_000)
+    let out = row("t-out", "a", 8, "Online transfer to checking 5678", -30_000)
+    let into = row("t-in", "b", 8, "Deposit from 1234", 30_000)
+    var plain = linked([a, b], ["a", "b"])
+    plain.receiveTransactions([grocer], for: .checking)
+    var moved = plain
+    moved.receiveTransactions([out, into], for: .checking)
+    precondition(moved.feed.checkingTransactions.count == 3)
+    precondition(moved.automaticBudget == plain.automaticBudget)
+    precondition(moved.automaticBudget!.spending == 5_000)
+    assertFlowInvariants(moved, label: "checking-transfer")
+
+    // Two equal transfers on one day pair one to one, and two pending sides
+    // cancel out.
+    var twice = plain
+    twice.receiveTransactions(
+      [
+        row("x1-out", "b", 9, "Xfer to 1234", -1_000),
+        row("x2-out", "b", 9, "Xfer to 1234", -1_000),
+        row("x1-in", "a", 9, "Xfer from 5678", 1_000),
+        row("x2-in", "a", 9, "Xfer from 5678", 1_000),
+        row("q-out", "a", 9, "Transfer to checking", -7_000, pending: true),
+        row("q-in", "b", 9, "Transfer in", 7_000, pending: true),
+      ], for: .checking)
+    precondition(twice.automaticBudget == plain.automaticBudget)
+    precondition(!twice.flows.contains { $0.name.hasPrefix("Pending") })
+
+    // A pending departure with a posted arrival is not spending, but the money
+    // is held today until the sending balance drops. Available balance already
+    // reflects the hold, so then nothing is added.
+    var halfway = plain
+    halfway.receiveTransactions(
+      [
+        row("p-out", "a", 9, "Transfer to checking", -12_000, pending: true),
+        row("p-in", "b", 9, "Incoming", 12_000),
+      ], for: .checking)
+    let held = halfway.automaticBudget!
+    precondition(held.spending == 5_000)
+    precondition(
+      halfway.flows.contains {
+        $0.name == "Pending · Transfer to checking" && $0.amount == -12_000 && $0.date == jun10
+      })
+    precondition(held.lowestBalance == plain.automaticBudget!.lowestBalance - 12_000)
+    halfway.useAvailable = true
+    precondition(!halfway.flows.contains { $0.name.hasPrefix("Pending") })
+    assertFlowInvariants(halfway, label: "half-pending-transfer")
+
+    // Equal amounts with no transfer wording are real spending, and rows in one
+    // account never pair with each other.
+    var coincidence = plain
+    coincidence.receiveTransactions(
+      [row("c-out", "a", 8, "Hardware store", -30_000), row("c-in", "b", 8, "Payroll", 30_000)],
+      for: .checking)
+    precondition(coincidence.automaticBudget!.spending == 35_000)
+    precondition(
+      checkingTransferIDs(
+        in: [row("s-out", "a", 8, "Transfer", -100), row("s-in", "a", 8, "Transfer", 100)],
+        pool: ["a", "b"]
+      ).isEmpty)
+    // With one checking account nothing is paired, so behavior is unchanged.
+    precondition(checkingTransferIDs(in: [out, into], pool: ["a"]).isEmpty)
+
+    // After a disconnect the history keeps the transfer neutral. Unlinking one
+    // account makes money sent to it count, since it left the balance.
+    var disconnected = moved
+    disconnected.unlinkBank()
+    precondition(disconnected.feed.checkingPool == ["a", "b"])
+    precondition(disconnected.automaticBudget!.spending == 5_000)
+    var partial = moved
+    precondition(partial.mapBank(["a": .checking]))
+    precondition(partial.automaticBudget!.spending == 35_000)
+
+    // Saved data needs no migration and reloads the same.
+    let data = try JSONEncoder().encode(moved)
+    let reloaded = try JSONDecoder().decode(Plan.self, from: data)
+    precondition(reloaded.feed.mapping == ["a": .checking, "b": .checking])
+    precondition(reloaded.checking == moved.checking)
+    precondition(reloaded.automaticBudget == moved.automaticBudget)
   }
 
   private static func assertFlowInvariants(_ plan: Plan, label: String) {

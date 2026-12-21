@@ -3,6 +3,17 @@ import Foundation
 
 @main struct RecurringChecks {
   static func main() throws {
+    verifyNewTransferRivalsOnRescan()
+    verifyLiveTransferNotes()
+    verifySplitReviewIdentity()
+    verifyExplicitMatchBeforeTransfers()
+    verifyFlaggedBillAndSeparateTransfer()
+    verifyConfirmedDestinationWins()
+    verifyPayrollCollisions()
+    verifyCheckingBeforeOtherTransfers()
+    verifyExcludedDrawOnRescan()
+    verifyEqualSplitSchedules()
+    verifyLoanWithWeakSavings()
     verifyBankFirstFixture()
     verifyCadencesStalePendingRefundsAndTransfers()
     verifyMidMonthLinkedAndNoDoubleCounting()
@@ -11,7 +22,16 @@ import Foundation
     verifyAddAnotherBankAndNoOverwrite()
     verifyFarFutureSharedCardsAndOverflowProtection()
     verifyNormalizedNameReconciliationAndControls()
-    print("Recurring payment detection, review application, midmonth and overflow checks passed")
+    verifyReviewSurvivesBackAndRescan()
+    verifyReviewCarryoverWithNewBankAndChangedDetection()
+    verifyAmbiguousReviewCarryover()
+    verifyReclassifiedPaymentIsNotCountedTwice()
+    verifyInvestmentTransfers()
+    try verifyLoanRepaymentsAndDraws()
+    verifyMultipleChecking()
+    verifyLoanFromSecondChecking()
+    verifySavingsTransferRecovery()
+    print("Recurring payment detection, savings transfers, review application, midmonth and overflow checks passed")
   }
 
   static func makeDate(_ year: Int, _ month: Int, _ day: Int) -> Date {
@@ -118,6 +138,221 @@ import Foundation
       precondition(p.posted(coast) == 64_000 && p.pending(coast) == 4_000)
     }
     return (p, coast, travel)
+  }
+
+  static func splitPlan() -> Plan {
+    var (plan, _, _) = makeBankFirstPlan(includeCoast: false)
+    for id in ["joint", "loan", "second"] {
+      plan.feed.accounts.append(
+        BankAccount(id: id, name: id, currency: "USD", balance: 0, available: nil, updated: plan.today))
+    }
+    precondition(plan.mapBank(["bank": .checking, "joint": .checking]))
+    plan.feed.setLoans(["loan"])
+    return plan
+  }
+
+  static func series(
+    _ account: String, _ name: String, _ amount: Int, _ days: [Int] = [-74, -44, -14]
+  ) -> [BankTransaction] {
+    days.map {
+      tx("\(account)-\(name)-\($0)", account: account, date: juneDay($0), name: name, amount: amount)
+    }
+  }
+
+  // Synthetic loan: a generic "Online transfer" both funds savings and repays the
+  // loan, and a monthly draw from a credit line lands in checking.
+  static func verifyLoanRepaymentsAndDraws() throws {
+    var (plan, _, _) = makeBankFirstPlan(includeCoast: false)
+    let today = juneDay(1)
+    plan.feed.accounts.append(
+      BankAccount(
+        id: "loan", name: "Juniper Lending · Auto loan", currency: "USD",
+        balance: -1_250_000, available: nil, updated: today))
+    var rows = [BankTransaction]()
+    func add(_ account: String, _ name: String, _ days: [Int], _ amount: Int) {
+      for d in days {
+        rows.append(
+          tx("\(account)-\(rows.count)", account: account, date: juneDay(d), name: name,
+            amount: amount))
+      }
+    }
+    add("bank", "Harbor Studio payroll", [-79, -65, -51, -37, -23, -9], 250_000)
+    add("bank", "Online transfer", [-85, -54, -24], -30_000)
+    add("save", "From checking", [-85, -54, -24], 30_000)
+    add("bank", "Online transfer", [-75, -44, -14], -35_500)
+    add("loan", "Payment received", [-74, -43, -13], 35_500)
+    add("loan", "Interest accrued", [-60, -30], -6_050)
+    add("bank", "Juniper Lending advance", [-70, -40, -10], 50_000)
+    add("loan", "Advance", [-70, -40, -10], -50_000)
+
+    // Without the loan, the repayments look like uncertain transfers and the draws
+    // look like income.
+    let before = plan.paymentSuggestions(from: rows, savings: ["save"])
+    precondition(
+      before.contains { $0.kind == .income && $0.name == "Juniper Lending advance" })
+    precondition(
+      !before.contains { $0.kind == .bill && $0.amount == 35_500 && $0.included })
+
+    plan.feed.setLoans(["loan", "bank"])
+    precondition(plan.feed.loans == ["loan"])
+    let found = plan.paymentSuggestions(from: rows, savings: ["save"])
+    let transfers = found.filter { $0.name == "Online transfer" }
+    precondition(transfers.count == 2)
+    let repayment = transfers.first { $0.kind == .bill }!
+    precondition(repayment.note?.contains("Auto loan") == true)
+    precondition(
+      repayment.amount == 35_500 && repayment.included && !repayment.uncertain
+        && repayment.frequency == .monthly && repayment.history.count == 3
+        && repayment.history.allSatisfy { $0.account == "bank" })
+    let savings = transfers.first { $0.kind == .savings }!
+    precondition(savings.amount == 30_000 && savings.history.count == 3)
+    precondition(!found.contains { $0.name.contains("Juniper") })
+    precondition(!found.contains { $0.history.contains { $0.account == "loan" } })
+    precondition(found.contains { $0.kind == .income && $0.name == "Harbor Studio payroll" })
+
+    // Applying adds one bill. The loan balance never reaches checking or the budget.
+    let checkingBefore = plan.currentChecking
+    plan.applyReviewedPayments(found)
+    let loanBills = plan.schedules.filter { $0.rule.amount == -35_500 }
+    precondition(loanBills.count == 1 && loanBills[0].rule.frequency == .monthly)
+    precondition(!plan.schedules.contains { $0.rule.amount == 50_000 })
+    precondition(plan.currentChecking == checkingBefore && plan.checking == 308_000)
+    precondition(plan.feed.mapping["loan"] == nil && plan.cardBalances.isEmpty)
+
+    var unaffected = plan
+    unaffected.feed.setLoans([])
+    precondition(plan.automaticBudget != nil && unaffected.automaticBudget == plan.automaticBudget)
+
+    // Mapping the account elsewhere drops the loan choice. Old saves decode empty.
+    var remapped = plan
+    precondition(remapped.mapBank(["bank": .checking, "loan": .card(.primary)]))
+    precondition(remapped.feed.loans.isEmpty)
+    var object =
+      try JSONSerialization.jsonObject(with: JSONEncoder().encode(plan)) as! [String: Any]
+    var feed = object["feed"] as! [String: Any]
+    precondition(feed["loanAccounts"] != nil)
+    feed.removeValue(forKey: "loanAccounts")
+    object["feed"] = feed
+    let old = try JSONDecoder().decode(
+      Plan.self, from: JSONSerialization.data(withJSONObject: object))
+    precondition(old.feed.loans.isEmpty && old.feed.mapping == plan.feed.mapping)
+    var reloaded = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+    precondition(reloaded.feed.loans == ["loan"])
+    reloaded.feed.disconnect()
+    precondition(reloaded.feed.loans.isEmpty)
+  }
+
+  // A second checking account joins the first. Synthetic history only.
+  static func verifyMultipleChecking() {
+    var (plan, _, _) = makeBankFirstPlan()
+    let joint = BankAccount(
+      id: "joint", name: "Harbor CU · Joint checking", currency: "USD", balance: 90_000,
+      available: nil, updated: juneDay(1))
+    plan.feed.accounts.append(joint)
+    var mapping = plan.feed.mapping
+    mapping["joint"] = .checking
+    precondition(plan.mapBank(mapping) && plan.checking == 398_000)
+
+    var rows = bankFirstHistory()
+    var seq = 0
+    func add(
+      _ account: String, _ name: String, _ days: [Int], _ amount: Int, payment: Bool = false
+    ) {
+      for day in days {
+        seq += 1
+        rows.append(
+          tx("m\(seq)", account: account, date: juneDay(day), name: name, amount: amount,
+            payment: payment))
+      }
+    }
+    // The paycheck is split between the two accounts on the same days.
+    add("joint", "Harbor Studio payroll", [-79, -65, -51, -37, -23, -9], 50_000)
+    // A monthly move between them must not look like a bill or income.
+    add("bank", "Online transfer to checking", [-70, -40, -10], -20_000)
+    add("joint", "Transfer from checking", [-70, -40, -10], 20_000)
+    // The joint account pays a bill and a card payment.
+    add("joint", "Water utility", [-80, -50, -20], -4_000)
+    add("joint", "Card payment", [-3], -12_000)
+    add("card", "Payment received", [-3], 12_000, payment: true)
+
+    let found = plan.paymentSuggestions(from: rows, savings: ["save"])
+    let payroll = found.filter { $0.name == "Harbor Studio payroll" }
+    precondition(payroll.count == 2 && payroll.allSatisfy { $0.kind == .income })
+    precondition(Set(payroll.map(\.amount)) == [250_000, 50_000])
+    precondition(payroll.allSatisfy { $0.frequency == .biweekly && $0.history.count == 6 })
+    let water = found.first { $0.name == "Water utility" }
+    precondition(water?.kind == .bill && water?.amount == 4_000 && water?.frequency == .monthly)
+    let moved = Set(rows.filter { $0.name.contains("transfer") || $0.name.contains("Transfer") }
+      .filter { $0.account == "joint" || $0.name == "Online transfer to checking" }.map(\.id))
+    precondition(moved.count == 6)
+    precondition(!found.contains { item in item.history.contains { moved.contains($0.id) } })
+    let jointPayment = rows.first { $0.account == "joint" && $0.name == "Card payment" }!
+    precondition(
+      !found.contains { $0.kind != .payoff && $0.history.contains { $0.id == jointPayment.id } })
+    // The first account's own suggestions are unchanged.
+    let rent = found.first { $0.name == "Cedar Hill rent" }
+    precondition(rent?.amount == 160_000 && rent?.frequency == .monthly)
+
+    // Applying the split paycheck makes two schedules. When this period's two
+    // deposits post, each counts once against its own schedule.
+    plan.applyReviewedPayments(payroll)
+    let pay = plan.schedules.filter { $0.rule.name == "Harbor Studio payroll" }
+    precondition(pay.count == 2 && Set(pay.map(\.rule.amount)) == [250_000, 50_000])
+    precondition(plan.automaticBudget!.income == 600_000)
+    plan.today = juneDay(6)
+    plan.receiveTransactions(
+      [
+        tx("d1", account: "bank", date: juneDay(5), name: "Harbor Studio payroll", amount: 250_000),
+        tx("d2", account: "joint", date: juneDay(5), name: "Harbor Studio payroll", amount: 50_000),
+      ], for: .checking)
+    let paid = plan.automaticBudget!
+    precondition(paid.income == 600_000 && plan.overdueCash.isEmpty)
+  }
+
+  // Integration of a loan with several checking accounts. A repayment from the
+  // second account is one bill, and a move between checking accounts is neither
+  // a loan payment, a bill nor income. Synthetic history only.
+  static func verifyLoanFromSecondChecking() {
+    var (plan, _, _) = makeBankFirstPlan(includeCoast: false)
+    let today = juneDay(1)
+    plan.feed.accounts += [
+      BankAccount(
+        id: "joint", name: "Harbor CU · Joint checking", currency: "USD", balance: 90_000,
+        available: nil, updated: today),
+      BankAccount(
+        id: "loan", name: "Juniper Lending · Auto loan", currency: "USD",
+        balance: -1_250_000, available: nil, updated: today),
+    ]
+    var mapping = plan.feed.mapping
+    mapping["joint"] = .checking
+    precondition(plan.mapBank(mapping))
+    plan.feed.setLoans(["loan"])
+    precondition(plan.feed.loans == ["loan"] && plan.feed.checkingIDs.contains("joint"))
+
+    var rows = [BankTransaction]()
+    var seq = 0
+    func add(_ account: String, _ name: String, _ days: [Int], _ amount: Int) {
+      for day in days {
+        seq += 1
+        rows.append(
+          tx("x\(seq)", account: account, date: juneDay(day), name: name, amount: amount))
+      }
+    }
+    add("bank", "Harbor Studio payroll", [-79, -65, -51, -37, -23, -9], 250_000)
+    add("joint", "Online transfer", [-75, -44, -14], -35_500)
+    add("loan", "Payment received", [-74, -43, -13], 35_500)
+    add("bank", "Online transfer to checking", [-70, -40, -10], -20_000)
+    add("joint", "Transfer from checking", [-70, -40, -10], 20_000)
+
+    let found = plan.paymentSuggestions(from: rows)
+    let repayment = found.filter { $0.kind == .bill && $0.amount == 35_500 }
+    precondition(
+      repayment.count == 1 && repayment[0].included && !repayment[0].uncertain
+        && repayment[0].history.count == 3
+        && repayment[0].history.allSatisfy { $0.account == "joint" })
+    precondition(!found.contains { $0.history.contains { $0.account == "loan" } })
+    precondition(!found.contains { $0.amount == 20_000 })
+    precondition(found.contains { $0.kind == .income && $0.name == "Harbor Studio payroll" })
   }
 
   static func verifyBankFirstFixture() {
@@ -690,6 +925,275 @@ import Foundation
         && !manual.cleared.contains(salarySchedule.key(makeDate(2027, 1, 1))))
   }
 
+  // MARK: - Review carryover (Back, then "Find income and bills" again)
+
+  /// The user's review as PaymentReview and its editor would leave it.
+  static func edit(
+    _ list: inout [PaymentSuggestion], _ name: String, _ change: (inout PaymentSuggestion) -> Void
+  ) {
+    let index = list.firstIndex { $0.name == name }!
+    change(&list[index])
+  }
+
+  static func added(
+    _ kind: PaymentKind, _ name: String, _ amount: Int, _ date: Date,
+    _ frequency: Frequency = .monthly
+  ) -> PaymentSuggestion {
+    PaymentSuggestion(kind: kind, name: name, amount: amount, date: date, frequency: frequency)
+  }
+
+  static func decisions(_ list: [PaymentSuggestion]) -> [String] {
+    list.map {
+      "\($0.kind)|\($0.name)|\($0.amount)|\($0.date)|\($0.frequency)|\($0.included)|\($0.uncertain)"
+    }.sorted()
+  }
+
+  static func verifyReviewSurvivesBackAndRescan() {
+    let history = bankFirstHistory()
+    let (first, _, _) = makeBankFirstPlan()
+    let scan = first.paymentSuggestions(from: history, savings: ["save"])
+    let shown = first.mergeReview(scan, keeping: nil)
+    precondition(shown.suggestions.map(\.id) == scan.map(\.id))
+
+    var reviewed = shown.suggestions
+    edit(&reviewed, "Cedar Hill rent") { $0.amount = 165_000 }
+    edit(&reviewed, "City Electric") { $0.included = false }
+    edit(&reviewed, "Coast rewards payoff") { $0.date = juneDay(25) }
+    reviewed.append(added(.bill, "Piano lessons", 12_000, juneDay(14)))
+    reviewed.append(added(.reserve, "Birthday gift", 10_000, juneDay(18), .once))
+    let carry = first.reviewCarryover(shown, reviewed: reviewed)
+
+    // Back resets the draft. The rescan builds a new plan from the same accounts.
+    var (second, coast, _) = makeBankFirstPlan()
+    let rescan = second.paymentSuggestions(from: history, savings: ["save"])
+    precondition(Set(rescan.map(\.id)).isDisjoint(with: scan.map(\.id)))
+    let merged = second.mergeReview(rescan, keeping: carry)
+    let list = merged.suggestions
+
+    precondition(list.count == rescan.count + 2 && !list.contains(where: \.uncertain))
+    precondition(list.filter { $0.name == "Piano lessons" }.map(\.amount) == [12_000])
+    precondition(list.filter { $0.name == "Birthday gift" }.map(\.frequency) == [.once])
+    let rent = list.filter { $0.name == "Cedar Hill rent" }
+    precondition(rent.count == 1 && rent[0].amount == 165_000 && !rent[0].history.isEmpty)
+    let electric = list.filter { $0.name == "City Electric" }
+    precondition(electric.count == 1 && !electric[0].included)
+    let payoff = list.filter { $0.kind == .payoff }
+    precondition(payoff.count == 1 && payoff[0].card == coast && payoff[0].date == juneDay(25))
+    let untouched = rescan.first { $0.name == "Fiber internet" }!
+    let fiber = list.first { $0.name == "Fiber internet" }!
+    precondition(fiber.id == untouched.id && fiber.sameReview(as: untouched))
+
+    // Going back again without changes gives the same review.
+    let again = second.mergeReview(
+      second.paymentSuggestions(from: history, savings: ["save"]),
+      keeping: second.reviewCarryover(merged, reviewed: list))
+    precondition(decisions(again.suggestions) == decisions(list))
+
+    second.applyReviewedPayments(list)
+    let schedules = second.schedules.map(\.rule)
+    precondition(schedules.filter { $0.name == "Cedar Hill rent" }.map(\.amount) == [-165_000])
+    precondition(schedules.filter { $0.name == "Piano lessons" }.map(\.amount) == [-12_000])
+    precondition(!schedules.contains { $0.name == "City Electric" })
+    precondition(second.rules.contains { $0.name == "Birthday gift" && $0.amount == 10_000 })
+    precondition(second.paymentDay[coast] == 25)
+  }
+
+  static func verifyReviewCarryoverWithNewBankAndChangedDetection() {
+    let (first, _, _) = makeBankFirstPlan()
+    let history = bankFirstHistory()
+    let shown = first.mergeReview(
+      first.paymentSuggestions(from: history, savings: ["save"]), keeping: nil)
+    var reviewed = shown.suggestions
+    edit(&reviewed, "Harbor Gym") { $0.amount = 5_000 }
+    edit(&reviewed, "Auto loan") { $0.amount = 36_000 }
+    edit(&reviewed, "Coast rewards payoff") { $0.date = juneDay(25) }
+    reviewed.append(added(.reserve, "Soundwave Music", 1_500, juneDay(20)))
+    let carry = first.reviewCarryover(shown, reviewed: reviewed)
+
+    // The user adds the forgotten bank. This scan gives the first card ID to the
+    // new Travel account and makes a new ID for Coast rewards.
+    let today = juneDay(1)
+    var second = Plan.personal(on: today)
+    let travel = second.saveCard(.primary, name: "Travel card")!
+    let coast = second.saveCard(name: "Coast rewards")!
+    precondition(coast != .primary)
+    second.feed.linked = true
+    second.feed.accounts = [
+      BankAccount(
+        id: "travel", name: "Juniper · Travel card", currency: "USD", balance: 0,
+        available: nil, updated: today),
+      BankAccount(
+        id: "bank", name: "North Bay · Everyday checking", currency: "USD", balance: 308_000,
+        available: nil, updated: today),
+      BankAccount(
+        id: "save", name: "North Bay · Rainy day savings", currency: "USD", balance: 814_560,
+        available: nil, updated: today),
+      BankAccount(
+        id: "card", name: "Coastline · Coast rewards", currency: "USD", balance: -64_000,
+        available: nil, updated: today),
+    ]
+    precondition(
+      second.mapBank(["bank": .checking, "card": .card(coast), "travel": .card(travel)]))
+    second.receiveBank(
+      BankBatch(
+        accounts: second.feed.accounts,
+        transactions: [
+          tx("hold-1", account: "card", date: today, name: "Coffee shop", amount: -4_000, pending: true)
+        ]),
+      window: DateInterval(start: second.periodStart, end: today), now: today)
+
+    // Fiber internet now costs more. Auto loan is paid off and no longer found.
+    var rows = [BankTransaction]()
+    for row in bankFirstHistory(includeTravel: true) where row.name != "Auto loan" {
+      rows.append(
+        row.name == "Fiber internet"
+          ? tx(row.id, account: row.account, date: row.date, name: row.name, amount: -7_000)
+          : row)
+    }
+    let rescan = second.paymentSuggestions(from: rows, savings: ["save"])
+    precondition(rescan.contains { $0.name == "Soundwave Music" && $0.card == travel })
+    let list = second.mergeReview(rescan, keeping: carry).suggestions
+
+    precondition(!list.contains(where: \.uncertain))
+    let gym = list.filter { $0.name == "Harbor Gym" }
+    precondition(gym.count == 1 && gym[0].amount == 5_000 && gym[0].card == coast)
+    let payoff = list.filter { $0.kind == .payoff }
+    precondition(payoff.count == 1 && payoff[0].card == coast && payoff[0].date == juneDay(25))
+    precondition(list.filter { $0.name == "Fiber internet" }.map(\.amount) == [7_000])
+    precondition(list.filter { $0.name == "Auto loan" }.map(\.amount) == [36_000])
+    // The user's own entry wins over the new detection of the same purchase.
+    let music = list.filter { $0.name == "Soundwave Music" }
+    precondition(music.count == 1 && music[0].amount == 1_500 && music[0].card == travel)
+    precondition(!music[0].history.isEmpty)
+  }
+
+  static func verifyReclassifiedPaymentIsNotCountedTwice() {
+    // Without the card linked, its payments from checking look like a bill.
+    let (first, _, _) = makeBankFirstPlan(includeCoast: false)
+    let shown = first.mergeReview(
+      first.paymentSuggestions(from: bankFirstHistory(includeCoast: false), savings: ["save"]),
+      keeping: nil)
+    var reviewed = shown.suggestions
+    edit(&reviewed, "Card payment") {
+      $0.included = true
+      $0.uncertain = false
+    }
+
+    // The user adds the card. The same payments now set the card payoff.
+    var (second, coast, _) = makeBankFirstPlan()
+    let plan = second
+    func rescan() -> [PaymentSuggestion] {
+      plan.paymentSuggestions(from: bankFirstHistory(), savings: ["save"])
+    }
+    precondition(!rescan().contains { $0.name == "Card payment" })
+    let merged = second.mergeReview(
+      rescan(), keeping: first.reviewCarryover(shown, reviewed: reviewed))
+    let bill = merged.suggestions.filter { $0.name == "Card payment" }
+    precondition(bill.count == 1 && bill[0].uncertain && !bill[0].included)
+    precondition(bill[0].note != nil)
+    precondition(merged.suggestions.contains { $0.kind == .payoff && $0.card == coast && $0.included })
+
+    // Back again without changes: still left out and marked.
+    let again = second.mergeReview(
+      rescan(), keeping: second.reviewCarryover(merged, reviewed: merged.suggestions))
+    precondition(decisions(again.suggestions) == decisions(merged.suggestions))
+
+    // The user includes it anyway. That choice holds on later rescans.
+    var kept = again.suggestions
+    edit(&kept, "Card payment") {
+      $0.included = true
+      $0.uncertain = false
+    }
+    let confirmed = second.mergeReview(
+      rescan(), keeping: second.reviewCarryover(again, reviewed: kept))
+    precondition(decisions(confirmed.suggestions) == decisions(kept))
+    let later = second.mergeReview(
+      rescan(), keeping: second.reviewCarryover(confirmed, reviewed: confirmed.suggestions))
+    precondition(decisions(later.suggestions) == decisions(kept))
+
+    second.applyReviewedPayments(merged.suggestions)
+    precondition(!second.schedules.contains { $0.rule.name == "Card payment" })
+  }
+
+  static func verifyAmbiguousReviewCarryover() {
+    let (plan, coast, _) = makeBankFirstPlan()
+    var other = plan
+    let travel = other.saveCard(name: "Travel card")!
+    let day = juneDay(10)
+
+    // Two identical detections. Which one the user edited cannot be told apart.
+    let twins = [
+      added(.bill, "Transfer", 10_000, day), added(.bill, "Transfer", 10_000, day),
+    ]
+    var reviewed = twins
+    reviewed[0].amount = 12_000
+    func rescan() -> [PaymentSuggestion] {
+      [added(.bill, "Transfer", 10_000, day), added(.bill, "Transfer", 10_000, day)]
+    }
+    let merged = plan.mergeReview(
+      rescan(), keeping: plan.reviewCarryover(MergedPaymentReview(fresh: twins), reviewed: reviewed))
+    let transfers = merged.suggestions.filter { $0.name == "Transfer" }
+    precondition(transfers.count == 3)
+    precondition(transfers.filter(\.included).map(\.amount) == [12_000])
+    precondition(transfers.filter(\.uncertain).count == 2)
+    precondition(!transfers.contains { $0.uncertain && $0.included })
+
+    // Back and rescan again: the marks stay and nothing is added twice.
+    let again = plan.mergeReview(
+      rescan(), keeping: plan.reviewCarryover(merged, reviewed: merged.suggestions))
+    precondition(decisions(again.suggestions) == decisions(merged.suggestions))
+
+    // The user includes one marked transfer. Both of their choices hold.
+    var confirmed = again.suggestions
+    let marked = confirmed.firstIndex(where: \.uncertain)!
+    confirmed[marked].included = true
+    confirmed[marked].uncertain = false
+    let after = plan.mergeReview(
+      rescan(), keeping: plan.reviewCarryover(again, reviewed: confirmed))
+    let included = after.suggestions.filter { $0.name == "Transfer" && $0.included }
+    precondition(included.map(\.amount).sorted() == [10_000, 12_000])
+    precondition(after.suggestions.filter { $0.name == "Transfer" && $0.uncertain }.count == 2)
+    let settled = plan.mergeReview(
+      rescan(), keeping: plan.reviewCarryover(after, reviewed: after.suggestions))
+    precondition(decisions(settled.suggestions) == decisions(after.suggestions))
+
+    // Different amounts tell them apart. The change lands on the right one only.
+    let pair = [
+      added(.bill, "Transfer", 10_000, day), added(.bill, "Transfer", 20_000, day),
+    ]
+    var moved = pair
+    moved[1].date = juneDay(12)
+    let refound = [
+      added(.bill, "Transfer", 10_000, day), added(.bill, "Transfer", 20_000, day),
+    ]
+    let sorted = plan.mergeReview(
+      refound, keeping: plan.reviewCarryover(MergedPaymentReview(fresh: pair), reviewed: moved)
+    ).suggestions
+    precondition(sorted.count == 2 && !sorted.contains(where: \.uncertain))
+    precondition(sorted.first { $0.amount == 20_000 }!.date == juneDay(12))
+    precondition(sorted.first { $0.amount == 10_000 }!.date == day)
+
+    // A user-added purchase now found on two cards. Keep the user's, ask about both.
+    let gym = added(.reserve, "Climbing gym", 6_000, day)
+    var onCoast = added(.reserve, "Climbing gym", 6_000, day)
+    onCoast.card = coast
+    var onTravel = added(.reserve, "Climbing gym", 6_000, day)
+    onTravel.card = travel
+    let first = other.mergeReview(
+      [onCoast, onTravel],
+      keeping: other.reviewCarryover(MergedPaymentReview(fresh: []), reviewed: [gym]))
+    let found = first.suggestions
+    precondition(found.count == 3 && found.filter(\.included).map(\.id) == [gym.id])
+    precondition(found.filter(\.uncertain).map(\.id) == [onCoast.id, onTravel.id])
+    var coastAgain = onCoast
+    coastAgain.id = UUID()
+    var travelAgain = onTravel
+    travelAgain.id = UUID()
+    let back = other.mergeReview(
+      [coastAgain, travelAgain], keeping: other.reviewCarryover(first, reviewed: found))
+    precondition(decisions(back.suggestions) == decisions(found))
+  }
+
   static func verifyCardPayoffEditableAndExclusion() {
     let feb15 = makeDate(2027, 2, 15)
     var p = Plan.personal(on: feb15)
@@ -1151,5 +1655,757 @@ import Foundation
       guardBudget.bills == 50_000 && guardBudget.spending == 62_000
         && guardBudget.income == 210_000)
     precondition(guardCtrl.flows.contains { $0.name == "ACME PAYROLL" && $0.date == jul10 })
+  }
+
+  // Investment and retirement accounts are transfers-only, like savings. Setup
+  // passes their IDs in the same set. Descriptions stay neutral here so that
+  // only the account choice, not a brokerage word, changes the result.
+  static func verifyInvestmentTransfers() {
+    let today = makeDate(2027, 3, 15)
+    var p = Plan.personal(on: today)
+    p.feed.linked = true
+    p.feed.accounts = [
+      BankAccount(
+        id: "chk", name: "Checking", currency: "USD", balance: 300_000, available: nil,
+        updated: today)
+    ]
+    precondition(p.mapBank(["chk": .checking]))
+    let before = p.currentChecking
+
+    var rows = [BankTransaction]()
+    for (month, day) in [(1, 5), (2, 5), (3, 5)] {
+      // Two accounts receive the same amount on the same day. Each checking
+      // debit may pair with only one deposit.
+      rows += [
+        tx("n\(month)", account: "chk", date: makeDate(2027, month, day),
+          name: "Northwind Debit", amount: -20_000),
+        tx("s\(month)", account: "chk", date: makeDate(2027, month, day),
+          name: "Southwind Debit", amount: -20_000),
+        // Same day and amount, but no third deposit. Sorts last, so it would take
+        // a deposit only if one could pair twice.
+        tx("t\(month)", account: "chk", date: makeDate(2027, month, day),
+          name: "Tailwind Debit", amount: -20_000),
+        tx("ira\(month)", account: "ira", date: makeDate(2027, month, day + 2),
+          name: "Deposit", amount: 20_000),
+        tx("brk\(month)", account: "brk", date: makeDate(2027, month, day + 3),
+          name: "Deposit", amount: 20_000),
+      ]
+      // Savings stays transfers-only alongside investments.
+      rows += [
+        tx("e\(month)", account: "chk", date: makeDate(2027, month, 10),
+          name: "Eastwind Debit", amount: -10_000),
+        tx("sv\(month)", account: "sav", date: makeDate(2027, month, 11),
+          name: "Credit", amount: 10_000),
+      ]
+      // Everything below falls after the 11th. March rows would be in the future.
+      if month == 3 { continue }
+      // A withdrawal leaves the brokerage before it reaches checking.
+      rows += [
+        tx("wd\(month)", account: "brk", date: makeDate(2027, month, 17),
+          name: "Withdrawal", amount: -30_000),
+        tx("wc\(month)", account: "chk", date: makeDate(2027, month, 20),
+          name: "Westwind Credit", amount: 30_000),
+      ]
+      // Activity inside investment accounts never becomes a suggestion.
+      rows += [
+        tx("div\(month)", account: "brk", date: makeDate(2027, month, 12),
+          name: "Dividend Received", amount: 1_234),
+        tx("buy\(month)", account: "brk", date: makeDate(2027, month, 13),
+          name: "Market Buy", amount: -20_000),
+        tx("emp\(month)", account: "k401", date: makeDate(2027, month, 15),
+          name: "Employer Match", amount: 15_000),
+        tx("fee\(month)", account: "k401", date: makeDate(2027, month, 25),
+          name: "Advisory Fee", amount: -500),
+      ]
+      // Same amount as a contribution, but nothing arrives in an investment.
+      rows += [
+        tx("g\(month)", account: "chk", date: makeDate(2027, month, 26),
+          name: "Gym Debit", amount: -20_000)
+      ]
+    }
+
+    func item(_ list: [PaymentSuggestion], _ name: String) -> PaymentSuggestion? {
+      list.first { $0.name == name }
+    }
+
+    // Unselected, the same history looks like bills and income.
+    let skipped = p.paymentSuggestions(from: rows)
+    precondition(item(skipped, "Northwind Debit")?.kind == .bill)
+    precondition(item(skipped, "Southwind Debit")?.kind == .bill)
+    precondition(item(skipped, "Westwind Credit")?.kind == .income)
+
+    let investments: Set<String> = ["ira", "brk", "k401"]
+    // A third equal debit on the same day is an equal rival for each deposit. Under
+    // the savings rules nothing is then relabeled, and no deposit is used twice.
+    let contested = p.paymentSuggestions(from: rows, savings: investments.union(["sav"]))
+    for name in ["Northwind Debit", "Southwind Debit", "Tailwind Debit"] {
+      precondition(item(contested, name)?.kind == .bill, name)
+    }
+    precondition(!contested.contains { $0.kind == .savings && $0.amount == 20_000 })
+
+    // Without the decoy, each contribution pairs with its own deposit.
+    rows.removeAll { $0.name == "Tailwind Debit" }
+    let found = p.paymentSuggestions(from: rows, savings: investments.union(["sav"]))
+    for name in ["Northwind Debit", "Southwind Debit"] {
+      let contribution = item(found, name)!
+      precondition(
+        contribution.kind == .savings && contribution.amount == 20_000
+          && contribution.frequency == .monthly && contribution.included
+          && contribution.date == makeDate(2027, 4, 5))
+      precondition(contribution.history.allSatisfy { $0.account == "chk" })
+    }
+    precondition(item(found, "Eastwind Debit")?.kind == .savings)
+    precondition(item(found, "Gym Debit")?.kind == .bill)
+    // A withdrawal into checking is not income or a bill.
+    precondition(item(found, "Westwind Credit") == nil)
+    precondition(!found.contains { $0.kind == .income })
+    for name in ["Deposit", "Withdrawal", "Credit", "Dividend Received", "Market Buy",
+      "Employer Match", "Advisory Fee"]
+    {
+      precondition(item(found, name) == nil, "Should omit \(name)")
+    }
+    precondition(found.allSatisfy { $0.kind != .reserve && $0.kind != .payoff && $0.card == nil })
+    precondition(found.flatMap(\.history).allSatisfy { $0.account == "chk" })
+
+    // Only investment accounts selected: savings transfers revert to a bill.
+    let onlyInvestments = p.paymentSuggestions(from: rows, savings: investments)
+    precondition(item(onlyInvestments, "Northwind Debit")?.kind == .savings)
+    precondition(item(onlyInvestments, "Eastwind Debit")?.kind == .bill)
+
+    // A mapped account can't also be a transfers-only account.
+    let mapped = p.paymentSuggestions(from: rows, savings: ["chk"])
+    precondition(
+      mapped.map { "\($0.kind)\($0.name)\($0.amount)" }
+        == p.paymentSuggestions(from: rows).map { "\($0.kind)\($0.name)\($0.amount)" })
+
+    // Applying the review adds set-asides only. Nothing becomes card debt or
+    // spendable cash, and today's checking balance doesn't move.
+    var applied = p
+    let schedules = applied.schedules.count
+    applied.applyReviewedPayments(found)
+    precondition(applied.charges.isEmpty && applied.rules.count == p.rules.count)
+    precondition(applied.cards == p.cards && applied.feed.mapping == ["chk": .checking])
+    precondition(applied.currentChecking == before)
+    let added = applied.schedules.dropFirst(schedules).map(\.rule)
+    precondition(added.count == 4 && added.allSatisfy { $0.amount < 0 })
+    precondition(!added.contains { $0.name == "Westwind Credit" })
+  }
+
+  // Transfers to accounts chosen as "Savings". Synthetic rows only.
+  static func verifySavingsTransferRecovery() {
+    let today = makeDate(2027, 4, 10)
+    func d(_ month: Int, _ day: Int) -> Date { makeDate(2027, month, day) }
+    func account(_ id: String, _ name: String, institution: String? = nil) -> BankAccount {
+      var account = BankAccount(
+        id: id, name: name, currency: "USD", balance: 100_000, available: nil, updated: today)
+      account.institution = institution
+      return account
+    }
+    func savingsPlan(_ schedules: [CashSchedule] = []) -> Plan {
+      var plan = Plan.personal(on: today)
+      plan.feed.linked = true
+      plan.feed.accounts = [
+        account("chk", "Checking"), account("s1", "Harbor · Rainy day", institution: "Harbor"),
+        account("s2", "Vacation fund"), account("s3", "Old savings"),
+      ]
+      precondition(plan.mapBank(["chk": .checking]))
+      plan.schedules = schedules
+      return plan
+    }
+    func analyze(_ rows: [BankTransaction], plan: Plan? = nil) -> PaymentAnalysis {
+      (plan ?? savingsPlan()).analyzePayments(from: rows, savings: ["s1", "s2", "s3"])
+    }
+    func transfers(
+      _ prefix: String, months: [Int], day: Int, lag: Int = 1, amount: Int,
+      deposit: Int? = nil, to savings: String = "s1", name: (Int) -> String
+    ) -> [BankTransaction] {
+      months.flatMap { month in
+        [
+          tx("\(prefix)c\(month)", account: "chk", date: d(month, day), name: name(month),
+            amount: -amount),
+          tx("\(prefix)s\(month)", account: savings, date: d(month, day).plus(lag),
+            name: "Deposit", amount: deposit ?? amount),
+        ]
+      }
+    }
+    func outcome(_ analysis: PaymentAnalysis, _ id: String) -> SavingsTransferOutcome {
+      analysis.savings.first { $0.account == id }!.outcome
+    }
+    func savingsItems(_ analysis: PaymentAnalysis) -> [PaymentSuggestion] {
+      analysis.suggestions.filter { $0.kind == .savings }
+    }
+    func ids(_ item: PaymentSuggestion) -> Set<String> { Set(item.history.map(\.id)) }
+
+    // Two savings accounts that checking describes the same way stay separate series.
+    // Before, all six rows formed one irregular series and nothing was suggested.
+    let shared =
+      transfers("a", months: [1, 2, 3, 4], day: 1, amount: 40_000) { _ in "Online Transfer" }
+      + transfers("b", months: [1, 2, 3], day: 20, amount: 20_000, to: "s2") { _ in
+        "Online Transfer"
+      }
+    let twoAccounts = analyze(shared)
+    let rainy = savingsItems(twoAccounts).filter { $0.account == "s1" }
+    let vacation = savingsItems(twoAccounts).filter { $0.account == "s2" }
+    precondition(
+      rainy.count == 1 && rainy[0].amount == 40_000 && rainy[0].frequency == .monthly
+        && rainy[0].date == d(5, 1) && rainy[0].included && !rainy[0].uncertain)
+    precondition(
+      vacation.count == 1 && vacation[0].amount == 20_000 && vacation[0].date == d(4, 20)
+        && vacation[0].included && ids(rainy[0]).isDisjoint(with: ids(vacation[0])))
+    precondition(
+      twoAccounts.suggestions.count == 2 && outcome(twoAccounts, "s1") == .scheduled
+        && outcome(twoAccounts, "s2") == .scheduled && outcome(twoAccounts, "s3") == .noActivity)
+    precondition(twoAccounts.savings.first { $0.account == "s1" }!.name == "Rainy day")
+    precondition(twoAccounts.savings.first { $0.account == "s1" }!.message == nil)
+
+    // Descriptions that change every month but share a recognizable run of words.
+    let codedRows = transfers("m", months: [1, 2, 3], day: 15, amount: 40_000) {
+      "WEB XFER TO SAV 4821 0\($0)15"
+    }
+    let coded = analyze(codedRows)
+    let codedItem = savingsItems(coded).first!
+    precondition(
+      coded.suggestions.count == 1 && codedItem.included && !codedItem.uncertain
+        && codedItem.name.contains("SAV 4821") && codedItem.account == "s1"
+        && codedItem.date == d(4, 15) && codedItem.history.count == 6 && codedItem.note == nil)
+
+    // Without a shared description the live budget could not match next month's row by name,
+    // so the transfer is offered for review instead of being included.
+    let wordings = ["Online Transfer to Ally", "Recurring Transfer to Ally", "Ally Bank Transfer"]
+    let worded = analyze(
+      transfers("w", months: [1, 2, 3], day: 15, amount: 40_000) { wordings[$0 - 1] })
+    let wordedItem = savingsItems(worded).first!
+    precondition(
+      worded.suggestions.count == 1 && !wordedItem.included && wordedItem.uncertain
+        && wordedItem.frequency == .monthly && wordedItem.name == "Transfer to Rainy day"
+        && wordedItem.note!.contains("differently") && outcome(worded, "s1") == .needsReview)
+
+    // Twice a month becomes two monthly transfers that share no rows.
+    let twiceRows = [1, 2, 3, 4].flatMap { month in
+      [1, 15].flatMap { day in
+        [
+          tx("t\(month)-\(day)", account: "chk", date: d(month, day), name: "Online Transfer",
+            amount: -20_000),
+          tx("ts\(month)-\(day)", account: "s1", date: d(month, day).plus(1), name: "Deposit",
+            amount: 20_000),
+        ]
+      }
+    }.filter { $0.date <= today }
+    let twice = analyze(twiceRows)
+    let halves = savingsItems(twice).sorted { $0.date < $1.date }
+    precondition(
+      twice.suggestions.count == 2 && halves.count == 2
+        && halves.allSatisfy { $0.included && $0.frequency == .monthly && $0.amount == 20_000 })
+    precondition(
+      halves[0].date == d(4, 15) && halves[1].date == d(5, 1)
+        && ids(halves[0]).isDisjoint(with: ids(halves[1])))
+    var twicePlan = savingsPlan()
+    twicePlan.applyReviewedPayments(twice.suggestions)
+    precondition(twicePlan.schedules.count == 2)
+
+    // One transfer is not a schedule. It is offered, left out, and never applied unconfirmed.
+    let single = analyze([
+      tx("one", account: "chk", date: d(3, 28), name: "Online Transfer", amount: -40_000),
+      tx("one-s", account: "s1", date: d(3, 29), name: "Deposit", amount: 40_000),
+    ])
+    let lone = savingsItems(single).first!
+    precondition(
+      single.suggestions.count == 1 && !lone.included && lone.uncertain && lone.frequency == .once
+        && lone.date == d(4, 28) && lone.note == "We found only one transfer."
+        && lone.history.count == 2 && outcome(single, "s1") == .needsReview)
+    var unconfirmed = savingsPlan()
+    unconfirmed.applyReviewedPayments(single.suggestions)
+    precondition(unconfirmed.schedules.isEmpty)
+
+    // The newest transfer is still pending, so only one posted transfer is evidence.
+    let pendingLatest = analyze([
+      tx("p1", account: "chk", date: d(3, 15), name: "Online Transfer", amount: -40_000),
+      tx("p1s", account: "s1", date: d(3, 16), name: "Deposit", amount: 40_000),
+      tx("p2", account: "chk", date: d(4, 9), name: "Online Transfer", amount: -40_000,
+        pending: true),
+    ])
+    precondition(
+      savingsItems(pendingLatest).count == 1 && !savingsItems(pendingLatest)[0].included
+        && savingsItems(pendingLatest)[0].uncertain)
+
+    // Weak matches never relabel or exclude a bill. The money still leaves checking, so the
+    // bill keeps its amount and inclusion and gains a note.
+    let split = [1, 2, 3].flatMap { month in
+      [
+        tx("sp\(month)", account: "chk", date: d(month, 10), name: "ALLY BANK P2P",
+          amount: -40_000),
+        tx("sp\(month)a", account: "s1", date: d(month, 11), name: "Deposit", amount: 25_000),
+        tx("sp\(month)b", account: "s2", date: d(month, 11), name: "Deposit", amount: 15_000),
+      ]
+    }
+    let weakCases: [(String, [BankTransaction])] = [
+      ("delayed", transfers("dl", months: [1, 2, 3], day: 10, lag: 8, amount: 40_000) { _ in
+        "ALLY BANK P2P"
+      }),
+      ("amount", transfers("am", months: [1, 2, 3], day: 10, amount: 40_000, deposit: 39_700) { _ in
+        "ALLY BANK P2P"
+      }),
+      ("split", split),
+    ]
+    for (label, rows) in weakCases {
+      let weak = analyze(rows)
+      let bill = weak.suggestions.first!
+      precondition(
+        weak.suggestions.count == 1 && bill.kind == .bill && bill.included && !bill.uncertain
+          && bill.amount == 40_000 && bill.account == "s1" && bill.note!.contains("Rainy day")
+          && outcome(weak, "s1") == .flagged, label)
+    }
+    precondition(outcome(analyze(split), "s2") == .flagged)
+    // A near amount that matches only once is not worth a note.
+    precondition(
+      analyze(
+        transfers("n", months: [3], day: 10, amount: 40_000, deposit: 39_700) { _ in "Gym" }
+          + [1, 2].map {
+            tx("g\($0)", account: "chk", date: d($0, 10), name: "Gym", amount: -40_000)
+          }
+      ).suggestions.allSatisfy { $0.note == nil })
+
+    // Delayed transfers with changing descriptions are offered for review, not included.
+    let delayed = analyze(
+      transfers("dc", months: [1, 2, 3], day: 15, lag: 8, amount: 40_000) {
+        "Transfer to Ally 0\($0)15"
+      })
+    let delayedItem = savingsItems(delayed).first!
+    precondition(
+      delayed.suggestions.count == 1 && !delayedItem.included && delayedItem.uncertain
+        && delayedItem.frequency == .monthly && delayedItem.date == d(4, 15)
+        && delayedItem.note!.contains("more than 5 days") && delayedItem.history.count == 6)
+
+    // Equal rivals for one deposit are not decided by row ID, in either ID order.
+    for swap in [false, true] {
+      let tie = analyze(
+        [1, 2, 3].flatMap { month in
+          [
+            tx(swap ? "b\(month)" : "a\(month)", account: "chk", date: d(month, 15),
+              name: "Ally Bank P2P", amount: -40_000),
+            tx(swap ? "a\(month)" : "b\(month)", account: "chk", date: d(month, 15),
+              name: "Landlord Co", amount: -40_000),
+            tx("s\(month)", account: "s1", date: d(month, 16), name: "Deposit", amount: 40_000),
+          ]
+        })
+      precondition(
+        tie.suggestions.count == 2
+          && tie.suggestions.allSatisfy { $0.kind == .bill && $0.included && $0.note != nil })
+      // A transfer-like description breaks the tie.
+      let preferred = analyze(
+        [1, 2, 3].flatMap { month in
+          [
+            tx(swap ? "b\(month)" : "a\(month)", account: "chk", date: d(month, 15),
+              name: "Online Transfer", amount: -40_000),
+            tx(swap ? "a\(month)" : "b\(month)", account: "chk", date: d(month, 15),
+              name: "Landlord Co", amount: -40_000),
+            tx("s\(month)", account: "s1", date: d(month, 16), name: "Deposit", amount: 40_000),
+          ]
+        })
+      let transfer = preferred.suggestions.first { $0.name == "Online Transfer" }!
+      let landlord = preferred.suggestions.first { $0.name == "Landlord Co" }!
+      precondition(transfer.kind == .savings && transfer.included && transfer.account == "s1")
+      precondition(landlord.kind == .bill && landlord.included && landlord.note == nil)
+    }
+
+    // One coincidental deposit does not turn a rent series into savings.
+    let rent = analyze(
+      [1, 2, 3].map {
+        tx("r\($0)", account: "chk", date: d($0, 15), name: "Landlord Co", amount: -160_000)
+      } + [tx("bonus", account: "s1", date: d(2, 17), name: "Deposit", amount: 160_000)])
+    precondition(
+      rent.suggestions.count == 1 && rent.suggestions[0].kind == .bill
+        && rent.suggestions[0].included && rent.suggestions[0].note != nil)
+
+    // Paychecks stay income even when a savings withdrawal has the same amount and date.
+    let payroll = analyze(
+      [1, 2, 3, 4].map {
+        tx("pay\($0)", account: "chk", date: d($0, 1), name: "Acme Payroll", amount: 250_000)
+      } + [
+        tx("w1", account: "s1", date: d(2, 1), name: "Withdrawal", amount: -250_000),
+        tx("w2", account: "s1", date: d(3, 2), name: "Withdrawal", amount: -250_000),
+      ])
+    let pay = payroll.suggestions.first { $0.kind == .income }!
+    precondition(
+      pay.name == "Acme Payroll" && pay.history.count == 4 && pay.included && pay.note == nil
+        && pay.date == d(5, 1))
+    precondition(outcome(payroll, "s1") == .withdrawalsOnly)
+    // Other income near a savings withdrawal keeps its place and gains a note.
+    let gig = analyze(
+      [1, 2, 3].flatMap { month in
+        [
+          tx("gig\(month)", account: "chk", date: d(month, 12), name: "Side Gig LLC",
+            amount: 30_000),
+          tx("gw\(month)", account: "s1", date: d(month, 12), name: "Withdrawal", amount: -29_800),
+        ]
+      }).suggestions.first { $0.kind == .income }!
+    precondition(gig.included && gig.amount == 30_000 && gig.note!.contains("moved from"))
+
+    // What the review says when nothing could be suggested for an account.
+    let withdrawals = analyze([
+      tx("x1", account: "s1", date: d(3, 3), name: "Withdrawal", amount: -5_000)
+    ])
+    precondition(outcome(withdrawals, "s1") == .withdrawalsOnly)
+    let interest = analyze([
+      tx("i1", account: "s1", date: d(3, 31), name: "Interest", amount: 300)
+    ])
+    precondition(outcome(interest, "s1") == .noMatch && interest.suggestions.isEmpty)
+    let stopped = analyze(
+      transfers("old", months: [1, 2], day: 5, amount: 40_000) { _ in "Online Transfer" })
+    precondition(stopped.suggestions.isEmpty && outcome(stopped, "s1") == .stopped)
+    precondition(
+      stopped.savings.first { $0.account == "s1" }!.message!.contains("Rainy day")
+        && stopped.savings.first { $0.account == "s3" }!.message!.hasPrefix("Old savings"))
+
+    // A savings suggestion found by its description alone is not contradicted by an
+    // invitation to add savings again.
+    let described = analyze(
+      [1, 2, 3].map {
+        tx("ds\($0)", account: "chk", date: d($0, 15), name: "Savings transfer", amount: -30_000)
+      })
+    let describedReport = described.savings.first { $0.account == "s1" }!
+    precondition(
+      described.suggestions.count == 1 && described.suggestions[0].kind == .savings
+        && described.suggestions[0].account == nil && describedReport.outcome == .noActivity
+        && describedReport.message!.hasPrefix("We couldn’t link the transfer above"))
+
+    // A schedule with another name and the same amount and dates may already cover the
+    // transfer, or may be a different payment. Either way the transfer is shown, left out.
+    for (label, existing) in [("savings", "Rainy day fund"), ("rent", "Rent")] {
+      let manual = CashSchedule(
+        rule: Rule(name: existing, amount: -40_000, start: d(4, 15), frequency: .monthly))
+      for rows in [
+        transfers("cv", months: [1, 2, 3], day: 15, amount: 40_000) { _ in "Online Transfer" },
+        codedRows,
+      ] {
+        let covered = analyze(rows, plan: savingsPlan([manual]))
+        let item = savingsItems(covered).first
+        precondition(
+          covered.suggestions.count == 1 && item != nil && !item!.included && item!.uncertain
+            && item!.note!.hasPrefix("Your plan already has") && outcome(covered, "s1") == .needsReview,
+          label)
+      }
+    }
+
+    // A transfer-like series stays savings when the savings feed covers less history.
+    let shortFeed = analyze(
+      [1, 2, 3].map {
+        tx("sf\($0)", account: "chk", date: d($0, 15), name: "Online Transfer", amount: -40_000)
+      } + [tx("sf3s", account: "s1", date: d(3, 16), name: "Deposit", amount: 40_000)])
+    precondition(
+      shortFeed.suggestions.count == 1 && shortFeed.suggestions[0].kind == .savings
+        && shortFeed.suggestions[0].included && shortFeed.suggestions[0].account == "s1")
+
+    // Two banks that both call an account "Savings" get distinct messages and names.
+    var sameNames = savingsPlan()
+    sameNames.feed.accounts = [
+      account("chk", "Checking"), account("ally", "Ally · Savings", institution: "Ally"),
+      account("chase", "Chase · Savings", institution: "Chase"),
+    ]
+    let sameNamed = sameNames.analyzePayments(from: [], savings: ["ally", "chase"]).savings
+    precondition(
+      sameNamed.map(\.name) == ["Ally · Savings", "Chase · Savings"]
+        && Set(sameNamed.compactMap(\.message)).count == 2)
+
+    // Applying, then analyzing the same history again, adds nothing twice.
+    var applied = savingsPlan()
+    applied.applyReviewedPayments(analyze(codedRows, plan: applied).suggestions)
+    precondition(applied.schedules.count == 1 && applied.schedules[0].rule.amount == -40_000)
+    let again = analyze(codedRows, plan: applied)
+    precondition(again.suggestions.isEmpty && outcome(again, "s1") == .alreadyPlanned)
+
+    // Same-named transfers to two accounts and twice-monthly transfers reconcile once each
+    // in the live budget, and analyzing the same history again adds nothing.
+    for (rows, posted, bills) in [
+      (shared, [("lb1", d(4, 20), -20_000)], 20_000),
+      (twiceRows, [("lt1", d(4, 15), -20_000)], 20_000),
+    ] {
+      var plan = savingsPlan()
+      plan.applyReviewedPayments(analyze(rows, plan: plan).suggestions)
+      precondition(plan.schedules.count == 2)
+      let repeated = analyze(rows, plan: plan)
+      precondition(repeated.suggestions.isEmpty && outcome(repeated, "s1") == .alreadyPlanned)
+      let now = d(4, 21)
+      plan.advance(to: now)
+      plan.receiveBank(
+        BankBatch(
+          accounts: plan.feed.accounts,
+          transactions: posted.map {
+            tx($0.0, account: "chk", date: $0.1, name: "Online Transfer", amount: $0.2)
+          }),
+        window: DateInterval(start: plan.periodStart, end: now), now: now)
+      let budget = plan.automaticBudget!
+      precondition(budget.bills == bills && budget.spending == 0, "\(posted)")
+    }
+
+    // The live budget matches next month's differently numbered row to the schedule once.
+    for (posted, now) in [(d(4, 15), d(4, 16)), (d(4, 14), d(4, 14))] {
+      var live = applied
+      live.advance(to: now)
+      live.receiveBank(
+        BankBatch(
+          accounts: live.feed.accounts,
+          transactions: [
+            tx("cApr", account: "chk", date: posted, name: "WEB XFER TO SAV 4821 0415",
+              amount: -40_000)
+          ]),
+        window: DateInterval(start: live.periodStart, end: now), now: now)
+      let budget = live.automaticBudget!
+      precondition(budget.bills == 40_000 && budget.spending == 0, "\(posted)")
+    }
+  }
+
+  static func verifyLoanWithWeakSavings() {
+    let plan = splitPlan()
+    let rows = series("bank", "Online transfer", -35_000, [-44, -14])
+      + series("loan", "Payment", 35_000, [-14])
+      + series("save", "Deposit", 34_900, [-44])
+    for savings: Set<String> in [[], ["save"]] {
+      let bills = plan.paymentSuggestions(from: rows, savings: savings).filter {
+        $0.kind == .bill && $0.included
+      }
+      precondition(bills.count == 1 && bills[0].history.count == 2 && bills[0].frequency == .monthly)
+    }
+  }
+
+  static func verifyEqualSplitSchedules() {
+    let days = [-51, -37, -23, -9]
+    let first = series("bank", "Acme Payroll", 50_000, days)
+    let second = series("joint", "Acme Payroll", 50_000, days)
+    let deposits = series("bank", "Acme Payroll", 50_000, [5])
+      + series("joint", "Acme Payroll", 50_000, [5])
+    var plan = splitPlan()
+    let found = plan.paymentSuggestions(from: first + second)
+    precondition(found.count == 2 && found.allSatisfy { $0.included })
+    plan.applyReviewedPayments(found)
+    precondition(plan.schedules.count == 2 && plan.automaticBudget!.income == 200_000)
+    for count in [2, 1] {
+      var live = plan
+      live.today = juneDay(5)
+      live.receiveTransactions(Array(deposits.prefix(count)), for: .checking)
+      precondition(live.automaticBudget!.income == 200_000)
+      live.today = juneDay(6)
+      precondition(live.automaticBudget!.income == 100_000 + count * 50_000)
+
+      // Also scan and apply on payday with an import newer than the scan history.
+      var joining = splitPlan()
+      joining.today = juneDay(5)
+      joining.receiveTransactions(Array(deposits.prefix(count)), for: .checking)
+      let scanned = joining.paymentSuggestions(from: first + second)
+      precondition(scanned.filter { $0.date == juneDay(5) }.count == 2 - count)
+      joining.applyReviewedPayments(found)
+      precondition(joining.automaticBudget!.income == 200_000)
+    }
+
+    var later = splitPlan()
+    precondition(later.mapBank(["bank": .checking]))
+    later.applyReviewedPayments(later.paymentSuggestions(from: first))
+    precondition(later.mapBank(["bank": .checking, "joint": .checking]))
+    let added = later.paymentSuggestions(from: first + second)
+    precondition(added.count == 1 && added[0].history.first?.account == "joint")
+    later.applyReviewedPayments(added)
+    precondition(later.automaticBudget!.income == 200_000)
+
+    var saving = splitPlan()
+    let debits = series("bank", "Online transfer", -25_000)
+      + series("joint", "Online transfer", -25_000)
+    let credits = series("save", "Deposit", 25_000) + series("second", "Deposit", 25_000)
+    let transfers = saving.paymentSuggestions(from: debits + credits, savings: ["save", "second"])
+    precondition(Set(transfers.compactMap(\.account)) == ["save", "second"])
+    saving.applyReviewedPayments(transfers)
+    precondition(saving.schedules.count == 2 && saving.automaticBudget!.bills == 50_000)
+  }
+
+  static func verifyExcludedDrawOnRescan() {
+    var plan = splitPlan()
+    plan.feed.setLoans([])
+    let rows = series("bank", "Juniper Lending advance", 50_000, [-70, -40, -10])
+      + series("loan", "Advance", -50_000, [-70, -40, -10])
+    let shown = MergedPaymentReview(fresh: plan.paymentSuggestions(from: rows))
+    var edited = shown.suggestions
+    precondition(edited.count == 1 && edited[0].included && edited[0].kind == .income)
+    edited[0].date = juneDay(24)
+    let carried = plan.reviewCarryover(shown, reviewed: edited)
+    plan.feed.setLoans(["loan"])
+    let scan = plan.analyzePayments(from: rows)
+    precondition(scan.suggestions.isEmpty)
+    let merged = plan.mergeReview(
+      scan.suggestions, keeping: carried, excludedIDs: scan.excludedIDs).suggestions
+    precondition(merged.count == 1 && !merged[0].included && merged[0].uncertain)
+    precondition(merged[0].note != nil && merged[0].date == juneDay(24))
+    plan.applyReviewedPayments(merged)
+    precondition(plan.schedules.isEmpty)
+  }
+
+  static func verifyCheckingBeforeOtherTransfers() {
+    let plan = splitPlan()
+    let move = series("bank", "Transfer to checking", -50_000)
+      + series("joint", "Deposit from 1234", 50_000)
+    let earlier = series("bank", "Ally Bank P2P", -50_000, [-75, -45, -15])
+    let later = series("save", "Deposit", 50_000, [-73, -43, -13])
+    let exact = plan.paymentSuggestions(from: earlier + move + later, savings: ["save"])
+    precondition(exact.count == 1 && exact[0].name == "Ally Bank P2P"
+      && exact[0].kind == .savings && exact[0].included)
+
+    let online = series("bank", "Online transfer", -50_000)
+    let deposit = series("save", "Deposit", 50_000)
+    let sameDay = plan.paymentSuggestions(from: move + online + deposit, savings: ["save"])
+    precondition(sameDay.count == 1 && sameDay[0].name == "Online transfer"
+      && sameDay[0].kind == .savings && sameDay[0].included)
+
+    let loan = series("loan", "Payment", 50_000, [-73, -43, -13])
+    let bills = plan.paymentSuggestions(from: earlier + move + loan)
+    precondition(bills.count == 1 && bills[0].name == "Ally Bank P2P" && bills[0].included)
+
+    let weakMove = series("bank", "Transfer to checking", -10_000, [-10])
+      + series("joint", "Deposit", 10_000, [-10])
+    let near = series("bank", "Online transfer", -9_975, [-9])
+      + series("save", "Deposit", 9_950, [-10])
+    let weak = plan.paymentSuggestions(from: weakMove + near, savings: ["save"])
+    precondition(weak.count == 1 && weak[0].amount == 9_975 && !weak[0].included)
+
+    let rivals = online + series("bank", "Other transfer", -50_000)
+      + series("joint", "Deposit", 50_000) + deposit
+    let tied = plan.paymentSuggestions(from: rivals, savings: ["save"])
+    precondition(tied.count == 3 && tied.allSatisfy { $0.uncertain && !$0.included })
+  }
+
+  static func verifyPayrollCollisions() {
+    let pay = series("bank", "Acme Payroll", 50_000)
+    let rent = series("joint", "Rent transfer", -50_000)
+    var plan = splitPlan()
+    let found = plan.paymentSuggestions(from: pay + rent)
+    precondition(found.contains { $0.kind == .income && $0.included })
+    precondition(found.contains { $0.kind == .bill && $0.included })
+    let loan = series("loan", "Adjustment", -50_000)
+    let retained = plan.paymentSuggestions(from: pay + loan)
+    precondition(retained.count == 1 && retained[0].kind == .income && retained[0].included)
+    plan.receiveTransactions(
+      series("bank", "Acme Payroll", 50_000, [1])
+        + series("joint", "Rent transfer", -50_000, [1]), for: .checking)
+    precondition(plan.automaticBudget!.spending == 50_000)
+  }
+
+  static func verifyFlaggedBillAndSeparateTransfer() {
+    let plan = splitPlan()
+    let bills = series("bank", "Landlord Co", -40_000)
+      + series("save", "Unrelated", 39_900)
+    let transfers = [-84, -54, -24].flatMap { day in
+      series("bank", "WEB XFER TO SAV 4821 \(-day)15", -40_000, [day])
+        + series("save", "Deposit", 40_000, [day])
+    }
+    let found = plan.paymentSuggestions(from: bills + transfers, savings: ["save"])
+    precondition(found.contains { $0.kind == .bill && $0.account == "save" })
+    precondition(found.contains { $0.kind == .savings && $0.account == "save" })
+  }
+
+  static func verifyConfirmedDestinationWins() {
+    let rows = series("bank", "Online transfer", -40_000)
+      + series("save", "Deposit", 40_000, [-44, -14])
+      + series("second", "Unrelated", 39_900, [-74])
+    let scan = splitPlan().analyzePayments(from: rows, savings: ["save", "second"])
+    precondition(scan.suggestions.count == 1 && scan.suggestions[0].account == "save")
+    precondition(scan.savings.first { $0.account == "save" }?.outcome == .scheduled)
+  }
+
+  static func verifyExplicitMatchBeforeTransfers() {
+    var plan = splitPlan()
+    plan.applyReviewedPayments([
+      PaymentSuggestion(kind: .savings, name: "Savings", amount: 50_000,
+        date: plan.today, frequency: .once)
+    ])
+    let debit = tx("a", account: "bank", date: plan.today, name: "Online transfer", amount: -50_000)
+    let move = tx("b", account: "bank", date: plan.today, name: "Online transfer", amount: -50_000)
+    let credit = tx("c", account: "joint", date: plan.today, name: "Deposit", amount: 50_000)
+    plan.receiveTransactions([debit, move, credit], for: .checking)
+    let occurrence = plan.bankOccurrences(for: debit).first!
+    precondition(plan.matchChecking("a", occurrence: occurrence))
+    let budget = plan.automaticBudget!
+    precondition(budget.bills == 50_000 && budget.spending == 0)
+  }
+
+  static func verifySplitReviewIdentity() {
+    let plan = splitPlan()
+    let first = series("bank", "Acme Payroll", 50_000)
+    let second = series("joint", "Acme Payroll", 50_000)
+    let shown = MergedPaymentReview(fresh: plan.paymentSuggestions(from: first + second))
+    var edited = shown.suggestions
+    edited[edited.firstIndex { $0.incomeAccount == "bank" }!].name = "Main Payroll"
+    let carried = plan.reviewCarryover(shown, reviewed: edited)
+    let fresh = plan.paymentSuggestions(from: second + first)
+    let merged = plan.mergeReview(fresh, keeping: carried).suggestions
+    precondition(merged.count == 2 && merged.allSatisfy { $0.included && !$0.uncertain })
+    precondition(merged.first { $0.incomeAccount == "bank" }?.name == "Main Payroll")
+    precondition(merged.first { $0.incomeAccount == "joint" }?.name == "Acme Payroll")
+
+    // The original account is skipped and another receives a smaller check.
+    let old = MergedPaymentReview(
+      fresh: plan.paymentSuggestions(from: series("bank", "Acme Payroll", 200_000)))
+    var revised = old.suggestions
+    revised[0].date = juneDay(25)
+    let replacement = plan.mergeReview(
+      plan.paymentSuggestions(from: second), keeping: plan.reviewCarryover(old, reviewed: revised)
+    ).suggestions
+    precondition(replacement.count == 2)
+    precondition(replacement.contains { $0.amount == 200_000 && !$0.included && $0.uncertain })
+    precondition(replacement.contains { $0.amount == 50_000 && $0.included && $0.incomeAccount == "joint" })
+  }
+
+  static func verifyLiveTransferNotes() {
+    let plan = splitPlan()
+    let rows = series("bank", "Online transfer", -10_000, [-9])
+      + series("save", "Deposit", 10_000, [-9])
+    let scan = plan.analyzePayments(from: rows, savings: ["save"])
+    let report = scan.savings[0]
+    precondition(report.message(for: scan.suggestions) != nil)
+    var reviewed = scan.suggestions
+    reviewed[0].included = true
+    reviewed[0].uncertain = false
+    precondition(report.message(for: reviewed) == nil)
+    let carry = plan.reviewCarryover(MergedPaymentReview(fresh: scan.suggestions), reviewed: reviewed)
+    let merged = plan.mergeReview(plan.paymentSuggestions(from: rows, savings: ["save"]), keeping: carry)
+    precondition(report.message(for: merged.suggestions) == nil)
+
+    let empty = plan.analyzePayments(from: [], savings: ["save"])
+    let added = added(.savings, "Rainy day", 10_000, juneDay(15))
+    let manual = plan.reviewCarryover(MergedPaymentReview(fresh: []), reviewed: [added])
+    let restored = plan.mergeReview([], keeping: manual)
+    let note = empty.savings[0].message(for: restored.suggestions)
+    precondition(note?.contains("couldn’t link") == true && note?.contains("Add a transfer") == false)
+  }
+
+  static func verifyNewTransferRivalsOnRescan() {
+    var plan = splitPlan()
+    let deposit = series("joint", "Deposit", 50_000)
+    let rivals = series("bank", "Online transfer", -50_000)
+      + series("bank", "Other transfer", -50_000)
+    precondition(plan.mapBank(["joint": .checking]))
+    let shown = MergedPaymentReview(fresh: plan.paymentSuggestions(from: deposit))
+    var edited = shown.suggestions
+    precondition(edited.count == 1 && edited[0].included)
+    edited[0].date = juneDay(25)
+    let carry = plan.reviewCarryover(shown, reviewed: edited)
+    precondition(plan.mapBank(["joint": .checking, "bank": .checking]))
+    let fresh = plan.paymentSuggestions(from: deposit + rivals)
+    let merged = plan.mergeReview(fresh, keeping: carry)
+    let income = merged.suggestions.first { $0.kind == .income }!
+    precondition(income.uncertain && !income.included && income.date == juneDay(25))
+    var confirmed = merged.suggestions
+    edit(&confirmed, "Deposit") {
+      $0.uncertain = false
+      $0.included = true
+    }
+    let again = plan.mergeReview(
+      plan.paymentSuggestions(from: deposit + rivals),
+      keeping: plan.reviewCarryover(merged, reviewed: confirmed))
+    precondition(again.suggestions.contains { $0.kind == .income && $0.included && !$0.uncertain })
+  }
+}
+
+extension PaymentSuggestion {
+  func sameReview(as other: PaymentSuggestion) -> Bool {
+    kind == other.kind && name == other.name && amount == other.amount && date == other.date
+      && frequency == other.frequency && included == other.included
+      && uncertain == other.uncertain && card == other.card
   }
 }

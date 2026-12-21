@@ -11,6 +11,10 @@ struct BudgetSetup: View {
   @State private var reviewing = false
   @State private var analyzing = false
   @State private var suggestions: [PaymentSuggestion] = []
+  // Where each reviewed item came from, and the review kept while the user changes accounts.
+  @State private var shown = MergedPaymentReview(fresh: [])
+  @State private var carryover: PaymentReviewCarryover?
+  @State private var savingsReports: [SavingsTransferReport] = []
   @State private var checking = ""
   @State private var leaving = false
   @State private var cleanupFailed = false
@@ -38,11 +42,21 @@ struct BudgetSetup: View {
           plan: $draft, onManual: { leave(manual: true) }, onBack: { leave() }
         ) { history, savings in
           let candidate = draft
+          let earlier = carryover
           analyzing = true
           Task {
-            suggestions = await Task.detached(priority: .userInitiated) {
-              candidate.paymentSuggestions(from: history, savings: savings)
+            let (review, reports) = await Task.detached(priority: .userInitiated) {
+              let analysis = candidate.analyzePayments(from: history, savings: savings)
+              return (
+                candidate.mergeReview(
+                  analysis.suggestions, keeping: earlier, excludedIDs: analysis.excludedIDs),
+                analysis.savings
+              )
             }.value
+            shown = review
+            suggestions = review.suggestions
+            savingsReports = reports
+            carryover = nil
             analyzing = false
             reviewing = true
           }
@@ -57,7 +71,7 @@ struct BudgetSetup: View {
       if reviewing {
         PaymentReview(
           plan: draft, suggestions: $suggestions, manual: path == .manual,
-          updating: updating, onBack: goBack, onConfirm: confirm)
+          updating: updating, savingsReports: savingsReports, onBack: goBack, onConfirm: confirm)
       }
     }
     .background(Color.paper.ignoresSafeArea()).disabled(leaving)
@@ -106,11 +120,15 @@ struct BudgetSetup: View {
   }
 
   private func goBack() {
-    if updating {
+    if updating && path != .banks {
       leave()
       return
     }
     if path == .banks {
+      // Keep the user's additions and changes for the next scan.
+      carryover = draft.reviewCarryover(shown, reviewed: suggestions)
+      // Undo the trial import, retaining the connection for another scan. Only
+      // leaving setup should discard a new key for a previously manual budget.
       var clean = original
       clean.feed.id = draft.feed.id
       clean.feed.linked = draft.feed.linked
@@ -118,6 +136,8 @@ struct BudgetSetup: View {
       clean.feed.accounts = draft.feed.accounts
       draft = clean
       suggestions = []
+      shown = MergedPaymentReview(fresh: [])
+      savingsReports = []
     }
     reviewing = false
   }
@@ -133,6 +153,9 @@ struct BudgetSetup: View {
           path = .manual
           draft = original
           suggestions = []
+          shown = MergedPaymentReview(fresh: [])
+          carryover = nil
+          savingsReports = []
         } else {
           onCancel(draft.feed)
         }

@@ -152,14 +152,22 @@ extension AutomaticBudget {
     let weekendPercent = min(100, max(0, plan.weekendPercent))
 
     let availableAccountBalance =
-      plan.useAvailable ? plan.feed.account(for: .checking)?.available : nil
+      plan.useAvailable ? plan.feed.checkingAvailable : nil
     let useAvailableBalance = availableAccountBalance != nil
     let startingChecking = availableAccountBalance ?? plan.currentChecking
 
     // Gather checking transactions recorded from the feed (kept across disconnect/backups).
+    // Transfers between checking accounts stay in the combined balance, so both
+    // sides are left out. Reserve explicit schedule matches before pairing the rest.
+    let transferPairs = checkingTransfers(
+      in: plan.feed.records.values.filter {
+        $0.status == .checking && plan.feed.checkingMatches[$0.id] == nil
+      }.map(\.transaction),
+      pool: plan.feed.checkingPool).pairs
+    let transfers = Set(transferPairs.flatMap { [$0.out.id, $0.in.id] })
     let checkingEntries: [CheckingEntry] = plan.feed.records.values.compactMap { record in
       guard record.status == .checking, record.transaction.amount != 0,
-        record.transaction.amount != Int.min
+        record.transaction.amount != Int.min, !transfers.contains(record.id)
       else { return nil }
       let day = cal.startOfDay(for: record.transaction.date)
       guard day <= today else { return nil }
@@ -169,6 +177,15 @@ extension AutomaticBudget {
     }.sorted { ($0.day, $0.tx.id) < ($1.day, $1.tx.id) }
     let checkingByID = Dictionary(
       checkingEntries.map { ($0.tx.id, $0) }, uniquingKeysWith: { first, _ in first })
+
+    // A posted half of a split paycheck cannot settle the other account's occurrence.
+    let byAccount = Dictionary(grouping: checkingEntries, by: \.tx.account)
+    let checkingIDs = plan.feed.checkingIDs
+    func entries(for schedule: CashSchedule) -> [CheckingEntry] {
+      guard schedule.rule.amount > 0, let source = schedule.incomeAccount,
+        checkingIDs.contains(source) else { return checkingEntries }
+      return byAccount[source] ?? []
+    }
 
     // Gather active, non-skipped CashSchedule occurrences through horizonEnd.
     var scheduleNames = [UUID: CheckingName]()
@@ -200,6 +217,16 @@ extension AutomaticBudget {
     var income = 0
     var bills = 0
     var events = [CashEvent]()
+    // A posted arrival is already in the receiving balance while a pending
+    // departure is not yet out of the sending one. Hold that amount today.
+    for pair in transferPairs
+    where pair.out.pending && !pair.in.pending && !useAvailableBalance
+      && cal.startOfDay(for: pair.out.date) <= today
+    {
+      events.append(
+        CashEvent(
+          date: today, name: "Pending · " + pair.out.name, amount: pair.out.amount, schedule: nil))
+    }
     var overdue = [Booking]()
     var consumedTxIDs = Set<String>()
     var handledOccKeys = Set<String>()
@@ -275,7 +302,7 @@ extension AutomaticBudget {
       if let match = bestCheckingMatch(
         for: occ.name, signedAmount: occ.amount, near: occ.day,
         maxGapDays: 14, requireNameMatch: false, pending: false,
-        in: checkingEntries, excluding: consumedTxIDs)
+        in: entries(for: occ.schedule), excluding: consumedTxIDs)
       {
         consumedTxIDs.insert(match.tx.id)
         if occ.inPeriod {
@@ -315,7 +342,7 @@ extension AutomaticBudget {
     var pastCandidates = [PastCandidate]()
     for occ in pastUnhandled {
       let maxGap = pastMatchMaxGap(for: occ.schedule.rule.frequency)
-      for entry in checkingEntries where !consumedTxIDs.contains(entry.tx.id) && !entry.tx.pending {
+      for entry in entries(for: occ.schedule) where !consumedTxIDs.contains(entry.tx.id) && !entry.tx.pending {
         guard entry.tx.amount.signum() == occ.amount.signum() else { continue }
         let gap = abs(daysBetween(entry.day, occ.day))
         guard gap <= maxGap else { continue }
@@ -374,7 +401,7 @@ extension AutomaticBudget {
       if let postedMatch = bestCheckingMatch(
         for: occ.name, signedAmount: occ.amount, near: occ.day,
         maxGapDays: tolerance, requireNameMatch: true, allowSameDayAmount: true,
-        pending: false, in: checkingEntries, excluding: consumedTxIDs)
+        pending: false, in: entries(for: occ.schedule), excluding: consumedTxIDs)
       {
         consumedTxIDs.insert(postedMatch.tx.id)
         handledOccKeys.insert(occ.key)
@@ -402,7 +429,7 @@ extension AutomaticBudget {
           for: scheduleName, signedAmount: amount, near: slot,
           maxGapDays: tolerance, requireNameMatch: true, allowCloseAmountDays: 3,
           pending: false, minDay: periodStart, maxDay: min(periodEnd, today),
-          in: checkingEntries, excluding: consumedTxIDs)
+          in: entries(for: schedule), excluding: consumedTxIDs)
         {
           consumedTxIDs.insert(match.tx.id)
           recordBudgetCash(match.tx.amount, scheduleSign: amount)

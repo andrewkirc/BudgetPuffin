@@ -11,10 +11,27 @@ Adding household members leaves purchases personal. To share future purchases, c
 ## Connect checking and cards
 
 1. Choose **Connect my banks** at startup or **Connect accounts** in Activity. Select **Continue with SimpleFIN**. Sign in at [SimpleFIN Bridge](https://bridge.simplefin.org/simplefin/create), check coverage and subscription terms, and choose your institutions. Authenticate in your browser.
-2. Copy one setup token for this device, return to BudgetPuffin and choose **Paste & Connect**. Never paste a bank password. The app exchanges the token for read-only access and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
-3. Check the suggested assignments. Choose one USD checking account and one destination per card. Use **Savings** to help recognize transfers. Leave unrelated accounts on **Skip**. Check the balance, date and debt sign with the issuer. A negative card balance represents debt.
+2. Copy one setup token for this device, return to BudgetPuffin and choose the **Paste** button, or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
+3. Check the suggested assignments. Choose at least one USD checking account and one destination per card. Several checking accounts add up to one checking balance. Matched transfers between checking accounts don’t count as income or spending. If something needs fixing, check the message above **Find income and bills**. If a **Show** button appears, choose it to go to the account. Use **Savings** or **Investment** to help recognize transfers. Use **Loan** for an auto, student, personal or mortgage loan you repay from checking. Repeating checking payments that land in the loan are suggested as one bill each, and money drawn from the loan isn't suggested as income. The loan's balance and activity aren't imported, and BudgetPuffin remembers the choice the next time you update accounts. Enter the loan balance yourself in **Debt payoff**, or in **Mortgage** for a home loan. Leave unrelated accounts on **Skip**. When a bank has at least two open accounts without a saved mapping or prior imports, **Set all** appears next to its name. It changes only those eligible accounts. Only **Skip all** clears their Checking, Investment and Loan choices. You can still change each account individually. Check the balance, date and debt sign with the issuer. A negative card balance represents debt.
 4. **Find income and bills** checks up to 89 days of history for patterns in two requests. The amount of history varies by institution. Only activity in the current budget period is imported during setup. The reported checking balance replaces the manual balance.
 5. Check the suggested income, bills, savings, card payoff dates and planned purchases. Select a row for history and edits. Confirm uncertain pay dates or add income manually. Leave out incorrect suggestions. Confirm to see your estimate. Later, use **Cash flow → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
+
+### Investment and retirement accounts
+
+Choose **Investment** for brokerage, robo-advisor, IRA, 401(k) and similar accounts, such as Betterment or Robinhood. The app doesn't pick this for you. Choose it for each account you want to use.
+
+- A repeating transfer from checking into an investment account is suggested as savings. That means money set aside, not a bill. You can still edit or leave it out on the review screen.
+- Confirmed transfers from an investment account into checking are excluded from income.
+- An account set to **Investment** isn't counted as checking, card debt or money to spend. You still need at least one checking account.
+- Activity inside the account, such as trades, dividends, fees and employer contributions, never becomes its own suggestion. The app doesn't track holdings, performance or the investment balance.
+
+Limits:
+
+- For savings and investment accounts, the app looks for equal amounts within five days. Delayed transfers, split deposits and slightly different amounts may be flagged for review. Check possible transfers under **Income**, **Checking bills** and **Savings** before confirming.
+- The app also considers the wording of checking transactions. A trade or dividend that happens to equal an unrelated checking payment within five days can be mistaken for a transfer. Check each suggestion before you confirm it.
+- The choice applies only to this setup. It isn't saved. When you reopen account setup, choose **Investment** again for those accounts, as you would for **Savings**.
+- After setup, only the confirmed savings schedule knows about the transfer. A one-off contribution from checking with no matching schedule counts as checking spending, as a one-off savings transfer does. Add a schedule or match it in **Checking activity**.
+- Like any account in the list, the account's name and latest balance are kept with the connection details. They aren't added to any total.
 
 To link another institution, choose **Add another bank** in the account list and link it in Bridge. Return to BudgetPuffin, refresh if needed and review the new accounts. The same connection covers multiple banks. You can reopen this flow from **Activity → Add a bank or find payments**. If you disconnect or revoke access, reconnect with a fresh token.
 
