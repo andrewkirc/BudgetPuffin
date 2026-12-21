@@ -32,7 +32,13 @@ The packager compiles the Swift sources under `app/Sources/` with optimization, 
 
 ## Release a version
 
-To release a new version, bump `CFBundleShortVersionString` in both [app/Config/Info.plist](../app/Config/Info.plist) and [app/Config/Simulator.plist](../app/Config/Simulator.plist) and merge to `main`. When the matching `vMAJOR.MINOR.PATCH` tag does not exist yet, the workflow automatically builds and publishes that GitHub Release.
+For “open PR” requests, use the [BudgetPuffin PR skill](../.agents/skills/budgetpuffin-open-pr/SKILL.md). Include the release metadata in the same PR as the app change. Leave versions and history alone for docs, site or tooling changes that don't affect what people install.
+
+1. Fetch main and tags with `git fetch origin main --tags`. Choose a new patch version for a fix or a minor version for a feature. Reuse the branch's proposed version on subsequent runs if it's still available.
+2. Set `CFBundleShortVersionString` in [Info.plist](../app/Config/Info.plist) and [Simulator.plist](../app/Config/Simulator.plist). Add one matching entry at the top of [Changelog.json](../app/Resources/Changelog.json). This file supplies **Settings → Changelog** on all platforms.
+3. Run `python3 app/scripts/check_release.py --base origin/main` to verify the proposed version exceeds main and existing version tags. Run `make test-app` and the local package check above. Packaging verifies the bundled changelog against the source.
+
+After checks pass on a qualifying push to `main`, the workflow builds and publishes the GitHub Release if neither the matching `vMAJOR.MINOR.PATCH` tag nor the release exists. Opening a PR only builds test packages.
 
 Pushing a `vMAJOR.MINOR.PATCH` tag directly still works as before and starts distribution after checks pass. Only `vMAJOR.MINOR.PATCH` with numeric components is accepted. The tag or plist version supplies the app version and the workflow run number supplies the build number. The publish job checks SHA-256 sums and creates a GitHub Release with generated notes and the archives. It cannot overwrite an existing release. Download all assets together to run `shasum -a 256 -c SHA256SUMS`.
 

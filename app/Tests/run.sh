@@ -3,6 +3,7 @@
 set -eu
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$APP_DIR/.." && pwd)"
+python3 "$APP_DIR/scripts/test_release.py"
 CACHE="$REPO_ROOT/.build/swift-cache"
 mkdir -p "$CACHE"
 for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks SharingChecks BackupChecks AutomaticChecks RecurringChecks OnboardingChecks; do

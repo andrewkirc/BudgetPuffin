@@ -35,3 +35,10 @@ __pycache__/
 *.dSYM/
 DerivedData/
 xcuserdata/
+
+# Share only the BudgetPuffin PR skill within local agent configuration.
+!/.agents/
+.agents/*
+!/.agents/skills/
+.agents/skills/*
+!/.agents/skills/budgetpuffin-open-pr/

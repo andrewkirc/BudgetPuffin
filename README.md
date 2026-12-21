@@ -33,7 +33,7 @@ On **iPhone**, check today's allowance or split a dinner receipt by item. On **i
 
 ## Settings and starting over
 
-Open **Settings** from the sidebar on Mac or iPad, or **More → Settings** in a compact layout. On Mac, you can also press **⌘,**. Settings brings together appearance, budget dates and balances, household, cards, bank accounts, backups and the sample household.
+Open **Settings** from the sidebar on Mac or iPad, or **More → Settings** in a compact layout. On Mac, you can also press **⌘,**. Settings brings together appearance, budget dates and balances, household, cards, bank accounts, backups and the sample household. Choose **About BudgetPuffin → Changelog** to read what changed in each version, even offline.
 
 To test onboarding again, open your personal budget and choose **Settings → Erase data and start over… → Erase all local data**. [Export an encrypted backup](docs/guides/backup.md) first if you want to keep a copy. Erasing removes the budget and local recovery copies, Keychain credentials and sharing preferences on this device. It restores System appearance and immediately opens the welcome screen. Exported files, other devices, existing iCloud shares and SimpleFIN Bridge authorizations stay in place.
 
