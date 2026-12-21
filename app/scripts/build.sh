@@ -61,6 +61,7 @@ fi
 if [ -n "${BUDGETPUFFIN_VERSION:-}" ]; then plutil -replace CFBundleShortVersionString -string "$BUDGETPUFFIN_VERSION" "$info"; fi
 if [ -n "${BUDGETPUFFIN_BUILD_NUMBER:-}" ]; then plutil -replace CFBundleVersion -string "$BUDGETPUFFIN_BUILD_NUMBER" "$info"; fi
 cp "$APP_DIR/Resources/Sample receipt.png" "$assets/"
+cp "$APP_DIR/Resources/Changelog.json" "$assets/"
 cp "$REPO_ROOT/LICENSE" "$assets/LICENSE.txt"
 # Release builds point to the exact source revision that was packaged.
 repository=${GITHUB_REPOSITORY:-andrewkirc/BudgetPuffin}

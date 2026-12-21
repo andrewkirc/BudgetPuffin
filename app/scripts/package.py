@@ -9,24 +9,12 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from check_release import CHANGELOG, check_release
 from signing import configuration, sign
 
 APP_DIR = Path(__file__).resolve().parents[1]
 ROOT = Path(__file__).resolve().parents[2]
 BUILD = Path(os.environ.get("BUDGETPUFFIN_BUILD_DIR", ROOT / ".build/distribution")).resolve()
-
-
-def config_version():
-    versions = {}
-    for name in ("Info.plist", "Simulator.plist"):
-        with (APP_DIR / "Config" / name).open("rb") as file:
-            versions[name] = plistlib.load(file)["CFBundleShortVersionString"]
-    if versions["Info.plist"] != versions["Simulator.plist"]:
-        raise SystemExit(
-            f"Mismatched CFBundleShortVersionString: "
-            f"Info.plist={versions['Info.plist']} vs Simulator.plist={versions['Simulator.plist']}"
-        )
-    return versions["Info.plist"]
 
 
 def build(target, signed, expected_version=None):
@@ -44,6 +32,8 @@ def build(target, signed, expected_version=None):
             f"{info.get('CFBundleShortVersionString')} != {expected_version}"
         )
     resources = contents / "Resources" if mac else contents
+    if (resources / CHANGELOG.name).read_bytes() != CHANGELOG.read_bytes():
+        raise SystemExit(f"Wrong changelog in {target} package")
     if (resources / "LICENSE.txt").read_bytes() != (ROOT / "LICENSE").read_bytes():
         raise SystemExit(f"Wrong license in {target} package")
     if "GITHUB_SHA" in os.environ:
@@ -77,7 +67,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", help="Enable configured distribution signing for vMAJOR.MINOR.PATCH")
     args = parser.parse_args()
-    version = config_version()
+    version = check_release()
     credentials = {}
     expected_version = version
     if args.tag:

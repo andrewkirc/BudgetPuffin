@@ -1,0 +1,4 @@
+interface:
+  display_name: "Open a BudgetPuffin PR"
+  short_description: "Prepare BudgetPuffin versions, release notes and PRs"
+  default_prompt: "Use $budgetpuffin-open-pr to check release metadata and open a pull request for this branch."

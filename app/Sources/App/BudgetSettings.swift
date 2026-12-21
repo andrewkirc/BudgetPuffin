@@ -20,6 +20,7 @@ struct BudgetSettings: View {
   @AppStorage("appearance") private var appearance = Appearance.system
   @Environment(\.dismiss) private var dismiss
   #if os(macOS)
+    @State private var showingChangelog = false
     @Environment(\.openWindow) private var openWindow
   #endif
 
@@ -101,10 +102,21 @@ struct BudgetSettings: View {
           }
         }.disabled(session.editor != nil || session.erasing)
       }
-      if let source = Bundle.main.object(forInfoDictionaryKey: "BudgetPuffinSource") as? String,
-        let url = URL(string: source)
-      {
-        Section("About BudgetPuffin") {
+      Section("About BudgetPuffin") {
+        #if os(macOS)
+          Button("Changelog", systemImage: "list.bullet.rectangle") {
+            showingChangelog = true
+          }.sheet(isPresented: $showingChangelog) { Changelog() }
+        #else
+          NavigationLink {
+            Changelog()
+          } label: {
+            Label("Changelog", systemImage: "list.bullet.rectangle")
+          }
+        #endif
+        if let source = Bundle.main.object(forInfoDictionaryKey: "BudgetPuffinSource") as? String,
+          let url = URL(string: source)
+        {
           Link(destination: url) {
             Label("Source code · MPL 2.0", systemImage: "chevron.left.forwardslash.chevron.right")
           }

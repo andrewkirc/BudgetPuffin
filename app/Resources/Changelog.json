@@ -1,0 +1,30 @@
+[
+  {
+    "version": "0.4.0",
+    "changes": [
+      "Open Changelog in Settings to see what changed in this version and earlier releases, even when you’re offline."
+    ]
+  },
+  {
+    "version": "0.3.0",
+    "changes": [
+      "Manage your budget, household, accounts and backups in Settings. You can also erase local data and start over after confirming.",
+      "Choose multiple checking accounts during bank setup. Review which payments go toward loans, savings or investments.",
+      "Go back to change accounts without losing your edits. If a new scan makes a payment uncertain, you’ll be asked to confirm it."
+    ]
+  },
+  {
+    "version": "0.2.0",
+    "changes": [
+      "Start a budget from bank activity you’ve reviewed and see how much you can spend each day after upcoming bills.",
+      "Payments stay matched when you edit a schedule, even when bank descriptions vary."
+    ]
+  },
+  {
+    "version": "0.1.0",
+    "changes": [
+      "Create a personal budget or explore a sample household on Mac, iPhone and iPad.",
+      "Track spending manually, import Apple Card transactions or connect accounts with SimpleFIN. Save an encrypted backup to move your budget to another device."
+    ]
+  }
+]
