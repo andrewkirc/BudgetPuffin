@@ -4,7 +4,7 @@ The personal budget supports read-only SimpleFIN Bridge connections and local Ap
 
 ## Set up your cards
 
-A new budget starts with **Card 1**. Open **Activity → Card payments** to rename it or add more cards. Use a distinct nickname for each card. Renaming a card keeps its transactions, payment settings, bank connection and split rules together.
+A new manual budget starts with **Card 1**. During first-time bank setup, the first new credit card takes the place of that empty starter card. Open **Activity → Card payments** to rename it or add more cards. Use a distinct nickname for each card. Renaming a card keeps its transactions, payment settings, bank connection and split rules together.
 
 Adding household members leaves purchases personal. To share future purchases, choose a card in **Household → Card defaults** before importing. To stop sharing new charges, select the card and choose **Turn off auto-split**.
 
@@ -12,13 +12,32 @@ Adding household members leaves purchases personal. To share future purchases, c
 
 1. Choose **Connect my banks** at startup or **Connect accounts** in Activity. Select **Continue with SimpleFIN**. Sign in at [SimpleFIN Bridge](https://bridge.simplefin.org/simplefin/create), check coverage and subscription terms, and choose your institutions. Authenticate in your browser.
 2. Copy one setup token for this device, return to BudgetPuffin and choose the **Paste** button, or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
-3. Check the suggested assignments. Choose at least one USD checking account and one destination per card. Several checking accounts add up to one checking balance. Matched transfers between checking accounts don’t count as income or spending. If something needs fixing, check the message above **Find income and bills**. If a **Show** button appears, choose it to go to the account. Use **Savings** or **Investment** to help recognize transfers. Use **Loan** for an auto, student, personal or mortgage loan you repay from checking. Repeating checking payments that land in the loan are suggested as one bill each, and money drawn from the loan isn't suggested as income. The loan's balance and activity aren't imported, and BudgetPuffin remembers the choice the next time you update accounts. Enter the loan balance yourself in **Debt payoff**, or in **Mortgage** for a home loan. Leave unrelated accounts on **Skip**. When a bank has at least two open accounts without a saved mapping or prior imports, **Set all** appears next to its name. It changes only those eligible accounts. Only **Skip all** clears their Checking, Investment and Loan choices. You can still change each account individually. Check the balance, date and debt sign with the issuer. A negative card balance represents debt.
+3. Review the suggested account types and the combined checking balance. Choose at least one USD checking account. Use **Show only accounts needing review** to resolve uncertain accounts, or **Skip remaining** to exclude those rows. **Accept suggestions** confirms the preselected roles together. You can edit them individually before continuing.
 4. **Find income and bills** checks up to 89 days of history for patterns in two requests. The amount of history varies by institution. Only activity in the current budget period is imported during setup. The reported checking balance replaces the manual balance.
 5. Check the suggested income, bills, savings, card payoff dates and planned purchases. Select a row for history and edits. Confirm uncertain pay dates or add income manually. Leave out incorrect suggestions. Confirm to see your estimate. Later, use **Cash flow → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
 
-### Investment and retirement accounts
+### Reviewing accounts
 
-Choose **Investment** for brokerage, robo-advisor, IRA, 401(k) and similar accounts, such as Betterment or Robinhood. The app doesn't pick this for you. Choose it for each account you want to use.
+BudgetPuffin checks account type information when available, then looks for recognizable product names and institutions. **Needs review** means you still need to decide. For example, an account with a personal name under Apple Card can show **Use Credit card**, and Betterment Cash Reserve can show **Use Savings**. These hints stay outside the totals until you confirm them. If the clues conflict, choose the type yourself.
+
+- **Checking** adds the selected accounts to one spendable balance. Matched transfers between them count as neither income nor spending. Additional checking accounts discovered after setup need your approval.
+- **Credit card** previews a new card name. If you already track the card, link it to its existing budget card to keep its history. Each card can link to only one account. Check the balance and date with the issuer. Negative card balances represent debt and positive balances represent credit.
+- **Savings** and **Investment** help identify transfers without adding to spending money.
+- **Loan** helps detect recurring repayments from checking as bills and keeps loan draws out of income. Loan balances and activity stay out of the budget. Enter the balance in **Debt payoff** or **Mortgage** if desired.
+- **Skip** excludes an account. The app remembers confirmed roles, including Skip, for the same connection. **Reset choice** revisits an assignment. Previously imported activity stays tied to its original destination.
+- **Set unconfirmed** appears at banks with multiple eligible accounts. It leaves saved choices, manual decisions and prior imports alone. A **Show** button above **Find income and bills** takes you to a row that needs attention.
+
+## Leaving and resuming
+
+If SimpleFIN times out or returns a temporary server error while finding accounts, BudgetPuffin retries up to twice using the same connection. Each account request counts toward the daily limit. The app never automatically resubmits a one-time setup token. If discovery still fails after the token was accepted, use **Refresh accounts** to try again.
+
+After you connect, **Back** keeps your bank setup. Choose **Continue bank setup** from Welcome, or reopen account setup from Activity for an existing manual budget. You can also explore manual setup and switch back. The app keeps the access credential in Keychain and saves account decisions and request times in a separate encrypted draft. After a relaunch it fetches fresh balances. If the app warns that saving failed, refresh before closing it.
+
+**Discard bank setup** removes the unfinished connection from this device. It cannot make the original setup token reusable. To revoke the unused authorization, also disable it in [SimpleFIN Bridge](https://bridge.simplefin.org/). Finishing a manual setup with a pending connection asks before discarding it.
+
+## Investment and retirement accounts
+
+Choose **Investment** for brokerage, robo-advisor, IRA, 401(k) and similar accounts, such as Betterment or Robinhood. Check the suggested role for each account, especially accounts with generic names.
 
 - A repeating transfer from checking into an investment account is suggested as savings. That means money set aside, not a bill. You can still edit or leave it out on the review screen.
 - Confirmed transfers from an investment account into checking are excluded from income.
@@ -29,7 +48,6 @@ Limits:
 
 - For savings and investment accounts, the app looks for equal amounts within five days. Delayed transfers, split deposits and slightly different amounts may be flagged for review. Check possible transfers under **Income**, **Checking bills** and **Savings** before confirming.
 - The app also considers the wording of checking transactions. A trade or dividend that happens to equal an unrelated checking payment within five days can be mistaken for a transfer. Check each suggestion before you confirm it.
-- The choice applies only to this setup. It isn't saved. When you reopen account setup, choose **Investment** again for those accounts, as you would for **Savings**.
 - After setup, only the confirmed savings schedule knows about the transfer. A one-off contribution from checking with no matching schedule counts as checking spending, as a one-off savings transfer does. Add a schedule or match it in **Checking activity**.
 - Like any account in the list, the account's name and latest balance are kept with the connection details. They aren't added to any total.
 
@@ -56,4 +74,4 @@ The app accepts HTTPS claims and access URLs from Bridge and its beta host only.
 
 **Activity → Manage → Disconnect this device** removes the local key and retains recorded balances and transactions. To revoke authorization, also sign in at [Bridge](https://bridge.simplefin.org/) and disable this app's token. If a claim fails, disable the token and generate a fresh one. For a single bank's authentication error, renew that institution's access in Bridge and refresh.
 
-Run `sh app/Tests/feed.sh` for offline fixtures. The optional `sh app/Tests/feed.sh --demo` checks a freshly generated public Bridge demo token in memory. It uses no personal accounts or Keychain entries.
+Run `sh app/Tests/feed.sh` for offline fixtures. The optional `sh app/Tests/feed.sh --demo` checks a freshly generated public Bridge demo token in memory. It uses no personal accounts or Keychain entries. Developers can also [test discovery with a reusable local connection](../simplefin-testing.md).

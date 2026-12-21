@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
+import CryptoKit
 
 private actor MemoryVault: BankCredentials {
   var item: String?
@@ -69,7 +70,15 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
   }
 
   static func main() async throws {
+    if CommandLine.arguments.dropFirst().first == "--live" {
+      await SimpleFINDiscovery.run(Array(CommandLine.arguments.dropFirst(2)))
+      return
+    }
     try await verifyProtocol()
+    try await verifyDiscoveryRetries()
+    try await verifyRecognition()
+    try await verifyRolePreferences()
+    try await verifyResume()
     try await verifyMapping()
     verifyReconciliation()
     verifyManualPostingMatch()
@@ -132,7 +141,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       do {
         _ = try await mock.claim(token)
         preconditionFailure()
-      } catch let actual as BankFailure { precondition(actual == .claim) }
+      } catch let actual as BankFailure { precondition(actual == (status >= 500 ? .claimInterrupted : .claim)) }
     }
     let bad = SimpleFIN { _ in (Data("wrong".utf8), 200) }
     do {
@@ -574,20 +583,96 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(setup.draft.feed.linked && !setup.draft.feed.accounts.isEmpty)
   }
 
+  @MainActor static func verifyDiscoveryRetries() async throws {
+    actor Script {
+      var claims = 0
+      var gets = 0
+      func respond(_ request: URLRequest) throws -> (Data, Int) {
+        if request.httpMethod == "POST" {
+          claims += 1
+          return (Data(FeedChecks.access.utf8), 200)
+        }
+        precondition(request.url?.query?.contains("balances-only=1") == true)
+        gets += 1
+        if gets == 1 { throw URLError(.timedOut) }
+        precondition(request.timeoutInterval == 85)
+        if gets == 2 { return (Data(), 502) }
+        return (Data(FeedChecks.json.utf8), 200)
+      }
+    }
+    let script = Script()
+    var client = SimpleFIN { try await script.respond($0) }
+    client.retryDelay = { _ in }
+    let setup = BankSetupModel(client: client, vault: MemoryVault())
+    setup.start(.personal(on: now))
+    await setup.discover(token: token, now: now)
+    let claims = await script.claims
+    let gets = await script.gets
+    precondition(claims == 1 && gets == 3 && setup.draft.feed.attempts.count == 3)
+    precondition(setup.problem == nil && setup.progress == nil && setup.draft.feed.accounts.count == 3)
+
+    for (status, expected) in [
+      (401, BankFailure.revoked), (402, .subscription), (403, .revoked), (429, .limit),
+      (400, .network), (200, .response),
+    ] {
+      var failing = SimpleFIN { _ in (Data(), status) }
+      failing.retryDelay = { _ in preconditionFailure("Unexpected retry for HTTP \(status)") }
+      do {
+        _ = try await failing.accounts(access, window: nil, now: now)
+        preconditionFailure()
+      } catch let error as BankFailure { precondition(error == expected) }
+    }
+    var interrupted = SimpleFIN { _ in throw URLError(.timedOut) }
+    interrupted.retryDelay = { _ in preconditionFailure("Never replay a claim or history fetch") }
+    do {
+      _ = try await interrupted.claim(token)
+      preconditionFailure()
+    } catch let error as BankFailure { precondition(error == .claimInterrupted) }
+    do {
+      _ = try await interrupted.accounts(access, window: range, now: now)
+      preconditionFailure()
+    } catch let error as BankFailure { precondition(error == .network) }
+
+    var nearLimit = Plan.personal(on: now)
+    nearLimit.feed.linked = true
+    nearLimit.feed.attempts = Array(repeating: now, count: BankFeed.requestLimit - 1)
+    let vault = MemoryVault()
+    await vault.save(access, for: nearLimit.feed.id)
+    interrupted.retryDelay = { _ in }
+    let limited = BankSetupModel(client: interrupted, vault: vault)
+    limited.start(nearLimit)
+    await limited.discover(now: now)
+    precondition(limited.problem == BankFailure.limit.localizedDescription)
+    precondition(limited.draft.feed.attempts.count == BankFeed.requestLimit)
+
+    interrupted.retryDelay = { _ in withUnsafeCurrentTask { $0?.cancel() } }
+    let cancelled = BankSetupModel(client: interrupted, vault: vault)
+    var fresh = nearLimit
+    fresh.feed.id = UUID()
+    fresh.feed.attempts = []
+    await vault.save(access, for: fresh.feed.id)
+    cancelled.start(fresh)
+    let task = Task { await cancelled.discover(now: now) }
+    await task.value
+    precondition(task.isCancelled && cancelled.progress == nil && cancelled.problem == nil)
+    precondition(cancelled.draft.feed.attempts.count == 1)
+  }
+
   @MainActor static func verifySetup() async throws {
     let vault = MemoryVault()
     let original = Plan.personal(on: now)
-    let retry = BankSetupModel(
-      client: SimpleFIN { request in
-        request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(), 503)
-      }, vault: vault)
+    var unavailable = SimpleFIN { request in
+      request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(), 503)
+    }
+    unavailable.retryDelay = { _ in }
+    let retry = BankSetupModel(client: unavailable, vault: vault)
     retry.start(original)
     await retry.discover(token: "invalid", now: now)
     precondition(
       !retry.draft.feed.linked && retry.problem == BankFailure.token.localizedDescription)
     await retry.discover(token: token, now: now)
     await retry.discover(now: now)
-    precondition(retry.draft.feed.linked && retry.draft.feed.attempts.count == 2)
+    precondition(retry.draft.feed.linked && retry.draft.feed.attempts.count == 6)
     precondition(retry.problem == BankFailure.network.localizedDescription)
     let before = await vault.item
     precondition(before == nil)
@@ -640,14 +725,16 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(card.institution == "Sample" && card.accountName == "Charge card")
     precondition(
       setup.choices == [
-        card.id: .newCard, cash.id: .checking, savings.id: .savings, other.id: .skip,
+        card.id: .newCard, cash.id: .checking, savings.id: .savings,
       ])
+    precondition(setup.unresolved.map(\.id) == [other.id] && setup.selectionIssue != nil)
+    precondition(setup.availableCards.isEmpty && setup.proposedCardNames[card.id] == card.name)
     // A second checking account is allowed and joins the combined balance.
     setup.choose(.checking, for: other)
     precondition(setup.selectionProblem == nil && setup.checkingTotal == (2, 110000))
+    // The pristine starter card isn't an existing card to link.
     setup.choose(.card(.primary), for: card)
-    setup.choose(.card(.primary), for: other)
-    precondition(setup.selectionIssue?.accounts == [card.id, other.id])
+    precondition(setup.choices[card.id] == .newCard)
     setup.choose(.skip, for: other)
     setup.choose(.newCard, for: card)
     precondition(setup.selectionProblem == nil)
@@ -686,6 +773,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     updating.start(original, updating: true)
     await updating.discover(token: token, now: now)
     var candidate = original
+    updating.skipRemaining()
     await updating.review(now: now) { plan, _, _ in candidate = plan }
     let claimed = candidate.feed.id
     precondition(claimed != original.feed.id)
@@ -737,20 +825,19 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     reopened.start(updated, updating: true)
     precondition(reopened.choices[discovered.id] == .card(updated.cards[1]))
 
-    // Reopening while connected: a seen but unmapped savings account is now
-    // suggested. Saved mappings stay, and a bank-wide choice leaves them alone.
+    // A confirmed Savings and an explicit Skip survive a new setup session.
     let again = BankSetupModel(client: fixture, vault: vault)
     again.start(reviewed, updating: true)
     precondition(
       again.choices == [
         card.id: .card(.primary), cash.id: .checking, savings.id: .savings, other.id: .skip,
       ])
-    precondition(again.bulkAccounts(at: "Local").map(\.id) == [savings.id, other.id])
+    precondition(again.bulkAccounts(at: "Local").isEmpty)
     precondition(again.bulkAccounts(at: "Sample").isEmpty)
     again.chooseAll(.newCard, at: "Local")
     precondition(
-      again.choices[cash.id] == .checking && again.choices[savings.id] == .newCard
-        && again.choices[other.id] == .newCard && again.selectionProblem == nil)
+      again.choices[cash.id] == .checking && again.choices[savings.id] == .savings
+        && again.choices[other.id] == .skip && again.selectionProblem == nil)
     again.choose(.savings, for: savings)
     precondition(again.choices[savings.id] == .savings)
     precondition(again.draft.feed.mapping == reviewed.feed.mapping)
@@ -778,10 +865,10 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     returning.start(reconnected)
     precondition(
       returning.choices == [
-        everyday.id: .skip, card.id: .card(.primary), cash.id: .checking,
-        savings.id: .savings, other.id: .skip,
+        card.id: .card(.primary), cash.id: .checking, savings.id: .savings,
       ])
-    precondition(returning.selectionProblem == nil)
+    precondition(Set(returning.unresolved.map(\.id)) == [everyday.id, other.id])
+    precondition(returning.selectionProblem != nil)
     precondition(
       returning.bulkAccounts(at: "Local").map(\.id) == [everyday.id, savings.id, other.id])
     precondition(returning.draft.feed.mapping.isEmpty)
@@ -885,9 +972,10 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     else { preconditionFailure() }
     let investments: Set<String> = [robo.id, ira.id, hood.id]
 
-    // Nothing guesses an investment. The user chooses each account.
+    // Clear investment names are suggested. An ambiguous Individual needs review.
     precondition(setup.choices[checking.id] == .checking)
-    precondition(investments.allSatisfy { setup.choices[$0] == .skip })
+    precondition(setup.choices[robo.id] == .investment && setup.choices[ira.id] == .investment)
+    precondition(setup.unresolved.map(\.id) == [hood.id])
     for account in [robo, ira, hood] { setup.choose(.investment, for: account) }
     setup.choose(.investment, for: euro)
     precondition(setup.choices[euro.id] == nil)
@@ -914,6 +1002,9 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     }
     guard let plan = reviewed else { preconditionFailure(setup.problem ?? "Review failed") }
     precondition(selected == investments)
+    let reopened = BankSetupModel(client: client, vault: vault)
+    reopened.start(plan, updating: true)
+    precondition(investments.allSatisfy { reopened.choices[$0] == .investment })
     precondition(history.contains { $0.account == robo.id && $0.name == "Deposit" })
     precondition(history.contains { $0.account == hood.id && $0.name == "Withdrawal" })
     precondition(!history.contains { $0.account == euro.id })
@@ -970,8 +1061,8 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     guard let cash = accounts.first(where: { $0.accountName == "Everyday checking" }),
       let loan = accounts.first(where: { $0.accountName == "Auto loan" })
     else { preconditionFailure() }
-    // Never inferred from a name. The user picks Loan.
-    precondition(setup.choices[cash.id] == .checking && setup.choices[loan.id] == .skip)
+    // A clear loan name is suggested, with payment-only treatment.
+    precondition(setup.choices[cash.id] == .checking && setup.choices[loan.id] == .loan)
     setup.choose(.loan, for: loan)
     precondition(setup.selectionProblem == nil)
 
@@ -1056,7 +1147,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     for name in [
       "Visa Debit", "Debit Card", "Prepaid Card", "ATM Card", "Gift Card", "Check Card",
       "Checking & Savings", "Savings Secured Visa",
-      "Cardinal Account", "Auto Loan", "Personal Line of Credit", "Roth IRA",
+      "Cardinal Account",
       "Health Savings Account", "12-Month CD", "Primary Share", "Account 1234", "",
     ] {
       precondition(use(name) == nil, name)
@@ -1106,6 +1197,8 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(stuck.selectionIssue?.accounts == [broken.id])
     precondition(stuck.selectionIssue?.message.contains("Business Checking") == true)
     stuck.choose(.skip, for: broken)
+    precondition(stuck.unresolved.map(\.id) == [personal.id])
+    stuck.skipRemaining()
     precondition(stuck.selectionIssue == nil)
 
     // One supported checking account is chosen even beside unsupported ones.
@@ -1114,8 +1207,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     single.start(plan)
     precondition(single.choices == [joint.id: .checking] && single.selectionProblem == nil)
 
-    // An existing card with the same name is reused once. Bank-wide choices
-    // keep that match, skip unsupported accounts, and stay editable per row.
+    // An exact name match needs confirmation before it can merge histories.
     guard plan.saveCard(.primary, name: "Freedom Card") != nil else { preconditionFailure() }
     let freedom = account("6", "Freedom Card", bank: "Issuer")
     let second = account("7", "Freedom Card", bank: "Other")
@@ -1125,39 +1217,36 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     plan.feed.accounts = [joint, freedom, second, gold, platinum, stale]
     let cards = offline()
     cards.start(plan)
-    precondition(
-      cards.choices == [
-        joint.id: .checking, freedom.id: .card(.primary), second.id: .newCard,
-        gold.id: .skip, platinum.id: .skip,
-      ])
+    precondition(cards.choices == [joint.id: .checking])
+    precondition(cards.hint(for: freedom) == .card(.primary))
     precondition(cards.bulkAccounts(at: "Issuer").map(\.id) == [freedom.id, gold.id, platinum.id])
+    cards.choose(.card(.primary), for: freedom)
+    cards.choose(.card(.primary), for: second)
+    precondition(cards.selectionIssue?.accounts == [freedom.id, second.id])
+    cards.choose(.newCard, for: second)
     cards.chooseAll(.checking, at: "Issuer")
     cards.chooseAll(.card(.primary), at: "Issuer")
-    precondition(cards.choices[gold.id] == .skip && cards.choices[platinum.id] == .skip)
+    precondition(cards.choices[gold.id] == nil && cards.choices[platinum.id] == nil)
     cards.chooseAll(.newCard, at: "Issuer")
     precondition(
       cards.choices[freedom.id] == .card(.primary) && cards.choices[gold.id] == .newCard
         && cards.choices[platinum.id] == .newCard && cards.choices[stale.id] == nil
         && cards.choices[second.id] == .newCard)
     cards.choose(.skip, for: platinum)
-    precondition(cards.choices[platinum.id] == .skip && cards.choices[gold.id] == .newCard)
-    // The checking account keeps its role for cards and savings, but not for Skip.
-    cards.chooseAll(.savings, at: "Sample")
-    precondition(cards.choices[joint.id] == .checking)
     cards.chooseAll(.skip, at: "Issuer")
-    precondition(cards.choices[freedom.id] == .skip && cards.choices[gold.id] == .skip)
+    precondition(cards.choices[freedom.id] == .card(.primary) && cards.choices[gold.id] == .newCard)
     precondition(cards.selectionProblem == nil && cards.draft.feed.mapping.isEmpty)
-
-    // A card an earlier bank-wide choice created is reused by its full name, even
-    // when the account name alone says nothing about its kind.
+    cards.resetChoice(for: gold)
+    precondition(cards.unresolved.map(\.id) == [gold.id])
+    cards.skipRemaining()
+    precondition(cards.choices[gold.id] == .skip)
     guard let created = plan.saveCard(name: "Issuer · Gold") else { preconditionFailure() }
     plan.feed.accounts = [joint, gold]
     let reused = offline()
     reused.start(plan)
-    precondition(reused.choices == [joint.id: .checking, gold.id: .card(created)])
+    precondition(reused.choices[gold.id] == nil && reused.hint(for: gold) == .card(created))
 
-    // Known limit: Skip and Savings are not saved. A card-named account the user
-    // skipped in an earlier setup is suggested again on the next visit.
+    // A legacy feed with no recorded preference can still receive a suggestion.
     let travel = account("11", "Travel Card")
     plan.feed.accounts = [joint, travel]
     plan.feed.mapping = [joint.id: .checking]
@@ -1197,8 +1286,8 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     ])
     await refreshing.discover(now: now)
     let added = refreshing.draft.feed.accounts.first { $0.bank == "Bank B" }!
-    precondition(refreshing.newAccounts == [added.id] && refreshing.choices[added.id] == .skip)
-    precondition(refreshing.selectionIssue == nil && refreshing.checkingTotal == (2, 2000))
+    precondition(refreshing.newAccounts == [added.id] && refreshing.choices[added.id] == nil)
+    precondition(refreshing.selectionIssue != nil && refreshing.checkingTotal == (2, 2000))
     precondition(refreshing.draft.feed.mapping.isEmpty && refreshing.draft.feed.records.isEmpty)
   }
 
@@ -1221,11 +1310,10 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     let setup = BankSetupModel(
       client: SimpleFIN { _ in preconditionFailure() }, vault: MemoryVault())
     setup.start(plan)
-    // Loans and investments are never guessed from a name.
+    // Only the generic Rewards label is unresolved.
     precondition(
       setup.choices == [
-        joint.id: .checking, personal.id: .checking, loan.id: .skip, brokerage.id: .skip,
-        rewards.id: .skip,
+        joint.id: .checking, personal.id: .checking, loan.id: .loan, brokerage.id: .investment,
       ])
     setup.choose(.loan, for: loan)
     setup.choose(.investment, for: brokerage)
@@ -1240,12 +1328,105 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(setup.selectionIssue == nil && setup.checkingTotal.count == 2)
     setup.chooseAll(.newCard, at: "Sample")
     precondition(setup.choices[loan.id] == .loan && setup.choices[brokerage.id] == .investment)
-    // Skip all is the one bank-wide choice that clears them, and then checking is missing.
-    precondition(setup.bulkChanges(.skip, at: "Sample").count == 5)
+    // Explicit choices are protected, including choices made in bulk.
+    precondition(setup.bulkChanges(.skip, at: "Sample").count == 2)
     setup.chooseAll(.skip, at: "Sample")
     precondition(setup.bulkChanges(.skip, at: "Sample").isEmpty)
-    precondition(setup.choices.values.allSatisfy { $0 == .skip })
+    precondition(setup.choices[loan.id] == .loan && setup.choices[brokerage.id] == .investment)
+    precondition(setup.choices[rewards.id] == .savings)
     precondition(setup.selectionIssue != nil && setup.draft.feed.mapping.isEmpty)
+  }
+
+  @MainActor static func verifyResume() async throws {
+    let directory = URL.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let key = SymmetricKey(size: .bits256)
+    func newStore() -> BudgetStore { BudgetStore(folder: directory) { _ in key } }
+    let vault = MemoryVault()
+    let pending = PendingBankSetup(store: newStore())
+    let first = BankSetupModel(client: client, vault: vault, pending: pending)
+    first.start(.personal(on: now))
+    await first.discover(token: token, now: now)
+    let card = first.draft.feed.accounts[0]
+    let id = first.draft.feed.id
+    first.choose(.skip, for: card)
+    let savedKey = try await vault.read(id)
+    precondition(savedKey == access && pending.exists)
+    let checkpoint = try newStore().readBankSetup()!
+    precondition(checkpoint.range(of: Data(access.utf8)) == nil)
+    precondition(checkpoint.range(of: Data(token.utf8)) == nil)
+    precondition(checkpoint.range(of: Data(card.name.utf8)) == nil)
+    let resumeClient = SimpleFIN { request in
+      precondition(request.httpMethod == "GET", "Must not claim a second token")
+      return (Data(json.utf8), 200)
+    }
+    let back = BankSetupModel(client: resumeClient, vault: vault, pending: pending)
+    back.start(.personal(on: now))
+    precondition(back.draft.feed.id == id && back.choices[card.id] == .skip)
+    let restored = PendingBankSetup(store: newStore())
+    let resumed = BankSetupModel(client: resumeClient, vault: vault, pending: restored)
+    resumed.start(.personal(on: now))
+    precondition(resumed.draft.feed.linked && resumed.draft.feed.accounts.isEmpty)
+    precondition(resumed.draft.feed.attempts.count == 1 && resumed.draft.feed.id == id)
+    await resumed.discover(now: now)
+    precondition(resumed.choices[card.id] == .skip && resumed.suggested.count == 1)
+    resumed.acceptSuggestions()
+    precondition(resumed.suggested.isEmpty && resumed.unresolved.isEmpty)
+    var ready = false
+    await resumed.review(now: now) { plan, _, _ in
+      ready = true
+      precondition(plan.feed.preferences[card.id] == .skip && plan.feed.mapping[card.id] == nil)
+    }
+    precondition(ready && restored.exists)
+    try await resumed.discard()
+    let removed = await vault.item
+    precondition(removed == nil && !restored.exists && !newStore().exists)
+
+    // A temporary fetch failure after claim is resumable. Revocation clears
+    // only the new credential and returns the user to the token flow.
+    var failedClient = SimpleFIN { request in
+      request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(), 503)
+    }
+    failedClient.retryDelay = { _ in }
+    let failed = BankSetupModel(client: failedClient, vault: vault, pending: restored)
+    failed.start(.personal(on: now))
+    await failed.discover(token: token, now: now)
+    precondition(failed.problem == BankFailure.network.localizedDescription && restored.exists)
+    let fromDisk = try PendingBankSetup(store: newStore()).resume(for: nil)
+    precondition(fromDisk?.attempts.count == 3)
+    let revoked = BankSetupModel(
+      client: SimpleFIN { request in
+        precondition(request.httpMethod == "GET")
+        return (Data(), 403)
+      }, vault: vault, pending: restored)
+    revoked.start(.personal(on: now))
+    await revoked.discover(now: now)
+    let afterRevoke = await vault.item
+    precondition(!restored.exists && !revoked.draft.feed.linked && afterRevoke == nil)
+
+    // Reopening a manual budget uses its current contents, even if those
+    // changed while setup was paused. The confirmed book keeps its key.
+    let store = newStore()
+    var book = BudgetBook.personal(on: now)
+    try store.save(book)
+    let manual = PendingBankSetup(store: store)
+    let link = BankSetupModel(client: client, vault: vault, pending: manual)
+    link.start(book.plan, updating: true)
+    await link.discover(token: token, now: now)
+    link.choose(.skip, for: card)
+    let otherBook = try manual.resume(for: UUID())
+    precondition(otherBook == nil)
+    book.plan.minimumChecking = 40_000
+    try store.save(book)
+    let retry = BankSetupModel(client: resumeClient, vault: vault, pending: manual)
+    retry.start(book.plan, updating: true)
+    precondition(retry.draft.minimumChecking == 40_000 && retry.choices[card.id] == .skip)
+    await retry.review(now: now) { result, _, _ in book.plan = result }
+    precondition(book.plan.feed.linked)
+    try store.save(book)
+    try manual.clear()
+    let kept = try await vault.read(book.plan.feed.id)
+    precondition(kept == access && !manual.exists)
   }
 
   // Optional check against only the provider's publicly generated DEMO token.
@@ -1276,6 +1457,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     else { throw BankFailure.setup(setup.problem ?? "Demo discovery failed") }
     if !setup.choices.values.contains(.checking) { setup.choose(.checking, for: first) }
 
+    setup.skipRemaining()
     var reviewed: Plan?
     var count = 0
     await setup.review(now: current) { draft, history, savings in

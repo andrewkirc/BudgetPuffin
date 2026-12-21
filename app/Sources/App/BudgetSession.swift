@@ -11,6 +11,7 @@ import SwiftUI
   @Published private(set) var failure: String?
   @Published private(set) var canRecover = false
   let connection = BankConnection()
+  private(set) lazy var pendingSetup = PendingBankSetup(store: store)
   @Published var editor: Editor?
   @Published private(set) var erasing = false
   @Published var book = BudgetBook.demo {
@@ -51,6 +52,7 @@ import SwiftUI
       next.plan.advance(to: .now)
       next.finances.reconcile(next.plan.members.map(\.id))
       book = next
+      if next.plan.feed.linked { try? pendingSetup.clear() }
       failure = nil
       screen = .book
     } catch StoreError.cannotUnlock {
@@ -67,6 +69,7 @@ import SwiftUI
     guard !erasing else { return }
     do {
       try store.save(book)
+      if book.plan.feed.linked && pendingSetup.exists { try? pendingSetup.clear() }
       if failure != nil { failure = nil }
     } catch StoreError.changedElsewhere {
       failure =
@@ -93,6 +96,7 @@ import SwiftUI
         #endif
       }
     }.value
+    try pendingSetup.clear()
     HouseholdSharing.resetDevice()
     BankConnection.clearRequests()
     UserDefaults.standard.removeObject(forKey: "appearance")
@@ -128,7 +132,7 @@ struct StartBudget: View {
 
   var body: some View {
     if let start, session.screen == .start {
-      BudgetSetup(plan: .personal(), path: start, updating: false) { _ in
+      BudgetSetup(plan: .personal(), path: start, updating: false, pending: session.pendingSetup) { _ in
         self.start = nil
       } onSave: { plan in
         var book = BudgetBook.personal(on: plan.today)
@@ -171,7 +175,7 @@ struct StartBudget: View {
     Button {
       start = .banks
     } label: {
-      Label("Connect my banks", systemImage: "building.columns")
+      Label(session.pendingSetup.exists ? "Continue bank setup" : "Connect my banks", systemImage: "building.columns")
         .frame(maxWidth: .infinity, minHeight: 32)
     }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
     Button {

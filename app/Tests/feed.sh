@@ -5,6 +5,9 @@ APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 REPO_ROOT="$(cd "$APP_DIR/.." && pwd)"
 CACHE="$REPO_ROOT/.build/swift-cache"
 mkdir -p "$CACHE"
+# Keep private input for the runner. Concurrent builds publish only complete executables.
+stage=$(mktemp -d "$CACHE/feed.XXXXXXXX")
+trap 'rm -f "$stage/FeedChecks"; rmdir "$stage"' EXIT
 swiftc -module-cache-path "$CACHE" -swift-version 5 \
   "$APP_DIR/Sources/Budget/BudgetSeed.swift" \
   "$APP_DIR/Sources/Budget/Plan.swift" \
@@ -15,12 +18,18 @@ swiftc -module-cache-path "$CACHE" -swift-version 5 \
   "$APP_DIR/Sources/Banking/RecurringPayments.swift" \
   "$APP_DIR/Sources/Banking/SimpleFIN.swift" \
   "$APP_DIR/Sources/Banking/BankConnection.swift" \
+  "$APP_DIR/Sources/Storage/BudgetStore.swift" \
+  "$APP_DIR/Sources/Banking/PendingBankSetup.swift" \
   "$APP_DIR/Sources/Banking/BankSetupModel.swift" \
   "$APP_DIR/Sources/Banking/BankStatement.swift" \
   "$APP_DIR/Sources/Household/Household.swift" \
   "$APP_DIR/Sources/Receipts/ReceiptScan.swift" \
   "$APP_DIR/Sources/Planning/Planning.swift" \
   "$APP_DIR/Sources/Ledger/Ledger.swift" \
+  "$APP_DIR/Tests/RolePreferenceChecks.swift" \
+  "$APP_DIR/Tests/SimpleFINDiscovery.swift" \
+  "$APP_DIR/Tests/RecognitionChecks.swift" \
   "$APP_DIR/Tests/FeedChecks.swift" \
-  -o "$CACHE/FeedChecks"
+  -o "$stage/FeedChecks" </dev/null
+mv -f "$stage/FeedChecks" "$CACHE/FeedChecks"
 "$CACHE/FeedChecks" "$@"

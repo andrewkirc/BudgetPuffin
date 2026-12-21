@@ -105,6 +105,8 @@ Read-only household statements are private by default. A manually exported state
 
 ## Verification
 
+For [optional live SimpleFIN testing](docs/simplefin-testing.md), start with `sh app/Tests/feed.sh --live status`. Each developer can reuse one test connection across worktrees on their Mac. The default `--live check` shows full institution and account names with classifications. Use `--live counts` for a summary without names.
+
 `sh app/Tests/run.sh` runs eight offline Swift suites covering planning, allocations, receipt parsing, sample banking, forecasts, personal persistence, member privacy, encrypted backups, SimpleFIN and CSV import. `sh app/Tests/feed.sh --demo` additionally exercises the [public Bridge demo](https://beta-bridge.simplefin.org/info/developers) without a personal token. It requires network access and is excluded from CI.
 
 Native QA included Mac and simulator launches, encrypted save and reopen, and the synthetic $96 dinner and $186.50 grocery match. Compare the [current screenshot gallery](docs/screenshots.md) with the [original prototype captures](docs/archive/prototype-renders). The optional `REVIEW=1` builds use isolated temporary budget data. Launch with `storage-check` to verify Keychain storage, `live-check Activity` to review groceries, `live-check resolve` to match them or `live-check bridge` to see the connection form. Review hooks are excluded from normal builds.
