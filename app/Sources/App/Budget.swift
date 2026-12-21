@@ -503,7 +503,7 @@ struct Workspace: View {
         EntryEditor(l: $ledgers[index], e: e)
       }
     case .bankSetup:
-      BudgetSetup(plan: p, path: .banks, updating: true) { feed in
+      BudgetSetup(plan: p, path: .banks, updating: true, pending: session.pendingSetup) { feed in
         if p.feed.id == feed.id && p.feed.attempts != feed.attempts {
           p.feed.attempts = feed.attempts
         }

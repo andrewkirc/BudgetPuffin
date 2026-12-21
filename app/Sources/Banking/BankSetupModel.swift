@@ -12,38 +12,95 @@ extension BankAccount {
   // The group the account selection screen shows the account under.
   var bank: String { institution ?? "Other accounts" }
 
-  // Bridge does not report an account type, so this reads whole words in the
-  // account's own name. Names that point at more than one kind, or at an account
-  // only the user should pick (loans, investments), return nil and stay for the user.
-  var likelyUse: BankUse? {
-    let words = accountName.lowercased().split { !$0.isLetter }.map(String.init)
-    let text = " " + words.joined(separator: " ") + " "
+  var likelyUse: BankUse? { suggestion?.likely }
+  var reviewHint: BankUse? { suggestion?.review }
+  var suggestionReason: String? { suggestion?.reason }
+
+  private var suggestion: (likely: BankUse?, review: BankUse?, reason: String)? {
+    guard selectable else { return nil }
+    func normalized(_ value: String) -> String {
+      value.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+    let text = " " + normalized(accountName) + " "
+    // Bridge connection labels can include a servicer, login method or nickname.
+    // Match the brand as whole words, without treating the entire heading as a type.
+    let issuer = " " + normalized(institution ?? "") + " "
     func has(_ terms: [String]) -> Bool { terms.contains { text.contains(" \($0) ") } }
+    func from(_ brand: String) -> Bool { issuer.contains(" \(brand) ") }
+    guard !has([
+      "debit", "prepaid", "pre paid", "atm", "gift", "check card", "checkcard",
+      "certificate", "cd", "hsa", "health", "fsa", "529",
+    ]) else { return nil }
+
+    var kinds = Set<Kind>()
+    if has(["saving", "savings", "money market", "hysa"]) { kinds.insert(.savings) }
+    if has(["checking", "chequing", "share draft"]) { kinds.insert(.checking) }
+    if has(["loan", "loans", "mortgage", "heloc", "line of credit"]) { kinds.insert(.loan) }
     if has([
-      "loan", "loans", "mortgage", "heloc", "line of credit", "ira", "roth", "brokerage",
-      "investment", "investments", "retirement", "certificate", "cd", "hsa", "health",
-    ]) {
-      return nil
+      "ira", "roth", "brokerage", "investment", "investments", "investing", "retirement",
+      "401k", "401 k", "403b", "403 b",
+    ]) { kinds.insert(.investment) }
+
+    // Require both issuer and product for names that could be ordinary words.
+    let chase = from("chase") || has(["chase"])
+    let capitalOne = from("capital one") || has(["capital one"])
+    let amex = from("amex") || from("american express") || has(["amex", "american express"])
+    if has(["card", "cards", "creditcard", "visa", "mastercard", "discover it"])
+      || (amex && has(["blue cash everyday", "gold", "platinum"]))
+      || (capitalOne && has(["savor", "savorone"]))
+      || (chase && has([
+        "sapphire preferred", "sapphire reserve", "freedom unlimited", "freedom flex",
+        "freedom rise", "freedom student", "slate edge",
+        "ink business preferred", "ink business cash", "ink business unlimited",
+        "amazon prime rewards", "united explorer", "united quest", "marriott bonvoy boundless",
+        "southwest rapid rewards", "ihg one rewards premier", "world of hyatt",
+      ]))
+    {
+      kinds.insert(.creditCard)
     }
-    var kinds: [BankUse] = []
-    if has(["saving", "savings", "money market", "hysa"]) { kinds.append(.savings) }
-    if has(["checking", "chequing", "share draft"]) { kinds.append(.checking) }
-    if !has(["debit", "prepaid", "atm", "gift", "check card"]) {
-      // Issuer names are also bank names, so they only count on their own.
-      if has(["card", "cards", "creditcard", "visa", "mastercard"])
-        || (kinds.isEmpty && has(["amex", "american express", "discover"]))
-      {
-        kinds.append(.newCard)
-      }
+
+    // A product on the connection or a cash-management label needs confirmation.
+    let apple = from("apple card") && !from("savings")
+    let reserve = (from("betterment") || has(["betterment"])) && has(["cash reserve"])
+    if apple { kinds.insert(.creditCard) }
+    if reserve { kinds.insert(.savings) }
+    if let reportedKind { kinds.insert(reportedKind) }
+    // Short labels are hints, not permission to change the spendable balance.
+    if kinds.isEmpty {
+      let checking = has(["chk", "ckg", "chkg"]) || (chase && has(["secure banking"]))
+      let savings = has(["sav", "svgs"])
+      let card = chase && has(["freedom", "ink business", "amazon rewards", "united mileageplus"])
+        && !has(["banking", "deposit"])
+      guard [checking, savings, card].filter({ $0 }).count == 1 else { return nil }
+      if checking { return (nil, .checking, "The account name may refer to checking.") }
+      if savings { return (nil, .savings, "The account name may refer to savings.") }
+      return (nil, .newCard, "The name resembles a Chase credit card product.")
     }
-    return kinds.count == 1 ? kinds[0] : nil
+    guard kinds.count == 1, let kind = kinds.first else { return nil }
+    if apple && !has(["credit card", "apple card"]) {
+      return (nil, .newCard, "This account is linked through Apple Card.")
+    }
+    if reserve { return (nil, .savings, "Betterment Cash Reserve may be used for savings.") }
+
+    let use: BankUse
+    let label: String
+    switch kind {
+    case .checking: (use, label) = (.checking, "a checking account")
+    case .savings: (use, label) = (.savings, "a savings account")
+    case .investment: (use, label) = (.investment, "an investment account")
+    case .loan: (use, label) = (.loan, "a loan")
+    case .creditCard: (use, label) = (.newCard, "a credit card")
+    case .unsupported: return nil
+    }
+    let source = reportedKind == nil ? "The account name" : "The account type"
+    return (use, nil, "\(source) suggests \(label).")
   }
 }
 
 // Savings and investment accounts are information-only. They are never mapped,
 // so their balances, holdings and own activity stay out of the budget. Setup only
 // uses their history to recognize transfers with checking.
-enum BankUse: Hashable {
+enum BankUse: Hashable, Codable {
   case skip, checking, savings, investment, loan, newCard
   case card(Card)
 
@@ -98,10 +155,23 @@ struct SelectionIssue: Equatable {
   private var importedAccounts: [BankAccount] = []
   private var canRenamePrimary = false
   private var pendingAccess: String?
+  private let pending: PendingBankSetup?
+  private var budgetID: UUID?
+  private var decisions: [String: BankUse] = [:]
+  private var resetIDs = Set<String>()
+  private var initialChecking: Set<String>?
+  private enum Origin { case decision, saved, history, suggestion }
+  private var origins: [String: Origin] = [:]
+  @Published private(set) var resumeWarning: String?
+  @Published private(set) var restoreFailed = false
   private let client: SimpleFIN
   private let vault: any BankCredentials
 
-  init(client: SimpleFIN = SimpleFIN(), vault: any BankCredentials = BankKeychain()) {
+  init(
+    client: SimpleFIN = SimpleFIN(), vault: any BankCredentials = BankKeychain(),
+    pending: PendingBankSetup? = nil
+  ) {
+    self.pending = pending
     self.client = client
     self.vault = vault
   }
@@ -119,8 +189,74 @@ struct SelectionIssue: Equatable {
       && plan.payments.isEmpty && plan.paymentDay.isEmpty && plan.manualSchedules.isEmpty
       && plan.cardSplits.isEmpty
     draft = plan
+    budgetID = updating ? plan.feed.id : nil
+    if !existing && !plan.isDemo, let pending {
+      do {
+        if let saved = try pending.resume(for: budgetID) {
+          draft.feed.id = saved.id
+          draft.feed.linked = true
+          draft.feed.attempts = saved.attempts
+          draft.feed.accounts = pending.accounts
+          initialChecking = saved.initialChecking
+          decisions = saved.decisions.filter {
+            if case .card(let card) = $0.value { return availableCards.contains(card) }
+            return true
+          }
+          pendingAccess = pending.unsavedAccess
+          if pendingAccess != nil { resumeWarning = Self.unsaved }
+        }
+      } catch {
+        restoreFailed = true
+        problem = "Couldn’t open your unfinished setup. Unlock this device and try again."
+        return
+      }
+    }
     if plan.feed.needsToken { problem = BankFailure.revoked.localizedDescription }
     suggestAccounts()
+  }
+
+  func retryRestore(_ plan: Plan, updating: Bool) {
+    guard restoreFailed else { return }
+    started = false
+    restoreFailed = false
+    problem = nil
+    start(plan, updating: updating)
+  }
+
+  private static let unsaved =
+    "Your connection is available in this session. Refresh to retry saving before closing the app."
+
+  private func checkpoint() {
+    guard let pending, !existing, draft.feed.linked else { return }
+    let feed = draft.feed
+    do {
+      try pending.keep(
+        .init(
+          id: feed.id, budget: budgetID, attempts: feed.attempts, decisions: decisions,
+          initialChecking: initialChecking),
+        accounts: feed.accounts)
+      resumeWarning = pendingAccess == nil ? nil : Self.unsaved
+    } catch {
+      resumeWarning = Self.unsaved
+    }
+  }
+
+  func discard() async throws {
+    guard !existing, progress == nil else { return }
+    try await discardCredential()
+    pendingAccess = nil
+  }
+
+  private func discardCredential() async throws {
+    try await pending?.discard(for: budgetID, vault: vault)
+  }
+
+  var availableCards: [Card] { canRenamePrimary ? [] : draft.cards }
+  var unresolved: [BankAccount] {
+    draft.feed.accounts.filter { $0.selectable && choices[$0.id] == nil }
+  }
+  var suggested: [BankAccount] {
+    draft.feed.accounts.filter { $0.selectable && origins[$0.id] == .suggestion }
   }
 
   var selectionProblem: String? { selectionIssue?.message }
@@ -143,7 +279,7 @@ struct SelectionIssue: Equatable {
       guard sharing.count > 1 else { continue }
       return SelectionIssue(
         message:
-          "\(names(sharing)) are all set to \(draft.cardName(card)). A card belongs to one account. Keep it on one, and choose New card or Skip for the others.",
+          "\(names(sharing)) are all set to \(draft.cardName(card)). A card belongs to one account. Keep it on one, and choose a new credit card or Skip for the others.",
         accounts: sharing.map(\.id), note: "Also set to \(draft.cardName(card)).")
     }
     if !accounts.contains(where: { $0.selectable && choices[$0.id] == .checking }) {
@@ -152,6 +288,12 @@ struct SelectionIssue: Equatable {
         message:
           "Choose Checking for at least one USD account. Income and bills are tracked from checking.",
         accounts: likely.map(\.id), note: "Looks like checking. Choose Checking to use it.")
+    }
+    let remaining = unresolved
+    if !remaining.isEmpty {
+      return SelectionIssue(
+        message: "Choose a type for each remaining account or use Skip remaining above.",
+        accounts: remaining.map(\.id), note: "Choose a type or Skip.")
     }
     return nil
   }
@@ -164,60 +306,129 @@ struct SelectionIssue: Equatable {
 
   func choose(_ use: BankUse, for account: BankAccount) {
     guard progress == nil, use == .skip || account.selectable else { return }
+    if case .card(let card) = use, !availableCards.contains(card) { return }
+    decide(use, for: account)
+    checkpoint()
+  }
+
+  private func decide(_ use: BankUse, for account: BankAccount) {
+    decisions[account.id] = use
+    origins[account.id] = .decision
     choices[account.id] = use
     problem = nil
   }
 
-  // Imported activity ties an account to its original destination. The feed
-  // refuses to move that activity anywhere else.
+  func acceptSuggestions() {
+    guard progress == nil else { return }
+    for account in suggested {
+      if let use = choices[account.id] { decide(use, for: account) }
+    }
+    checkpoint()
+  }
+
+  func skipRemaining() {
+    guard progress == nil else { return }
+    for account in unresolved { decide(.skip, for: account) }
+    checkpoint()
+  }
+
+  func canReset(_ account: BankAccount) -> Bool {
+    account.selectable && (origins[account.id] == .decision || origins[account.id] == .saved)
+  }
+
+  func resetChoice(for account: BankAccount) {
+    guard progress == nil, canReset(account) else { return }
+    let id = account.id
+    decisions[id] = nil
+    if priorDestination(of: id) == nil { resetIDs.insert(id) }
+    choices[id] = nil
+    origins[id] = nil
+    suggestAccounts()
+    problem = nil
+    checkpoint()
+  }
+
   private func priorDestination(of id: String) -> BankDestination? {
     draft.feed.records.values.first { $0.transaction.account == id && $0.status != .ignored }?
       .destination
   }
 
-  // Choices made this session come first, then saved mappings, then what earlier
-  // imports show. Only accounts still undecided get a guess from their name.
+  // A matching label is a hint, never permission to merge card histories.
+  private func matchingCard(_ account: BankAccount) -> Card? {
+    if let use = account.likelyUse, use != .newCard { return nil }
+    if let hint = account.reviewHint, hint != .newCard { return nil }
+    let matches = availableCards.filter { card in
+      let label = draft.cardName(card).lowercased()
+      return !choices.values.contains(.card(card))
+        && (label == account.accountName.lowercased() || label == account.name.lowercased())
+    }
+    return matches.count == 1 ? matches.first : nil
+  }
+
+  func hint(for account: BankAccount) -> BankUse? {
+    guard account.selectable, choices[account.id] == nil else { return nil }
+    if let match = matchingCard(account) { return .card(match) }
+    return account.reviewHint ?? account.likelyUse
+  }
+
+  func choiceNote(for account: BankAccount) -> String? {
+    switch origins[account.id] {
+    case .decision: return "Your choice"
+    case .saved: return "Saved choice"
+    case .history: return "Based on previous imports"
+    case .suggestion: return account.suggestionReason
+    case nil:
+      if matchingCard(account) != nil { return "Matches a budget card by name. Check before linking." }
+      if account.likelyUse == .checking { return "Include this account in combined checking?" }
+      return account.suggestionReason
+    }
+  }
+
   private func suggestAccounts() {
     let feed = draft.feed
-    let ids = Set(feed.accounts.map(\.id))
-    choices = choices.filter { ids.contains($0.key) }
-    for (id, destination) in feed.mapping where choices[id] == nil {
-      choices[id] = BankUse(destination)
-    }
-    // A loan is only ever chosen by the user. Keep that choice on later updates.
-    for id in feed.loans where choices[id] == nil && ids.contains(id) {
-      choices[id] = .loan
+    // Recompute tentative suggestions when a bank changes its metadata.
+    choices = [:]
+    origins = [:]
+    let preferences = feed.preferences
+    let loans = feed.loans
+    for account in feed.accounts {
+      let id = account.id
+      if let use = decisions[id] {
+        choices[id] = use
+        origins[id] = .decision
+        continue
+      }
+      guard !resetIDs.contains(id) else { continue }
+      if let destination = feed.mapping[id] {
+        choices[id] = BankUse(destination)
+      } else if loans.contains(id) {
+        choices[id] = .loan
+      } else if let role = preferences[id] {
+        switch role {
+        case .skip: choices[id] = .skip
+        case .savings: choices[id] = .savings
+        case .investment: choices[id] = .investment
+        }
+      } else { continue }
+      origins[id] = .saved
     }
     for account in feed.accounts where choices[account.id] == nil && account.selectable {
       guard let prior = priorDestination(of: account.id) else { continue }
-      // While connected, activity without a mapping means the user removed the
-      // account from the budget. After a reconnect the mapping starts empty.
-      // Several accounts can be checking, but a card has only one account.
       let use = BankUse(prior)
       let taken = use != .checking && choices.values.contains(use)
       choices[account.id] = feed.mapping.isEmpty && !taken ? use : .skip
+      origins[account.id] = .history
     }
-    // Every checking-like account is suggested on a first setup. Once a checking
-    // account is in use, another one joins the combined balance only if chosen.
-    let knownChecking = choices.values.contains(.checking)
-    for account in feed.accounts where choices[account.id] == nil && account.selectable {
-      // A card already named after this account, such as one an earlier setup
-      // created, is reused before any guess.
-      let name = account.accountName.lowercased()
-      let match = draft.cards.first { card in
-        let label = draft.cardName(card).lowercased()
-        return !choices.values.contains(.card(card))
-          && (label == name || label == account.name.lowercased())
-      }
-      if let match {
-        choices[account.id] = .card(match)
-        continue
-      }
-      switch account.likelyUse {
-      case .checking: choices[account.id] = knownChecking ? .skip : .checking
-      case let use?: choices[account.id] = use
-      case nil: choices[account.id] = .skip
-      }
+    // Never expand an established checking pool without an explicit choice.
+    if initialChecking == nil && !feed.accounts.isEmpty {
+      initialChecking = choices.values.contains(.checking)
+        ? [] : Set(feed.accounts.filter { $0.likelyUse == .checking }.map(\.id))
+    }
+    for account in feed.accounts where account.selectable && choices[account.id] == nil {
+      guard matchingCard(account) == nil, let use = account.likelyUse,
+        use != .checking || initialChecking?.contains(account.id) == true else { continue }
+      choices[account.id] = use
+      origins[account.id] = .suggestion
     }
   }
 
@@ -248,19 +459,16 @@ struct SelectionIssue: Equatable {
     draft.feed.accounts.filter {
       $0.bank == bank && $0.selectable && draft.feed.mapping[$0.id] == nil
         && priorDestination(of: $0.id) == nil
+        && (origins[$0.id] == nil || origins[$0.id] == .suggestion)
     }
   }
 
-  // A deliberate choice for every open account at one bank. A specific card
-  // fits only one account, and checking, investment and loan stay per-account
-  // choices. Cards keep a match to an existing card, and checking, investment
-  // and loan accounts keep their choice unless the bank is set to Skip.
+  // Card and savings shortcuts leave suggested checking, loan and investment roles alone.
   func bulkChanges(_ use: BankUse, at bank: String) -> [BankAccount] {
     guard [.skip, .savings, .newCard].contains(use) else { return [] }
     return bulkAccounts(at: bank).filter { account in
-      let current = choices[account.id] ?? .skip
-      if use != .skip && [.checking, .investment, .loan].contains(current) { return false }
-      if use == .newCard, case .card = current { return false }
+      let current = choices[account.id]
+      if let current, use != .skip && [.checking, .investment, .loan].contains(current) { return false }
       return current != use
     }
   }
@@ -268,33 +476,42 @@ struct SelectionIssue: Equatable {
   func chooseAll(_ use: BankUse, at bank: String) {
     guard progress == nil else { return }
     for account in bulkChanges(use, at: bank) {
-      choices[account.id] = use
+      decide(use, for: account)
     }
-    problem = nil
+    checkpoint()
   }
 
-  // One claim is sufficient for every institution. On a failed discovery the
-  // pending key stays only in memory, so retrying does not consume another token.
+  // A successful claim consumes the setup token even if discovery later fails.
+  // Keep the returned credential available for retry and same-device resume.
   func discover(token: String? = nil, now: Date = .now) async {
-    guard !draft.isDemo, progress == nil, draft.feed.linked == (token == nil) else { return }
+    guard !draft.isDemo, !restoreFailed, progress == nil, draft.feed.linked == (token == nil) else { return }
     progress = "Finding accounts…"
     problem = nil
     defer { progress = nil }
     do {
       if let token {
         let access = try await client.claim(token)
-        try Task.checkCancellation()
         pendingAccess = access
+        pending?.unsavedAccess = access
         draft.feed.id = UUID()
         draft.feed.linked = true
+      }
+      if let pendingAccess, pending != nil {
+        checkpoint()
+        do {
+          try await vault.save(pendingAccess, for: draft.feed.id)
+          self.pendingAccess = nil
+          pending?.unsavedAccess = nil
+        } catch { resumeWarning = Self.unsaved }
       }
       let batch = try await fetch(window: nil, now: now)
       let previous = Set(draft.feed.accounts.map(\.id))
       draft.receiveBank(batch, window: nil, now: now)
       newAccounts = previous.isEmpty ? [] : Set(batch.accounts.map(\.id)).subtracting(previous)
       suggestAccounts()
+      checkpoint()
     } catch {
-      report(error)
+      await report(error)
     }
   }
 
@@ -306,22 +523,39 @@ struct SelectionIssue: Equatable {
     } else {
       access = try await vault.read(draft.feed.id)
     }
-    try Task.checkCancellation()
-    try BankConnection.reserveRequest(for: &draft.feed, now: now)
-    let batch = try await client.accounts(access, window: window, now: now)
+    let started = Date()
+    let batch = try await client.accounts(access, window: window, now: now) { attempt in
+      let time = attempt == 0 ? now : now.addingTimeInterval(Date().timeIntervalSince(started))
+      try BankConnection.reserveRequest(for: &self.draft.feed, now: time)
+      self.checkpoint()
+      if attempt > 0 {
+        self.progress = "Finding accounts… Retry \(attempt) of \(SimpleFIN.discoveryRetries)"
+      }
+    }
     try Task.checkCancellation()
     return batch
   }
 
-  private func report(_ error: Error) {
+  private func report(_ error: Error) async {
     guard !Task.isCancelled else { return }
     let failure = error as? BankFailure ?? .network
     if failure == .revoked || failure == .missing {
-      if pendingAccess != nil {
+      if !existing {
+        do { try await discardCredential() } catch {
+          problem = BankFailure.keychain.localizedDescription
+          return
+        }
         pendingAccess = nil
+        decisions = [:]
+        resetIDs = []
+        initialChecking = nil
+        origins = [:]
+        resumeWarning = nil
         draft.feed.disconnect()
         choices = [:]
-        problem = "Access was revoked. Create a new setup token in SimpleFIN Bridge."
+        problem = failure == .missing
+          ? "This device is missing the connection. Create a new setup token in SimpleFIN Bridge."
+          : "Access was revoked. Create a new setup token in SimpleFIN Bridge."
         return
       }
       draft.feed.needsToken = true
@@ -329,8 +563,16 @@ struct SelectionIssue: Equatable {
     problem = failure.localizedDescription
   }
 
-  private func mappedPlan() throws -> Plan {
-    var plan = draft
+  var proposedCardNames: [String: String] {
+    var preview = draft
+    let mapping = (try? allocateCards(in: &preview)) ?? [:]
+    return mapping.compactMapValues {
+      guard case .card(let card) = $0 else { return nil }
+      return preview.cardName(card)
+    }
+  }
+
+  private func allocateCards(in plan: inout Plan) throws -> [String: BankDestination] {
     var mapping: [String: BankDestination] = [:]
     var placeholder: Card? =
       canRenamePrimary && !choices.values.contains(.card(.primary))
@@ -355,6 +597,12 @@ struct SelectionIssue: Equatable {
       default: break
       }
     }
+    return mapping
+  }
+
+  private func mappedPlan() throws -> Plan {
+    var plan = draft
+    let mapping = try allocateCards(in: &plan)
     guard plan.mapBank(mapping) else {
       throw BankFailure.setup(
         "An account has existing activity. Keep its original destination or skip it.")
@@ -416,8 +664,19 @@ struct SelectionIssue: Equatable {
       // transaction snapshot. Protect previously saved balances, not previews.
       plan.feed.accounts = importedAccounts.filter { plan.feed.mapping[$0.id] != nil }
       plan.receiveBank(live, window: DateInterval(start: start, end: end), now: now)
-      // Remember loans only on the reviewed candidate. Cancelling keeps the old book.
-      plan.feed.setLoans(loans)
+      // Remember non-importing roles on the candidate, including temporarily absent accounts.
+      let present = Set(draft.feed.accounts.map(\.id))
+      plan.feed.setLoans(loans.union(draft.feed.loans.subtracting(present)))
+      var preferences = draft.feed.preferences.filter { !present.contains($0.key) }
+      for (id, use) in choices {
+        switch use {
+        case .skip: preferences[id] = .skip
+        case .savings: preferences[id] = .savings
+        case .investment: preferences[id] = .investment
+        default: break
+        }
+      }
+      plan.feed.setPreferences(preferences)
       guard selected.isSubset(of: plan.feed.accounts.filter(\.selectable).map(\.id)) else {
         throw BankFailure.setup(
           "A selected account is unavailable. Refresh your accounts or check access in SimpleFIN.")
@@ -429,10 +688,12 @@ struct SelectionIssue: Equatable {
           return
         }
         self.pendingAccess = nil
+        pending?.unsavedAccess = nil
+        checkpoint()
       }
       onReady(plan, rows, transfers)
     } catch {
-      report(error)
+      await report(error)
     }
   }
 }

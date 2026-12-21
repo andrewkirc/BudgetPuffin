@@ -2,7 +2,7 @@
 import Foundation
 
 enum BankFailure: LocalizedError, Equatable {
-  case token, claim, revoked, subscription, limit, network, response, missing, keychain
+  case token, claim, claimInterrupted, revoked, subscription, limit, network, response, missing, keychain
   case statement(String)
   case setup(String)
 
@@ -10,7 +10,9 @@ enum BankFailure: LocalizedError, Equatable {
     switch self {
     case .token: "Paste a setup token from SimpleFIN Bridge. This app only accepts Bridge tokens."
     case .claim:
-      "Couldn't claim this token. Someone else may have used it. Disable it at SimpleFIN Bridge and create a new one."
+      "Couldn’t connect with this setup token. Each token works once. Create a new one in SimpleFIN Bridge and paste it here."
+    case .claimInterrupted:
+      "The connection was interrupted. Check your network. If the token was already used, revoke the unused connection in Bridge and create a new token."
     case .revoked:
       "SimpleFIN access expired or was revoked. Disconnect, then paste a new setup token."
     case .subscription: "Check the status of your SimpleFIN Bridge subscription."
@@ -55,7 +57,15 @@ struct SimpleFIN {
   static let create = URL(string: "https://bridge.simplefin.org/simplefin/create")!
   static let manage = URL(string: "https://bridge.simplefin.org/")!
   typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
-  var transport: Transport = { try await send($0) }
+  let transport: Transport
+  static let discoveryRetries = 2
+  var retryDelay: @Sendable (Int) async throws -> Void = { retry in
+    try await Task.sleep(for: .seconds(retry == 1 ? 1 : 3))
+  }
+
+  init(transport: @escaping Transport = { try await send($0) }) {
+    self.transport = transport
+  }
 
   private static func send(_ request: URLRequest) async throws -> (Data, Int) {
     let config = URLSessionConfiguration.ephemeral
@@ -138,8 +148,12 @@ struct SimpleFIN {
 
   func claim(_ token: String) async throws -> String {
     let request = try Self.claimRequest(token)
+    let data: Data
+    let status: Int
+    do { (data, status) = try await transport(request) }
+    catch { throw BankFailure.claimInterrupted }
+    if status >= 500 { throw BankFailure.claimInterrupted }
     do {
-      let (data, status) = try await transport(request)
       guard status == 200, data.count <= 4096, let value = String(data: data, encoding: .utf8)
       else { throw BankFailure.claim }
       let access = value.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -148,10 +162,44 @@ struct SimpleFIN {
     } catch { throw BankFailure.claim }
   }
 
-  func accounts(_ access: String, window: DateInterval?, now: Date) async throws -> BankBatch {
-    let request = try Self.accountRequest(access, window: window)
-    let result: (Data, Int)
-    do { result = try await transport(request) } catch { throw BankFailure.network }
+  // Only replay balances-only GETs. Claims are single use, and history sync
+  // already splits its work across several calls within the daily quota.
+  private func fetchAccounts(
+    _ access: String, window: DateInterval?, beforeAttempt: @MainActor (Int) throws -> Void
+  ) async throws -> (Data, Int) {
+    var request = try Self.accountRequest(access, window: window)
+    let retries = window == nil ? Self.discoveryRetries : 0
+    for attempt in 0...retries {
+      try Task.checkCancellation()
+      if attempt > 0 {
+        try await retryDelay(attempt)
+        request.timeoutInterval = 85
+      }
+      try Task.checkCancellation()
+      try await beforeAttempt(attempt)
+      do {
+        let response = try await transport(request)
+        guard attempt < retries, [408, 500, 502, 503, 504].contains(response.1) else {
+          return response
+        }
+      } catch let error as URLError where attempt < retries && [
+        .timedOut, .networkConnectionLost, .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed,
+      ].contains(error.code) {
+        continue
+      } catch is CancellationError {
+        throw CancellationError()
+      } catch {
+        throw BankFailure.network
+      }
+    }
+    throw BankFailure.network
+  }
+
+  func accounts(
+    _ access: String, window: DateInterval?, now: Date,
+    beforeAttempt: @MainActor (Int) throws -> Void = { _ in }
+  ) async throws -> BankBatch {
+    let result = try await fetchAccounts(access, window: window, beforeAttempt: beforeAttempt)
     switch result.1 {
     case 200: break
     case 401, 403: throw BankFailure.revoked
@@ -188,14 +236,43 @@ private struct AccountSet: Decodable {
     let conn_id: String
     let name: String
   }
+  // SimpleFIN v2 does not standardize account types. Accept only specific
+  // labels in optional extra data, ignoring unexpected shapes and other keys.
+  struct Extra: Decodable {
+    enum Key: String, CodingKey { case type, subtype, accountType, accountSubtype }
+    var kind: BankAccount.Kind?
+
+    init(from decoder: Decoder) {
+      guard let fields = try? decoder.container(keyedBy: Key.self) else { return }
+      for key in fields.allKeys {
+        guard let value = try? fields.decode(String.self, forKey: key), value.utf8.count <= 48
+        else { continue }
+        let match: BankAccount.Kind
+        let label = value.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+          .replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: "-", with: " ")
+        switch label {
+        case "checking", "chequing": match = .checking
+        case "savings", "money market": match = .savings
+        case "credit card", "creditcard": match = .creditCard
+        case "investment", "brokerage", "ira", "401k": match = .investment
+        case "loan", "mortgage", "auto loan", "student loan", "personal loan": match = .loan
+        case "debit", "debit card", "prepaid", "prepaid card", "cd", "hsa", "certificate of deposit":
+          match = .unsupported
+        default: continue
+        }
+        kind = kind == nil || kind == match ? match : .unsupported
+      }
+    }
+  }
   struct Account: Decodable {
     let conn_id: String
     let id, name, currency: String
     let balance, available: String?
     let updated: Int?
     let transactions: [Transaction]?
+    let extra: Extra?
     enum CodingKeys: String, CodingKey {
-      case conn_id, id, name, currency, balance, transactions
+      case conn_id, id, name, currency, balance, transactions, extra
       case available = "available-balance"
       case updated = "balance-date"
     }
@@ -238,7 +315,8 @@ private struct AccountSet: Decodable {
       let updated = Date(timeIntervalSince1970: Double(account.updated ?? 0))
       var info = BankAccount(
         id: key, name: display, currency: account.currency, balance: balance ?? 0,
-        available: account.available.flatMap(bankCents), updated: updated, institution: bank)
+        available: account.available.flatMap(bankCents), updated: updated,
+        reportedKind: account.extra?.kind, institution: bank)
       info.issue =
         notices.first {
           ($0.conn_id == nil || $0.conn_id == account.conn_id)

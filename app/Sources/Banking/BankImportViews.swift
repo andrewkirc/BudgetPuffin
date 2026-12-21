@@ -92,11 +92,75 @@ struct BridgeSettings: View {
   @Binding var notice: String
   @ObservedObject var connection: BankConnection
   @Environment(\.dismiss) private var dismiss
-  @State private var mapping = [String: BankDestination]()
+  private enum Match: Hashable {
+    case unchanged, skip
+    case destination(BankDestination)
+  }
+
+  @State private var edits = [String: Match]()
   @State private var disconnect = false
   @State private var invalidMapping = false
 
   private var feed: BankFeed { plan.feed }
+  private var mapping: [String: BankDestination] {
+    var result = feed.mapping
+    for (id, match) in edits {
+      switch match {
+      case .unchanged: break
+      case .skip: result[id] = nil
+      case .destination(let destination): result[id] = destination
+      }
+    }
+    return result
+  }
+
+  private func savedRole(_ id: String) -> String? {
+    if feed.loans.contains(id) { return "Loan · payments only" }
+    switch feed.preferences[id] {
+    case .savings: return "Savings · no imports"
+    case .investment: return "Investment · no imports"
+    case .skip: return nil
+    case nil: return "Unassigned"
+    }
+  }
+
+  private func match(_ id: String) -> Binding<Match> {
+    Binding(
+      get: {
+        if let edit = edits[id] { return edit }
+        if let target = feed.mapping[id] { return .destination(target) }
+        return feed.preferences[id] == .skip ? .skip : .unchanged
+      },
+      set: {
+        edits[id] = $0 == .unchanged ? nil : $0
+        invalidMapping = false
+      })
+  }
+
+  private func save() {
+    // Only an explicit Skip replaces a saved non-importing role.
+    let skipped = Set(edits.compactMap { $0.value == .skip ? $0.key : nil })
+    var updated = plan
+    guard updated.mapBank(mapping) else {
+      invalidMapping = true
+      return
+    }
+    if !skipped.isEmpty {
+      updated.feed.setLoans(updated.feed.loans.subtracting(skipped))
+      var preferences = updated.feed.preferences
+      for id in skipped { preferences[id] = .skip }
+      updated.feed.setPreferences(preferences)
+    }
+    plan = updated
+    if !updated.feed.mapping.isEmpty { connection.refresh(plan: $plan, notice: $notice) }
+    dismiss()
+  }
+
+  private var saveTitle: String {
+    if !mapping.isEmpty { return "Save & refresh" }
+    return feed.mapping.isEmpty ? "Save" : "Stop imports"
+  }
+
   // Any number of accounts can be checking. Each card has one account.
   private var duplicates: Bool {
     let cards = mapping.values.filter { $0 != .checking }
@@ -134,19 +198,13 @@ struct BridgeSettings: View {
         HStack {
           Text("\(mapping.count) selected").foregroundStyle(Color.subtle)
           Spacer()
-          Button(mapping.isEmpty ? "Stop imports" : "Save & refresh") {
-            guard plan.mapBank(mapping) else {
-              invalidMapping = true
-              return
-            }
-            if !mapping.isEmpty { connection.refresh(plan: $plan, notice: $notice) }
-            dismiss()
+          Button(saveTitle) {
+            save()
           }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
-            .disabled(connection.busy || duplicates || (mapping.isEmpty && feed.mapping.isEmpty))
+            .disabled(connection.busy || duplicates || (feed.mapping.isEmpty && edits.isEmpty))
         }.controlSize(.large).padding(18)
       }
     }
-    .onAppear { mapping = feed.mapping }
     .onChange(of: feed.linked) { _, linked in if !linked { dismiss() } }
     .confirmationDialog(
       "Disconnect this device?", isPresented: $disconnect, titleVisibility: .visible
@@ -195,26 +253,16 @@ struct BridgeSettings: View {
                 )
                 .foregroundStyle(Color.subtle).monospacedDigit()
               }
-              Picker(
-                "Use as",
-                selection: Binding(
-                  get: { mapping[account.id] },
-                  set: {
-                    mapping[account.id] = $0
-                    invalidMapping = false
-                  }
-                )
-              ) {
-                Text("Skip").tag(BankDestination?.none)
-                Text("Checking").tag(Optional(BankDestination.checking))
+              Picker("Use as", selection: match(account.id)) {
+                if feed.mapping[account.id] == nil, let role = savedRole(account.id) {
+                  Text(role).tag(Match.unchanged)
+                }
+                Text("Skip").tag(Match.skip)
+                Text("Checking").tag(Match.destination(.checking))
                 ForEach(plan.cards) { card in
-                  Text(plan.cardName(card)).tag(Optional(BankDestination.card(card)))
+                  Text("Credit card · \(plan.cardName(card))").tag(Match.destination(.card(card)))
                 }
               }.disabled(account.issue != nil && feed.mapping[account.id] == nil)
-              if mapping[account.id] == nil && feed.loans.contains(account.id) {
-                Text("Loan · payments only. Not imported.").font(.callout)
-                  .foregroundStyle(Color.subtle)
-              }
               if case .card(let card) = mapping[account.id], account.issue == nil {
                 let split = plan.cardSplits[card]?.title(plan.members) ?? "Personal"
                 Text("Card debt \((-account.balance).usd) · \(split)").font(.callout)

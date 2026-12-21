@@ -18,18 +18,23 @@ struct BudgetSetup: View {
   @State private var checking = ""
   @State private var leaving = false
   @State private var cleanupFailed = false
+  @State private var confirmingDiscard = false
+  @StateObject private var model: BankSetupModel
+  private let pending: PendingBankSetup
   private let updating: Bool
   private let onCancel: (BankFeed) -> Void
   private let onSave: (Plan) -> Void
 
   init(
-    plan: Plan, path: Path, updating: Bool,
+    plan: Plan, path: Path, updating: Bool, pending: PendingBankSetup,
     onCancel: @escaping (BankFeed) -> Void, onSave: @escaping (Plan) -> Void
   ) {
     _original = State(initialValue: plan)
     _draft = State(initialValue: plan)
     _path = State(initialValue: path)
     self.updating = updating
+    self.pending = pending
+    _model = StateObject(wrappedValue: BankSetupModel(pending: pending))
     self.onCancel = onCancel
     self.onSave = onSave
   }
@@ -39,7 +44,8 @@ struct BudgetSetup: View {
       if path == .banks {
         // Keep the discovery results and selections alive when going back from review.
         BankSetup(
-          plan: $draft, onManual: { leave(manual: true) }, onBack: { leave() }
+          plan: $draft, onManual: { leave(manual: true) }, onBack: { leave() },
+          model: model, onDiscard: { confirmingDiscard = true }
         ) { history, savings in
           let candidate = draft
           let earlier = carryover
@@ -76,6 +82,16 @@ struct BudgetSetup: View {
     }
     .background(Color.paper.ignoresSafeArea()).disabled(leaving)
     .interactiveDismissDisabled()
+    .confirmationDialog(
+      "Discard bank setup?", isPresented: $confirmingDiscard, titleVisibility: .visible
+    ) {
+      Button(path == .manual ? "Discard and finish manually" : "Discard bank setup", role: .destructive) {
+        discard()
+      }
+      Button("Keep setup", role: .cancel) {}
+    } message: {
+      Text("You’ll lose your account choices and need a new setup token. To revoke access, disable the unused connection in SimpleFIN Bridge.")
+    }
     .alert("Couldn’t remove bank access from Keychain", isPresented: $cleanupFailed) {
       Button("OK", role: .cancel) {}
     } message: {
@@ -108,7 +124,10 @@ struct BudgetSetup: View {
           Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
         }.buttonStyle(.borderedProminent).controlSize(.large)
           .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
-        Button("Connect my banks instead") { path = .banks }.buttonStyle(.borderless)
+        Button(pending.exists ? "Continue bank setup" : "Connect my banks instead") {
+          draft = original
+          path = .banks
+        }.buttonStyle(.borderless)
       }.frame(maxWidth: 440).padding(24).frame(maxWidth: .infinity)
     }.defaultScrollAnchor(.center, for: .alignment).scrollDismissesKeyboard(.interactively)
   }
@@ -127,8 +146,7 @@ struct BudgetSetup: View {
     if path == .banks {
       // Keep the user's additions and changes for the next scan.
       carryover = draft.reviewCarryover(shown, reviewed: suggestions)
-      // Undo the trial import, retaining the connection for another scan. Only
-      // leaving setup should discard a new key for a previously manual budget.
+      // Undo the trial import, retaining the connection for another scan.
       var clean = original
       clean.feed.id = draft.feed.id
       clean.feed.linked = draft.feed.linked
@@ -144,21 +162,25 @@ struct BudgetSetup: View {
 
   private func leave(manual: Bool = false) {
     guard !leaving else { return }
+    if manual && !updating {
+      path = .manual
+      draft = original
+      suggestions = []
+      shown = MergedPaymentReview(fresh: [])
+      savingsReports = []
+    } else {
+      onCancel(draft.feed)
+    }
+  }
+
+  private func discard() {
+    guard !leaving else { return }
     leaving = true
     Task {
       defer { leaving = false }
       do {
-        try await BankConnection.discardSetup(draft.feed, keeping: updating ? original.feed : nil)
-        if manual && !updating {
-          path = .manual
-          draft = original
-          suggestions = []
-          shown = MergedPaymentReview(fresh: [])
-          carryover = nil
-          savingsReports = []
-        } else {
-          onCancel(draft.feed)
-        }
+        try await model.discard()
+        if path == .manual { save() } else { onCancel(original.feed) }
       } catch {
         cleanupFailed = true
       }
@@ -166,6 +188,14 @@ struct BudgetSetup: View {
   }
 
   private func confirm() {
+    if path == .manual && pending.exists {
+      confirmingDiscard = true
+    } else {
+      save()
+    }
+  }
+
+  private func save() {
     var plan = draft
     if !updating {
       plan.minimumChecking = path == .banks ? 50_000 : 0

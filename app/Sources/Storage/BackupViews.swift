@@ -122,6 +122,7 @@ private struct BackupImportView: View {
   @State private var code = ""
   @State private var busy = false
   @State private var preview: BudgetBook?
+  @State private var confirmDiscard = false
   @State private var problem: String?
 
   var body: some View {
@@ -130,7 +131,7 @@ private struct BackupImportView: View {
         HStack {
           Text("Import backup").font(.editorial(28))
           Spacer()
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
         }
         Text(
           "Only open your own BudgetPuffin files. This creates an independent budget on this device. Reconnect banks and set up sharing separately."
@@ -142,15 +143,27 @@ private struct BackupImportView: View {
           LabeledContent("Card activity", value: String(preview.plan.charges.count))
           LabeledContent("Group ledgers", value: String(preview.ledgers.count))
           Button("Import this budget") {
-            guard session.screen == .start, !session.hasPersonalBook else {
-              problem = "A budget already exists on this device."
-              return
+            if session.pendingSetup.exists { confirmDiscard = true } else { install(preview) }
+          }.buttonStyle(.borderedProminent).disabled(busy)
+          .confirmationDialog(
+            "Discard unfinished bank setup?", isPresented: $confirmDiscard, titleVisibility: .visible
+          ) {
+            Button("Discard and import", role: .destructive) {
+              busy = true
+              Task {
+                defer { busy = false }
+                do {
+                  try await session.pendingSetup.discard(for: nil, vault: BankKeychain())
+                  install(preview)
+                } catch {
+                  problem = "Couldn’t discard bank setup. Unlock this device and retry."
+                }
+              }
             }
-            var book = preview
-            book.plan.advance(to: .now)
-            HouseholdSharing.pauseUpdates()
-            session.start(book)
-          }.buttonStyle(.borderedProminent)
+            Button("Keep setup", role: .cancel) {}
+          } message: {
+            Text("Importing replaces the unfinished setup. You’ll need a new token. Revoke the unused connection in SimpleFIN Bridge.")
+          }
         } else {
           Button("Choose encrypted file", systemImage: "folder") { choosing = true }
             .buttonStyle(.bordered).disabled(busy)
@@ -186,6 +199,7 @@ private struct BackupImportView: View {
     #if os(macOS)
       .frame(width: 480, height: 380)
     #endif
+    .interactiveDismissDisabled(busy)
     .fileImporter(isPresented: $choosing, allowedContentTypes: [.data]) { result in
       problem = nil
       busy = true
@@ -203,6 +217,17 @@ private struct BackupImportView: View {
         }
       }
     }
+  }
+
+  private func install(_ preview: BudgetBook) {
+    guard session.screen == .start, !session.hasPersonalBook else {
+      problem = "A budget already exists on this device."
+      return
+    }
+    var book = preview
+    book.plan.advance(to: .now)
+    HouseholdSharing.pauseUpdates()
+    session.start(book)
   }
 
   nonisolated private static func read(_ url: URL) async throws -> Data {

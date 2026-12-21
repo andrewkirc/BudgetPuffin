@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.0",
+    "changes": [
+      "Go back or reopen BudgetPuffin and continue bank setup on this device without entering another SimpleFIN token.",
+      "Review suggested account types, filter to accounts that need a decision and check your combined checking balance and card debt.",
+      "Create a credit card or link an existing one. BudgetPuffin remembers your choices, including accounts you skip."
+    ]
+  },
+  {
     "version": "0.4.0",
     "changes": [
       "Open Changelog in Settings to see what changed in this version and earlier releases, even when you’re offline."

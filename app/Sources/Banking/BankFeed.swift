@@ -20,6 +20,11 @@ struct BankAccount: Identifiable, Codable {
   let balance: Int
   let available: Int?
   let updated: Date
+  // Only normalized hints survive decoding. Older plans have no hint.
+  enum Kind: String, Codable {
+    case checking, savings, investment, loan, creditCard, unsupported
+  }
+  var reportedKind: Kind?
   var institution: String?
   var issue: String?
   var observedPending = false
@@ -68,6 +73,10 @@ struct CheckingMatch: Codable, Equatable {
   var key: String { CashSchedule.key(scheduleID: scheduleID, date: date) }
 }
 
+enum BankPreference: String, Codable {
+  case skip, savings, investment
+}
+
 struct BankFeed: Codable {
   var id = UUID()
   var linked = false
@@ -92,6 +101,19 @@ struct BankFeed: Codable {
   var loans: Set<String> { (loanAccounts ?? []).subtracting(mapping.keys) }
   mutating func setLoans(_ ids: Set<String>) {
     loanAccounts = ids.subtracting(mapping.keys)
+    for id in ids { savedPreferences?[id] = nil }
+  }
+
+  // Missing on older feeds. Keep scoped IDs across temporary discovery gaps.
+  private var savedPreferences: [String: BankPreference]?
+  var preferences: [String: BankPreference] {
+    let payments = loans
+    return (savedPreferences ?? [:]).filter { mapping[$0.key] == nil && !payments.contains($0.key) }
+  }
+
+  mutating func setPreferences(_ values: [String: BankPreference]) {
+    let payments = loans
+    savedPreferences = values.filter { mapping[$0.key] == nil && !payments.contains($0.key) }
   }
 
   var checkingLinked: Bool { linked && mapping.values.contains(.checking) }
@@ -172,6 +194,7 @@ struct BankFeed: Codable {
     mapping.removeAll()
     accounts.removeAll()
     loanAccounts = []
+    savedPreferences = nil
   }
 
   mutating func setMapping(_ proposed: [String: BankDestination]) -> Bool {
@@ -194,6 +217,7 @@ struct BankFeed: Codable {
     }
     mapping = proposed
     loanAccounts?.subtract(proposed.keys)
+    for id in proposed.keys { savedPreferences?[id] = nil }
     return true
   }
 

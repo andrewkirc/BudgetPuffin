@@ -10,6 +10,8 @@
 
 ## Operations and references
 
+- [Live SimpleFIN testing](simplefin-testing.md) — Reuse a developer's own Keychain connection across local worktrees
+
 - [Builds and releases](distribution.md) — Local packaging, CI workflows, signing, notarization and version releases
 - [Website and publishing](website.md) — Static site structure under `site/public/`, checks (`site/tests/test_site.py`) and GitHub Pages
 - [Screenshot gallery](screenshots.md) — Native macOS, iOS and iPadOS sample captures

@@ -153,8 +153,11 @@ actor BankKeychain: BankCredentials {
         let start = plan.wrappedValue.periodStart
         var window = plan.wrappedValue.feed.window(start: start, now: now)
         for _ in 0..<4 {
-          try Self.reserveRequest(for: &plan.wrappedValue.feed, now: now)
-          let batch = try await client.accounts(access, window: window, now: now)
+          let batch = try await client.accounts(access, window: window, now: now) { _ in
+            guard current(), plan.wrappedValue.feed.linked, plan.wrappedValue.feed.mapping == mapping
+            else { throw CancellationError() }
+            try Self.reserveRequest(for: &plan.wrappedValue.feed, now: .now)
+          }
           guard current(), plan.wrappedValue.feed.linked, plan.wrappedValue.feed.mapping == mapping
           else { return }
           plan.wrappedValue.receiveBank(batch, window: window, now: now)
@@ -174,6 +177,8 @@ actor BankKeychain: BankCredentials {
               ? "Choose the accounts to import in Activity."
               : count > 0 ? "Updated. Review \(count) entries in Activity." : "SimpleFIN refreshed."
         }
+      } catch is CancellationError {
+        return
       } catch {
         guard current() else { return }
         let error = error as? BankFailure ?? .network

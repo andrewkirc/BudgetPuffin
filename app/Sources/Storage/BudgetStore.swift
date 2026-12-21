@@ -111,6 +111,29 @@ final class BudgetStore {
     FileManager.default.fileExists(atPath: primary.path) || hasBackup
   }
 
+  private var bankSetup: URL { folder.appendingPathComponent("bank-setup.sealed") }
+  var hasBankSetup: Bool { FileManager.default.fileExists(atPath: bankSetup.path) }
+
+  func readBankSetup() throws -> Data? {
+    guard hasBankSetup else { return nil }
+    let box = try AES.GCM.SealedBox(combined: Data(contentsOf: bankSetup))
+    return try AES.GCM.open(box, using: unlockedKey(creating: false))
+  }
+
+  func writeBankSetup(_ data: Data?) throws {
+    if data == nil && !hasBankSetup { return }
+    try locked {
+      try checkRevision()
+      if let data {
+        let sealed = try AES.GCM.seal(data, using: unlockedKey(creating: !exists && !hasBankSetup))
+        guard let bytes = sealed.combined else { throw StoreError.invalidData }
+        try write(bytes, to: bankSetup)
+      } else if hasBankSetup {
+        try FileManager.default.removeItem(at: bankSetup)
+      }
+    }
+  }
+
   var hasBackup: Bool { FileManager.default.fileExists(atPath: backup.path) }
 
   private func unlockedKey(creating: Bool) throws -> SymmetricKey {
@@ -201,6 +224,7 @@ final class BudgetStore {
           try files.removeItem(at: url)
         }
       }
+      if hasBankSetup { try files.removeItem(at: bankSetup) }
       if hasBackup { try files.removeItem(at: backup) }
       if previous != nil { try files.removeItem(at: primary) }
       do {
