@@ -590,6 +590,33 @@ import Foundation
     plan.paymentDay[card] = 28
     receive([paid("card", 20_000, day(6, 2))], into: &plan)
     check(plan.nextPayment(for: card) == day(6, 28))
+    // Paid early, after this month's date has passed: the next date is paid too.
+    (plan, card) = home(owed: 0)
+    plan.paymentDay[card] = 5
+    plan.today = day(6, 28)
+    check(plan.nextPayment(for: card) == day(7, 5))
+    receive([paid("card", 62_000, day(6, 27)), paid("chk", 62_000, day(6, 27))], into: &plan)
+    check(plan.nextPayment(for: card) == day(8, 5))
+    // What was bought since is due then, not now.
+    plan.record(plan.newCharge(on: card, name: "Shoes", amount: 6_000, pending: true))
+    let due = AutomaticBudget.lookAhead(for: plan, through: day(8, 20)).flows.filter {
+      if case .card = $0.origin { return true } else { return false }
+    }
+    check(due.map(\.date) == [day(8, 5)] && due.map(\.amount) == [-6_000])
+    // A credit that turned out not to be a payment doesn't pay for the month.
+    (plan, card) = home(owed: 51_000)
+    plan.paymentDay[card] = 17
+    let credit = paid("card", 62_000, day(6, 14))
+    func next(_ status: BankRecord.Status) -> Date {
+      var plan = plan
+      plan.feed.records[credit.id] = BankRecord(
+        transaction: credit, destination: .card(card), status: status)
+      return plan.nextPayment(for: card)
+    }
+    check(next(.review) == day(7, 17))
+    for status in [BankRecord.Status.ignored, .superseded, .expired, .charge(UUID())] {
+      check(next(status) == day(6, 17))
+    }
   }
 
   // Bank rows settle the planned payment they belong to, whatever it's called now.

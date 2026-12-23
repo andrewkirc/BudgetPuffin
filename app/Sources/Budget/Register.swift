@@ -201,12 +201,12 @@ extension Register {
       func add(
         _ id: String, _ state: LedgerEntry.State, _ kind: LedgerEntry.Kind,
         _ source: LedgerEntry.Source, as name: String? = nil, note: String? = nil,
-        card: Card? = nil
+        card: Card? = nil, words: [String] = []
       ) {
         rows.append(
           LedgerEntry(
             id: id, date: max(today, flow.date), name: name ?? flow.name, amount: flow.amount,
-            state: state, kind: kind, source: source, note: note, card: card))
+            state: state, kind: kind, source: source, note: note, card: card, words: words))
       }
       let index = "row-\(flow.id)"
       let direction = flow.amount > 0 ? LedgerEntry.Kind.income : .bill
@@ -231,11 +231,11 @@ extension Register {
         add(
           "what-if", .simulated, .transfer, .transfer, as: "From savings",
           note: "What-if. No money moves.")
-      case .pending:
+      case .pending(let id):
         add(
-          index, .expected, flow.amount > 0 ? .income : .spending,
-          plan.pendingEntry(named: flow.name, amount: flow.amount).map { .bank($0) } ?? .none,
-          as: after("Pending · "), note: "Pending at your bank")
+          "pending-" + id, .expected, flow.amount > 0 ? .income : .spending, .bank(id),
+          as: after("Pending · "), note: "Pending at your bank",
+          words: plan.feed.records[id]?.transaction.words ?? [])
       case .schedule(let id, let date):
         add(
           CashSchedule.key(scheduleID: id, date: date), flow.cleared ? .cleared : .expected,
@@ -316,7 +316,7 @@ extension Register {
     let included = plan.useAvailable && plan.feed.checkingAvailable != nil
     return checking.filter { row in
       row.pending && row.amount > 0 && pool.contains(row.account) && !transfers.contains(row.id)
-        && !rows.contains { $0.amount == row.amount && $0.note == "Pending at your bank" }
+        && !rows.contains { $0.source == .bank(row.id) }
     }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }.map {
       LedgerEntry(
         id: "pending-" + $0.id, date: today, name: $0.title, amount: $0.amount, state: .expected,
