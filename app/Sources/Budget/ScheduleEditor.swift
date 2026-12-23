@@ -88,13 +88,19 @@ struct ScheduleEditor: View {
   @State private var changing: Occurrence?
   // Carries the savings account this pays into.
   @State private var saving: CashSchedule?
+  @State private var replaced = false
   @State private var confirming = false
   @FocusState private var nameFocused: Bool
   // The payment this edit starts from. Nil once every payment is settled.
   private let next: Date?
-  private let earliest: Date
+  private let status: PaymentStatus
+  // The first dates that don't land on another part of this series.
+  private let limits: (earliest: Date?, latest: Date?)
+  private let floor: Date
   // This series is over, and saving starts it again.
   private let over: Bool
+  // A one-time payment someone left out of the forecast.
+  private let skippedOnce: Bool
   // The part that takes over later, after an earlier "This and later".
   private let after: CashSchedule?
 
@@ -107,12 +113,24 @@ struct ScheduleEditor: View {
     let schedule = current ?? schedule
     original = schedule
     existing = current != nil
-    let open = current.map { plan.open($0, plan.paymentStatus).map(\.original) } ?? []
-    next = open.min()
-    // A one-time payment keeps its date. A series that's over offers a fresh start.
+    let once = schedule.rule.frequency == .once
+    let status = current == nil ? PaymentStatus() : plan.paymentStatus
+    self.status = status
+    let next = current.flatMap { plan.open($0, status).map(\.original).min() }
+    self.next = next
     after = plan.follower(of: schedule.id)
-    over = existing && open.isEmpty && schedule.rule.frequency != .once
-    let start = next ?? (over ? plan.today.plus(1) : schedule.rule.start)
+    over = existing && next == nil && !once
+    skippedOnce = existing && once
+      && (plan.skipped.contains(schedule.key(schedule.rule.start))
+        || schedule.exceptions.contains(schedule.rule.start))
+    let split = next ?? (once ? schedule.rule.start : nil)
+    let limits =
+      existing ? plan.startLimits(for: schedule, from: split, status) : (earliest: nil, latest: nil)
+    self.limits = limits
+    // A one-time payment keeps its date. A series that's over offers a fresh start.
+    let tomorrow = plan.today.plus(1)
+    let start = next ?? (over ? max(tomorrow, limits.earliest ?? tomorrow) : schedule.rule.start)
+    floor = min(plan.periodStart, start)
     let rule = existing && !over ? schedule.rule.starting(on: start) : schedule.rule
     let days = rule.landingDays
     let own = cal.component(.day, from: start)
@@ -138,19 +156,20 @@ struct ScheduleEditor: View {
       initialValue: end ?? min(plan.limit, cal.date(byAdding: .year, value: 1, to: start)!))
     // An overdue payment is expected to be unpaid. Ask about any other past date.
     _paid = State(initialValue: existing ? false : nil)
-    // Earlier payments are settled. A new date can't land among them.
-    let floor = min(plan.periodStart, start)
-    let fixed = existing ? plan.lastFixed(schedule, before: over ? nil : start) : nil
-    earliest = min(start, max(floor, fixed?.plus(1) ?? floor))
   }
 
   // MARK: Draft
 
   private var cents: Int? { parse(amount) }
-  private var latest: Date { max(date, after?.rule.start.plus(-1) ?? model.limit) }
+  private var earliest: Date { max(floor, limits.earliest ?? floor) }
+  private var latest: Date { limits.latest ?? max(date, model.limit) }
   private var cleanName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-  private var settledOnce: Bool { existing && next == nil && original.rule.frequency == .once }
-  private var pastDue: Bool { date < cal.startOfDay(for: model.today) && !settledOnce }
+  // Someone marked this one-time payment, or the bank shows it.
+  private var settledOnce: Bool {
+    let key = original.key(original.rule.start)
+    return existing && original.rule.frequency == .once && !skippedOnce
+      && (model.cleared.contains(key) || status.settled.contains(key))
+  }
   private var lands: Bool { frequency.months != nil || frequency == .twice }
   private var lastOfMonth: Bool { cal.component(.day, from: date.plus(1)) == 1 }
 
@@ -162,9 +181,10 @@ struct ScheduleEditor: View {
     schedule.rule.start = date
     schedule.rule.frequency = frequency
     let own = cal.component(.day, from: date)
+    // Once a year, only Feb 29 needs a day of its own.
+    let aims = frequency == .yearly ? day == 29 : frequency.months != nil
     schedule.rule.monthDays =
-      frequency == .twice
-      ? [day, otherDay].sorted() : frequency.months != nil && day != own ? [day] : nil
+      frequency == .twice ? [day, otherDay].sorted() : aims && day != own ? [day] : nil
     let stops = ends && frequency != .once
     schedule.rule.until = stops ? last : Rule.never
     schedule.rule.ends = stops
@@ -174,22 +194,38 @@ struct ScheduleEditor: View {
     return schedule
   }
 
-  // The budget as it would be after Save, for an honest preview.
-  private var preview: (plan: Plan, schedule: CashSchedule)? {
+  // The budget as it would be after Save, for an honest preview. It runs the forecast, so
+  // `body` makes one and hands it on.
+  private struct Preview {
+    let plan: Plan
+    let schedule: CashSchedule
+    let status: PaymentStatus
+    // Payments this edit puts before today that nobody has accounted for.
+    let past: [Occurrence]
+  }
+  private func preview(_ draft: CashSchedule) -> Preview? {
     var plan = model
-    let id = plan.saveSchedule(draft)
-    return plan.schedules.first { $0.id == id }.map { (plan, $0) }
+    guard let id = plan.saveSchedule(draft, status: status),
+      let schedule = plan.schedules.first(where: { $0.id == id })
+    else { return nil }
+    let status = plan.paymentStatus
+    return Preview(
+      plan: plan, schedule: schedule, status: status,
+      past: plan.unsettledPast(schedule, since: draft.rule.start, status))
   }
 
   private var duplicate: Bool {
     model.schedules.contains {
-      $0.id != original.id && $0.rule.name.caseInsensitiveCompare(cleanName) == .orderedSame
+      $0.id != original.id && $0.alone != true && $0.rule.name.caseInsensitiveCompare(cleanName) == .orderedSame
         && $0.rule.start == date && $0.rule.frequency == frequency
         && ($0.rule.amount > 0) == income
     }
   }
 
-  private var problem: String? {
+  private func problem(_ preview: Preview?) -> String? {
+    if let after, earliest > latest {
+      return "\(after.rule.name) already goes on from \(after.rule.start.brief). Edit that one."
+    }
     if cleanName.isEmpty { return "Add a name to save." }
     guard let cents else { return "Add an amount to save." }
     if cents <= 0 { return "Add an amount above zero to save." }
@@ -198,33 +234,41 @@ struct ScheduleEditor: View {
       return "Choose a last date on or after \(date.brief)."
     }
     if duplicate { return "You already have \(cleanName) on this date." }
-    if pastDue && paid == nil {
+    guard let preview else {
+      return "Choose a date from \(earliest.brief) to \(latest.brief)."
+    }
+    if !preview.past.isEmpty && paid == nil {
       return income ? "Tell us if you already received it." : "Tell us if it’s already paid."
     }
     return nil
   }
 
   var body: some View {
-    ScheduleSheet(
+    let draft = draft
+    let preview = preview(draft)
+    let problem = problem(preview)
+    return ScheduleSheet(
       title: existing ? (income ? "Edit income" : "Edit bill") : income ? "Add income" : "Add a bill",
-      action: existing ? "Save" : income ? "Add income" : "Add bill", problem: problem, save: save
+      action: existing ? "Save" : income ? "Add income" : "Add bill", problem: problem,
+      save: { if problem == nil { save(draft) } }
     ) {
       details
-      timing
-      if pastDue { alreadyPaid }
+      timing(draft)
+      if let preview, !preview.past.isEmpty { alreadyPaid(preview.past) }
       if existing {
-        if let preview, frequency != .once, next != nil { upcoming(preview.plan, preview.schedule) }
+        if let preview, frequency != .once, next != nil { upcoming(preview) }
         removal
       }
     }
     .onAppear { if !existing { nameFocused = true } }
     // Skipping or paying the next one from here moves the series on to the one after.
     .onChange(of: next) { _, date in if let date { follow(date) } }
-    .sheet(item: $changing) { item in
-      // Changing later payments replaces what this form is showing.
+    // Changing later payments replaces what this form is showing. Close it only once the
+    // sheet above has gone, or the system can drop this one's dismissal.
+    .sheet(item: $changing, onDismiss: { if replaced { dismiss() } }) { item in
       OccurrenceEditor(
         model: $model, notice: $notice, id: item.schedule, original: item.original,
-        onSeriesChange: { dismiss() })
+        onSeriesChange: { replaced = true })
     }
   }
 
@@ -249,11 +293,12 @@ struct ScheduleEditor: View {
     }
   }
 
-  private var timing: some View {
+  private func timing(_ draft: CashSchedule) -> some View {
     Section {
       DatePicker(
         frequency == .once ? (income ? "Arrives" : "Due") : income ? "Next payday" : "Next due",
-        selection: Binding(get: { date }, set: choose), in: earliest...latest,
+        selection: Binding(get: { date }, set: choose),
+        in: min(earliest, latest)...max(earliest, latest),
         displayedComponents: .date)
       Picker("Repeats", selection: $frequency) {
         ForEach(Frequency.allCases, id: \.self) { Text($0.title).tag($0) }
@@ -264,7 +309,7 @@ struct ScheduleEditor: View {
         }.pickerStyle(.menu)
       }
       // Jan 31 clamps by itself. Feb 28 can't say whether it means the 28th.
-      if lands && lastOfMonth && cal.component(.day, from: date) < 31 {
+      if lands && frequency != .yearly && lastOfMonth && cal.component(.day, from: date) < 31 {
         Toggle(
           "Always the last day of the month",
           isOn: Binding(
@@ -287,8 +332,8 @@ struct ScheduleEditor: View {
       }
     } footer: {
       VStack(alignment: .leading, spacing: 6) {
-        Text(draft.sentence).foregroundStyle(Color.primary)
-          .accessibilityLabel("Schedule. " + draft.sentence)
+        let sentence = draft.sentence
+        Text(sentence).foregroundStyle(Color.primary).accessibilityLabel("Schedule. " + sentence)
         if let after {
           Text(
             "From \(after.rule.start.brief) it’s \(abs(after.rule.amount).usd). Edit that one separately in Schedules."
@@ -298,7 +343,9 @@ struct ScheduleEditor: View {
         } else if let next, next > original.rule.start, frequency != .once {
           Text("Changes start with this payment. Earlier ones stay as they are.")
         }
-        if settledOnce {
+        if skippedOnce {
+          Text("This is skipped. Saving brings it back.")
+        } else if settledOnce {
           Text(
             "Already \(income ? "received" : "paid"). Changing it here corrects the record and never counts it twice."
           )
@@ -331,12 +378,7 @@ struct ScheduleEditor: View {
     last = max(last, next)
   }
 
-  private var alreadyPaid: some View {
-    let rows = preview.map { plan, schedule in
-      schedule.occurrences(through: model.today.plus(-1)).filter {
-        !plan.cleared.contains($0.key) && !plan.skipped.contains($0.key)
-      }
-    } ?? []
+  private func alreadyPaid(_ rows: [Occurrence]) -> some View {
     let dates = rows.map(\.date.brief).joined(separator: ", ")
     return Section {
       let question = income ? "Already received?" : "Already paid?"
@@ -347,7 +389,7 @@ struct ScheduleEditor: View {
         }.pickerStyle(.segmented).labelsHidden().fixedSize()
       }
     } header: {
-      Text(rows.count > 1 ? "\(dates) have passed" : "\(date.brief) has passed")
+      Text("\(dates) \(rows.count > 1 ? "have" : "has") passed")
     } footer: {
       if let paid {
         Text(
@@ -362,8 +404,9 @@ struct ScheduleEditor: View {
     }
   }
 
-  private func upcoming(_ plan: Plan, _ schedule: CashSchedule) -> some View {
-    let first = plan.open(schedule, plan.paymentStatus).map(\.original).min() ?? date
+  private func upcoming(_ preview: Preview) -> some View {
+    let (plan, schedule) = (preview.plan, preview.schedule)
+    let first = plan.open(schedule, preview.status).map(\.original).min() ?? date
     let rows = schedule.occurrences(through: model.limit).filter { $0.original >= first }.prefix(6)
     // Only a payment that's already saved can be changed on its own.
     let saved = model.schedules.first { $0.id == original.id }
@@ -372,13 +415,17 @@ struct ScheduleEditor: View {
     return Section {
       ForEach(rows) { row in
         let item = unchanged ? row : nil
+        let done = plan.cleared.contains(row.key) || preview.status.settled.contains(row.key)
+        let detail = [
+          done ? (income ? "Received" : "Paid") : nil, plan.changeDetail(schedule, row),
+        ].compactMap { $0 }.joined(separator: " · ")
         Button {
           changing = item
         } label: {
           HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
               Text(row.date.brief)
-              if let detail = plan.changeDetail(schedule, row) {
+              if !detail.isEmpty {
                 Text(detail).font(.callout).foregroundStyle(Color.subtle)
               }
             }
@@ -405,14 +452,17 @@ struct ScheduleEditor: View {
 
   private var removal: some View {
     let schedule = model.schedules.first { $0.id == original.id } ?? original
-    let kept = model.keptPayments(removing: schedule).count
-    let marked = model.cashHistory.filter { $0.id.hasPrefix(schedule.id.uuidString) }.count
-    let count = max(kept, marked)
-    let done = schedule.rule.amount > 0 ? "received" : "paid"
+    let kept = model.keptPayments(removing: schedule, status).count
     let leaves =
       next == nil
-      ? "" : (schedule.rule.frequency == .once ? "It leaves" : "Upcoming ones leave")
-        + " your forecast. "
+      ? nil : (schedule.rule.frequency == .once ? "It leaves" : "Upcoming ones leave")
+        + " your forecast."
+    let stays =
+      kept == 0
+      ? nil : kept == 1
+        ? "The one already counted stays in your totals."
+        : "The \(kept) already counted stay in your totals."
+    let effect = [leaves, stays].compactMap { $0 }
     return Section {
       Button("Remove \(schedule.rule.name)", role: .destructive) { confirming = true }
         .confirmationDialog(
@@ -424,21 +474,15 @@ struct ScheduleEditor: View {
             dismiss()
           }
         } message: {
-          Text(
-            count > 0
-              ? "\(leaves)\(count == 1 ? "The one" : "The \(count)") already \(done) \(count == 1 ? "stays" : "stay") in your totals."
-              : "\(leaves)Nothing is marked \(done), so your totals don’t lose a past payment."
-          )
+          Text(effect.isEmpty ? "Your totals don’t change." : effect.joined(separator: " "))
         }
     }
   }
 
-  private func save() {
-    guard problem == nil else { return }
-    let saved = draft
+  private func save(_ saved: CashSchedule) {
     var plan = model
-    let id = plan.saveSchedule(saved)
-    if pastDue && paid == true { plan.settlePast(id) }
+    guard let id = plan.saveSchedule(saved) else { return }
+    if paid == true { plan.settlePast(id, since: saved.rule.start) }
     model = plan
     let upcoming = plan.schedules.first { $0.id == id }.flatMap {
       plan.open($0, plan.paymentStatus).min { $0.date < $1.date }
@@ -457,6 +501,7 @@ struct OccurrenceEditor: View {
   let id: UUID
   let original: Date
   let onSeriesChange: () -> Void
+  private let status: PaymentStatus
   @Environment(\.dismiss) private var dismiss
   @State private var amount: String
   @State private var date: Date
@@ -472,6 +517,7 @@ struct OccurrenceEditor: View {
     self.id = id
     self.original = original
     self.onSeriesChange = onSeriesChange
+    status = model.wrappedValue.paymentStatus
     let item = model.wrappedValue.schedules.first { $0.id == id }?.occurrence(on: original)
     _amount = State(initialValue: raw(abs(item?.amount ?? 0)))
     _date = State(initialValue: item?.date ?? original)
@@ -483,14 +529,14 @@ struct OccurrenceEditor: View {
   var body: some View {
     if let schedule {
       let item = schedule.occurrence(on: original)
-      let paid = model.cleared.contains(item.key)
+      let paid = model.cleared.contains(item.key) || status.settled.contains(item.key)
       let skipped = model.skipped.contains(item.key) || schedule.exceptions.contains(original)
       ScheduleSheet(
         title: item.name,
         detail: "\(item.amount > 0 ? "Payday" : "Due") \(item.date.brief) · \(schedule.summary)",
         problem: paid || skipped ? nil : problem(item),
         save: paid || skipped
-          ? nil : { if hasLater(schedule) && moves(item) { choosing = true } else { saveOne(item) } }
+          ? nil : { if offersLater(schedule, item) { choosing = true } else { saveOne(item) } }
       ) {
         if paid || skipped {
           settled(schedule, item, paid: paid)
@@ -504,7 +550,7 @@ struct OccurrenceEditor: View {
         titleVisibility: .visible
       ) {
         Button("Only this one") { saveOne(item) }
-        Button("This and later") { saveLater(item) }
+        Button("This and later") { saveLater(schedule, item) }
       } message: {
         Text("Earlier ones stay as they are.")
       }
@@ -523,8 +569,13 @@ struct OccurrenceEditor: View {
       TextField("Note", text: $note, prompt: Text("Note (optional)"), axis: .vertical)
         .lineLimit(1...4)
     } footer: {
-      if let schedule, let detail = model.changeDetail(schedule, item, note: false) {
-        Text(detail + ".")
+      VStack(alignment: .leading, spacing: 6) {
+        if let schedule, let detail = model.changeDetail(schedule, item, note: false) {
+          Text(detail + ".")
+        }
+        if let schedule, moves(item), hasLater(schedule), !fits(schedule) {
+          Text("Only this one will change, because the new date passes another \(item.name) payment.")
+        }
       }
     }
   }
@@ -534,12 +585,11 @@ struct OccurrenceEditor: View {
     let ready = (parse(amount) ?? 0) > 0
     return Section {
       Button(income ? "Mark as received" : "Mark as paid", systemImage: "checkmark.circle") {
-        // Keep an amount typed just before this.
-        if changed(item) { apply(item) }
-        guard let latest = model.schedules.first(where: { $0.id == id }) else { return }
-        // A one-time payment takes its new date with it.
-        let due = latest.rule.frequency == .once ? latest.rule.start : original
-        model.clearCash(latest, date: due)
+        // Keep an amount typed just before this. A one-time payment takes its new date along.
+        guard let target = changed(item) ? apply(item) : item,
+          let latest = model.schedules.first(where: { $0.id == target.schedule })
+        else { return }
+        model.clearCash(latest, date: target.original)
         finish("\(item.name) marked \(income ? "received" : "paid").")
       }.disabled(!ready)
       Button("Skip this one", systemImage: "forward.end") {
@@ -566,11 +616,15 @@ struct OccurrenceEditor: View {
 
   @ViewBuilder
   private func settled(_ schedule: CashSchedule, _ item: Occurrence, paid: Bool) -> some View {
-    let matched = model.feed.checkingMatches.values.contains { $0.key == item.key }
+    let matched = model.feed.checkingMatches.first { $0.value.key == item.key }?.key
+    let found = status.matches.first { $0.schedule == id && $0.date == original }?.row
     let done = item.amount > 0 ? "received" : "paid"
     Section {
       let entry = model.cashHistory.first { $0.id == item.key }
-      LabeledContent("Amount", value: abs(entry?.amount ?? item.amount).usd).monospacedDigit()
+      let row = (matched ?? found).flatMap { model.feed.records[$0]?.transaction }
+      LabeledContent("Amount", value: abs(row?.amount ?? entry?.amount ?? item.amount).usd)
+        .monospacedDigit()
+      if let row { LabeledContent("Bank entry", value: "\(row.name) · \(row.date.brief)") }
       if let entry { LabeledContent("Marked \(done)", value: entry.date.brief) }
       if let note = item.note { LabeledContent("Note", value: note) }
       if !paid {
@@ -581,7 +635,7 @@ struct OccurrenceEditor: View {
           }
           finish("\(item.name) is back on \(item.date.brief).")
         }
-      } else if !matched {
+      } else if matched == nil && model.cleared.contains(item.key) {
         Button("Mark as not \(done)", systemImage: "arrow.uturn.backward") {
           model.undoCash(item.key)
           finish("\(item.name) is expected again.")
@@ -593,8 +647,10 @@ struct OccurrenceEditor: View {
         systemImage: paid ? "checkmark.circle.fill" : "forward.end.circle"
       ).foregroundStyle(paid ? Color.inkAccent : Color.subtle)
     } footer: {
-      if matched {
+      if matched != nil {
         Text("Matched to a bank entry. To change it, undo the match in Activity.")
+      } else if paid && !model.cleared.contains(item.key) {
+        Text("Your bank shows this as \(done), so it can’t be changed.")
       } else {
         Text(paid ? "Undo this first if you need to change it." : "It isn’t in your forecast.")
       }
@@ -621,19 +677,34 @@ struct OccurrenceEditor: View {
     schedule.rule.frequency != .once
       && schedule.rule.first(after: original).map { $0 <= schedule.rule.until } == true
   }
-  private func apply(_ item: Occurrence) {
+  // Later payments can only start again after the one before this and ahead of the part
+  // that follows.
+  private func fits(_ schedule: CashSchedule) -> Bool {
+    let limits = model.startLimits(for: schedule, from: original, status)
+    return date == schedule.usualDate(original)
+      || (date >= limits.earliest ?? date && date <= limits.latest ?? date)
+  }
+  // Going back to what the series says only concerns this one.
+  private func offersLater(_ schedule: CashSchedule, _ item: Occurrence) -> Bool {
+    let differs = signed(item) != schedule.rule.amount || date != schedule.usualDate(original)
+    return moves(item) && differs && hasLater(schedule) && fits(schedule)
+  }
+  @discardableResult
+  private func apply(_ item: Occurrence) -> Occurrence? {
     model.changeOccurrence(id, on: original, date: date, amount: signed(item), note: note)
   }
   private func saveOne(_ item: Occurrence) {
     apply(item)
     finish("\(item.name) changed for \(date.brief) only.")
   }
-  private func saveLater(_ item: Occurrence) {
-    model.changeLater(
-      id, from: original, date: date == item.date ? nil : date,
-      amount: signed(item) == item.amount ? nil : signed(item), note: note)
-    finish("\(item.name) changed from \(date.brief) on.")
+  // What the form shows becomes the series, even where it only differed this once.
+  private func saveLater(_ schedule: CashSchedule, _ item: Occurrence) {
+    let saved = model.changeLater(
+      id, from: original, date: date == schedule.usualDate(original) ? nil : date,
+      amount: signed(item) == schedule.rule.amount ? nil : signed(item), note: note)
+    guard saved != nil else { return }
     onSeriesChange()
+    finish("\(item.name) changed from \(date.brief) on.")
   }
   private func finish(_ message: String) {
     notice = message

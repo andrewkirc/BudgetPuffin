@@ -180,7 +180,8 @@ extension BudgetBackup {
         schedule.exceptions.allSatisfy(date) && validEdits(schedule)
           && (schedule.saveToBank?.utf8.count ?? 0) <= 2048
           && schedule.saveTo.map({ id in book.finances.accounts.contains { $0.id == id } }) != false
-      })
+      }),
+      p.schedules.reduce(0, { $0 + ($1.overrides?.count ?? 0) }) <= 5000, pastPayments(p) <= 100_000
     else { throw Problem.invalid }
 
     let charges = Dictionary(uniqueKeysWithValues: p.charges.map { ($0.id, $0) })
@@ -251,15 +252,22 @@ extension BudgetBackup {
     else { throw Problem.invalid }
   }
 
+  // Roughly how many payments came before today. The forecast goes through every one since
+  // each series began, so many series with a very old start could keep the app busy.
+  fileprivate static func pastPayments(_ p: Plan) -> Int {
+    (p.rules + p.schedules.map(\.rule)).reduce(0) { total, rule in
+      let days = min(rule.until, p.today).timeIntervalSince(rule.start) / 86400
+      return total + max(0, Int(days) / rule.frequency.cycle)
+    }
+  }
+
   fileprivate static func validEdits(_ schedule: CashSchedule) -> Bool {
-    let edits = schedule.overrides ?? [:]
-    return edits.count <= 5000
-      && edits.allSatisfy { key, edit in
-        guard let time = Int(key), String(time) == key else { return false }
-        return date(Date(timeIntervalSince1970: Double(time))) && edit.date.map(date) != false
-          && edit.amount.map({ (-999_999_999...999_999_999).contains($0) && $0 != 0 }) != false
-          && (edit.note?.count ?? 0) <= OccurrenceEdit.noteLimit
-      }
+    (schedule.overrides ?? [:]).allSatisfy { key, edit in
+      guard let time = Int(key), String(time) == key else { return false }
+      return date(Date(timeIntervalSince1970: Double(time))) && edit.date.map(date) != false
+        && edit.amount.map({ (-999_999_999...999_999_999).contains($0) && $0 != 0 }) != false
+        && (edit.note?.count ?? 0) <= OccurrenceEdit.noteLimit
+    }
   }
 
   fileprivate static func validLedger(_ ledger: Ledger) -> Bool {
