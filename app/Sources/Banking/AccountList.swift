@@ -196,6 +196,7 @@ struct AccountList: View {
         if let hint = model.hint(for: account) {
           Button("Use \(title(hint))") { model.choose(hint, for: account) }
             .buttonStyle(.bordered)
+            .accessibilityLabel("Use \(title(hint)) for \(account.label)")
         }
         Menu(model.hint(for: account) == nil ? "Choose a type" : "Something else") {
           types(account)
