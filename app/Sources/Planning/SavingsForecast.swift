@@ -203,7 +203,8 @@ extension Finances {
 
   // Months until the last selected person stops saving. Nil until an age is entered.
   func monthsToRetirement(owner: Int?) -> Int? {
-    let years = profiles.filter { (owner == nil || $0.key == owner) && $0.value.hasAge }
+    let years =
+      profiles.filter { (owner == nil || $0.key == owner) && $0.value.hasAge }
       .map { $0.value.stop - $0.value.age }.max() ?? 0
     return years > 0 ? min(60, years) * 12 : nil
   }

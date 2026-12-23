@@ -4,6 +4,11 @@ import SwiftUI
 func decimalText(_ n: Int, _ places: Int = 2) -> String {
   String(format: "%.*f", places, Double(n) / pow(10, Double(places)))
 }
+// 8.5%, 8.25% or 4%, without padding zeros.
+func rateText(_ points: Int) -> String {
+  (Double(points) / 100).formatted(
+    .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))) + "%"
+}
 struct Input: View {
   let title: String
   @Binding var n: Int
@@ -102,17 +107,23 @@ struct EditFooter: View {
   var valid: Bool
   var remove: () -> Void
   var save: () -> Void
+  var action = "Delete"
+  var question = "Delete this record?"
+  var explanation = "Its contents are deleted too."
   @Environment(\.dismiss) var dismiss
   @State var confirm = false
   var body: some View {
     HStack {
       if exists {
-        Button("Delete…", role: .destructive) { confirm = true }
-          .confirmationDialog("Delete this record and its contents?", isPresented: $confirm) {
-            Button("Delete", role: .destructive) {
+        // iPad shows the question and explanation only when both are asked for.
+        Button("\(action)…", role: .destructive) { confirm = true }
+          .confirmationDialog(question, isPresented: $confirm, titleVisibility: .visible) {
+            Button(action, role: .destructive) {
               remove()
               dismiss()
             }
+          } message: {
+            Text(explanation)
           }
       }
       Spacer()
@@ -121,95 +132,6 @@ struct EditFooter: View {
         save()
         dismiss()
       }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid)
-    }
-  }
-}
-
-struct AccountEditor: View {
-  @Binding var f: Finances
-  let people: [Member]
-  @State var a: Account
-
-  private var exists: Bool { f.accounts.contains { $0.id == a.id } }
-  private var valid: Bool {
-    !a.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-      && (a.kind != .cash || a.locked <= a.balance) && (a.holdings.isEmpty || a.kind.invested)
-      && a.holdings.allSatisfy {
-        !$0.symbol.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.units > 0
-      }
-  }
-
-  var body: some View {
-    let footer = EditFooter(
-      exists: exists, valid: valid,
-      remove: { f.accounts.removeAll { $0.id == a.id } },
-      save: {
-        if let i = f.accounts.firstIndex(where: { $0.id == a.id }) {
-          f.accounts[i] = a
-        } else {
-          f.accounts.append(a)
-        }
-      })
-    WealthSheet(
-      title: exists ? "Edit account" : (a.target > 0 ? "Add savings goal" : "Add account"),
-      footer: footer
-    ) {
-      TextField("Account or goal name", text: $a.name)
-      LabeledContent("Owner") {
-        Picker("Owner", selection: $a.owner) { ForEach(people) { Text($0.name).tag($0.id) } }
-          .labelsHidden().pickerStyle(.menu)
-      }
-      LabeledContent("Type") {
-        Picker("Type", selection: $a.kind) {
-          ForEach(AssetKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.labelsHidden().pickerStyle(.menu)
-      }
-      Input(a.holdings.isEmpty ? "Balance ($)" : "Additional balance ($)", $a.balance)
-      if a.kind == .cash {
-        Input("Set aside from emergency use ($)", $a.locked)
-        if a.locked > a.balance {
-          Text("Set-asides exceed the balance.").foregroundStyle(Color.coral)
-        }
-      }
-      Input("Savings target ($)", $a.target)
-      Text("A target of zero keeps the account out of Savings goals.")
-        .font(.callout).foregroundStyle(Color.subtle)
-      if a.kind.invested || !a.holdings.isEmpty { holdings }
-      Divider()
-      LabeledContent("Account total", value: a.value.usd).font(.headline).monospacedDigit()
-    }
-  }
-
-  private var holdings: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Divider()
-      HStack {
-        Text("Holdings").font(.headline)
-        Spacer()
-        Button("Add holding", systemImage: "plus") {
-          a.holdings.append(Holding(symbol: "", units: 0, price: 0))
-        }.disabled(!a.kind.invested)
-      }
-      Text(
-        a.kind.invested
-          ? "Enter a symbol and quantity for each holding. Prices are manual. Values add to the balance."
-          : "Remove holdings before changing the account type."
-      )
-      .font(.callout).foregroundStyle(Color.subtle)
-      ForEach($a.holdings) { $h in
-        let id = h.id
-        VStack(spacing: 10) {
-          HStack {
-            TextField("Symbol", text: $h.symbol)
-            Text(h.value.usd).monospacedDigit()
-            Button("Remove holding", systemImage: "minus.circle", role: .destructive) {
-              a.holdings.removeAll { $0.id == id }
-            }.labelStyle(.iconOnly)
-          }
-          Input("Units", $h.units, 6, 0...999_999_999_999)
-          Input("Price ($)", $h.price, 2, 0...99_999_999)
-        }.folio()
-      }
     }
   }
 }
@@ -232,7 +154,10 @@ struct DebtEditor: View {
         } else {
           f.debts.append(d)
         }
-      })
+      },
+      question: "Delete \(d.name)?",
+      explanation:
+        "This removes \(d.amount.usd) from what you owe here. Your real loan doesn’t change.")
     WealthSheet(title: d.card != nil ? d.name : (exists ? "Edit debt" : "Add debt"), footer: footer)
     {
       if d.card != nil {
@@ -243,9 +168,11 @@ struct DebtEditor: View {
         )
         .foregroundStyle(Color.subtle)
         TextField("Account name", text: $d.name)
-        LabeledContent("Owner") {
-          Picker("Owner", selection: $d.owner) { ForEach(people) { Text($0.name).tag($0.id) } }
-            .labelsHidden().pickerStyle(.menu)
+        if people.count > 1 {
+          LabeledContent("Owner") {
+            Picker("Owner", selection: $d.owner) { ForEach(people) { Text($0.name).tag($0.id) } }
+              .labelsHidden().pickerStyle(.menu)
+          }
         }
         Input("Outstanding ($)", $d.amount)
       }
@@ -255,10 +182,11 @@ struct DebtEditor: View {
       Input("Credit limit ($) · optional", $d.limit)
       Divider()
       if let result = d.payoff(d.payment + d.extra) {
-        Text("\(result.months) months · \(result.interest.usd) in interest").font(.headline)
+        Text("\(plural(result.months, "month")) · \(result.interest.usd) in interest").font(
+          .headline)
         if d.extra > 0, let base = d.payoff(d.payment) {
           Text(
-            "Saves \(base.months - result.months) months and \((base.interest - result.interest).usd) in interest."
+            "Saves \(plural(base.months - result.months, "month")) and \((base.interest - result.interest).usd) in interest."
           )
           .foregroundStyle(Color.inkAccent)
         }
@@ -275,14 +203,18 @@ extension Workspace {
   var selectedPeople: [Member] { p.members.filter { owner == nil || $0.id == owner } }
   func person(_ id: Int) -> String { p.members.first { $0.id == id }?.name ?? "Member" }
 
-  private func scope(_ title: String) -> some View {
+  // A picker with one person in it is only noise.
+  func scope(_ title: String) -> some View {
     HStack {
-      Text(title).font(compact ? .headline : .editorial(21))
+      Text(title).font(compact ? .headline : .editorial(21)).accessibilityAddTraits(.isHeader)
       Spacer()
-      Picker("View", selection: $owner) {
-        Text("Household").tag(nil as Int?)
-        ForEach(p.members) { Text($0.name).tag(Optional($0.id)) }
-      }.pickerStyle(.menu).labelsHidden().frame(maxWidth: compact ? 155 : 220, alignment: .trailing)
+      if !p.isSolo {
+        Picker("View", selection: $owner) {
+          Text("Household").tag(nil as Int?)
+          ForEach(p.members) { Text($0.name).tag(Optional($0.id)) }
+        }.pickerStyle(.menu).labelsHidden()
+          .frame(maxWidth: compact ? 155 : 220, alignment: .trailing)
+      }
     }
   }
 
@@ -290,170 +222,38 @@ extension Workspace {
     Text(text).font(.callout).foregroundStyle(Color.subtle).fixedSize(
       horizontal: false, vertical: true)
   }
-
-  @ViewBuilder var worthPage: some View {
-    let s = statement
-    VStack(alignment: .leading, spacing: 16) {
-      scope("Balance sheet")
-      Divider()
-      WealthMetrics(
-        (s.worth.usd, "Net worth", "After posted balances"),
-        (s.assets.usd, "Assets", "Includes property"),
-        (s.liabilities.usd, "Liabilities", "Includes mortgage"), warning: s.worth < 0)
-      if s.assets > 0 && s.liabilities >= 0 {
-        WealthTrack(
-          part: s.worth, total: s.assets, reserved: s.liabilities, reservedColor: .sea)
-        HStack {
-          Label("Net worth", systemImage: "circle.fill").foregroundStyle(Color.inkAccent)
-          Spacer()
-          Label(
-            "Debt · \(String(format: "%.1f", Double(s.liabilities) * 100 / Double(s.assets)))% of assets",
-            systemImage: "circle.fill"
-          )
-          .foregroundStyle(Color.coral)
-        }.font(.callout)
-      }
-      Divider()
-      WealthPair {
-        VStack(spacing: 9) {
-          line("Invested", s.invested.usd, true)
-          line("Home equity", (s.property - s.mortgage).usd)
-        }
-        VStack(spacing: 9) {
-          line("Loans and other debt", s.loans.usd)
-          line("Posted cards", s.cards.usd)
-        }
-      }
-      hint(
-        "The cardholder carries posted debt. Excludes \(s.pending.usd) pending, household tabs and event IOUs."
-      )
-    }.folio()
-
-    heading("Accounts", "Add account") {
-      edit = .account(Account(name: "", owner: owner ?? 0, kind: .cash))
-    }
-    let visible = AssetKind.allCases.filter { kind in
-      (kind == .cash && (owner == nil || owner == 0)) || s.accounts.contains { $0.kind == kind }
-    }
-    LazyVGrid(columns: panels, spacing: 18) {
-      ForEach(visible, id: \.self) { kind in
-        let rows = s.accounts.filter { $0.kind == kind }
-        let checking = kind == .cash && (owner == nil || owner == 0)
-        VStack(alignment: .leading, spacing: 7) {
-          line(kind.rawValue, (rows.reduce(checking ? s.checking : 0) { $0 + $1.value }).usd, true)
-            .foregroundStyle(Color.inkAccent).padding(.bottom, 5)
-          if checking {
-            accountRow(p.isDemo ? "Opening checking" : "Checking", person(0), s.checking, .budget)
-          }
-          ForEach(rows) { a in
-            let detail = ([person(a.owner)] + a.holdings.map(\.symbol)).joined(separator: " · ")
-            accountRow(
-              a.name,
-              detail + (a.kind == .cash && a.locked > 0 ? " · \(a.locked.usd) set aside" : ""),
-              a.value, .account(a))
-          }
-        }.folio()
-      }
-      VStack(alignment: .leading, spacing: 12) {
-        line("Property value", s.property.usd, true)
-        line("Mortgage outstanding", s.mortgage.usd)
-        Button("Review mortgage and ownership", systemImage: "house") { page = .mortgage }
-      }.folio()
-    }
-  }
-
-  @ViewBuilder private func accountRow(
-    _ name: String, _ detail: String, _ amount: Int, _ editor: Editor
-  ) -> some View {
-    Divider()
-    Button {
-      edit = editor
-    } label: {
-      HStack(spacing: 10) {
-        VStack(alignment: .leading, spacing: 3) {
-          Text(name).fontWeight(.medium)
-          hint(detail)
-        }
-        Spacer(minLength: 0)
-        Text(amount.usd).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
-        Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)
-      }
-      .frame(minHeight: 44).contentShape(Rectangle())
-    }.buttonStyle(.plain).accessibilityHint("Edit account").help("Edit \(name)")
-  }
-
-  @ViewBuilder var goalsPage: some View {
-    let s = statement
-    let n = finances.goalMonths
-    let target = s.goals.reduce(0) { $0 + $1.target }
-    let gap = s.gap(pooled: finances.pooled)
-    VStack(alignment: .leading, spacing: 16) {
-      scope("Savings pace")
-      Divider()
-      WealthMetrics(
-        (s.pace(n, pooled: finances.pooled).usd, "Save each month", "For \(n) months"),
-        (gap.usd, "Still needed", "Across \(s.goals.count) goals"),
-        (target.usd, "Targets", "Before returns"))
-      if target > 0 {
-        WealthTrack(part: target - gap, total: target)
-        line("Funded toward targets", (target - gap).usd)
-      }
-      Divider()
-      WealthPair {
-        Picker("Horizon in months", selection: $finances.goalMonths) {
-          ForEach([3, 6, 9, 12, 18], id: \.self) { Text("\($0) mo").tag($0) }
-        }.pickerStyle(.segmented).labelsHidden()
-        Toggle("Pool goal surpluses", isOn: $finances.pooled)
-      }
-      hint(
-        finances.pooled
-          ? "Excess above one target offsets other gaps here. Each account below still shows its own pace."
-          : "Each target stands alone. Accounts without targets stay out of the calculation. No transfers are scheduled."
-      )
-    }.folio()
-    heading("Account targets", "Add goal") {
-      edit = .account(Account(name: "", owner: owner ?? 0, kind: .cash, target: 100000))
-    }
-    VStack(alignment: .leading, spacing: 13) {
-      if s.goals.isEmpty { hint("Add a goal or set a target on an account in Net worth.") }
-      ForEach(s.goals) { a in
-        if a.id != s.goals.first?.id { Divider() }
-        Button {
-          edit = .account(a)
-        } label: {
-          VStack(alignment: .leading, spacing: 8) {
-            HStack {
-              VStack(alignment: .leading, spacing: 2) {
-                Text(a.name).font(.headline)
-                hint(person(a.owner))
-              }
-              Spacer()
-              if a.gap == 0 {
-                Label("Funded", systemImage: "checkmark.circle.fill").foregroundStyle(
-                  Color.inkAccent)
-              } else {
-                Text("\(a.pace(n).usd) / mo").fontWeight(.semibold)
-              }
-              Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)
-            }
-            WealthTrack(part: a.value, total: a.target)
-            HStack {
-              hint("\(a.value.usd) of \(a.target.usd)")
-              Spacer()
-              hint(a.value > a.target ? "\((a.value - a.target).usd) over" : "\(a.gap.usd) to go")
-                .multilineTextAlignment(.trailing)
-            }
-          }.monospacedDigit().contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityHint("Edit goal").help("Edit \(a.name)")
-      }
-    }.folio()
-  }
 }
 
 extension Workspace {
   @ViewBuilder var debtPage: some View {
     let s = statement
     let debts = finances.payoffDebts(p, owner: owner)
+    let mine = owner == nil || owner == 0
+    if debts.isEmpty {
+      if !p.isSolo { scope("Debt payoff") }
+      PuffinEmptyState(
+        title: "No debts to pay off",
+        message:
+          "Add a loan or card balance to see when it will be paid off and what a little extra each month saves."
+      ) {
+        VStack(spacing: 10) {
+          Button("Add debt") { newDebt() }.buttonStyle(.borderedProminent)
+          if mine && s.cards > 0 {
+            Button("Use my card balances · \(s.cards.usd)") { finances.modelCards = true }
+          }
+        }
+      }
+    } else {
+      debtPlan(debts, cards: mine ? s.cards : 0)
+    }
+    related([.mortgage, .worth])
+  }
+
+  private func newDebt() {
+    edit = .loan(Debt(name: "", owner: owner ?? 0, amount: 0, apr: 0, payment: 0))
+  }
+
+  @ViewBuilder private func debtPlan(_ debts: [Debt], cards: Int) -> some View {
     let results = debts.map { $0.payoff($0.payment + $0.extra) }
     let valid = results.allSatisfy { $0 != nil }
     let term = results.compactMap { $0?.months }.max() ?? 0
@@ -462,8 +262,11 @@ extension Workspace {
       scope("Payoff plan")
       Divider()
       WealthMetrics(
-        (total.usd, "Balances", "Excludes mortgage"),
-        (valid ? "\(term) mo" : "Review", "Time to clear", "Parallel payments"),
+        (total.usd, "You owe", "Without the mortgage"),
+        (
+          valid ? plural(term, "month") : "Not yet", "Paid off in",
+          valid ? "Paying all of them at once" : "Raise a payment below"
+        ),
         (
           valid ? results.reduce(0) { $0 + ($1?.interest ?? 0) }.usd : "—", "Interest",
           "With extra payments"
@@ -473,26 +276,25 @@ extension Workspace {
         let balances = (0..<term).map { i in
           schedules.reduce(0) { $0 + ($1.indices.contains(i) ? $1[i].left : 0) }
         }
-        Text("Outstanding principal").font(.headline)
+        Text("What’s left to pay").font(.headline)
         WealthChart(values: [total] + balances, monthly: true)
       }
-      if owner == nil || owner == 0 {
-        Toggle("Include posted cards (\(s.cards.usd))", isOn: $finances.modelCards)
+      if cards > 0 || (finances.modelCards && debts.contains { $0.card != nil }) {
+        Toggle("Include card balances (\(cards.usd))", isOn: $finances.modelCards)
+          .toggleStyle(.row)
       }
       hint(
-        "Assumes fixed APR, monthly interest and no new borrowing. Sample cards start at 0% and $200 a month. Projections leave Cash flow unchanged."
-      )
+        "Assumes the rate stays the same and you borrow nothing new."
+          + (p.isDemo ? " Sample cards start at 0% and $200 a month." : "")
+          + " This doesn’t change your Ledger.")
     }.folio()
-    heading("Loans and cards", "Add debt") {
-      edit = .loan(Debt(name: "", owner: owner ?? 0, amount: 0, apr: 0, payment: 0))
-    }
-    if debts.isEmpty { hint("Add a loan or a revolving account to compare payment options.") }
+    heading("Loans and cards", "Add debt") { newDebt() }
     LazyVGrid(columns: panels, spacing: 18) {
       ForEach(debts) { d in debtPanel(d) }
     }
   }
 
-  private var panels: [GridItem] {
+  var panels: [GridItem] {
     Array(
       repeating: GridItem(.flexible(), spacing: 18, alignment: .topLeading),
       count: twoColumns ? 2 : 1)
@@ -503,7 +305,7 @@ extension Workspace {
       HStack {
         VStack(alignment: .leading, spacing: 3) {
           Text(d.name).font(.headline)
-          hint("\(person(d.owner)) · \(decimalText(d.apr))% APR")
+          hint((p.isSolo ? "" : "\(person(d.owner)) · ") + "\(rateText(d.apr)) APR")
         }
         Spacer()
         Text(d.amount.usd).font(.headline).monospacedDigit()
@@ -518,10 +320,10 @@ extension Workspace {
       Divider()
       line("Monthly payment", "\(d.payment.usd) + \(d.extra.usd) extra")
       if let result = d.payoff(d.payment + d.extra) {
-        line("Payoff", "\(result.months) mo · \(result.interest.usd) interest")
+        line("Paid off in", "\(plural(result.months, "month")) · \(result.interest.usd) interest")
         if d.extra > 0, let base = d.payoff(d.payment) {
           Text(
-            "Saves \(base.months - result.months) months and \((base.interest - result.interest).usd) in interest."
+            "Saves \(plural(base.months - result.months, "month")) and \((base.interest - result.interest).usd) in interest."
           )
           .foregroundStyle(Color.inkAccent)
         }
@@ -560,7 +362,7 @@ extension Workspace {
 
   func length(_ months: Double?) -> String {
     guard let months else { return "—" }
-    return months >= 1200 ? "100+ yr" : String(format: "%.2f mo", months)
+    return months >= 1200 ? "100+ years" : String(format: "%.1f months", months)
   }
 
   @ViewBuilder var reservePage: some View {
@@ -569,85 +371,118 @@ extension Workspace {
     let basic = safety.runway(benefits: false)
     let full = safety.runway(benefits: true)
     wealthColumns {
-      VStack(alignment: .leading, spacing: 16) {
-        scope("If income stops")
-        Divider()
-        WealthMetrics(
-          (safety.cash.usd, "Cash left", "After reserves"),
-          (length(basic), "Runway", "No benefits"),
-          (length(full), "With benefits", "Limited by weeks"),
-          warning: safety.cash < 0)
-        if let basic, let full, full > 0 {
-          VStack(alignment: .leading, spacing: 8) {
-            let scale = max(6, Int(ceil(full)))
-            let core = Int((basic * 100).rounded())
-            WealthTrack(
-              part: core, total: scale * 100, reserved: Int((full * 100).rounded()) - core,
-              reservedColor: .sea)
-            HStack {
-              Label("Cash", systemImage: "circle.fill").foregroundStyle(Color.inkAccent)
-              Label("Benefits", systemImage: "circle.fill").foregroundStyle(Color.sea)
-              Spacer()
-              hint("\(scale) months")
-            }.font(.callout)
+      if safety.bills == 0 {
+        if !p.isSolo { scope("If income stops") }
+        PuffinEmptyState(
+          title: "How long would your savings last?",
+          message: "Enter what you have to pay each month. You’ll see how many months "
+            + (safety.cash > 0 ? "\(safety.cash.usd) would cover" : "you could cover")
+            + " without income."
+        ) {
+          if owner ?? 0 == 0 && p.monthlyBills > 0 {
+            Button("Use my recurring bills · \(p.monthlyBills.wholeUSD) a month") { useBills() }
+              .buttonStyle(.borderedProminent)
           }
         }
-        Divider()
-        line("Checking and cash accounts", s.cash.usd)
-        line("Set aside in Net worth", (s.cash - s.available).usd)
-        Toggle(
-          "Reserve posted cards and holds (\((s.cards + s.pending).usd))", isOn: $finances.holdCards
-        )
-        line("Monthly essentials", safety.bills.usd, true)
-        if safety.cash < 0 {
-          Text("Cash falls short by \((-safety.cash).usd).").foregroundStyle(Color.coral)
-        }
-        if selectedPeople.contains(where: { profile($0.id).wrappedValue.bills == 0 }) {
-          Text("Add essentials for each person to estimate full coverage.").foregroundStyle(
-            Color.coral)
-        }
-        hint(
-          "Cash excludes investments, retirement, vehicles, home equity and reimbursements. A savings goal only restricts cash when you enter a set-aside."
-        )
-        Button("Review cash accounts") { page = .worth }
-      }.folio()
+      } else {
+        VStack(alignment: .leading, spacing: 16) {
+          scope("If income stops")
+          Divider()
+          WealthMetrics(
+            (safety.cash.usd, "Cash you could use", "After card balances"),
+            (length(basic), "Would last", "Without benefits"),
+            (length(full), "With benefits", "While they last"),
+            warning: safety.cash < 0)
+          if let basic, let full, full > 0 {
+            VStack(alignment: .leading, spacing: 8) {
+              let scale = max(6, Int(ceil(full)))
+              let core = Int((basic * 100).rounded())
+              WealthTrack(
+                part: core, total: scale * 100, reserved: Int((full * 100).rounded()) - core,
+                reservedColor: .sea)
+              HStack {
+                Label("Cash", systemImage: "circle.fill").foregroundStyle(Color.inkAccent)
+                Label("Benefits", systemImage: "circle.fill").foregroundStyle(Color.sea)
+                Spacer()
+                hint("\(scale) months")
+              }.font(.callout)
+            }
+          }
+          Divider()
+          line("Checking and cash accounts", s.cash.usd)
+          line("Kept out of the emergency fund", (s.cash - s.available).usd)
+          Toggle(
+            "Pay off cards first (\((s.cards + s.pending).usd))", isOn: $finances.holdCards
+          ).toggleStyle(.row)
+          line("Monthly essentials", safety.bills.usd, true)
+          if safety.cash < 0 {
+            Text("Cash falls short by \((-safety.cash).usd).").foregroundStyle(Color.coral)
+          }
+          if selectedPeople.contains(where: { profile($0.id).wrappedValue.bills == 0 }) {
+            hint("Someone here has no essentials entered, so this may be too hopeful.")
+          }
+          hint(
+            "Counts checking and savings only. A goal’s money counts too, unless you keep it out in the account’s options."
+          )
+        }.folio()
 
-      VStack(alignment: .leading, spacing: 14) {
-        Text("Monthly cash without income").font(.editorial(21))
-        monthlyOptions([3, 6, 9, 12]) { max(0, safety.cash) / $0 }
-      }.folio()
-
+        VStack(alignment: .leading, spacing: 14) {
+          Text("Monthly cash without income").font(.editorial(21))
+          monthlyOptions([3, 6, 9, 12]) { max(0, safety.cash) / $0 }
+        }.folio()
+      }
     } aside: {
       VStack(alignment: .leading, spacing: 14) {
-        Text("Runway assumptions").font(.editorial(21))
-        hint(
-          "Include loan payments in essentials. Prepayments reduce bills for the months covered. Benefits are spread across months until the week limit."
-        )
-        WealthPair {
-          Input("Prepaid home bill ($)", $finances.mortgagePrepaid)
-          Input("Months covered", $finances.mortgageMonths, 0, 0...120)
-        }
-        hint("Home prepayments follow ownership. Other prepaid amounts apply individually.")
+        Text("What you’d have to pay").font(.editorial(21))
+        hint("Rent or mortgage, food, utilities, insurance and loan payments.")
         ForEach(selectedPeople) { m in
           let b = profile(m.id)
           Divider()
-          Text(m.name).font(.headline)
+          if !p.isSolo { Text(m.name).font(.headline) }
           Input("Monthly essentials ($)", b.bills)
+          if m.id == 0 && p.monthlyBills > 0 && b.wrappedValue.bills != p.monthlyBills
+            && safety.bills > 0
+          {
+            Button("Use my recurring bills · \(p.monthlyBills.wholeUSD)") { useBills() }
+              .buttonStyle(.borderless)
+          }
           WealthPair {
             Input("Weekly benefit ($)", b.weekly)
             Input("Weeks", b.weeks, 0, 0...104)
           }
           WealthPair {
-            Input("Other prepaid bill ($)", b.prepaid)
+            Input("Bill paid ahead ($)", b.prepaid)
             Input("Months covered", b.prepaidMonths, 0, 0...120)
           }
         }
+        Divider()
+        WealthPair {
+          Input("Home payment paid ahead ($)", $finances.mortgagePrepaid)
+          Input("Months covered", $finances.mortgageMonths, 0, 0...120)
+        }
+        hint(
+          "Bills paid ahead lower your costs for those months. Benefits, such as unemployment, are spread evenly until the weeks run out."
+            + (p.isSolo ? "" : " The home payment is split by ownership."))
       }.folio()
+    }
+    related([.worth, .goals])
+  }
+
+  private func useBills() {
+    change("Essentials filled in from your recurring bills.") {
+      profile(0).wrappedValue.bills = p.monthlyBills
     }
   }
 }
 
 extension Workspace {
+  private var homePicker: some View {
+    Picker("Property", selection: $secondHome) {
+      Text("Current home").tag(false)
+      Text("Second home").tag(true)
+    }.pickerStyle(.segmented).labelsHidden()
+  }
+
   @ViewBuilder var mortgagePage: some View {
     let binding = secondHome ? $finances.second : $finances.home
     let h = binding.wrappedValue
@@ -656,43 +491,51 @@ extension Workspace {
     let base = h.loan.schedule(h.payment, term: h.months)
     let term = max(1, (h.months + 11) / 12)
     let equity = (0...term).map { h.equity(at: $0, schedule: rows) }
+    let empty = h.value == 0 && h.loan.amount == 0
     wealthColumns {
-      VStack(alignment: .leading, spacing: 16) {
-        WealthPair {
-          Text("Property equity").font(.editorial(21)).frame(
-            maxWidth: .infinity, alignment: .leading)
-          Picker("Property", selection: $secondHome) {
-            Text("Current home").tag(false)
-            Text("Second home").tag(true)
-          }.pickerStyle(.segmented).labelsHidden()
-        }
-        Divider()
-        WealthMetrics(
-          (
-            h.equity.usd, "Equity today",
-            h.value > 0
-              ? "\(String(format:"%.1f",100 * Double(h.equity) / Double(h.value)))% owned"
-              : "No market value"
-          ),
-          (
-            (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Monthly payment",
-            "Principal and interest"
-          ),
-          (total.usd, "Total interest", "\(rows.count) payments left"), warning: h.equity < 0)
-        Text("Projected equity").font(.headline)
-        WealthChart(values: equity, year: p.year)
-        if h.loan.extra > 0 {
-          Text(
-            "Extra payments save \(base.count - rows.count) months and \((base.reduce(0) { $0 + $1.interest } - total).usd) in interest."
+      if empty {
+        homePicker
+        PuffinEmptyState(
+          title: secondHome ? "Thinking about another home?" : "How much of your home is yours?",
+          message: secondHome
+            ? "Enter its price and loan to compare payments and equity. It stays out of your net worth."
+            : "Enter what your home is worth and what you owe. You’ll see your equity grow and what extra payments save."
+        ) {}
+      } else {
+        VStack(alignment: .leading, spacing: 16) {
+          WealthPair {
+            Text("Property equity").font(.editorial(21)).frame(
+              maxWidth: .infinity, alignment: .leading)
+            homePicker
+          }
+          Divider()
+          WealthMetrics(
+            (
+              h.equity.usd, "Equity today",
+              h.value > 0
+                ? "\(String(format:"%.1f",100 * Double(h.equity) / Double(h.value)))% owned"
+                : "No market value"
+            ),
+            (
+              (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Monthly payment",
+              "Principal and interest"
+            ),
+            (total.usd, "Total interest", "\(rows.count) payments left"), warning: h.equity < 0)
+          Text("Projected equity").font(.headline)
+          WealthChart(values: equity, year: p.year)
+          if h.loan.extra > 0 {
+            Text(
+              "Extra payments save \(plural(base.count - rows.count, "month")) and \((base.reduce(0) { $0 + $1.interest } - total).usd) in interest."
+            )
+            .foregroundStyle(Color.inkAccent)
+          }
+          hint(
+            secondHome
+              ? "Only a comparison. This home stays out of your net worth."
+              : "This home counts toward your net worth. The payment leaves out taxes and insurance."
           )
-          .foregroundStyle(Color.inkAccent)
-        }
-        hint(
-          secondHome
-            ? "This purchase scenario stays out of Net worth and Retirement."
-            : "This home counts toward Net worth and Retirement. Payments use current principal and remaining term, excluding taxes and insurance."
-        )
-      }.folio()
+        }.folio()
+      }
     } aside: {
       VStack(alignment: .leading, spacing: 14) {
         Text("Loan terms").font(.editorial(21))
@@ -724,112 +567,194 @@ extension Workspace {
         }
       }.id(secondHome).folio()
     }
-    VStack(alignment: .leading, spacing: 14) {
-      Text("Annual payments and equity").font(.editorial(21))
-      hint(
-        "Equity at each anniversary. Payment totals use the actual months left, including a short final year."
-      )
-      AnnualTable(
-        headings: ["Year", "Months", "Principal", "Interest", "Loan left", "Equity"],
-        rows: (1...term).map { y in
-          let slice = rows.dropFirst((y - 1) * 12).prefix(12)
-          let principal = slice.reduce(0) { $0 + $1.principal }
-          let interest = slice.reduce(0) { $0 + $1.interest }
-          return [
-            String(p.year + y), String(slice.count), principal.usd, interest.usd,
-            (slice.last?.left ?? 0).usd, equity[y].usd,
-          ]
-        })
-    }.folio()
+    if !empty {
+      VStack(alignment: .leading, spacing: 14) {
+        Text("Annual payments and equity").font(.editorial(21))
+        hint(
+          "Equity at each anniversary. Payment totals use the actual months left, including a short final year."
+        )
+        AnnualTable(
+          headings: ["Year", "Months", "Principal", "Interest", "Loan left", "Equity"],
+          rows: (1...term).map { y in
+            let slice = rows.dropFirst((y - 1) * 12).prefix(12)
+            let principal = slice.reduce(0) { $0 + $1.principal }
+            let interest = slice.reduce(0) { $0 + $1.interest }
+            return [
+              String(p.year + y), String(slice.count), principal.usd, interest.usd,
+              (slice.last?.left ?? 0).usd, equity[y].wholeUSD,
+            ]
+          })
+      }.folio()
+    }
+    related([.debt, .worth])
+  }
+
+  // A placeholder age isn't an answer. Remember that someone entered one.
+  private func age(_ id: Int, _ value: WritableKeyPath<Profile, Int>) -> Binding<Int> {
+    let b = profile(id)
+    return Binding(
+      get: { b.wrappedValue[keyPath: value] },
+      set: {
+        var next = b.wrappedValue
+        next[keyPath: value] = $0
+        next.ageConfirmed = true
+        b.wrappedValue = next
+      })
   }
 
   @ViewBuilder var retirementPage: some View {
-    let main = finances.projection(owner: owner, rate: finances.rate)
-    let alt = finances.projection(owner: owner, rate: finances.alternative)
-    let last = main[finances.years]
+    let empty =
+      statement.invested == 0 && finances.windfall == 0
+      && selectedPeople.allSatisfy { profile($0.id).wrappedValue.monthly == 0 }
+      && finances.unassignedDeposit(p, owner: owner) == 0
+      && finances.outlook(p, owner: owner, scope: .investments, months: 12).added[12] == 0
     wealthColumns {
-      VStack(alignment: .leading, spacing: 16) {
-        scope("Portfolio outlook")
-        Divider()
-        WealthMetrics(
-          (
-            last.portfolio.usd, "Portfolio in \(String(p.year + last.id))",
-            "At \(decimalText(finances.rate))%"
-          ),
-          (last.real.usd, "Today’s dollars", "After inflation"),
-          (alt[last.id].portfolio.usd, "Alternative", "At \(decimalText(finances.alternative))%"),
-          warning: last.portfolio < 0)
-        WealthChart(values: main.map(\.portfolio), comparison: alt.map(\.portfolio), year: p.year)
-        hint(
-          "Starts with \(statement.invested.usd) invested. Deposits occur at the start of each month until the stop age. Returns compound monthly. Excludes withdrawals and taxes."
-        )
-        if last.overflow || alt[last.id].overflow {
-          Text(
-            "Projection exceeds the $10 quadrillion display limit. Reduce the return or time horizon."
-          )
-          .foregroundStyle(Color.coral)
+      if empty {
+        if !p.isSolo { scope("Retirement") }
+        PuffinEmptyState(
+          title: "What could retirement look like?",
+          message:
+            "Enter your age and what you put away each month below, or add an investment account."
+        ) {
+          Button("Add investment account") {
+            edit = .account(Account(name: "", owner: owner ?? 0, kind: .retirement))
+          }.buttonStyle(.borderedProminent)
         }
-        if main.contains(where: { $0.portfolio < 0 }) || alt.contains(where: { $0.portfolio < 0 }) {
-          Text(
-            "A planned cost exceeds the portfolio. The shortfall carries forward without interest."
-          )
-          .foregroundStyle(Color.coral)
-        }
-      }.folio()
+      } else {
+        retirementOutlook
+      }
+      retirementDeposits
     } aside: {
-      VStack(alignment: .leading, spacing: 14) {
-        Text("Assumptions").font(.editorial(21))
-        WealthPair {
-          Input("Base return (%)", $finances.rate, 2, -2000...2000)
-          Input("Alternative (%)", $finances.alternative, 2, -2000...2000)
-        }
-        WealthPair {
-          Input("Inflation (%)", $finances.inflation, 2, 0...2000)
-          Input("Years ahead (1–60)", $finances.years, 0, 1...60)
-        }
-        Divider()
-        Text("One-time household adjustment").font(.headline)
-        WealthPair {
-          Input("Cost ($)", $finances.cost)
-          Input("Windfall ($)", $finances.windfall)
-        }
-        Input("Years from now", $finances.eventYear, 0, 1...60)
-        hint(
-          finances.eventYear > finances.years
-            ? "This adjustment falls outside the projection."
-            : "Split equally at the start of \(String(p.year + finances.eventYear)).")
-      }.folio()
+      retirementAssumptions
     }
+    if !empty { retirementTable }
+    related([.worth, .goals, .reserves])
+  }
+
+  @ViewBuilder private var retirementOutlook: some View {
+    let months = finances.years * 12
+    let base = finances.outlook(p, owner: owner, scope: .investments, months: months)
+    let other = finances.outlook(
+      p, owner: owner, scope: .investments, months: months, rate: finances.alternative)
+    let last = finances.projection(p, owner: owner)[finances.years]
+    let own = finances.accounts.contains {
+      $0.kind.invested && $0.yearlyReturn != nil && (owner == nil || $0.owner == owner)
+    }
+    VStack(alignment: .leading, spacing: 16) {
+      scope("Retirement savings")
+      Divider()
+      WealthMetrics(
+        (
+          last.portfolio.wholeUSD, "In \(String(p.year + last.id))",
+          own ? "At each account’s return" : "At \(rateText(finances.rate)) a year"
+        ),
+        (last.real.wholeUSD, "In today’s dollars", "After inflation"),
+        (
+          other.balances[months].wholeUSD, "Comparison",
+          "At \(rateText(finances.alternative)) a year"
+        ),
+        warning: last.portfolio < 0)
+      SavingsChart(
+        past: finances.timeline(owner: owner, scope: .investments, today: p.today),
+        outlook: base, alternative: other, today: cal.startOfDay(for: p.today),
+        alternativeName: "At \(rateText(finances.alternative))"
+      ).id("\(months)-\(owner ?? -1)")
+      Text(
+        base.sentence(
+          at: months, when: "In \(plural(finances.years, "year"))",
+          who: p.isSolo || owner == 0
+            ? "you add" : owner == nil ? "together you add" : "\(person(owner!)) adds")
+      ).font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+      hint(
+        "Deposits go in at the start of each month until the age you chose. A return of \(rateText(finances.rate)) means exactly that after a full year. Leaves out withdrawals and taxes."
+      )
+      if base.overflow != nil || other.overflow != nil {
+        Text("These amounts are too large to show. Lower the return or the number of years.")
+          .foregroundStyle(Color.coral)
+      }
+      if (base.balances + other.balances).contains(where: { $0 < 0 }) {
+        Text("The one-time cost is more than you’ll have by then.").foregroundStyle(Color.coral)
+      }
+    }.folio()
+  }
+
+  private var retirementDeposits: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Text("Monthly contributions").font(.editorial(21))
+      Text("Monthly deposits").font(.editorial(21)).accessibilityAddTraits(.isHeader)
       ForEach(selectedPeople) { m in
         let b = profile(m.id)
-        Divider()
-        Text(m.name).font(.headline)
-        WealthPair {
-          Input("Age now", b.age, 0, 0...110)
-          Input("Stop saving at", b.stop, 0, 0...110)
+        let known = finances.accounts.filter { $0.owner == m.id && $0.kind.invested }
+          .reduce(0) { $0 + finances.contributions(to: $1, p).regular(in: 1) }
+        if !p.isSolo {
+          Divider()
+          Text(m.name).font(.headline)
         }
         WealthPair {
-          Input("Monthly deposit ($)", b.monthly, 2, 0...9_999_999)
-          Input("Annual change (%)", b.raise, 2, -10000...1000)
+          Input("Age now", age(m.id, \.age), 0, 0...110)
+          Input("Stop saving at", age(m.id, \.stop), 0, 0...110)
+        }
+        WealthPair {
+          Input("Into investments each month ($)", b.monthly, 2, 0...9_999_999)
+          Input("Raise it each year (%)", b.raise, 2, -10000...1000)
+        }
+        if known > 0 {
+          hint(
+            b.wrappedValue.monthly > known
+              ? "\(known.wholeUSD) of this already goes into accounts on your Savings page. It counts once."
+              : "The forecast uses the \(known.wholeUSD) a month going into accounts on your Savings page."
+          )
         }
       }
     }.folio()
-    VStack(alignment: .leading, spacing: 14) {
-      Text("Portfolio and home equity").font(.editorial(21))
-      line(
-        "Base plus home in \(String(p.year + last.id))", (last.portfolio + last.equity).usd, true)
+  }
+
+  private var retirementAssumptions: some View {
+    let arrives = cal.date(byAdding: .year, value: finances.eventYear, to: p.today) ?? p.today
+    return VStack(alignment: .leading, spacing: 14) {
+      Text("Assumptions").font(.editorial(21)).accessibilityAddTraits(.isHeader)
+      WealthPair {
+        Input("Yearly return (%)", $finances.rate, 2, -2000...2000)
+        Input("Compare with (%)", $finances.alternative, 2, -2000...2000)
+      }
+      WealthPair {
+        Input("Inflation (%)", $finances.inflation, 2, 0...2000)
+        Input("Years ahead (1–60)", $finances.years, 0, 1...60)
+      }
+      Divider()
+      Text("One-time money").font(.headline)
+      WealthPair {
+        Input("Cost ($)", $finances.cost)
+        Input("Windfall ($)", $finances.windfall)
+      }
+      Input("Years from now", $finances.eventYear, 0, 1...60)
       hint(
-        "Nominal value including future equity in the current home. Excludes cash, vehicles, other debts and the second home."
-      )
+        finances.eventYear > finances.years
+          ? "This is after the last year shown."
+          : "Counted in \(arrives.formatted(.dateTime.month(.wide).year())), after \(plural(finances.eventYear, "full year"))."
+            + (p.isSolo ? "" : " Split equally between everyone."))
+    }.folio()
+  }
+
+  @ViewBuilder private var retirementTable: some View {
+    let main = finances.projection(p, owner: owner)
+    let alt = finances.projection(p, owner: owner, rate: finances.alternative)
+    let last = main[finances.years]
+    let home = main.contains { $0.equity != 0 }
+    VStack(alignment: .leading, spacing: 14) {
+      Text("Year by year").font(.editorial(21)).accessibilityAddTraits(.isHeader)
+      if home {
+        line(
+          "With your home in \(String(p.year + last.id))", (last.portfolio + last.equity).wholeUSD,
+          true)
+        hint("Adds the equity in your current home. Leaves out cash, vehicles and debts.")
+      }
       AnnualTable(
-        headings: ["Year", "Base", "Alternative", "Home equity", "Base + home"],
+        headings: ["Year", "Investments", "At \(rateText(finances.alternative))"]
+          + (home ? ["Home equity", "With home"] : ["In today’s dollars"]),
         rows: main.map { pt in
-          [
-            String(p.year + pt.id), pt.portfolio.usd, alt[pt.id].portfolio.usd,
-            pt.equity.usd, (pt.portfolio + pt.equity).usd,
-          ]
+          [String(p.year + pt.id), pt.portfolio.wholeUSD, alt[pt.id].portfolio.wholeUSD]
+            + (home
+              ? [pt.equity.wholeUSD, (pt.portfolio + pt.equity).wholeUSD] : [pt.real.wholeUSD])
         })
     }.folio()
   }

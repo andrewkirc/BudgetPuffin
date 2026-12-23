@@ -67,7 +67,7 @@ A coastal field guide for a daily money decision. The first spread pairs a spend
 
 ## Colors
 
-Green marks spendable money and actions. Amber means money already spoken for: holds, planned costs and reserves. Coral is only for problems, such as a shortfall, an overdue bill or an error. Sea blue marks a second series or a helpful extra, such as an alternative return or a benefit. Pair every state with words, amounts or symbols. Use the adaptive colors in [Coast.swift](../app/Sources/App/Coast.swift) for both appearances. A second series uses a dashed line for distinction without color.
+Green marks spendable money and actions. Amber means money already spoken for: holds, planned costs and reserves. Coral is only for problems, such as a shortfall, an overdue bill or an error. Sea blue marks a second series or a helpful extra, such as an alternative return or a benefit. Pair every state with words, amounts or symbols. Use the adaptive colors in [Coast.swift](../app/Sources/App/Coast.swift) for both appearances. A second series uses a dashed line for distinction without color. On savings charts a solid line is recorded, a dashed line is a forecast and a dotted line is a comparison.
 
 ## Typography
 

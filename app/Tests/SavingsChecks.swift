@@ -12,6 +12,7 @@ import Foundation
     matchedTransfers()
     postedTransfers()
     linkedDestination()
+    try reconnects()
     bankAccounts()
     goals()
     sentences()
@@ -271,6 +272,8 @@ import Foundation
     precondition(book.finances.accounts[0].balance == 124_900)
     after(&book) { $0.plan.undoCash($0.plan.schedules[0].key(day(1, 10))) }
     precondition(book.finances.accounts[0].balance == 124_900, "Nothing was added for this one")
+    clear()
+    precondition(book.finances.accounts[0].balance == 124_900, "And nothing is added again")
     // Skipping a cleared payment takes the money back out.
     let second = book.plan.schedules[0].key(day(2, 10))
     after(&book) {
@@ -445,6 +448,104 @@ import Foundation
     precondition(book.finances.accounts[0].balance == 141_000)
   }
 
+  // Undo and clear must agree on both sides of a transfer, whatever happened between.
+  static func reconnects() throws {
+    func worth(_ book: BudgetBook) -> Int { book.finances.summary(book.plan, owner: nil).worth }
+    var book = linked([])
+    after(&book) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    after(&book) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
+    let opening = worth(book)
+    let key = book.plan.schedules[0].key(day(1, 10))
+    func clear(_ book: inout BudgetBook) {
+      after(&book) { $0.plan.clearCash($0.plan.schedules[0], date: day(1, 10)) }
+    }
+    func undo(_ book: inout BudgetBook) { after(&book) { $0.plan.undoCash(key) } }
+    after(&book) { $0.plan.advance(to: day(1, 10)) }
+    clear(&book)
+    post(&book, "a", -40_000, day(1, 10), checking: 160_000)
+    precondition(book.finances.accounts[0].balance == 140_000 && worth(book) == opening)
+
+    // Disconnecting moves nothing. Undo then returns the money to checking, so it
+    // has to leave savings, even though the bank's entry is still in the list.
+    after(&book) { $0.plan.unlinkBank() }
+    precondition(book.finances.accounts[0].balance == 140_000 && worth(book) == opening)
+    undo(&book)
+    precondition(book.plan.currentChecking == 200_000)
+    precondition(book.finances.accounts[0].balance == 100_000 && worth(book) == opening)
+    clear(&book)
+    precondition(book.finances.accounts[0].balance == 140_000 && worth(book) == opening)
+
+    // The same after editing the balance, a backup and a restore.
+    after(&book) { $0.finances.accounts[0].balance = 150_000 }
+    let backup = try BudgetBackup(book: book)
+    book = try BudgetBackup.open(backup.file, code: backup.code)
+    precondition(book.finances.accounts[0].balance == 150_000 && worth(book) == opening + 10_000)
+    undo(&book)
+    precondition(book.finances.accounts[0].balance == 110_000 && worth(book) == opening + 10_000)
+    clear(&book)
+    precondition(book.finances.accounts[0].balance == 150_000 && worth(book) == opening + 10_000)
+
+    // Connecting again brings the same entry back. It is still one transfer.
+    after(&book) {
+      $0.plan.feed.id = UUID()
+      $0.plan.feed.linked = true
+      $0.plan.feed.accounts = [bank("check", "Harbor · Checking", 160_000, day(1, 10))]
+      precondition($0.plan.mapBank(["check": .checking]))
+    }
+    post(&book, "a", -40_000, day(1, 11), checking: 160_000)
+    precondition(book.finances.accounts[0].balance == 150_000 && worth(book) == opening + 10_000)
+    precondition(book.finances.transfers?.count == 1)
+
+    // A transfer the bank settled by itself stays put through a disconnect and later edits.
+    var quiet = linked([])
+    after(&quiet) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    after(&quiet) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
+    post(&quiet, "a", -40_000, day(1, 11), checking: 160_000)
+    after(&quiet) { $0.plan.unlinkBank() }
+    after(&quiet) { $0.plan.schedules[0].rule.amount = -45_000 }
+    after(&quiet) { $0.plan.advance(to: day(1, 20)) }
+    precondition(quiet.finances.accounts[0].balance == 140_000 && worth(quiet) == opening)
+    precondition(quiet.plan.overdueCash.isEmpty)
+
+    // Someone matched the entry, disconnected, then removed the match.
+    var matched = linked([])
+    after(&matched) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    after(&matched) {
+      $0.plan.schedules = [
+        schedule(40_000, into: $0.finances.accounts[0].id, name: "Rainy day")
+      ]
+    }
+    after(&matched) { $0.plan.advance(to: day(1, 9)) }
+    let row = BankTransaction(
+      id: "t", account: "check", date: day(1, 9), name: "ONLINE XFER 8841", amount: -41_000,
+      pending: false)
+    after(&matched) { $0.plan.receiveTransactions([row], for: .checking) }
+    let option = matched.plan.bankOccurrences(for: row)[0]
+    after(&matched) { precondition($0.plan.matchChecking("t", occurrence: option)) }
+    after(&matched) { $0.plan.unlinkBank() }
+    precondition(matched.finances.accounts[0].balance == 141_000)
+    after(&matched) { precondition($0.plan.matchChecking("t", occurrence: nil)) }
+    precondition(matched.finances.accounts[0].balance == 100_000)
+
+    // The bank supplied savings when the payment cleared, so nothing was added for it.
+    // Undoing and clearing again after a disconnect must not add it either.
+    var supplied = linked([bank("save", "Harbor · Savings", 140_000)], roles: ["save": .savings])
+    supplied.settleSavings(after: nil)
+    after(&supplied) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
+    after(&supplied) { $0.plan.advance(to: day(1, 10)) }
+    clear(&supplied)
+    after(&supplied) { $0.plan.unlinkBank() }
+    let held = worth(supplied)
+    after(&supplied) { $0.plan.undoCash($0.plan.schedules[0].key(day(1, 10))) }
+    clear(&supplied)
+    precondition(supplied.finances.accounts[0].balance == 140_000 && worth(supplied) == held)
+    precondition(supplied.finances.transfers?.map(\.amount) == [0])
+    _ = try BudgetBackup(book: supplied)
+    // The next payment is new money and moves as usual.
+    after(&supplied) { $0.plan.clearCash($0.plan.schedules[0], date: day(2, 10)) }
+    precondition(supplied.finances.accounts[0].balance == 180_000 && worth(supplied) == held)
+  }
+
   static func bankAccounts() {
     let savings = bank("save", "Harbor · Savings", 525_000)
     let roth = bank("roth", "Harbor · Roth IRA", 900_000)
@@ -609,7 +710,8 @@ import Foundation
     f.accounts = [fund(.cash, 2_000_000)]
     f.accounts[0].contribution = 40_000
     func text(_ month: Int) -> String {
-      f.outlook(nil, owner: nil, months: 120).sentence(at: month, when: "In 5 years", who: "you add")
+      f.outlook(nil, owner: nil, months: 120).sentence(
+        at: month, when: "In 5 years", who: "you add")
     }
     precondition(text(60) == "In 5 years: about $44,000. You add $24,000.")
     f.accounts[0].yearlyReturn = 400
@@ -639,7 +741,8 @@ import Foundation
     precondition(plain.history == nil && plain.accounts.allSatisfy { $0.contribution == nil })
     let line = book.finances.timeline(owner: nil, scope: .everything, today: snapshot)
     precondition(line.count == 19 && line.last?.cents == s.saved && line[0].cents < s.saved)
-    precondition(book.finances.change(owner: nil, scope: .everything, today: snapshot)!.since == nil)
+    precondition(
+      book.finances.change(owner: nil, scope: .everything, today: snapshot)!.since == nil)
     var again = book
     precondition(!again.settleSavings(after: nil), "The sample starts settled")
   }

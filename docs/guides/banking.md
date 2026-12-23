@@ -22,7 +22,7 @@ BudgetPuffin checks account type information when available, then looks for reco
 
 - **Checking** adds the selected accounts to one spendable balance. Matched transfers between them count as neither income nor spending. Additional checking accounts discovered after setup need your approval.
 - **Credit card** previews a new card name. If you already track the card, link it to its existing budget card to keep its history. Each card can link to only one account. Check the balance and date with the issuer. Negative card balances represent debt and positive balances represent credit.
-- **Savings** and **Investment** help identify transfers without adding to spending money.
+- **Savings** and **Investment** show the bank’s balance on the **Savings** page and help identify transfers. They never add to spending money.
 - **Loan** helps detect recurring repayments from checking as bills and keeps loan draws out of income. Loan balances and activity stay out of the budget. Enter the balance in **Debt payoff** or **Mortgage** if desired.
 - **Skip** excludes an account. The app remembers confirmed roles, including Skip, for the same connection. **Reset choice** revisits an assignment. Previously imported activity stays tied to its original destination.
 - **Set unconfirmed** appears at banks with multiple eligible accounts. It leaves saved choices, manual decisions and prior imports alone. A **Show** button above **Find income and bills** takes you to a row that needs attention.
@@ -42,14 +42,22 @@ Choose **Investment** for brokerage, robo-advisor, IRA, 401(k) and similar accou
 - A repeating transfer from checking into an investment account is suggested as savings. That means money set aside, not a bill. You can still edit or leave it out on the review screen.
 - Confirmed transfers from an investment account into checking are excluded from income.
 - An account set to **Investment** isn't counted as checking, card debt or money to spend. You still need at least one checking account.
-- Activity inside the account, such as trades, dividends, fees and employer contributions, never becomes its own suggestion. The app doesn't track holdings, performance or the investment balance.
+- Activity inside the account, such as trades, dividends, fees and employer contributions, never becomes its own suggestion. The app doesn't import holdings or performance.
 
 Limits:
 
 - For savings and investment accounts, the app looks for equal amounts within five days. Delayed transfers, split deposits and slightly different amounts may be flagged for review. Check possible transfers under **Income**, **Checking bills** and **Savings** before confirming.
 - The app also considers the wording of checking transactions. A trade or dividend that happens to equal an unrelated checking payment within five days can be mistaken for a transfer. Check each suggestion before you confirm it.
-- After setup, only the confirmed savings schedule knows about the transfer. A one-off contribution from checking with no matching schedule counts as checking spending, as a one-off savings transfer does. Add a schedule or match it in **Checking activity**.
-- Like any account in the list, the account's name and latest balance are kept with the connection details. They aren't added to any total.
+- After setup, only the confirmed savings schedule knows which account the transfer goes into. A one-off contribution from checking with no matching schedule counts as checking spending, as a one-off savings transfer does. Add a schedule or match it in **Checking activity**.
+
+## Bank balances on the Savings page
+
+- A savings or investment account appears on **Savings** with its balance and when the bank last updated it. Each refresh updates the same account.
+- If an account you typed in could be the same one, the page asks before adding it. Say it’s the same account to let the bank keep its balance, or choose **Add as new**. Until you choose, the bank’s balance isn’t counted.
+- Change the type or the linked account later in **Activity → Manage**, under **Use as**.
+- Open the account and choose **Stop updating from the bank** to keep the balance yourself. Deleting the account keeps it off the page, even after a refresh. You can add it again from the Savings page.
+- If you disconnect, the last balances stay. Reconnecting or restoring a backup updates the same accounts and adds no copies.
+- A scheduled transfer into a bank-linked account doesn’t change its balance. The bank reports the new one.
 
 To link another institution, choose **Add another bank** in the account list and link it in Bridge. Return to BudgetPuffin, refresh if needed and review the new accounts. The same connection covers multiple banks. You can reopen this flow from **Activity → Add a bank or find payments**. If you disconnect or revoke access, reconnect with a fresh token.
 

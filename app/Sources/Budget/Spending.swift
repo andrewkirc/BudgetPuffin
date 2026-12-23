@@ -419,7 +419,7 @@ struct RuleForm: View {
   @Binding var model: Plan
   @State var rule: Rule
   @Binding var notice: String
-  var schedule: CashSchedule? = nil
+  @State var schedule: CashSchedule? = nil
   @Environment(\.dismiss) var dismiss
   @State private var amount = ""
   @State private var income = false
@@ -486,6 +486,7 @@ struct RuleForm: View {
             "Last date", selection: $rule.until,
             in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)
         }
+        SaveIntoPicker(schedule: $schedule, plan: model, income: income)
         Toggle("Include", isOn: $rule.active)
       } footer: {
         Text(

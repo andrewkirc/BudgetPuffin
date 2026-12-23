@@ -14,7 +14,8 @@ struct BalancePoint: Codable, Equatable {
 }
 
 // Money added to an account when a payment cleared. Undo takes this exact amount
-// back out of this account, even if the schedule changed in between.
+// back out of this account, even if the schedule changed in between. An amount of
+// zero marks a payment the balance already included, so it can't be added later.
 struct SavingsTransfer: Identifiable, Codable, Equatable {
   var id: String  // The cleared payment's key.
   var account: UUID
@@ -326,7 +327,9 @@ extension BudgetBook {
         finances.leftOut?.remove(bank.id)
       }
       if let i = finances.accounts.firstIndex(where: { $0.bankAccount == bank.id }) {
-        if chosen && earlier[bank.id] != nil && (role == .savings) != (finances.accounts[i].kind == .cash) {
+        if chosen && earlier[bank.id] != nil
+          && (role == .savings) != (finances.accounts[i].kind == .cash)
+        {
           finances.accounts[i].kind = role == .savings ? .cash : .market
         }
         guard bank.updated >= finances.accounts[i].bankUpdated ?? .distantPast else { continue }
@@ -347,10 +350,15 @@ extension BudgetBook {
     after before: BudgetBook?, _ sources: inout [UUID: BalancePoint.Source]
   ) {
     let feed = plan.feed
+    // Checking entries stay after a disconnect or a restore, and still settle bills.
+    func settled(_ p: Plan) -> [SettledCash] {
+      p.feed.records.values.contains { $0.destination == .checking }
+        ? AutomaticBudget.settled(for: p) : []
+    }
     var settledNow: [SettledCash]?
     func settled() -> [SettledCash] {
       if let settledNow { return settledNow }
-      let rows = feed.checkingLinked ? AutomaticBudget.settled(for: plan) : []
+      let rows = settled(plan)
       settledNow = rows
       return rows
     }
@@ -360,6 +368,14 @@ extension BudgetBook {
       sources[id] = .transfer
     }
     var transfers = finances.transfers ?? []
+    let recorded = Set(transfers.map(\.id))
+    let undone = before?.plan.cleared.subtracting(plan.cleared) ?? []
+    // On a manual balance, undo puts the payment back into checking.
+    func returned(_ key: String) -> Bool {
+      undone.contains(key) && !feed.checkingLinked
+        && before?.plan.cashHistory.contains { $0.id == key && $0.date >= plan.checkingDate }
+          == true
+    }
 
     // Take back anything that is no longer cleared.
     transfers.removeAll { row in
@@ -368,8 +384,8 @@ extension BudgetBook {
       }
       // The bank balance has it now, so there is nothing left for us to undo.
       if feed.supplies(account) { return true }
-      if plan.cleared.contains(row.id) { return false }
-      if let entry = row.transaction, feed.records[entry] != nil {
+      if plan.cleared.contains(row.id) || row.amount == 0 { return false }
+      if !returned(row.id), let entry = row.transaction, feed.records[entry] != nil {
         if row.automatic == true { return false }
         if settled().contains(where: { $0.key == row.id && $0.transaction == entry }) {
           return false
@@ -392,6 +408,11 @@ extension BudgetBook {
         targets[schedule.id] = (schedule, account)
       }
       if !targets.isEmpty {
+        for key in undone.subtracting(recorded).sorted() {
+          guard let id = UUID(uuidString: String(key.prefix(36))), let target = targets[id]
+          else { continue }
+          transfers.append(SavingsTransfer(id: key, account: target.account.id, amount: 0))
+        }
         for key in plan.cleared.subtracting(before.plan.cleared).sorted() {
           guard let id = UUID(uuidString: String(key.prefix(36))), let target = targets[id],
             !transfers.contains(where: { $0.id == key })
@@ -410,7 +431,9 @@ extension BudgetBook {
           add(-amount, to: target.account.id)
         }
 
-        func posted(_ p: Plan) -> Int { p.feed.records.values.filter { !$0.transaction.pending }.count }
+        func posted(_ p: Plan) -> Int {
+          p.feed.records.values.filter { !$0.transaction.pending }.count
+        }
         let old = before.plan
         // Correcting a date or amount can match an entry that already posted.
         let revised = targets.values.contains { target in
@@ -419,17 +442,14 @@ extension BudgetBook {
           return was.start != now.start || was.amount != now.amount || was.name != now.name
             || was.frequency != now.frequency || was.until != now.until || was.active != now.active
         }
-        if feed.checkingLinked
-          && (revised || old.today != plan.today || old.feed.lastSync != feed.lastSync
-            || old.cleared != plan.cleared || !old.feed.checkingLinked || posted(old) != posted(plan))
+        if revised || old.today != plan.today || old.feed.lastSync != feed.lastSync
+          || old.cleared != plan.cleared || posted(old) != posted(plan)
         {
-          let known = Set(
-            old.feed.checkingLinked
-              ? AutomaticBudget.settled(for: old).map(\.transaction) : [])
+          let known = Set(settled(old).map(\.transaction))
           for row in settled() where row.amount < 0 {
             if let i = transfers.firstIndex(where: { $0.id == row.key }) {
               // The posted amount replaces the scheduled one.
-              if transfers[i].transaction == nil {
+              if transfers[i].transaction == nil && transfers[i].amount != 0 {
                 add(-row.amount - transfers[i].amount, to: transfers[i].account)
                 transfers[i].amount = -row.amount
                 transfers[i].transaction = row.transaction
@@ -455,9 +475,10 @@ extension BudgetBook {
 }
 
 extension Finances {
-  // A payment that left checking before someone typed the balance is already in it.
+  // A payment that left checking before someone typed the balance, or the bank last
+  // reported it, is already in it.
   fileprivate func lastEntered(_ id: UUID) -> Date {
-    points(for: id).last { $0.source == .start || $0.source == .edit }?.day ?? .distantPast
+    points(for: id).last { $0.source != .transfer && $0.source != .price }?.day ?? .distantPast
   }
 }
 
@@ -465,6 +486,42 @@ extension Account {
   fileprivate func isSame(as other: Account) -> Bool {
     id == other.id && balance == other.balance && kind == other.kind && name == other.name
       && bankAccount == other.bankAccount && bankUpdated == other.bankUpdated
+  }
+}
+
+// MARK: - Schedules
+
+extension CashSchedule {
+  // A payment whose name says it moves money into savings.
+  var soundsLikeSaving: Bool {
+    let words = Set(
+      rule.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+    return !words.isDisjoint(with: [
+      "savings", "saving", "save", "autosave", "invest", "investing", "investment", "investments",
+      "brokerage", "ira", "roth", "401k",
+    ])
+  }
+}
+
+extension Plan {
+  // Savings payments with no account to receive them. The sample leaves one on purpose.
+  var unassignedSavings: [CashSchedule] {
+    guard !isDemo else { return [] }
+    return schedules.filter {
+      $0.rule.amount < 0 && $0.rule.active && $0.saveTo == nil && $0.saveToBank == nil
+        && $0.soundsLikeSaving && $0.rule.until >= today
+    }
+  }
+
+  // Repeating bills in an average month, without money that goes into savings.
+  var monthlyBills: Int {
+    schedules.reduce(0) { sum, schedule in
+      let rule = schedule.rule
+      guard rule.amount < 0, rule.active, rule.until >= today, schedule.saveTo == nil,
+        schedule.saveToBank == nil, !schedule.soundsLikeSaving
+      else { return sum }
+      return sum - rule.monthlyAmount
+    }
   }
 }
 

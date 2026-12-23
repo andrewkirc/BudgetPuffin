@@ -22,12 +22,13 @@ import SwiftUI
   }
   @Published private var undoPoint: UndoPoint?
   private var settling = false
+  private var restoring = false
   @Published var book = BudgetBook.demo {
     didSet {
       // Every edit, bank refresh and undo passes through here, so savings balances
       // and their history can't miss one. Setting the book runs this again.
       var next = book
-      if !settling, next.settleSavings(after: screen == .book ? oldValue : nil) {
+      if !settling, next.settleSavings(after: screen == .book && !restoring ? oldValue : nil) {
         settling = true
         book = next
         settling = false
@@ -82,7 +83,10 @@ import SwiftUI
     undoPoint = nil
     var restored = point.book
     restored.plan.advance(to: book.plan.isDemo ? restored.plan.today : book.plan.today)
+    // An earlier copy already has its balances. It isn't a new edit to act on.
+    restoring = true
     book = restored
+    restoring = false
   }
 
   func clearUndo() { undoPoint = nil }

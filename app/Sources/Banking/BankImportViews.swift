@@ -89,13 +89,17 @@ struct BankPanel: View {
 
 struct BridgeSettings: View {
   @Binding var plan: Plan
+  @Binding var finances: Finances
   @Binding var notice: String
   @ObservedObject var connection: BankConnection
   @Environment(\.dismiss) private var dismiss
   private enum Match: Hashable {
     case unchanged, skip
+    case role(BankPreference)
     case destination(BankDestination)
   }
+  // Nil adds the bank account as a new one on the Savings page.
+  @State private var links = [String: UUID?]()
 
   @State private var edits = [String: Match]()
   @State private var disconnect = false
@@ -107,7 +111,7 @@ struct BridgeSettings: View {
     for (id, match) in edits {
       switch match {
       case .unchanged: break
-      case .skip: result[id] = nil
+      case .skip, .role: result[id] = nil
       case .destination(let destination): result[id] = destination
       }
     }
@@ -116,12 +120,34 @@ struct BridgeSettings: View {
 
   private func savedRole(_ id: String) -> String? {
     if feed.loans.contains(id) { return "Loan · payments only" }
-    switch feed.preferences[id] {
-    case .savings: return "Savings · no imports"
-    case .investment: return "Investment · no imports"
-    case .skip: return nil
-    case nil: return "Unassigned"
+    return feed.preferences[id] == nil ? "Unassigned" : nil
+  }
+
+  private func role(_ id: String) -> BankPreference? {
+    if case .role(let role) = match(id).wrappedValue { return role }
+    return nil
+  }
+
+  // Accounts on the Savings page that a bank account could be. Nothing to ask when it
+  // is already linked or there is nothing to confuse it with.
+  private func choices(_ account: BankAccount) -> [Account] {
+    guard let role = role(account.id), account.issue == nil,
+      !finances.accounts.contains(where: { $0.bankAccount == account.id })
+    else { return [] }
+    let taken = Set(feed.savings.map(\.bank.id))
+    return finances.accounts.filter {
+      (role == .savings ? $0.kind == .cash : $0.kind.invested)
+        && $0.bankAccount.map(taken.contains) != true
     }
+  }
+
+  private func link(_ account: BankAccount, _ options: [Account]) -> Binding<UUID?> {
+    Binding(
+      get: {
+        if let choice = links[account.id] { return choice }
+        let names = [account.name.lowercased(), account.shortName.lowercased()]
+        return options.first { names.contains($0.name.lowercased()) }?.id
+      }, set: { links[account.id] = .some($0) })
   }
 
   private func match(_ id: String) -> Binding<Match> {
@@ -129,7 +155,11 @@ struct BridgeSettings: View {
       get: {
         if let edit = edits[id] { return edit }
         if let target = feed.mapping[id] { return .destination(target) }
-        return feed.preferences[id] == .skip ? .skip : .unchanged
+        switch feed.preferences[id] {
+        case .skip: return .skip
+        case let role?: return .role(role)
+        case nil: return .unchanged
+        }
       },
       set: {
         edits[id] = $0 == .unchanged ? nil : $0
@@ -145,13 +175,27 @@ struct BridgeSettings: View {
       invalidMapping = true
       return
     }
-    if !skipped.isEmpty {
-      updated.feed.setLoans(updated.feed.loans.subtracting(skipped))
+    let roles = edits.compactMapValues { match -> BankPreference? in
+      if case .role(let role) = match { return role }
+      return nil
+    }
+    if !skipped.isEmpty || !roles.isEmpty {
+      updated.feed.setLoans(updated.feed.loans.subtracting(skipped).subtracting(roles.keys))
       var preferences = updated.feed.preferences
       for id in skipped { preferences[id] = .skip }
+      for (id, role) in roles { preferences[id] = role }
       updated.feed.setPreferences(preferences)
     }
+    let picks = feed.accounts.compactMap { account -> (BankAccount, BankPreference, UUID?)? in
+      let options = choices(account)
+      guard let role = role(account.id), !options.isEmpty else { return nil }
+      return (account, role, link(account, options).wrappedValue)
+    }
     plan = updated
+    // The plan comes first. An account that isn't savings yet can't be tracked.
+    var next = finances
+    for (account, role, id) in picks { next.track(account, as: role, linking: id) }
+    if !picks.isEmpty { finances = next }
     if !updated.feed.mapping.isEmpty { connection.refresh(plan: $plan, notice: $notice) }
     dismiss()
   }
@@ -196,7 +240,8 @@ struct BridgeSettings: View {
       if feed.linked && !feed.needsToken && !feed.accounts.isEmpty {
         Divider()
         HStack {
-          Text("\(mapping.count) selected").foregroundStyle(Color.subtle)
+          let used = mapping.count + feed.accounts.filter { role($0.id) != nil }.count
+          Text("\(used) selected").foregroundStyle(Color.subtle)
           Spacer()
           Button(saveTitle) {
             save()
@@ -233,7 +278,7 @@ struct BridgeSettings: View {
       }
       Section {
         Text(
-          "Match one account to each card. Any number of accounts can be checking, and they add up to one balance. Saving replaces its balance and imports activity from \(plan.periodStart.formatted(date: .abbreviated, time: .omitted))."
+          "Match one account to each card. Any number of accounts can be checking, and they add up to one balance. Savings and investments show their balance on the Savings page. Saving uses the bank’s balances and imports activity from \(plan.periodStart.formatted(date: .abbreviated, time: .omitted))."
         )
         CardNameButton(plan: $plan)
         if feed.accounts.isEmpty {
@@ -259,10 +304,26 @@ struct BridgeSettings: View {
                 }
                 Text("Skip").tag(Match.skip)
                 Text("Checking").tag(Match.destination(.checking))
+                Text("Savings").tag(Match.role(.savings))
+                Text("Investment").tag(Match.role(.investment))
                 ForEach(plan.cards) { card in
                   Text("Credit card · \(plan.cardName(card))").tag(Match.destination(.card(card)))
                 }
               }.disabled(account.issue != nil && feed.mapping[account.id] == nil)
+              let options = choices(account)
+              if !options.isEmpty {
+                Picker("On the Savings page", selection: link(account, options)) {
+                  Text("Add as a new account").tag(nil as UUID?)
+                  ForEach(options) { Text("Update \($0.name)").tag(Optional($0.id)) }
+                }
+              }
+              if let role = role(account.id), account.issue == nil {
+                Text(
+                  role == .savings
+                    ? "The balance shows on Savings and stays out of checking."
+                    : "The balance shows on Savings. Trades and holdings aren’t imported."
+                ).font(.callout).foregroundStyle(Color.subtle)
+              }
               if case .card(let card) = mapping[account.id], account.issue == nil {
                 let split = plan.cardSplits[card]?.title(plan.members) ?? "Personal"
                 Text("Card debt \((-account.balance).usd) · \(split)").font(.callout)
