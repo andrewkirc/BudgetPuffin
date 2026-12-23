@@ -14,7 +14,32 @@ struct PaperForm<Content: View>: View {
         content()
       #endif
     }.formStyle(.grouped).scrollContentBackground(.hidden).background(Color.paper)
-      .presentationBackground(Color.paper)
+      .presentationBackground(Color.paper).environment(\.inForm, true)
+  }
+}
+extension EnvironmentValues {
+  // A field in a form has no box of its own on Mac.
+  @Entry fileprivate var inForm = false
+}
+
+// Outside a form, the Mac puts a value right beside its label. This lines values up at the
+// right edge, as iPhone and iPad already do.
+private struct EdgeToEdge: LabeledContentStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      configuration.label
+      Spacer(minLength: 0)
+      configuration.content
+    }
+  }
+}
+extension View {
+  func valuesAtEdge() -> some View {
+    #if os(macOS)
+      labeledContentStyle(EdgeToEdge())
+    #else
+      self
+    #endif
   }
 }
 
@@ -42,6 +67,7 @@ struct MoneyField: View {
   var allowsNegative = false
   var allowsZero = true
   @FocusState private var focused: Bool
+  @Environment(\.inForm) private var inForm
 
   init(
     _ title: String, text: Binding<String>, note: String? = nil, allowsNegative: Bool = false,
@@ -77,27 +103,27 @@ struct MoneyField: View {
       LabeledContent {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
-          TextField(title, text: $text, prompt: Text("0.00"))
+          TextField("", text: $text, prompt: Text("0.00"))
             .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
             .focused($focused).accessibilityLabel(title)
+            // Without a box around it, it grows with the amount, so the $ stays beside it.
             #if os(iOS)
               .keyboardType(allowsNegative ? .numbersAndPunctuation : .decimalPad)
-              // Grow with the amount, so the $ stays beside it.
               .fixedSize()
             #else
-              .frame(minWidth: 90, maxWidth: 150)
+              .fixedSize(horizontal: inForm, vertical: false)
+              .frame(minWidth: inForm ? nil : 90, maxWidth: inForm ? nil : 150)
             #endif
         }
       } label: {
-        Text(title)
+        // The field has this name already. Mac would say it twice.
+        Text(title).accessibilityHidden(true)
       }
       // An amount filled in for you gets commas. One being typed is left alone.
       .onChange(of: text, initial: true) { addCommas() }
       .onChange(of: focused) { addCommas() }
-      #if os(iOS)
-        // The whole row starts typing, since the amount itself can be small.
-        .contentShape(Rectangle()).onTapGesture { focused = true }
-      #endif
+      // The whole row starts typing, since the amount itself can be small.
+      .contentShape(Rectangle()).onTapGesture { focused = true }
       if let problem {
         Label(problem, systemImage: "exclamationmark.circle").font(.callout)
           .foregroundStyle(Color.coral)
@@ -145,6 +171,12 @@ struct PuffinEmptyState<Actions: View>: View {
 }
 
 extension View {
+  // Put the cursor in a field as its page opens. Mac ignores this until the field is in the
+  // window, one step after it appears.
+  func startsTyping(_ focus: @escaping () -> Void) -> some View {
+    onAppear { DispatchQueue.main.async(execute: focus) }
+  }
+
   // Use inside the label of a small text or icon button, so a fingertip can hit it.
   func tappable() -> some View {
     #if os(iOS)

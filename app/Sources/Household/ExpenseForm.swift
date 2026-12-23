@@ -79,7 +79,7 @@ struct ExpenseForm: View {
       }
     }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
-        .frame(width: 540, height: 740)
+        .frame(width: 540, height: 640)
       #endif
       // With purchases to pick from, the keyboard would only cover them.
       .onAppear { if draft.amount == 0 && found.isEmpty { focus = .amount } }
@@ -138,7 +138,7 @@ struct ExpenseForm: View {
         Text(draft.foreign == nil ? "$" : draft.currency.uppercased())
           .font(.editorial(draft.foreign == nil ? 40 : 24)).foregroundStyle(Color.subtle)
           .accessibilityHidden(true)
-        TextField("Amount", text: $amount, prompt: Text("0.00"))
+        TextField("Amount", text: $amount, prompt: Text("0.00")).accessibilityLabel("Amount")
           .textFieldStyle(.plain).font(.editorial(44)).monospacedDigit()
           .focused($focus, equals: .amount).minimumScaleFactor(0.6).disabled(draft.fromBank)
           #if os(iOS)
@@ -153,6 +153,7 @@ struct ExpenseForm: View {
       }
       Divider()
       TextField("What was it for?", text: $draft.name, prompt: Text("Groceries, dinner, rent"))
+        .accessibilityLabel("What was it for?")
         .textFieldStyle(.plain).font(.title3).focused($focus, equals: .name)
         .frame(minHeight: 36)
         #if os(iOS)
@@ -271,7 +272,8 @@ struct ExpenseForm: View {
       roster.first { $0.name.lowercased() == name.lowercased() } ?? book.person(named: name)
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
-        TextField("Their name", text: $newName).textFieldStyle(.paper)
+        TextField("Their name", text: $newName)
+          .accessibilityLabel("Their name").textFieldStyle(.paper)
           .focused($focus, equals: .person)
           .onSubmit { addPerson(name, known) }
           #if os(iOS)
@@ -338,6 +340,7 @@ struct ExpenseForm: View {
                 Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
               }
               TextField(partName(person), text: part(person.id), prompt: Text("0"))
+                .accessibilityLabel(partName(person))
                 .multilineTextAlignment(.trailing).textFieldStyle(.paper)
                 .monospacedDigit().frame(width: type.isAccessibilitySize ? 180 : 96)
                 .focused($focus, equals: .share(person.id))
@@ -404,7 +407,8 @@ struct ExpenseForm: View {
           }
         }
         LabeledContent("Currency") {
-          TextField("USD", text: $draft.currency).multilineTextAlignment(.trailing)
+          TextField("USD", text: $draft.currency)
+            .accessibilityLabel("Currency").multilineTextAlignment(.trailing)
             .frame(width: 80).autocorrectionDisabled().textFieldStyle(.paper)
             #if os(iOS)
               .textInputAutocapitalization(.characters)
@@ -412,7 +416,8 @@ struct ExpenseForm: View {
         }.disabled(draft.fromBank)
         if draft.foreign != nil {
           LabeledContent("1 \(draft.currency.uppercased()) in dollars") {
-            TextField("1.0000", text: $rate).multilineTextAlignment(.trailing)
+            TextField("1.0000", text: $rate)
+              .accessibilityLabel("Exchange rate").multilineTextAlignment(.trailing)
               .frame(width: 100).textFieldStyle(.paper).monospacedDigit()
               #if os(iOS)
                 .keyboardType(.decimalPad)
@@ -420,6 +425,7 @@ struct ExpenseForm: View {
           }
         }
         TextField("Note, only for you", text: $draft.note, axis: .vertical)
+          .accessibilityLabel("Note, only for you")
           .textFieldStyle(.paper)
       }.padding(.top, 12)
     } label: {

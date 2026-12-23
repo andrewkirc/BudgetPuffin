@@ -307,7 +307,12 @@ struct AccountList: View {
             .foregroundStyle(Color.coral)
         }
       }.padding(.vertical, 5).frame(minHeight: 52).contentShape(Rectangle())
-        .accessibilityHidden(true)  // The menu itself says all of this.
+        // The menu itself says all of this. Hiding the label on Mac would hide the menu too.
+        #if os(iOS)
+          .accessibilityHidden(true)
+        #else
+          .accessibilityElement()
+        #endif
     }
     .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
     .accessibilityLabel(

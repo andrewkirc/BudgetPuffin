@@ -154,7 +154,7 @@ private struct ActivityJournal: View {
           hidBankRow = true
         } label: {
           Label("Hide the bank offer", systemImage: "xmark").labelStyle(.iconOnly).tappable()
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).help("Hide")
       }.fixedSize()
     }.padding(.horizontal, 14).padding(.vertical, 8)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
@@ -245,7 +245,7 @@ private struct ActivityJournal: View {
           if !query.isEmpty {
             Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
               .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
-              .frame(minWidth: 44, minHeight: 44)
+              .frame(minWidth: 44, minHeight: 44).help("Clear search")
           }
         }.padding(.horizontal, 12).frame(minHeight: 44)
           .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
@@ -390,6 +390,7 @@ private struct ActivityJournal: View {
           Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
         }.menuStyle(.button).buttonStyle(.plain).foregroundStyle(Color.inkAccent)
           .menuIndicator(.hidden).fixedSize().accessibilityLabel("Actions for \(charge.name)")
+          .help("Actions")
       }
     }.background(Color.panel).contextMenu { actions(charge) }
     #if os(iOS)
@@ -542,7 +543,7 @@ private struct ConnectionSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("SimpleFIN demo").font(.editorial(28)).padding(20)
+      Text("SimpleFIN demo").font(.editorial(28)).padding(20).accessibilityAddTraits(.isHeader)
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           Label("Read-only · Local sample data", systemImage: "lock")
@@ -836,7 +837,11 @@ struct ChargeForm: View {
       Text("What was it?").font(.headline)
       TextField("What was it?", text: $charge.name, prompt: Text("Groceries, coffee, gas…"))
         .labelsHidden().textFieldStyle(.paper).focused($focus, equals: .name)
-        .submitLabel(.done).onSubmit { focus = nil }
+        .accessibilityLabel("What was it?")
+        #if os(iOS)
+          // On Mac, this would keep Return from reaching Save.
+          .submitLabel(.done).onSubmit { focus = nil }
+        #endif
       let recent = current == nil ? model.recentPurchases(5) : []
       if !recent.isEmpty {
         Wrap {

@@ -123,7 +123,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             case .date:
               DateSheet(register: register, start: pick.kept ?? register.today, show: show)
             }
-          }.tint(Color.inkAccent)
+          }.tint(Color.inkAccent).presentationBackground(Color.paper)
         }
         .onChange(of: goal) { _, goal in
           // Jump, then point the row out. Rows on the way there may not exist yet, so an
@@ -356,12 +356,14 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   private var searchField: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
-      TextField("Name, amount or date", text: $search).textFieldStyle(.plain)
+      TextField("Name, amount or date", text: $search)
+        .accessibilityLabel("Search by name, amount or date").textFieldStyle(.plain)
         .autocorrectionDisabled().focused($searching)
       if !search.isEmpty {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
           .frame(minWidth: phone ? 44 : 24, minHeight: phone ? 44 : 24).contentShape(Rectangle())
+          .help("Clear search")
       }
     }.padding(.horizontal, 12).frame(minHeight: phone ? 44 : 34)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 11))
@@ -469,10 +471,11 @@ private struct DayReadout: View {
         caption(day, balance)
         Spacer(minLength: 0)
         Button("Show in list", systemImage: "arrow.down.to.line") { show(day) }
-          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.secondary)
+          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.secondary).help("Show in list")
         Button("Clear", systemImage: "xmark.circle.fill") { pick.kept = nil }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
           .frame(minWidth: phone ? 44 : 28, minHeight: phone ? 44 : 28).contentShape(Rectangle())
+          .help("Clear")
       } else if let day = pick.preview, let balance = register.balance(on: day) {
         caption(day, balance)
         Spacer(minLength: 0)

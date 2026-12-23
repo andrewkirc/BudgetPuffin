@@ -1623,7 +1623,8 @@ extension Plan {
       // Money confirmed to land in a chosen loan is a required bill from checking,
       // not a savings set-aside, an uncertain transfer or a card payment.
       item.loan = id
-      item.note = "Matched to payments into \(matchedAccountName(id))."
+      let account = feed.accounts.first { $0.id == id }?.label ?? matchedAccountName(id)
+      item.note = "Matched to payments into \(account)."
       if series.wanders { item.note! += " The day changes, so check the next date." }
       return item
     case .unknown where !isSavingsDescription(last.wording):

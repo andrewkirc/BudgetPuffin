@@ -61,6 +61,7 @@ struct LedgerEditor: View {
       })
     WealthSheet(title: exists ? "Event details" : "New event", footer: footer) {
       TextField("Event name", text: $l.name, prompt: Text("Lake weekend, kitchen remodel"))
+        .accessibilityLabel("Event name")
       LabeledContent("Type") {
         NamePicker("Type", selection: $l.kind, shows: l.kind.rawValue) {
           ForEach(EventKind.allCases, id: \.self) { kind in
@@ -81,7 +82,7 @@ struct LedgerEditor: View {
       ForEach($l.people) { $m in
         row($m, others, staying: staying.contains(m.id))
       }
-      Menu("Add person", systemImage: "person.badge.plus") {
+      MenuButton("Add person", systemImage: "person.badge.plus") {
         ForEach(others, id: \.sharingID) { person in
           Button(person.name) { l.join(person) }
         }
@@ -135,7 +136,8 @@ struct LedgerEditor: View {
         Text(match.id == Member.owner ? "You" : match.name)
         Spacer()
       } else {
-        TextField("Name", text: person.name).focused($naming, equals: m.id)
+        TextField("Name", text: person.name)
+          .accessibilityLabel("Name").focused($naming, equals: m.id)
         if !others.isEmpty && named {
           Menu("This is…") {
             ForEach(others, id: \.sharingID) { other in
@@ -152,6 +154,7 @@ struct LedgerEditor: View {
           for i in l.entries.indices { l.entries[i].weights[m.id] = nil }
           l.people.removeAll { $0.id == m.id }
         }.labelStyle(.iconOnly).disabled(staying).frame(minWidth: 44, minHeight: 44)
+          .help("Remove \(match?.name ?? m.name)")
       }
     }
   }
@@ -177,7 +180,7 @@ struct EntryEditor: View {
       HStack {
         Text("Currency code")
         Spacer()
-        TextField("USD", text: $e.currency)
+        TextField("USD", text: $e.currency).accessibilityLabel("Currency")
           .autocorrectionDisabled()
           #if os(iOS)
             .textInputAutocapitalization(.characters)
@@ -242,7 +245,7 @@ struct EntryEditor: View {
           ForEach(EntryKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.labelsHidden()
       }
-      TextField("Description", text: $e.name)
+      TextField("Description", text: $e.name).accessibilityLabel("Description")
       DatePicker(
         "Date", selection: $e.date, in: Limits.earliest...Limits.latest, displayedComponents: .date)
       money

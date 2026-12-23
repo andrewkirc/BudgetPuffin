@@ -65,7 +65,7 @@ struct WhatIfSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Text("What if?").font(.editorial(27))
+        Text("What if?").font(.editorial(27)).accessibilityAddTraits(.isHeader)
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
           .buttonStyle(.primary)
@@ -133,7 +133,7 @@ struct DateSheet: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         HStack {
-          Text("Go to date").font(.editorial(27))
+          Text("Go to date").font(.editorial(27)).accessibilityAddTraits(.isHeader)
           Spacer()
           Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         }
@@ -163,7 +163,7 @@ struct DateSheet: View {
       ready = true
     }
     #if os(macOS)
-      .frame(width: 380, height: 520)
+      .frame(width: 380, height: 430)
     #else
       .foldSheet()
     #endif
@@ -210,7 +210,7 @@ struct BankEntrySheet: View {
       Text(row.amount.signedUSD).font(.editorial(38)).monospacedDigit()
         .foregroundStyle(row.amount > 0 ? Color.inkAccent : Color.primary)
         .lineLimit(1).minimumScaleFactor(0.6)
-      let account = plan.feed.accounts.first { $0.id == row.account }?.name
+      let account = plan.feed.accounts.first { $0.id == row.account }?.fullLabel
       Text(
         [
           row.date.formatted(date: .abbreviated, time: .omitted), account,

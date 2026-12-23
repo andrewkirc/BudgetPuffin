@@ -75,7 +75,7 @@ struct PaymentReview: View {
                 otherPayments
                 if let keep, keepFillsColumn { keepQuestion(keep) }
               }
-            }.part(.first)
+            }.accessibilityElement(children: .contain).part(.first)
             VStack(alignment: .leading, spacing: 22) {
               group(
                 .bill, "Checking bills", "Add a bill",
@@ -84,7 +84,7 @@ struct PaymentReview: View {
               group(
                 .reserve, "Planned purchases", "Plan a purchase",
                 "Plan money for a purchase you haven’t made yet.")
-            }.part(.rest)
+            }.accessibilityElement(children: .contain).part(.rest)
           }
           if let keep, !wide || !keepFillsColumn { keepQuestion(keep).part(.rest) }
           if !pin { confirmation(wide: false).part(.rest) }
@@ -267,6 +267,7 @@ struct PaymentReview: View {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
           TextField("Amount to keep in checking", text: text, prompt: Text("0"))
+            .accessibilityLabel("Amount to keep in checking")
             .labelsHidden().textFieldStyle(.paper).monospacedDigit().frame(width: keepWidth)
             #if os(iOS)
               .keyboardType(.decimalPad)
@@ -611,7 +612,10 @@ struct PaymentEditor: View {
     LabeledContent("Name") {
       TextField("Name", text: $draft.name, prompt: Text("Required"))
         .labelsHidden().multilineTextAlignment(.trailing)
-        .focused($focus, equals: .name).submitLabel(.next).onSubmit { focus = .amount }
+        .focused($focus, equals: .name)
+        #if os(iOS)
+          .submitLabel(.next).onSubmit { focus = .amount }
+        #endif
     }
     #if os(iOS)
       // The whole row starts typing, not only the words.
@@ -650,9 +654,9 @@ struct PaymentEditor: View {
         .labelsHidden().multilineTextAlignment(.trailing)
         .focused($focus, equals: .amount).monospacedDigit()
         #if os(iOS)
-          .keyboardType(.decimalPad)
+          // On Mac, this would keep Return from reaching the default button.
+          .keyboardType(.decimalPad).submitLabel(.done).onSubmit { focus = nil }
         #endif
-        .submitLabel(.done).onSubmit { focus = nil }
     }
     if !amount.isEmpty && (cents ?? 0) <= 0 {
       Text("Enter a positive amount with up to two decimal places.").font(.callout)

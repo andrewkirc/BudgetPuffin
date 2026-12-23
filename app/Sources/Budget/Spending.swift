@@ -13,10 +13,15 @@ extension Workspace {
       planSummary(estimate)
     }
     if !beside { allowanceNote(estimate).part(.rest) }
-    PageColumns(first: .rest) {
-      repeats
-    } side: {
-      plannedPurchases
+    // A column with nothing in it would still leave a gap.
+    if p.suggestions.isEmpty {
+      plannedPurchases.part(.rest)
+    } else {
+      PageColumns(first: .rest) {
+        repeats
+      } side: {
+        plannedPurchases
+      }
     }
   }
 
@@ -24,7 +29,7 @@ extension Workspace {
     let suggestions = p.suggestions
     if !suggestions.isEmpty {
       VStack(alignment: .leading, spacing: 12) {
-        Text("Repeat a recent purchase?").font(.editorial(23))
+        Text("Repeat a recent purchase?").font(.editorial(23)).accessibilityAddTraits(.isHeader)
         Text(
           p.isSolo
             ? "Bought from the same place for about the same amount, a month or a year apart."
@@ -136,7 +141,7 @@ struct DraftSheet<Content: View>: View {
   @ViewBuilder let content: () -> Content
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text(title).font(.editorial(27)).padding(20)
+      Text(title).font(.editorial(27)).padding(20).accessibilityAddTraits(.isHeader)
       PaperForm { content() }.scrollDismissesKeyboard(.interactively)
       ButtonRow(.edges) {
         Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)

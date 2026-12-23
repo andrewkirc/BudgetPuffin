@@ -133,7 +133,7 @@ struct ReceiptEditor: View {
   var body: some View {
     VStack(spacing: 0) {
       Text("Itemize receipt").font(.editorial(29)).frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
+        .padding(18).accessibilityAddTraits(.isHeader)
       GeometryReader { geo in
         if geo.size.width >= 760 {
           HStack(alignment: .top, spacing: 0) {
@@ -210,6 +210,7 @@ struct ReceiptEditor: View {
               large ? "Zoom out" : "Zoom in",
               systemImage: large ? "minus.magnifyingglass" : "plus.magnifyingglass"
             ) { large.toggle() }.labelStyle(.iconOnly).frame(minHeight: 40)
+              .help(large ? "Zoom out" : "Zoom in")
           }
         }
         if showText {
@@ -218,6 +219,7 @@ struct ReceiptEditor: View {
         } else {
           ScrollView([.vertical, .horizontal]) {
             image.resizable().scaledToFit().frame(width: large ? 540 : 245)
+              .accessibilityLabel("Receipt image")
           }.frame(height: large ? 350 : 252)
         }
       } else {
@@ -261,7 +263,7 @@ struct ReceiptEditor: View {
           Color.coral)
       }
       if reading {
-        Text("Reading on this device…")
+        Text("Reading on this device. The first time can take a minute.")
       } else if !message.isEmpty {
         Text(message).font(.callout)
       }
@@ -282,7 +284,7 @@ struct ReceiptEditor: View {
       destination.folio()
       VStack(alignment: .leading, spacing: 10) {
         HStack {
-          Text("Items").font(.editorial(22))
+          Text("Items").font(.editorial(22)).accessibilityAddTraits(.isHeader)
           Spacer()
           if !model.isSolo {
             Menu("Assign all") {
@@ -299,7 +301,7 @@ struct ReceiptEditor: View {
           Divider()
           layout {
             HStack {
-              TextField("Item", text: $row.name)
+              TextField("Item", text: $row.name).accessibilityLabel("Item")
               TextField("0.00", text: $row.price).multilineTextAlignment(.trailing)
                 .monospacedDigit().frame(width: 84).accessibilityLabel(
                   "Price in dollars for \(row.name)"
@@ -315,7 +317,7 @@ struct ReceiptEditor: View {
               Button("Remove \(row.name)", systemImage: "minus.circle", role: .destructive) {
                 let id = row.id
                 rows.removeAll { $0.id == id }
-              }.labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40)
+              }.labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40).help("Remove \(row.name)")
             }.frame(width: wide ? 190 : nil)
           }
         }
@@ -356,7 +358,7 @@ struct ReceiptEditor: View {
         }
       }
       VStack(alignment: .leading) {
-        TextField("Merchant", text: $draft.name)
+        TextField("Merchant", text: $draft.name).accessibilityLabel("Merchant")
         NamePicker("Paid with", selection: $draft.card, shows: model.shortCardName(draft.card)) {
           ForEach(model.paymentSources) { card in Text(model.shortCardName(card)).tag(card) }
         }.disabled(target != nil)

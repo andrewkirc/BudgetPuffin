@@ -54,6 +54,7 @@ extension View {
       .background(Color.panel, in: RoundedRectangle(cornerRadius: 18))
       .overlay(
         RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.085), lineWidth: 1))
+      .valuesAtEdge()
   }
 }
 extension EnvironmentValues {

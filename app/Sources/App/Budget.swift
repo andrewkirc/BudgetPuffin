@@ -22,6 +22,7 @@ import SwiftUI
       }.defaultSize(width: 1310, height: 875)
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
+        .commands { BudgetCommands(session: session) }
       Settings {
         BudgetSettings(session: session, connection: session.connection) { session.editor = $0 }
       }
@@ -30,6 +31,39 @@ import SwiftUI
     #endif
   }
 }
+
+#if os(macOS)
+  // The top bar's actions, so their shortcuts are listed and work on every page.
+  struct BudgetCommands: Commands {
+    @ObservedObject var session: BudgetSession
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+      let plan = session.book.plan
+      CommandGroup(replacing: .newItem) {
+        Group {
+          Button("Add purchase") { run { session.editor = .newPurchase(plan) } }.keyboardShortcut("n")
+          Button("Add bill or income") { run { session.editor = .newSchedule(plan) } }
+            .keyboardShortcut("b")
+          Button("Plan purchase") { run { session.editor = .newRule(plan) } }.keyboardShortcut("p")
+          Button("Itemize receipt") { run { session.editor = .receipt(nil) } }.keyboardShortcut("r")
+          Divider()
+          Button(plan.isDemo ? "Simulate update" : "Refresh bank") { run { session.refreshes += 1 } }
+            .keyboardShortcut("u")
+        }.disabled(session.screen != .book)
+      }
+      // There is no help book, so the usual item would only say so.
+      CommandGroup(replacing: .help) {}
+    }
+
+    private func run(_ action: () -> Void) {
+      // Finish the open sheet first. Items switched off for it can stay off after it closes.
+      guard session.editor == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+      openWindow(id: "budgetpuffin")
+      action()
+    }
+  }
+#endif
 
 struct Root: View {
   @ObservedObject var session: BudgetSession
@@ -168,6 +202,21 @@ enum Editor: Identifiable {
     }
   }
 }
+
+extension Editor {
+  static func newPurchase(_ p: Plan) -> Editor { .charge(p.newCharge(on: p.usualSource)) }
+  static func newRule(_ p: Plan) -> Editor {
+    .rule(Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit))
+  }
+  static func newSchedule(_ p: Plan, income: Bool = false) -> Editor {
+    .schedule(
+      CashSchedule(
+        rule: Rule(
+          name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: Rule.never,
+          ends: false)),
+      income: income)
+  }
+}
 struct Workspace: View {
   @Binding var p: Plan
   @Binding var finances: Finances
@@ -183,6 +232,9 @@ struct Workspace: View {
   @State private var showSettings = false
   #if os(iOS)
     @State private var pendingEditor: Editor?
+  #else
+    // Known a moment after launch, and connecting a mouse can change it.
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
   #endif
   @State var note = ""
   // The message that came with Undo. Later messages about something else don't show it.
@@ -273,6 +325,7 @@ struct Workspace: View {
       if Set(finances.profiles.keys) != Set(ids) { finances.reconcile(ids) }
       if let owner, !ids.contains(owner) { self.owner = nil }
     }
+    .onChange(of: session.refreshes) { sync() }
     .onChange(of: page) { _, new in
       showMore = false
       // Leaving Tabs closes the person or event that was open there.
@@ -299,6 +352,12 @@ struct Workspace: View {
       editor(e).tint(Color.inkAccent).environment(\.savingsAccounts, finances.accounts)
         .foldSheet(e.heights)
     }
+    #if os(macOS)
+      .onReceive(
+        NotificationCenter.default.publisher(
+          for: NSScroller.preferredScrollerStyleDidChangeNotification)
+      ) { _ in scrollerStyle = NSScroller.preferredScrollerStyle }
+    #endif
     .householdInvitations(plan: session.failure == nil ? p : nil)
     .overlay(alignment: .bottom) {
       if !note.isEmpty {
@@ -309,6 +368,16 @@ struct Workspace: View {
           Spacer(minLength: 0)
           if undo {
             Button {
+              #if os(macOS)
+                // While someone types, ⌘Z takes back the typing first.
+                if NSApp.currentEvent?.type == .keyDown,
+                  let typed = (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager,
+                  typed.canUndo
+                {
+                  typed.undo()
+                  return
+                }
+              #endif
               session.undo()
               note = ""
             } label: {
@@ -321,7 +390,7 @@ struct Workspace: View {
             note = ""
           } label: {
             Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).padding(6).tappable()
-          }.buttonStyle(.plain)
+          }.buttonStyle(.plain).help("Dismiss")
         }.padding(.horizontal, 13).padding(.vertical, toastInset).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
           .foregroundStyle(Color.paper).frame(maxWidth: split?.side ?? 560).padding(.horizontal)
           // Clear a tab bar at the bottom, and stay on one side of a fold.
@@ -606,7 +675,7 @@ struct Workspace: View {
         if !type.isAccessibilitySize {
           topBar(item).padding(.horizontal, gutter).padding(.top, phone ? 4 : 18)
             .padding(.bottom, 10).padding(.trailing, scrollerWidth)
-            .background(Color.paper.opacity(0.97).ignoresSafeArea(edges: .top))
+            .background(Color.paper.ignoresSafeArea(edges: .top))
         }
       }
       // Open a person or an event at the top, not where the last page was scrolled.
@@ -621,7 +690,7 @@ struct Workspace: View {
   // Scroll bars that are always on narrow the page but not the pinned header.
   var scrollerWidth: CGFloat {
     #if os(macOS)
-      NSScroller.preferredScrollerStyle == .legacy
+      scrollerStyle == .legacy
         ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
     #else
       0
@@ -814,7 +883,7 @@ struct Workspace: View {
     case .examples: examples
     case .reset:
       VStack(spacing: 18) {
-        Text("Reset the sample?").font(.editorial(27))
+        Text("Reset the sample?").font(.editorial(27)).accessibilityAddTraits(.isHeader)
         Text("This clears all edits, events and simulated bank activity.").foregroundStyle(
           Color.subtle)
         ButtonRow {
@@ -863,19 +932,9 @@ struct Workspace: View {
       refreshBank(automatic: false)
     }
   }
-  func newPurchase() { edit = .charge(p.newCharge(on: p.usualSource)) }
-  func newRule() {
-    edit = .rule(
-      Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit))
-  }
-  func newSchedule(income: Bool = false) {
-    edit = .schedule(
-      CashSchedule(
-        rule: Rule(
-          name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: Rule.never,
-          ends: false)),
-      income: income)
-  }
+  func newPurchase() { edit = .newPurchase(p) }
+  func newRule() { edit = .newRule(p) }
+  func newSchedule(income: Bool = false) { edit = .newSchedule(p, income: income) }
   func heading(_ name: String, _ action: String, _ work: @escaping () -> Void) -> some View {
     HStack {
       Text(name).font(.editorial(compact ? 22 : 25)).accessibilityAddTraits(.isHeader)

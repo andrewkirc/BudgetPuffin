@@ -220,7 +220,7 @@ struct BankSetup: View {
       .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
     VStack(alignment: .leading, spacing: 10) {
       Text("Or enter your setup token").font(.headline)
-      SecureField("Setup token", text: $typedToken)
+      SecureField("Setup token", text: $typedToken).accessibilityLabel("Setup token")
         .textFieldStyle(.paper)
         .autocorrectionDisabled()
         .focused($tokenFieldFocused)
@@ -229,7 +229,7 @@ struct BankSetup: View {
           .textInputAutocapitalization(.never).submitLabel(.go)
           .onSubmit { if canConnectTyped { claim([typedToken], from: .typed) } }
         #else
-          .onAppear { tokenFieldFocused = true }
+          .startsTyping { tokenFieldFocused = true }
         #endif
       status
       Button {
