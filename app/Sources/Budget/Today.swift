@@ -6,7 +6,7 @@ extension Workspace {
   var sideWidth: CGFloat { min(440, max(300, width * 0.333)) }
 
   @ViewBuilder var today: some View {
-    let estimate = p.automaticBudget
+    let estimate = register.budget
     if !p.isDemo {
       if p.end < p.today {
         Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
@@ -224,7 +224,7 @@ extension Workspace {
     }
   }
   var nextBills: some View {
-    let flows = p.flows
+    let flows = register.flows
     let rows = p.upcoming(compact ? 4 : 5, in: flows)
     let soon = p.billJustAfterPeriod(in: flows)
     return VStack(alignment: .leading, spacing: twoColumns ? 13 : 15) {

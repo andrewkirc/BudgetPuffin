@@ -22,7 +22,10 @@ struct SpendingSheet: View {
       Section {
         MoneyField("Each month", text: $amount)
         if register.suggested > 0 && cents != register.suggested {
-          Button("Use \(register.suggested.usd) from your plan") {
+          Button(
+            "Use \(register.suggested.usd)"
+              + (register.fromPlan ? " from your plan" : ", from this period’s spending")
+          ) {
             amount = raw(register.suggested)
           }
         }
@@ -33,9 +36,11 @@ struct SpendingSheet: View {
       }
       Section {
         Text(
-          register.suggested > 0
-            ? "Your plan supports about \(register.suggested.wholeUSD) in a normal month, after bills and planned purchases."
-            : "Your plan doesn’t leave anything after bills yet, so add your own estimate."
+          register.suggested == 0
+            ? "Your plan doesn’t leave anything after bills yet, so add your own estimate."
+            : register.fromPlan
+              ? "Your plan leaves about \(register.suggested.wholeUSD) a month after bills and planned purchases."
+              : "Your plan doesn’t leave anything after bills. Based on what you’ve spent this period, expect about \(register.suggested.wholeUSD) a month."
         ).font(.callout)
         Text("Changing this never changes what you can spend today.").font(.callout)
       }
@@ -63,7 +68,7 @@ struct WhatIfSheet: View {
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
           .buttonStyle(.borderedProminent)
       }.controlSize(.large).padding(20)
-      Form {
+      PaperForm {
         Section {
           MoneyField("From savings today", text: $amount)
             .onChange(of: amount) { _, text in
@@ -75,7 +80,7 @@ struct WhatIfSheet: View {
               }
             }
           if register.coverAll > 0 {
-            Button("Cover everything, \(register.coverAll.usd) more") {
+            Button("Cover everything, \(register.coverAll.usd)\(plan.buffer > 0 ? " more" : "")") {
               amount = raw(plan.buffer + register.coverAll)
             }
           }
@@ -95,7 +100,7 @@ struct WhatIfSheet: View {
           ).foregroundStyle(register.low.balance < 0 ? Color.coral : Color.primary)
           LabeledContent("On \(register.name(register.end))", value: register.ending.usd)
         }.monospacedDigit()
-      }.formStyle(.grouped).toggleStyle(.row).scrollDismissesKeyboard(.interactively)
+      }.toggleStyle(.row).scrollDismissesKeyboard(.interactively)
     }.onAppear {
       amount = raw(plan.buffer)
       ready = true

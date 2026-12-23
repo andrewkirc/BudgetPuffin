@@ -217,7 +217,7 @@ struct BankSetup: View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Or enter your setup token").font(.headline)
       SecureField("Setup token", text: $typedToken)
-        .textFieldStyle(.roundedBorder)
+        .textFieldStyle(.paper)
         .autocorrectionDisabled()
         .focused($tokenFieldFocused)
         .privacySensitive()

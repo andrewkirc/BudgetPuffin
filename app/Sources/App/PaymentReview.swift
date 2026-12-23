@@ -375,7 +375,7 @@ private struct PaymentEditor: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Form {
+      PaperForm {
         Section {
           if draft.linkedPayoff {
             LabeledContent(draft.name, value: draft.amount.usd).monospacedDigit()
@@ -429,7 +429,7 @@ private struct PaymentEditor: View {
           Section { saveButton }
           Section { cancelButton }
         }
-      }.formStyle(.grouped).scrollDismissesKeyboard(.interactively)
+      }.scrollDismissesKeyboard(.interactively)
       if !type.isAccessibilitySize {
         HStack {
           cancelButton

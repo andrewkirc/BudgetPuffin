@@ -2,20 +2,28 @@
 import Charts
 import SwiftUI
 
+// The day someone is looking at. Only the chart's labels and caption watch it, so moving
+// across the chart never redraws the list.
+@MainActor @Observable final class DayPick {
+  var kept: Date?  // Chosen. It stays until it's cleared.
+  var preview: Date?  // Under the pointer on Mac.
+}
+
 // The balance as steps: solid while the budget knows the amounts, dashed once it
 // relies on the everyday estimate, and coral wherever it falls below zero.
 struct RegisterChart: View {
   let register: Register
   var height: CGFloat
-  @Binding var selected: Date?
-  @State private var touching: Date?
+  let pick: DayPick
+  #if os(iOS)
+    @State private var touching: Date?
+  #endif
   @State private var plot = CGRect.zero
   @Environment(\.compactCanvas) private var compact
 
-  private struct Point: Identifiable {
+  private struct Point {
     let date: Date
     let balance: Int
-    var id: Date { date }
     var dollars: Double { Double(balance) / 100 }
   }
 
@@ -35,7 +43,8 @@ struct RegisterChart: View {
       // every real move and the days the page talks about.
       if closes.count > 240, i + 1 < closes.count, let last = rows.last,
         close.date < last.date.plus(7), abs(close.balance - last.balance) * 100 < range,
-        close.date != register.low.date, close.date != register.today
+        close.date != register.low.date, close.date != register.today,
+        close.date != register.laterFrom
       {
         continue
       }
@@ -62,12 +71,16 @@ struct RegisterChart: View {
         .init(color: .inkAccent, location: 0), .init(color: .inkAccent, location: zero),
         .init(color: .coral, location: zero), .init(color: .coral, location: 1),
       ], startPoint: .top, endPoint: .bottom)
-    let split = register.laterFrom.flatMap { date in points.firstIndex { $0.date >= date } }
-    let known = split.map { Array(points[..<$0]) } ?? points
-    let estimate = split.map { Array(points[max(0, $0 - 1)...]) } ?? []
+    // The line turns dashed on the first estimated day, at the balance it starts with.
+    let later = register.laterFrom ?? .distantFuture
+    let turn = register.laterFrom.flatMap { day in
+      register.balance(on: day.plus(-1)).map { Point(date: day, balance: $0) }
+    }.flatMap { $0.date > from ? [$0] : nil } ?? []
+    let known = points.filter { $0.date < later } + turn
+    let estimate = turn + points.filter { $0.date >= later }
 
     Chart {
-      ForEach(points) { point in
+      ForEach(points, id: \.date) { point in
         AreaMark(
           x: .value("Day", point.date), yStart: .value("Zero", 0),
           yEnd: .value("Balance", max(0, point.dollars)), series: .value("Part", "above")
@@ -77,7 +90,7 @@ struct RegisterChart: View {
             endPoint: .bottom))
       }.interpolationMethod(.stepEnd)
       if bottom < 0 {
-        ForEach(points) { point in
+        ForEach(points, id: \.date) { point in
           AreaMark(
             x: .value("Day", point.date), yStart: .value("Zero", 0),
             yEnd: .value("Balance", min(0, point.dollars)), series: .value("Part", "below")
@@ -92,13 +105,15 @@ struct RegisterChart: View {
       }
       RuleMark(x: .value("Today", register.today)).lineStyle(StrokeStyle(lineWidth: 1))
         .foregroundStyle(Color.subtle.opacity(0.7))
-      ForEach(known) { point in
+      ForEach(known, id: \.date) { point in
         LineMark(
           x: .value("Day", point.date), y: .value("Balance", point.dollars),
           series: .value("Part", "known")
         ).lineStyle(StrokeStyle(lineWidth: 2.2, lineJoin: .round))
       }.interpolationMethod(.stepEnd).foregroundStyle(line).alignsMarkStylesWithPlotArea()
-      ForEach(estimate) { point in
+      // Two points share the day it turns.
+      ForEach(estimate.indices, id: \.self) { i in
+        let point = estimate[i]
         LineMark(
           x: .value("Day", point.date), y: .value("Balance", point.dollars),
           series: .value("Part", "estimate")
@@ -128,92 +143,50 @@ struct RegisterChart: View {
         }
       }
     }
-    .chartXSelection(value: $touching)
-    .onChange(of: touching) { _, date in if let date { choose(date) } }
     .chartOverlay { proxy in
       GeometryReader { geo in
         if let anchor = proxy.plotFrame {
           let frame = geo[anchor]
-          labels(proxy, frame).onChange(of: frame, initial: true) { plot = $1 }
+          ChartLabels(register: register, pick: pick, from: from, proxy: proxy, plot: frame)
+            .onChange(of: frame, initial: true) { plot = $1 }
         }
       }.allowsHitTesting(false)
     }
-    // Dragging selects on its own. A tap or a pointer picks a day too.
     #if os(macOS)
+      // Point at a day to see it. Click to keep it, and click it again to let go.
       .chartOverlay { _ in
         Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
-          if case .active(let point) = phase { choose(at: point) }
-        }
+          if case .active(let point) = phase { preview(day(at: point)) } else { preview(nil) }
+        }.gesture(
+          SpatialTapGesture().onEnded {
+            if let day = day(at: $0.location) { pick.kept = pick.kept == day ? nil : day }
+          })
       }
     #else
-      .simultaneousGesture(SpatialTapGesture().onEnded { choose(at: $0.location) })
+      // Dragging and tapping both pick a day.
+      .chartXSelection(value: $touching)
+      .onChange(of: touching) { _, date in if let date { pick.kept = day(for: date) } }
+      .simultaneousGesture(
+        SpatialTapGesture().onEnded { if let day = day(at: $0.location) { pick.kept = day } })
     #endif
     .frame(height: height)
-    // One element with a summary, in place of hundreds of marks.
     .accessibilityHidden(true)
-    .overlay {
-      Color.clear.allowsHitTesting(false).accessibilityElement()
-        .accessibilityLabel("Checking balance chart")
-        .accessibilityValue(spoken)
-        .accessibilityHint("Swipe up or down to hear the balance on other days")
-        .accessibilityAdjustableAction { direction in
-          let now = selected ?? register.today
-          switch direction {
-          case .increment:
-            choose(register.closes.first { $0.date > now }?.date ?? register.end)
-          case .decrement: choose(register.closes.last { $0.date < now }?.date ?? from)
-          default: break
-          }
-        }
-    }
+    .overlay { ChartVoice(register: register, pick: pick, from: from) }
   }
 
-  private func choose(at point: CGPoint) {
-    guard plot.width > 0, plot.contains(point) else { return }
+  private func day(at point: CGPoint) -> Date? {
+    guard plot.width > 0, plot.contains(point) else { return nil }
     let span = register.end.timeIntervalSince(from)
-    choose(from.addingTimeInterval(span * (point.x - plot.minX) / plot.width))
+    return day(for: from.addingTimeInterval(span * (point.x - plot.minX) / plot.width))
   }
 
-  private func choose(_ date: Date) {
-    let day = min(register.end, max(from, cal.startOfDay(for: date)))
-    if selected != day { selected = day }
+  private func day(for date: Date) -> Date {
+    min(register.end, max(from, cal.startOfDay(for: date)))
   }
 
-  private var spoken: String {
-    if let selected, let balance = register.balance(on: selected) {
-      return "\(selected.formatted(date: .long, time: .omitted)), \(balance.usd)"
-    }
-    let low = register.low
-    return
-      "\(register.current.usd) today. Lowest \(low.balance.usd) on \(register.name(low.date))"
-      + (low.cause.map { ", after \($0)" } ?? "")
-      + ". \(register.ending.usd) on \(register.name(register.end))."
-      + (register.laterFrom.map { " Everyday spending is an estimate from \($0.brief)." } ?? "")
-  }
-
-  // Name the lines on the chart itself. A marked point without a name reads as today.
-  @ViewBuilder private func labels(_ proxy: ChartProxy, _ plot: CGRect) -> some View {
-    let x = { (date: Date) in plot.minX + (proxy.position(forX: date) ?? 0) }
-    let y = { (cents: Int) in plot.minY + (proxy.position(forY: Double(cents) / 100) ?? 0) }
-    let picked = selected.flatMap { day in register.balance(on: day).map { (day, $0) } }
-    ChartTag(
-      text: "Low · \(register.name(register.low.date))", color: register.low.balance < 0 ? .coral : .deep,
-      x: x(register.low.date), y: y(register.low.balance) + 14, within: plot)
-    if let (day, balance) = picked {
-      Path {
-        $0.move(to: CGPoint(x: x(day), y: plot.minY + 18))
-        $0.addLine(to: CGPoint(x: x(day), y: plot.maxY))
-      }.stroke(Color.deep, style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
-      Circle().fill(balance < 0 ? Color.coral : .inkAccent).stroke(Color.panel, lineWidth: 2)
-        .frame(width: 11, height: 11).position(x: x(day), y: y(balance))
-      ChartTag(
-        text: "\(register.name(day)) · \(balance.usd)", color: .paper, fill: .deep, x: x(day),
-        y: plot.minY + 9, within: plot)
-    } else {
-      ChartTag(
-        text: "Today", color: .subtle, x: x(register.today), y: plot.minY + 9, within: plot)
-    }
-  }
+  #if os(macOS)
+    private func preview(_ day: Date?) { if pick.preview != day { pick.preview = day } }
+  #endif
 
   @AxisContentBuilder private var dates: some AxisContent {
     let days = cal.dateComponents([.day], from: from, to: register.end).day ?? 0
@@ -244,6 +217,83 @@ struct RegisterChart: View {
       month = cal.date(byAdding: .month, value: 1, to: month)!
     }
     return dates
+  }
+}
+
+// Name the lines on the chart itself. A marked point without a name reads as today.
+// Anything outside the chart's own dates stays off it.
+private struct ChartLabels: View {
+  let register: Register
+  let pick: DayPick
+  let from: Date
+  let proxy: ChartProxy
+  let plot: CGRect
+
+  private func point(_ date: Date, _ cents: Int) -> CGPoint? {
+    guard date >= from, date <= register.end, let x = proxy.position(forX: date),
+      let y = proxy.position(forY: Double(cents) / 100)
+    else { return nil }
+    return CGPoint(x: plot.minX + x, y: plot.minY + y)
+  }
+
+  var body: some View {
+    let low = register.low
+    let day = pick.preview ?? pick.kept
+    let balance = day.flatMap(register.balance)
+    if let at = point(low.date, low.balance) {
+      ChartTag(
+        text: "Low · \(register.name(low.date))", color: low.balance < 0 ? .coral : .deep,
+        x: at.x, y: at.y + 14, within: plot)
+    }
+    if let day, let balance, let at = point(day, balance) {
+      Path {
+        $0.move(to: CGPoint(x: at.x, y: plot.minY + 18))
+        $0.addLine(to: CGPoint(x: at.x, y: plot.maxY))
+      }.stroke(Color.deep, style: StrokeStyle(lineWidth: 1, dash: [2, 3]))
+      Circle().fill(balance < 0 ? Color.coral : .inkAccent).stroke(Color.panel, lineWidth: 2)
+        .frame(width: 11, height: 11).position(at)
+      ChartTag(
+        text: "\(register.name(day)) · \(balance.usd)", color: .paper, fill: .deep, x: at.x,
+        y: plot.minY + 9, within: plot)
+    } else if let at = point(register.today, register.current) {
+      ChartTag(text: "Today", color: .subtle, x: at.x, y: plot.minY + 9, within: plot)
+    }
+  }
+}
+
+// One element with a summary, in place of hundreds of marks.
+private struct ChartVoice: View {
+  let register: Register
+  let pick: DayPick
+  let from: Date
+
+  var body: some View {
+    Color.clear.allowsHitTesting(false).accessibilityElement()
+      .accessibilityLabel("Checking balance chart")
+      .accessibilityValue(spoken)
+      .accessibilityHint("Swipe up or down to hear the balance on other days")
+      .accessibilityAdjustableAction { direction in
+        let now = min(register.end, max(from, pick.kept ?? register.today))
+        switch direction {
+        case .increment:
+          pick.kept = register.closes.first { $0.date > now }?.date ?? register.end
+        case .decrement:
+          pick.kept = max(from, register.closes.last { $0.date < now }?.date ?? from)
+        default: break
+        }
+      }
+  }
+
+  private var spoken: String {
+    if let day = pick.kept, let balance = register.balance(on: day) {
+      return "\(day.formatted(date: .long, time: .omitted)), \(balance.usd)"
+    }
+    let low = register.low
+    return
+      "\(register.current.usd) today. Lowest \(low.balance.usd) on \(register.name(low.date))"
+      + (low.cause.map { ", after \($0)" } ?? "")
+      + ". \(register.ending.usd) on \(register.name(register.end))."
+      + (register.laterFrom.map { " Everyday spending is an estimate from \($0.brief)." } ?? "")
   }
 }
 

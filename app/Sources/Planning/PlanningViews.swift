@@ -63,7 +63,7 @@ struct Input: View {
               draft = clean
             }), selection: $selection
         ).focused($focused).multilineTextAlignment(.trailing).monospacedDigit()
-          .textFieldStyle(.roundedBorder)
+          .textFieldStyle(.paper)
           #if os(iOS)
             .keyboardType(
               range.lowerBound < 0

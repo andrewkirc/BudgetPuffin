@@ -34,7 +34,7 @@ enum Frequency: String, CaseIterable, Codable {
   case semiannual = "Every six months"
   case yearly = "Yearly"
 }
-struct Rule: Identifiable, Codable {
+struct Rule: Identifiable, Codable, Equatable {
   var id = UUID()
   var name: String
   var amount: Int
@@ -112,14 +112,14 @@ enum FlowOrigin: Equatable {
   // Spending inside the budget period, and the estimate that continues after it.
   case allowance, later
 }
-struct ClearedCash: Codable, Identifiable {
+struct ClearedCash: Codable, Identifiable, Equatable {
   var id: String
   var date: Date
   var name: String
   var amount: Int
 }
 
-struct CardPayment: Identifiable, Codable {
+struct CardPayment: Identifiable, Codable, Equatable {
   var id = UUID()
   var card: Card
   var amount: Int
@@ -128,7 +128,7 @@ struct CardPayment: Identifiable, Codable {
   var source: String?
 }
 
-struct Plan: Codable {
+struct Plan: Codable, Equatable {
   var isDemo = true
   var today = snapshot, periodStart = snapshot, checkingDate = snapshot
   var monthly = false, excludeToday = false
@@ -356,7 +356,7 @@ struct Plan: Codable {
   }
 }
 
-struct CashSchedule: Identifiable, Codable {
+struct CashSchedule: Identifiable, Codable, Equatable {
   var rule: Rule
   var exceptions: Set<Date> = []
   // Bank-detected income can share a name, amount and payday across checking accounts.
@@ -407,7 +407,7 @@ struct CashSchedule: Identifiable, Codable {
   }
 }
 
-struct Settlement: Identifiable, Codable {
+struct Settlement: Identifiable, Codable, Equatable {
   var id = UUID()
   var date = snapshot
   var toChecking = true

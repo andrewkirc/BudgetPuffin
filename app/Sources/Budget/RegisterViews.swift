@@ -119,8 +119,9 @@ struct RegisterRow: View {
   }
 
   @ViewBuilder private var trailing: some View {
-    if !entry.parts.isEmpty {
-      Button(expanded ? "Hide days" : "Show days", systemImage: "chevron.down") { act(.expand) }
+    if !nested && !entry.parts.isEmpty {
+      let parts = entry.parts.contains { !$0.parts.isEmpty } ? "weeks" : "days"
+      Button(expanded ? "Hide \(parts)" : "Show \(parts)", systemImage: "chevron.down") { act(.expand) }
         .labelStyle(.iconOnly).buttonStyle(.plain).rotationEffect(.degrees(expanded ? 180 : 0))
         .foregroundStyle(Color.inkAccent)
         .frame(width: Self.menuWidth, height: 44).contentShape(Rectangle())
@@ -323,6 +324,7 @@ struct RegisterList: View {
       Text(register.opening.usd).monospacedDigit().foregroundStyle(Color.subtle)
     }.padding(.vertical, 8).padding(.trailing, edge)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+      .background(marked == "opening" ? Color.tide : .clear)
       .overlay(alignment: .bottom) { Divider() }.accessibilityElement(children: .combine)
   }
 }
