@@ -270,7 +270,9 @@ import Foundation
       book.plan.skipped = [key]
       precondition(added(1) == 40_000 && added(2) == 40_000 && added(12) == all - 40_000)
       precondition(now().monthly == 40_000)
-      book.plan.skipped = [CashSchedule.key(scheduleID: book.plan.schedules[0].id, date: day(2, 11))]
+      book.plan.skipped = [
+        CashSchedule.key(scheduleID: book.plan.schedules[0].id, date: day(2, 11))
+      ]
       precondition(added(12) == all, "Not one of its payments")
       book.plan.skipped = []
       // Undone, so it's still to come.
@@ -360,7 +362,25 @@ import Foundation
         book.plan.cleared = []
       }
     }
+    // A second payment that ends within a month counts toward the Retirement deposit too.
+    book.plan.today = day(1, 1)
+    book.finances.accounts = [fund(.retirement, 0)]
+    book.finances.accounts[0].id = id
+    book.finances.profiles = [0: Profile(age: 40, stop: 60, monthly: 300_000)]
+    for (last, months) in [(day(1, 17), [350_000, 650_000]), (day(2, 14), [550_000, 850_000])] {
+      book.plan.schedules = [
+        schedule(50_000, from: day(1, 15), into: id),
+        schedule(100_000, .weekly, from: day(1, 3), into: id),
+      ]
+      book.plan.schedules[1].rule.until = last
+      precondition([added(1), added(2)] == months, "\(last)")
+    }
+    // The amount someone typed counts until the payments start, and the account says so.
     book.finances.profiles = [:]
+    book.finances.accounts[0].contribution = 10_000
+    book.plan.schedules = [schedule(40_000, from: day(3, 10), into: id)]
+    precondition(added(2) == 20_000 && added(3) == 60_000)
+    precondition(now().note.contains("Until they start, your $100") && now().monthly == 40_000)
     book.finances.accounts = [fund(.cash, 100_000)]
     book.finances.accounts[0].id = id
     // After five years an average month takes over without losing or repeating any.
@@ -452,6 +472,38 @@ import Foundation
       book.plan.skipped = []
       book.plan.today = day(1, 15)
     }
+    // A payment covers the time since the one before it. Changing the later ones, or
+    // giving the series a last date, doesn't let the Retirement deposit in as well.
+    book.plan.today = day(1, 1)
+    book.finances.accounts = [fund(.retirement, 0)]
+    book.finances.accounts[0].id = id
+    book.finances.profiles = [0: Profile(age: 40, stop: 60, monthly: 100_000)]
+    for (frequency, months) in [(Frequency.yearly, 12), (.semiannual, 6), (.quarterly, 3)] {
+      for first in [day(12, 15), day(12, 15).plus(365)] {
+        let payment = schedule(months * 100_000, frequency, from: first, into: id)
+        book.plan.schedules = [payment]
+        book.plan.schedules[0].rule.ends = false
+        let whole = added(12, 24)
+        precondition(whole[1] == 2_400_000, "\(frequency) \(first)")
+        let later = cal.date(byAdding: .year, value: 2, to: day(12, 15))!
+        book.plan.changeLater(payment.id, from: later, date: later, amount: -months * 100_000 - 100)
+        precondition(book.plan.schedules.count == 2, "\(frequency)")
+        precondition(added(12, 24) == [whole[0], whole[1] + 100], "\(frequency) \(first)")
+        book.plan.schedules = [payment]
+        book.plan.schedules[0].rule.ends = true
+        book.plan.schedules[0].rule.until = day(12, 15).plus(365)
+        precondition(added(12, 24) == whole, "\(frequency) \(first)")
+      }
+    }
+    // The last one, put off until later, still counts for its month.
+    book.plan.today = day(1, 15)
+    book.plan.schedules = [schedule(100_000, from: day(1, 10), into: id)]
+    book.plan.schedules[0].rule.until = day(1, 10)
+    edit(day(1, 10), to: day(1, 25))
+    precondition(added(1, 2) == [100_000, 200_000])
+    book.finances.profiles = [:]
+    book.finances.accounts = [fund(.cash, 0)]
+    book.finances.accounts[0].id = id
     // Several in one month can each move by a day.
     book.plan.schedules = [schedule(40_000, .weekly, from: day(1, 16), into: id)]
     let weekly = added(1, 2, 12)
@@ -1175,14 +1227,16 @@ import Foundation
       }
       var log = [String]()
       for _ in 0..<25 {
-        guard let series = book.plan.schedules.filter({ $0.alone != true }).randomElement(using: &dice)
+        guard
+          let series = book.plan.schedules.filter({ $0.alone != true }).randomElement(using: &dice)
         else { break }
         let open = book.plan.open(series, book.plan.paymentStatus).prefix(4)
         let item = open.randomElement(using: &dice)
         let choice = Int.random(in: 0..<9, using: &dice)
         let shift = Int.random(in: -3...3, using: &dice)
         let amount = -100 * Int.random(in: 1...900, using: &dice)
-        log.append("\(choice) \(series.rule.name) \(item?.original.brief ?? "-") \(shift) \(amount)")
+        log.append(
+          "\(choice) \(series.rule.name) \(item?.original.brief ?? "-") \(shift) \(amount)")
         after(&book) { book in
           switch choice {
           case 0, 1: if let item { book.plan.clearCash(series, date: item.original) }
@@ -1204,7 +1258,8 @@ import Foundation
             var edited = series
             edited.rule.amount = amount
             if let item { edited.rule.start = item.original.plus(shift) }
-            edited.rule.frequency = [.weekly, .biweekly, .monthly, .once].randomElement(using: &dice)!
+            edited.rule.frequency = [.weekly, .biweekly, .monthly, .once].randomElement(
+              using: &dice)!
             _ = book.plan.saveSchedule(edited)
           case 6: if shift == 0 { book.plan.removeSchedule(series.id) }
           case 7: if let item { book.plan.skipCash(series, date: item.original) }
@@ -1620,6 +1675,23 @@ import Foundation
     precondition(outlook().status == .noPace && outlook().arrival == nil)
     account.contribution = 40_000
     precondition(outlook().status == .going && outlook().arrival == 13)
+    // Payments that end too soon fall short. That isn't about the age in Retirement.
+    account.contribution = nil
+    book.finances.accounts = [account]
+    book.plan.schedules = [schedule(50_000, from: day(1, 15), into: account.id)]
+    book.plan.schedules[0].rule.until = day(6, 15)
+    for profile in [Profile(), Profile(age: 40, stop: 60)] {
+      book.finances.profiles = [0: profile]
+      precondition(outlook().status == .short && outlook().stops == nil && outlook().ends)
+    }
+    // Without an age, deposits never stop.
+    book.finances.profiles = [0: Profile()]
+    book.finances.accounts[0].contribution = 10_000
+    book.plan.schedules = []
+    precondition(book.finances.savingMonths(0) == .max)
+    precondition(book.finances.outlook(book.plan, owner: nil, months: 372).added[372] == 3_720_000)
+    book.finances = BudgetBook.personal(on: day(12, 18)).finances
+    account.contribution = 40_000
     // $5,000 in twelve months is $416.67, rounded up to the cent so it's enough.
     account.targetDate = cal.date(from: DateComponents(year: 2027, month: 12, day: 1))
     precondition(
