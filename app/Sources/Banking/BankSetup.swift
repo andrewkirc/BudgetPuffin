@@ -221,7 +221,7 @@ struct BankSetup: View {
       .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
     VStack(alignment: .leading, spacing: 10) {
       Text("Or enter your setup token").font(.headline)
-      SecureField("Setup token", text: $typedToken)
+      SecureField("Setup token", text: $typedToken).accessibilityLabel("Setup token")
         .textFieldStyle(.paper)
         .autocorrectionDisabled()
         .focused($tokenFieldFocused)

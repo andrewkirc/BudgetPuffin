@@ -33,7 +33,7 @@ struct BackupExportView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         HStack {
-          Text("Encrypted backup").font(.editorial(28))
+          Text("Encrypted backup").font(.editorial(28)).accessibilityAddTraits(.isHeader)
           Spacer()
           Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         }
@@ -131,7 +131,7 @@ private struct BackupImportView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         HStack {
-          Text("Import backup").font(.editorial(28))
+          Text("Import backup").font(.editorial(28)).accessibilityAddTraits(.isHeader)
           Spacer()
           Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
         }
@@ -171,7 +171,8 @@ private struct BackupImportView: View {
             .buttonStyle(.bordered).disabled(busy)
           if let file {
             Text(verbatim: name).font(.callout).lineLimit(2)
-            SecureField("Recovery code", text: $code).textFieldStyle(.paper)
+            SecureField("Recovery code", text: $code)
+              .accessibilityLabel("Recovery code").textFieldStyle(.paper)
               .autocorrectionDisabled()
               #if os(iOS)
                 .textInputAutocapitalization(.never)

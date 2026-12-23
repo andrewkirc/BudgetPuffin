@@ -684,7 +684,7 @@ struct Workspace: View {
             .labelStyle(.iconOnly).accessibilityLabel(updateTitle)
             .keyboardShortcut("u").help(updateTitle)
           Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
-            .accessibilityLabel("Itemize receipt").keyboardShortcut("r")
+            .accessibilityLabel("Itemize receipt").keyboardShortcut("r").help("Itemize receipt")
           Button("Plan purchase", systemImage: "calendar.badge.plus") { newRule() }
             .keyboardShortcut("p").help("Plan purchase")
           Button("Bill or income", systemImage: "banknote") { newSchedule() }
@@ -809,7 +809,7 @@ struct Workspace: View {
     case .examples: examples
     case .reset:
       VStack(spacing: 18) {
-        Text("Reset the sample?").font(.editorial(27))
+        Text("Reset the sample?").font(.editorial(27)).accessibilityAddTraits(.isHeader)
         Text("This clears all edits, events and simulated bank activity.").foregroundStyle(
           Color.subtle)
         HStack {

@@ -84,15 +84,17 @@ struct Input: View {
             }), selection: $selection, prompt: clear == nil ? nil : Text("Not set")
         ).focused($focused).multilineTextAlignment(.trailing).monospacedDigit()
           .textFieldStyle(.paper)
+          // Mac reads the prompt, which goes away once there's a number.
+          .accessibilityLabel(title)
           #if os(iOS)
             .keyboardType(
               range.lowerBound < 0
                 ? .numbersAndPunctuation : (places == 0 ? .numberPad : .decimalPad)
             )
-          #endif
-          // "Not set" needs a little more room than a short number.
             // On Mac, this would keep Return from reaching Save.
             .onSubmit { draft = nil }
+          #endif
+          // "Not set" needs a little more room than a short number.
           .frame(
             width: places == 0 && range.upperBound < 10000
               ? (clear == nil ? 74 : 88) : (places > 2 ? 145 : 120))
@@ -208,7 +210,7 @@ struct DebtEditor: View {
           )
           .foregroundStyle(Color.subtle)
         }
-        TextField("Account name", text: $d.name)
+        TextField("Account name", text: $d.name).accessibilityLabel("Account name")
         if people.count > 1 {
           LabeledContent("Owner") {
             Picker("Owner", selection: $d.owner) { ForEach(people) { Text($0.name).tag($0.id) } }
@@ -612,18 +614,18 @@ extension Workspace {
         }.folio()
 
         VStack(alignment: .leading, spacing: 14) {
-          Text("Monthly cash without income").font(.editorial(21))
+          Text("Monthly cash without income").font(.editorial(21)).accessibilityAddTraits(.isHeader)
           monthlyOptions([3, 6, 9, 12]) { max(0, safety.cash) / $0 }
         }.folio()
       }
     } aside: {
       VStack(alignment: .leading, spacing: 14) {
-        Text("What you’d have to pay").font(.editorial(21))
+        Text("What you’d have to pay").font(.editorial(21)).accessibilityAddTraits(.isHeader)
         hint("Rent or mortgage, food, utilities, insurance and loan payments.")
         ForEach(selectedPeople) { m in
           let b = profile(m.id)
           Divider()
-          if !p.isSolo { Text(m.name).font(.headline) }
+          if !p.isSolo { Text(m.name).font(.headline).accessibilityAddTraits(.isHeader) }
           Input("Monthly essentials ($)", b.bills)
           if m.id == 0 && monthly > 0 {
             if b.wrappedValue.bills != monthly && safety.bills > 0 {
@@ -744,8 +746,8 @@ extension Workspace {
       } else {
         VStack(alignment: .leading, spacing: 16) {
           WealthPair {
-            Text("Property equity").font(.editorial(21)).frame(
-              maxWidth: .infinity, alignment: .leading)
+            Text("Property equity").font(.editorial(21)).accessibilityAddTraits(.isHeader)
+              .frame(maxWidth: .infinity, alignment: .leading)
             homePicker
           }
           Divider()
@@ -785,7 +787,7 @@ extension Workspace {
       }
     } aside: {
       VStack(alignment: .leading, spacing: 14) {
-        Text("Loan terms").font(.editorial(21))
+        Text("Loan terms").font(.editorial(21)).accessibilityAddTraits(.isHeader)
         WealthPair {
           Input("Property value ($)", optional: binding.value.zeroIsUnset)
           if !secondHome && p.feed.supplies(h.loan) {
@@ -822,6 +824,7 @@ extension Workspace {
     if !empty && h.ready {
       VStack(alignment: .leading, spacing: 14) {
         Text(h.value > 0 ? "Annual payments and equity" : "Annual payments").font(.editorial(21))
+          .accessibilityAddTraits(.isHeader)
         hint(
           (h.value > 0 ? "Equity at each anniversary. " : "")
             + "Payment totals use the actual months left, including a short final year."
@@ -847,7 +850,8 @@ extension Workspace {
   private func unfinishedHome(_ h: Home) -> some View {
     VStack(alignment: .leading, spacing: 16) {
       WealthPair {
-        Text("Property equity").font(.editorial(21)).frame(maxWidth: .infinity, alignment: .leading)
+        Text("Property equity").font(.editorial(21)).accessibilityAddTraits(.isHeader)
+          .frame(maxWidth: .infinity, alignment: .leading)
         homePicker
       }
       Divider()
@@ -1042,7 +1046,7 @@ extension Workspace {
         }.reduce(0) { $0 + finances.contributions(to: $1, p).regular(in: 1) }
         if !p.isSolo {
           Divider()
-          Text(m.name).font(.headline)
+          Text(m.name).font(.headline).accessibilityAddTraits(.isHeader)
         }
         WealthPair {
           Input("Age now", optional: age(m.id, \.age), 0, 0...110)

@@ -325,14 +325,14 @@ extension Workspace {
         VStack(spacing: 9) {
           line("What you own", s.assets.usd, true).foregroundStyle(Color.inkAccent)
           ForEach(own, id: \.0) { line($0.0, $0.1.usd) }
-        }
+        }.accessibilityElement(children: .contain)
         VStack(spacing: 9) {
           line("What you owe", s.liabilities.usd, true).foregroundStyle(Color.sea)
           ForEach(owe, id: \.0) { line($0.0, $0.1.usd) }
           if owe.isEmpty {
             hint("No debts entered.").frame(maxWidth: .infinity, alignment: .leading)
           }
-        }
+        }.accessibilityElement(children: .contain)
       }
       if noHomeValue {
         hint("Leaves out your home until you add what it’s worth.")

@@ -544,7 +544,7 @@ private struct ConnectionSheet: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("SimpleFIN demo").font(.editorial(28)).padding(20)
+      Text("SimpleFIN demo").font(.editorial(28)).padding(20).accessibilityAddTraits(.isHeader)
       ScrollView {
         VStack(alignment: .leading, spacing: 16) {
           Label("Read-only · Local sample data", systemImage: "lock")

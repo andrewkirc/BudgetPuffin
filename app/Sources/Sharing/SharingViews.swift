@@ -42,7 +42,7 @@ struct StatementCenter: View {
     }
     VStack(spacing: 0) {
       HStack {
-        Text("Statements").font(.editorial(30))
+        Text("Statements").font(.editorial(30)).accessibilityAddTraits(.isHeader)
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
       }.padding(20)
@@ -143,7 +143,7 @@ struct StatementPreview: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      Text(statement.member).font(.editorial(23))
+      Text(statement.member).font(.editorial(23)).accessibilityAddTraits(.isHeader)
       LabeledContent(
         statement.balance < 0 ? "Credit" : "Balance due", value: abs(statement.balance).usd
       )
@@ -207,7 +207,7 @@ struct StatementPreview: View {
 
     var body: some View {
       VStack(alignment: .leading, spacing: 12) {
-        Text("Private iCloud sharing").font(.editorial(23))
+        Text("Private iCloud sharing").font(.editorial(23)).accessibilityAddTraits(.isHeader)
         if let invitation = invitation ?? sharing.pending {
           Text("Accept a read-only statement from \(identity(invitation.ownerIdentity))?")
           HStack {

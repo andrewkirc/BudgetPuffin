@@ -77,7 +77,7 @@ struct MoneyField: View {
       LabeledContent {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
-          TextField(title, text: $text, prompt: Text("0.00"))
+          TextField("", text: $text, prompt: Text("0.00"))
             .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
             .focused($focused).accessibilityLabel(title)
             #if os(iOS)
@@ -89,7 +89,8 @@ struct MoneyField: View {
             #endif
         }
       } label: {
-        Text(title)
+        // The field has this name already. Mac would say it twice.
+        Text(title).accessibilityHidden(true)
       }
       // An amount filled in for you gets commas. One being typed is left alone.
       .onChange(of: text, initial: true) { addCommas() }

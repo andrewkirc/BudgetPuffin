@@ -133,7 +133,7 @@ struct ReceiptEditor: View {
   var body: some View {
     VStack(spacing: 0) {
       Text("Itemize receipt").font(.editorial(29)).frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
+        .padding(18).accessibilityAddTraits(.isHeader)
       GeometryReader { geo in
         if geo.size.width >= 760 {
           HStack(alignment: .top, spacing: 0) {
@@ -280,7 +280,7 @@ struct ReceiptEditor: View {
       destination.folio()
       VStack(alignment: .leading, spacing: 10) {
         HStack {
-          Text("Items").font(.editorial(22))
+          Text("Items").font(.editorial(22)).accessibilityAddTraits(.isHeader)
           Spacer()
           if !model.isSolo {
             Menu("Assign all") {
@@ -297,7 +297,7 @@ struct ReceiptEditor: View {
           Divider()
           layout {
             HStack {
-              TextField("Item", text: $row.name)
+              TextField("Item", text: $row.name).accessibilityLabel("Item")
               TextField("0.00", text: $row.price).multilineTextAlignment(.trailing)
                 .monospacedDigit().frame(width: 84).accessibilityLabel(
                   "Price in dollars for \(row.name)"
@@ -355,7 +355,7 @@ struct ReceiptEditor: View {
       }
       .pickerStyle(.menu)
       VStack(alignment: .leading) {
-        TextField("Merchant", text: $draft.name)
+        TextField("Merchant", text: $draft.name).accessibilityLabel("Merchant")
         Picker("Paid with", selection: $draft.card) {
           ForEach(model.paymentSources) { card in Text(model.shortCardName(card)).tag(card) }
         }.pickerStyle(.menu).disabled(target != nil)

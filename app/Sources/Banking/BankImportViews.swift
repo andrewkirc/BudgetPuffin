@@ -95,7 +95,7 @@ private struct BankStatementPreview: View {
     let payments = rows.filter(\.payment).count
     let credits = rows.filter { !$0.payment && $0.amount > 0 }.count
     VStack(alignment: .leading, spacing: 14) {
-      Text("Apple Card statement").font(.editorial(26))
+      Text("Apple Card statement").font(.editorial(26)).accessibilityAddTraits(.isHeader)
       Text(
         "\(rows.count - payments - credits) purchases · \(credits) credits · \(payments) payments"
       ).font(.headline)

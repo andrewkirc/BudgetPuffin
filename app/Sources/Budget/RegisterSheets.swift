@@ -65,7 +65,7 @@ struct WhatIfSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Text("What if?").font(.editorial(27))
+        Text("What if?").font(.editorial(27)).accessibilityAddTraits(.isHeader)
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
           .buttonStyle(.primary)
@@ -130,7 +130,7 @@ struct DateSheet: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         HStack {
-          Text("Go to date").font(.editorial(27))
+          Text("Go to date").font(.editorial(27)).accessibilityAddTraits(.isHeader)
           Spacer()
           Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         }

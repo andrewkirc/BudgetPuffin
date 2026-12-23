@@ -242,7 +242,7 @@ struct AccountEditor: View {
         let id = h.id
         VStack(spacing: 10) {
           HStack {
-            TextField("Symbol", text: $h.symbol)
+            TextField("Symbol", text: $h.symbol).accessibilityLabel("Symbol")
             Text(h.value.usd).monospacedDigit()
             Button(role: .destructive) {
               a.holdings.removeAll { $0.id == id }

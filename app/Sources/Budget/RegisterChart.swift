@@ -276,7 +276,11 @@ private struct ChartVoice: View {
     Color.clear.allowsHitTesting(false).accessibilityElement()
       .accessibilityLabel("Checking balance chart")
       .accessibilityValue(spoken)
-      .accessibilityHint("Swipe up or down to hear the balance on other days")
+      #if os(iOS)
+        .accessibilityHint("Swipe up or down to hear the balance on other days")
+      #else
+        .accessibilityHint("Adjust it to hear the balance on other days")
+      #endif
       .accessibilityAdjustableAction { direction in
         let now = min(register.end, max(from, pick.kept ?? register.today))
         switch direction {

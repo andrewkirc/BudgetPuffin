@@ -76,7 +76,7 @@ struct CardPaymentsEditor: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Text("Card payments").font(.editorial(26))
+        Text("Card payments").font(.editorial(26)).accessibilityAddTraits(.isHeader)
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
       }.padding(20)
@@ -266,8 +266,8 @@ struct CardNameButton: View {
     .disabled(existing == nil && plan.cards.count >= Plan.cardLimit)
     .sheet(isPresented: $editing) {
       VStack(alignment: .leading, spacing: 16) {
-        Text(title).font(.editorial(26))
-        TextField("Card name", text: $name).textFieldStyle(.paper)
+        Text(title).font(.editorial(26)).accessibilityAddTraits(.isHeader)
+        TextField("Card name", text: $name).accessibilityLabel("Card name").textFieldStyle(.paper)
         Text("Choose a unique name up to 64 characters. “Checking” is reserved.")
           .font(.callout).foregroundStyle(Color.subtle)
         HStack {

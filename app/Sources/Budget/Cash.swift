@@ -361,7 +361,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   private var searchField: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
-      TextField("Name, amount or date", text: $search).textFieldStyle(.plain)
+      TextField("Name, amount or date", text: $search)
+        .accessibilityLabel("Search by name, amount or date").textFieldStyle(.plain)
         .autocorrectionDisabled().focused($searching)
       if !search.isEmpty {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }

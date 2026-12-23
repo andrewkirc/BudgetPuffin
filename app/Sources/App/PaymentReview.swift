@@ -75,7 +75,7 @@ struct PaymentReview: View {
                 otherPayments
                 if let keep, keepFillsColumn { keepQuestion(keep) }
               }
-            }.part(.first)
+            }.accessibilityElement(children: .contain).part(.first)
             VStack(alignment: .leading, spacing: 22) {
               group(
                 .bill, "Checking bills", "Add a bill",
@@ -84,7 +84,7 @@ struct PaymentReview: View {
               group(
                 .reserve, "Planned purchases", "Plan a purchase",
                 "Plan money for a purchase you haven’t made yet.")
-            }.part(.rest)
+            }.accessibilityElement(children: .contain).part(.rest)
           }
           if let keep, !wide || !keepFillsColumn { keepQuestion(keep).part(.rest) }
           if !pin { confirmation(wide: false).part(.rest) }
@@ -267,6 +267,7 @@ struct PaymentReview: View {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
           TextField("Amount to keep in checking", text: text, prompt: Text("0"))
+            .accessibilityLabel("Amount to keep in checking")
             .labelsHidden().textFieldStyle(.paper).monospacedDigit().frame(width: keepWidth)
             #if os(iOS)
               .keyboardType(.decimalPad)

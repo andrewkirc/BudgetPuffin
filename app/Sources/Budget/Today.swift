@@ -393,7 +393,7 @@ extension Workspace {
 
   var examples: some View {
     VStack(alignment: .leading, spacing: 20) {
-      Text("Try a scenario").font(.editorial(30))
+      Text("Try a scenario").font(.editorial(30)).accessibilityAddTraits(.isHeader)
       Text(
         "Start fresh with your current household and card rules. This resets spending and checking. Planning and events stay as they are."
       ).foregroundStyle(Color.subtle)
