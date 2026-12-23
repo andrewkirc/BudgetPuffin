@@ -33,9 +33,15 @@ struct SettledCash {
 // Reading a bank's wording is most of the work, and a name always reads the same way.
 // Whoever keeps this decides how long the names stay in memory.
 final class BankNames {
-  private var known = [String: AutomaticBudget.CheckingName]()
+  // Everything a name is read from. Some entries only differ in the bank's note.
+  private struct Text: Hashable {
+    let name: String
+    let payee: String?
+    let memo: String?
+  }
+  private var known = [Text: AutomaticBudget.CheckingName]()
   fileprivate subscript(row: BankTransaction) -> AutomaticBudget.CheckingName {
-    let text = row.payee.map { row.name + "\n" + $0 } ?? row.name
+    let text = Text(name: row.name, payee: row.payee, memo: row.memo)
     if let name = known[text] { return name }
     let name = AutomaticBudget.CheckingName(row)
     known[text] = name
