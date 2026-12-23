@@ -2,7 +2,7 @@
 
 ## Platform
 
-BudgetPuffin uses native SwiftUI on iPhone, iPad and macOS. It builds a Mac app and a universal iPhone and iPad app for both Simulator and devices.
+BudgetPuffin uses native SwiftUI on iPhone, iPad and macOS. It builds a Mac app and a universal iPhone and iPad app for both Simulator and devices. Pages fit the room they have, from a small phone to a resized iPad window. An open iPhone Duo shows two columns that meet at the fold.
 
 ## Stack
 SwiftUI, Swift Charts, Foundation and Vision. A local Swift model holds cents, split snapshots, household tabs, cash schedules and long-term scenarios in a device-local encrypted store.
@@ -20,6 +20,8 @@ Recognize receipt photos and email screenshots on device. Let the cardholder cor
 The offline household reproduces the repository’s December 18, 2026 sample. It simulates account activity, statement import and household sharing. Edits to the sample disappear when the app quits.
 
 A personal budget starts with bank discovery or a manual checking balance. Users review suggested income, bills, savings, card payments and planned purchases before the first estimate. The app calculates weekday, two-day weekend and daily average amounts using the local calendar. The user can adjust the weekend share or the amount to keep in checking. Household setup and card splits are optional.
+
+A payment to a linked card moves money and is never spending. If the card shows it before checking does, the amount is held for up to a week. The checking forecast estimates each linked card’s last statement when there is enough history. The user can plan for the full balance, a fixed amount or their own schedule instead. The app settles bank entries it’s sure about, lists them, and asks only about the rest.
 
 Savings shows recorded balances and a forecast on one timeline. Balances come from the user, from cleared payments that save into an account, or from a linked bank. Goals live on accounts and can have a date. Forecasts are estimates in whole dollars. An account's bank balance is always its total, and any investments the bank lists only explain it.
 
