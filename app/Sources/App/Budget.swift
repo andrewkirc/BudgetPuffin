@@ -183,6 +183,9 @@ struct Workspace: View {
   @State private var showSettings = false
   #if os(iOS)
     @State private var pendingEditor: Editor?
+  #else
+    // Known a moment after launch, and connecting a mouse can change it.
+    @State private var scrollerStyle = NSScroller.preferredScrollerStyle
   #endif
   @State var note = ""
   // The message that came with Undo. Later messages about something else don't show it.
@@ -299,6 +302,12 @@ struct Workspace: View {
       editor(e).tint(Color.inkAccent).environment(\.savingsAccounts, finances.accounts)
         .foldSheet(e.heights)
     }
+    #if os(macOS)
+      .onReceive(
+        NotificationCenter.default.publisher(
+          for: NSScroller.preferredScrollerStyleDidChangeNotification)
+      ) { _ in scrollerStyle = NSScroller.preferredScrollerStyle }
+    #endif
     .householdInvitations(plan: session.failure == nil ? p : nil)
     .overlay(alignment: .bottom) {
       if !note.isEmpty {
@@ -620,7 +629,7 @@ struct Workspace: View {
   // Scroll bars that are always on narrow the page but not the pinned header.
   var scrollerWidth: CGFloat {
     #if os(macOS)
-      NSScroller.preferredScrollerStyle == .legacy
+      scrollerStyle == .legacy
         ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
     #else
       0

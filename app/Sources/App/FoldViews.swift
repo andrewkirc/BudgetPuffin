@@ -81,7 +81,7 @@ private struct FoldSheet: ViewModifier {
       content.presentationDetents(across ? heights.union([.medium]) : heights)
         .presentationBackground(Color.paper)
     #else
-      content
+      content.presentationBackground(Color.paper)
     #endif
   }
 }

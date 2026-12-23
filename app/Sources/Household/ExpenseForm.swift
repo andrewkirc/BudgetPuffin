@@ -79,7 +79,7 @@ struct ExpenseForm: View {
       }
     }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
-        .frame(width: 540, height: 740)
+        .frame(width: 540, height: 640)
       #endif
       // With purchases to pick from, the keyboard would only cover them.
       .onAppear { if draft.amount == 0 && found.isEmpty { focus = .amount } }

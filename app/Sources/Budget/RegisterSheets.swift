@@ -160,7 +160,7 @@ struct DateSheet: View {
       ready = true
     }
     #if os(macOS)
-      .frame(width: 380, height: 520)
+      .frame(width: 380, height: 430)
     #else
       .foldSheet()
     #endif

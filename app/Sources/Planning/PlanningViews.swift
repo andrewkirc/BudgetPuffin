@@ -91,6 +91,8 @@ struct Input: View {
             )
           #endif
           // "Not set" needs a little more room than a short number.
+            // On Mac, this would keep Return from reaching Save.
+            .onSubmit { draft = nil }
           .frame(
             width: places == 0 && range.upperBound < 10000
               ? (clear == nil ? 74 : 88) : (places > 2 ? 145 : 120))
@@ -104,7 +106,6 @@ struct Input: View {
               rejected = false
             }
           }
-          .onSubmit { draft = nil }
           .help(
             "Range \(decimalText(range.lowerBound,places)) to \(decimalText(range.upperBound,places))"
           )

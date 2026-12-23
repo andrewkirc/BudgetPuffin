@@ -13,10 +13,15 @@ extension Workspace {
       planSummary(estimate)
     }
     if !beside { allowanceNote(estimate).part(.rest) }
-    PageColumns(first: .rest) {
-      repeats
-    } side: {
-      plannedPurchases
+    // A column with nothing in it would still leave a gap.
+    if p.suggestions.isEmpty {
+      plannedPurchases.part(.rest)
+    } else {
+      PageColumns(first: .rest) {
+        repeats
+      } side: {
+        plannedPurchases
+      }
     }
   }
 
