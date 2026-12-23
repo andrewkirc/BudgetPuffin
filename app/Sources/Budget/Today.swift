@@ -205,7 +205,7 @@ extension Workspace {
 
   var activityPreview: some View {
     VStack(alignment: .leading, spacing: 14) {
-      jump("Card activity", .bank)
+      jump("Activity", .bank)
       if let c = p.charges.first {
         Button {
           edit = .charge(c)
@@ -253,7 +253,7 @@ extension Workspace {
   @ViewBuilder var runUpdate: some View {
     if !p.isDemo {
       if !p.feed.linked && !phone {
-        Button("Add a charge") { edit = .charge(p.newCharge()) }.buttonStyle(.bordered)
+        Button("Add a purchase") { newPurchase() }.buttonStyle(.bordered)
       } else {
         Button(p.feed.reviewCount > 0 ? "Review entries" : updateTitle) {
           if p.feed.reviewCount > 0 { page = .bank } else { sync() }

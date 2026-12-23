@@ -12,6 +12,7 @@ import Foundation
     linked()
     transfersBetweenChecking()
     disconnected()
+    purchasesTheBankReports()
     clearSkipAndRestore()
     shortfalls()
     months()
@@ -389,6 +390,60 @@ import Foundation
     bank(&p, [("a", 245_000)], since: day(1, 1))
     r = check(p, "linked again")
     precondition(r.current == 245_000 && !r.past.contains { $0.name == "Coffee" })
+  }
+
+  // One purchase is one row, before and after the bank reports it, linked or not.
+  static func purchasesTheBankReports() {
+    var p = plan(on: day(1, 10))
+    bank(&p, [("a", 250_000)], since: day(1, 1))
+    let coffee = p.newCharge(on: .checking, name: "Coffee", amount: 1_200)
+    p.record(coffee)
+    func rows(_ r: Register) -> [LedgerEntry] {
+      (r.past + r.ahead).filter { $0.source == .charge(coffee.id) }
+    }
+    let waiting = check(p, "waiting")
+    precondition(rows(waiting).map(\.state) == [.expected] && waiting.current == 250_000)
+    precondition(rows(waiting)[0].amount == -1_200 && rows(waiting)[0].name == "Coffee")
+    p.receiveTransactions([row("t", day(1, 10), "SQ *BLUE", -1_200, pending: true)], for: .checking)
+    let pending = check(p, "pending")
+    precondition(rows(pending).map(\.note) == ["Pending at your bank"])
+    precondition(pending.ending == waiting.ending)
+    p.checking = 248_800
+    p.receiveTransactions([row("t", day(1, 10), "SQ *BLUE", -1_200)], for: .checking)
+    let posted = check(p, "posted")
+    precondition(rows(posted).map(\.state) == [.posted] && rows(posted)[0].name == "Coffee")
+    precondition(!posted.past.contains { $0.name == "SQ *BLUE" })
+    precondition(posted.ending == waiting.ending)
+
+    // Disconnecting keeps the single row. A later edit moves the balance once.
+    p.unlinkBank()
+    var by = check(p, "purchase disconnected")
+    precondition(rows(by).count == 1 && by.current == 248_800)
+    precondition(by.opening == 250_000 && by.start == day(1, 10))
+    var edited = p.charges[0]
+    edited.post(1_500)
+    p.record(edited)
+    by = check(p, "purchase edited")
+    precondition(rows(by).map(\.amount) == [-1_500] && by.current == 248_500)
+    precondition(by.opening == 250_000 && by.start == day(1, 10))
+
+    // One the bank hadn't reported yet also stays a single row.
+    var q = plan(on: day(1, 10))
+    bank(&q, [("a", 250_000)], since: day(1, 1))
+    q.record(q.newCharge(on: .checking, name: "Shoes", amount: 10_000))
+    q.unlinkBank()
+    by = check(q, "unreported")
+    precondition(by.current == 240_000)
+    precondition((by.past + by.ahead).filter { $0.name == "Shoes" }.count == 1)
+
+    // A purchase dated ahead leaves checking on its own day.
+    var later = plan(on: day(1, 10))
+    var chair = later.newCharge(on: .checking, name: "Chair", amount: 50_000)
+    chair.purchaseDate = day(2, 20)
+    later.record(chair)
+    by = check(later, "dated ahead")
+    precondition(by.current == 400_000 && by.past.isEmpty)
+    precondition(by.ahead.filter { $0.name == "Chair" }.map(\.date) == [day(2, 20)])
   }
 
   static func clearSkipAndRestore() {

@@ -167,8 +167,8 @@ private struct ActivityJournal: View {
       }
       if !plan.charges.isEmpty || filter != nil {
         Picker("Card", selection: $filter) {
-          Text("All cards").tag(Card?.none)
-          ForEach(plan.cards) { Text(plan.cardName($0)).tag(Optional($0)) }
+          Text("All purchases").tag(Card?.none)
+          ForEach(plan.usedSources) { Text(plan.cardName($0)).tag(Optional($0)) }
         }.labelsHidden().fixedSize()
       }
       if entries.isEmpty {
@@ -557,7 +557,7 @@ struct ChargeForm: View {
             Text("You \(charge.mine.usd) · Others \(charge.owed.usd)").monospacedDigit()
             Text("Open Activity to remove this credit.").foregroundStyle(Color.subtle)
           } else if locked {
-            Text("Undo the refund in Card activity before editing this purchase.")
+            Text("Undo the refund in Activity before editing this purchase.")
               .foregroundStyle(Color.coral)
           }
           if charge.amount >= 0 {
@@ -601,11 +601,11 @@ struct ChargeForm: View {
             Button("Go back", role: .cancel) {}
           } message: { entry in
             Text(
-              "\(entry.name) · \(entry.amount.usd) is already saved. Edit the original in Card activity if this is the same purchase."
+              "\(entry.name) · \(entry.amount.usd) is already saved. Edit the original in Activity if this is the same purchase."
             )
           }
       }.controlSize(.large).padding(18)
-    }.background(Color.paper)
+    }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
         .frame(width: 510, height: 620)
       #endif
@@ -639,9 +639,10 @@ struct ChargeForm: View {
             charge.dueDate = max(charge.purchaseDate, model.nextPayment(for: card))
           }
         }
-      if !model.isDemo && charge.source == nil && charge.items.isEmpty {
+      if !model.isDemo && charge.source == nil && charge.items.isEmpty && charge.card.isCredit {
         CardNameButton(plan: $model) { charge.card = $0 }
       }
+      BankEntryPicker(plan: model, charge: $charge, amount: $amount)
       if charge.card.isCredit && (charge.source == nil || hold) {
         Picker("Status", selection: $charge.pending) {
           Text("Pending").tag(true)
@@ -694,7 +695,7 @@ struct ChargeForm: View {
     VStack(alignment: .leading, spacing: 12) {
       Text(charge.autoSplit ? "Automatic split" : "Your split").font(.headline)
       if !charge.items.isEmpty {
-        Text("Edit the \(charge.items.count) receipt lines under Items in Card activity.")
+        Text("Edit the \(charge.items.count) receipt lines under Items in Activity.")
         if hold && cents != charge.amount && cents > 0 {
           Text(
             "The \((cents - charge.amount).usd) adjustment will be divided in proportion to the items."
@@ -736,5 +737,39 @@ struct ChargeForm: View {
       ? "\(entry.name) · \(entry.amount.usd) saved."
       : "\(entry.name) · Your share \(entry.mine.usd), other shares \(entry.owed.usd)."
     dismiss()
+  }
+}
+
+// Shown only when a purchase could be one of the bank's own entries.
+struct BankEntryPicker: View {
+  let plan: Plan
+  @Binding var charge: Charge
+  @Binding var amount: String
+
+  var body: some View {
+    let choices = plan.feed.checkingLinked || charge.bankEntry != nil
+      ? Array(plan.bankEntryChoices(for: charge).prefix(12)) : []
+    if charge.card == .checking && charge.source == nil && !choices.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        LabeledContent("In your bank as") {
+          Picker(
+            "In your bank as",
+            selection: Binding(
+              get: { choices.contains { $0.id == charge.bankEntry } ? charge.bankEntry ?? "" : "" },
+              set: { id in
+                charge.bankEntry = id
+                if let row = choices.first(where: { $0.id == id }) { amount = raw(-row.amount) }
+              })
+          ) {
+            Text("Not there yet").tag("")
+            ForEach(choices) { row in
+              Text("\(row.name) · \((-row.amount).usd) · \(row.date.brief)").tag(row.id)
+            }
+          }.labelsHidden()
+        }
+        Text("Choose the matching bank entry so this purchase counts once.")
+          .font(.callout).foregroundStyle(Color.subtle)
+      }
+    }
   }
 }

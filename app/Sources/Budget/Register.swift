@@ -20,10 +20,10 @@ struct LedgerEntry: Identifiable, Equatable {
   }
   let id: String
   let date: Date
-  let name: String
-  let amount: Int
+  var name: String
+  var amount: Int
   var balance = 0
-  let state: State
+  var state: State
   var kind = Kind.spending
   var source = Source.none
   var note: String?
@@ -217,8 +217,11 @@ extension Register {
       case .purchase(let id):
         add(
           "charge-" + id.uuidString, flow.cleared ? .cleared : .expected, .spending, .charge(id),
-          as: after("Waiting for bank · "),
-          note: flow.cleared ? "Paid from checking" : "Waiting for your bank")
+          as: flow.name.hasPrefix("Pending · ")
+            ? after("Pending · ") : after("Waiting for bank · "),
+          note: flow.cleared || flow.date > today
+            ? "Paid from checking"
+            : flow.name.hasPrefix("Pending · ") ? "Pending at your bank" : "Waiting for your bank")
       case .card(let card):
         add(
           "card-" + card.id.uuidString, .estimated, .bill, .cards,
@@ -360,19 +363,25 @@ private struct CheckingHistory {
     // that was disconnected keeps its bank history before that day.
     let day = min(today, cal.startOfDay(for: plan.checkingDate))
     var entries = Self.manual(plan, today: today)
-    let earlier = bank.filter { $0.entry.date <= day }
+    var earlier = bank.filter { $0.entry.date <= day }
     var balance = plan.checking
-    // The disconnected balance already included a bill the bank had posted and
-    // you had also cleared by hand that day. Show it once.
-    var used = Set<String>()
+    // The disconnected balance already included anything the bank had posted that
+    // you also entered that day. Show it once, in the bank's place.
+    var used = Set<Int>()
     entries.removeAll { entry in
-      guard case .cleared = entry.source, entry.date == day,
-        let twin = earlier.first(where: {
-          !used.contains($0.entry.id) && Self.same($0.entry, entry)
+      guard entry.date == day,
+        let twin = earlier.indices.first(where: { i in
+          guard !used.contains(i) else { return false }
+          switch entry.source {
+          case .cleared: return Self.same(earlier[i].entry, entry)
+          case .charge: return earlier[i].entry.source == entry.source
+          default: return false
+          }
         })
       else { return false }
-      used.insert(twin.entry.id)
+      used.insert(twin)
       balance += entry.amount
+      if case .charge = entry.source { earlier[twin].entry.amount = entry.amount }
       return true
     }
     let accounts = Dictionary(grouping: earlier, by: \.account)
@@ -400,17 +409,27 @@ private struct CheckingHistory {
     let bills = Set(
       plan.schedules.filter { $0.rule.amount < 0 }.map { normalizedRecurringName($0.rule.name) })
     let known = Set(plan.schedules.map(\.id))
+    // A purchase you entered and the bank's entry for it are one row, with your name.
+    var purchases = [String: Charge]()
+    for charge in plan.charges where charge.amount > 0 {
+      if let row = plan.bankEntry(for: charge) { purchases[row.id] = charge }
+    }
     return records.filter { !$0.pending && !moved.contains($0.id) }.map { row in
       let match = plan.feed.checkingMatches[row.id].flatMap {
         known.contains($0.scheduleID) ? $0 : nil
       }
-      let bill = match != nil || row.payment || bills.contains(normalizedRecurringName(row.name))
+      let purchase = purchases[row.id]
+      let bill =
+        purchase == nil
+        && (match != nil || row.payment || bills.contains(normalizedRecurringName(row.name)))
       return (
         row.account,
         LedgerEntry(
-          id: "bank-" + row.id, date: min(today, cal.startOfDay(for: row.date)), name: row.name,
-          amount: row.amount, state: .posted, kind: row.amount > 0 ? .income : bill ? .bill : .spending,
-          source: match.map { .schedule($0.scheduleID, $0.date) } ?? .bank(row.id))
+          id: "bank-" + row.id, date: min(today, cal.startOfDay(for: row.date)),
+          name: purchase?.name ?? row.name, amount: row.amount, state: .posted,
+          kind: row.amount > 0 ? .income : bill ? .bill : .spending,
+          source: purchase.map { .charge($0.id) }
+            ?? match.map { .schedule($0.scheduleID, $0.date) } ?? .bank(row.id))
       )
     }
   }
@@ -429,7 +448,6 @@ private struct CheckingHistory {
       _ source: LedgerEntry.Source, _ note: String
     ) {
       guard date >= plan.checkingDate, amount != 0 else { return }
-      // A purchase dated ahead has already lowered checking.
       rows.append(
         LedgerEntry(
           id: id, date: min(today, cal.startOfDay(for: date)), name: name, amount: amount,
@@ -452,7 +470,8 @@ private struct CheckingHistory {
         "cleared-" + entry.id, entry.date, entry.name, entry.amount,
         entry.amount > 0 ? .income : .bill, .cleared(entry.id), "Cleared by you")
     }
-    for purchase in plan.charges where purchase.debitsChecking == true {
+    for purchase in plan.charges
+    where purchase.card == .checking && purchase.purchaseDate < plan.today.plus(1) {
       add(
         "charge-" + purchase.id.uuidString, purchase.purchaseDate, purchase.name, -purchase.amount,
         purchase.amount > 0 ? .spending : .income, .charge(purchase.id), "Paid from checking")
