@@ -301,10 +301,10 @@ extension Workspace {
   // One event: its budget, everything on it and who owes whom.
   @ViewBuilder func eventPage(_ stored: Ledger, _ book: TabBook) -> some View {
     let l = book.view(stored)
-    backToTabs()
-    eventHeader(stored, l, book)
-    VStack(alignment: .leading, spacing: 16) { ledgerBudget(l) }.folio()
-    wealthColumns {
+    backToTabs().part(.first)
+    eventHeader(stored, l, book).part(.first)
+    VStack(alignment: .leading, spacing: 16) { ledgerBudget(l) }.folio().part(.first)
+    wealthColumns(first: .rest) {
       VStack(alignment: .leading, spacing: 10) {
         Text("Costs and payments").font(.editorial(23)).accessibilityAddTraits(.isHeader)
         if l.entries.isEmpty { hint("Add the first cost, or plan one to see it in the budget.") }

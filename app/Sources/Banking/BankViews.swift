@@ -54,7 +54,7 @@ private struct ActivityJournal: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 22) {
+    PageColumns(spacing: 22) {
       // Entries waiting for a decision come first.
       if !plan.isDemo {
         if plan.feed.reviewCount > 0 { BankReviewList(plan: $plan) }
@@ -70,6 +70,7 @@ private struct ActivityJournal: View {
         if bank.connection != .disconnected && bank.expired == nil { demoRow }
       }
       transactions
+    } side: {
       owed
       if plan.isDemo {
         demoControls.folio()
@@ -100,7 +101,7 @@ private struct ActivityJournal: View {
       .controlSize(.large)
     #endif
     .sheet(isPresented: $managing) {
-      if plan.isDemo { ConnectionSheet(plan: plan, bank: $bank, notice: $notice) }
+      if plan.isDemo { ConnectionSheet(plan: plan, bank: $bank, notice: $notice).foldSheet() }
     }
     .onChange(of: plan.charges.map(\.id)) { prior, current in
       if let first = current.first, !prior.contains(first) {

@@ -13,14 +13,15 @@ extension Workspace {
           Text("This budget ended on \(p.end.brief).").font(.headline)
         } action: {
           Button("Set a new period") { edit = .budget }.buttonStyle(.primary)
-        }
+        }.part(.first)
       } else if session.justSetUp && !p.isBlank && p.feed.issue == nil {
         // Right after setup this takes the place of the reminder below.
         SetupSummary(
           p: p, nothingToSpend: estimate?.available == 0,
           matchAccounts: !finances.bankOffers(p.feed).isEmpty
             || !finances.loanOffers(p.feed).isEmpty,
-          go: { page = $0 }, dismiss: { session.justSetUp = false })
+          go: { page = $0 }, dismiss: { session.justSetUp = false }
+        ).part(.first)
       } else if p.feed.reviewCount > 0 || p.feed.issue != nil {
         Button {
           page = .bank
@@ -40,40 +41,38 @@ extension Workspace {
             Spacer(minLength: 0)
             Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
           }.foregroundStyle(Color.coral).tappable()
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).part(.first)
       }
     }
     if p.isBlank {
-      setupCard.frame(maxWidth: 560)
-      if !p.charges.isEmpty { activityPreview.frame(maxWidth: 560) }
+      setupCard.frame(maxWidth: 560).part(.first)
+      if !p.charges.isEmpty {
+        activityPreview.frame(maxWidth: 560).part(.rest)
+      }
     } else {
-      if !p.isDemo && !(p.hasBalance && p.hasPay) { setupCard }
+      if !p.isDemo && !(p.hasBalance && p.hasPay) { setupCard.part(.first) }
       estimateCards(estimate)
     }
   }
 
-  @ViewBuilder private func estimateCards(_ estimate: AutomaticBudget?) -> some View {
-    if twoColumns {
-      HStack(alignment: .top, spacing: 22) {
-        VStack(alignment: .leading, spacing: 22) {
-          allowance(estimate)
-          forecast
-          activityPreview
-        }
-        VStack(alignment: .leading, spacing: 22) {
-          nextBills
-          planSummary(estimate)
-          if !p.isSolo { sharedPreview }
-        }.frame(width: sideWidth)
-      }
-    } else {
+  private func estimateCards(_ estimate: AutomaticBudget?) -> some View {
+    // Two columns, or two panes that meet at a fold.
+    let pair = twoColumns || split != nil
+    let single = compact && !pair
+    return PageColumns(aside: twoColumns ? sideWidth : nil) {
       allowance(estimate)
-      if compact && !p.isDemo {
+      if single && !p.isDemo {
         nextBills
         planSummary(estimate)
       }
       forecast
-      if compact {
+      if pair { activityPreview }
+    } side: {
+      if pair {
+        nextBills
+        planSummary(estimate)
+        if !p.isSolo { sharedPreview }
+      } else if single {
         activityPreview
         if p.isDemo {
           planSummary(estimate)
@@ -559,7 +558,7 @@ struct Allowance: View {
         if let destination { go(destination) }
         destination = nil
       }) {
-        HowWeGotThis(p: p, estimate: estimate, later: later) { destination = $0 }
+        HowWeGotThis(p: p, estimate: estimate, later: later) { destination = $0 }.foldSheet()
       }
   }
 

@@ -46,19 +46,23 @@ extension Workspace {
           Button { newEvent() } label: { Text("Start a trip or event").tappable() }
             .buttonStyle(.quiet)
         }
-      }
+      }.part(.first)
+      if !p.isDemo || !p.isSolo { tabSetup.part(.rest) }
     } else {
-      tabTotals(book)
-      LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 14) {
-        ForEach(people) { personCard($0, book) }
+      PageColumns {
+        tabTotals(book)
+        LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 14) {
+          ForEach(people) { personCard($0, book) }
+        }
+        if people.isEmpty {
+          Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
+            .buttonStyle(.secondary).controlSize(.large)
+        }
+      } side: {
+        eventCards(book)
+        if !p.isDemo || !p.isSolo { tabSetup }
       }
-      if people.isEmpty {
-        Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
-          .buttonStyle(.secondary).controlSize(.large)
-      }
-      eventCards(book)
     }
-    if !p.isDemo || !p.isSolo { tabSetup }
   }
 
   private var cardColumns: [GridItem] {
@@ -72,8 +76,10 @@ extension Workspace {
       type.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
       : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+    // Beside both buttons, the amounts need more room than the narrowest wide page has.
+    let stacked = compact || width < 660
     let bar =
-      compact
+      stacked
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
       : AnyLayout(HStackLayout(alignment: .center, spacing: 20))
     // Both amounts shrink together, so one never looks more important than the other.
@@ -93,7 +99,7 @@ extension Workspace {
         Button("Split an expense", systemImage: "plus") { splitExpense() }.buttonStyle(.primary)
         Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
           .buttonStyle(.secondary)
-      }.controlSize(.large).fixedSize(horizontal: !compact, vertical: false)
+      }.controlSize(.large).fixedSize(horizontal: !stacked, vertical: false)
     }.folio()
   }
 

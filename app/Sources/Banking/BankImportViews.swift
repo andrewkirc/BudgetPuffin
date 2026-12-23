@@ -70,7 +70,7 @@ struct BankPanel: View {
       }
     }
     .sheet(item: $statement) { file in
-      BankStatementPreview(plan: $plan, file: file)
+      BankStatementPreview(plan: $plan, file: file).foldSheet()
     }
     .alert(
       "Apple Card import",

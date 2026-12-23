@@ -7,6 +7,7 @@
 // Launch the review build with "button-check" and read Documents/button-check.txt. Optional:
 //   widths=320,390  sizes=large,xxLarge  only=Tabs,Setup  part=1/2  pictures  tall=1400  rows
 //   book=/a/file.json  looks at a saved budget and its bank history instead (see SavedBank).
+//   fold=455 widths=867  shows pages in two halves, as on a phone that opens, folded there.
 #if os(iOS)
   import SwiftUI
   import UIKit
@@ -14,6 +15,7 @@
   @MainActor enum ButtonCheck {
     // Moves a page's own state into place, such as the tab or the person being shown.
     static var prepare: ((Workspace) -> Void)?
+    private static var fold: Fold?
 
     struct Screen {
       let name: String
@@ -100,6 +102,9 @@
       let only = list("only")
       let pictures = args.contains("pictures")
       let tall = list("tall")?.first.flatMap(Double.init) ?? (pictures ? 1600 : 6000)
+      fold = list("fold")?.first.flatMap(Double.init).map {
+        Fold(frame: CGRect(x: $0, y: 0, width: 40, height: tall), bent: true)
+      }
       let documents = URL.documentsDirectory
       let output = documents.appendingPathComponent("button-check.txt")
       try? FileManager.default.removeItem(at: output)
@@ -293,7 +298,26 @@
     private static func root(
       _ name: String, _ book: BudgetBook, _ prepare: @escaping (Workspace) -> Void
     ) -> Screen {
-      Screen(name: name, prepare: prepare) { _ in AnyView(Root(session: session(book))) }
+      Screen(name: name, prepare: prepare) { width in
+        guard let fold else { return AnyView(Root(session: session(book))) }
+        let layout = PageLayout(width: width, barsAtSide: true, fold: fold)
+        return AnyView(Halves(session: session(book), layout: layout, fold: fold))
+      }
+    }
+
+    // What Root shows when the system reports a fold.
+    private struct Halves: View {
+      @ObservedObject var session: BudgetSession
+      let layout: PageLayout
+      let fold: Fold
+      var body: some View {
+        Workspace(
+          p: $session.book.plan, finances: $session.book.finances, ledgers: $session.book.ledgers,
+          session: session, connection: session.connection, edit: $session.editor,
+          rail: layout.rail, gutter: layout.gutter, width: layout.width
+        ).environment(\.compactCanvas, layout.compact).environment(\.foldSplit, layout.split)
+          .environment(\.windowFold, fold).background(Color.paper.ignoresSafeArea())
+      }
     }
 
     private struct Sheet: View {

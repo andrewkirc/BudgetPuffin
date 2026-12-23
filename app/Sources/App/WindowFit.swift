@@ -20,13 +20,17 @@ extension GeometryProxy {
 
 private struct ClearWindowButtons: ViewModifier {
   @Environment(\.windowButtons) private var buttons
+  @Environment(\.barsAtSide) private var barsAtSide
   @State private var start = CGPoint.zero
 
   func body(content: Content) -> some View {
     #if os(iOS)
       // A header in a centered column can already start past them, and one under the tabs is
       // already below them.
-      content.padding(.leading, start.y < buttons.height ? max(0, buttons.width - start.x) : 0)
+      let past = start.y < buttons.height ? max(0, buttons.width - start.x) : 0
+      // With the bars at the side there are no buttons, only the curve of the screen. A
+      // little lower clears it and keeps the header in line with the page.
+      content.padding(.leading, barsAtSide ? 0 : past).padding(.top, barsAtSide && past > 0 ? 12 : 0)
         .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .global).origin }) { start = $0 }
     #else
       content

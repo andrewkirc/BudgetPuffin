@@ -165,7 +165,7 @@ struct DateSheet: View {
     #if os(macOS)
       .frame(width: 380, height: 520)
     #else
-      .presentationDetents([.large])
+      .foldSheet()
     #endif
   }
 }

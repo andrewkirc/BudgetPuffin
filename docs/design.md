@@ -77,6 +77,8 @@ Use the system serif for section headings and the lead figure. Set rows, dates a
 
 The full sidebar groups everyday work, shared expenses and planning. At narrower tablet widths it contracts into a rail. A wide canvas puts upcoming bills beside the forecast and assumptions beside projections. On phones the first scroll shows the spending rate and coverage together with bottom navigation. Keep the action for undoing a transfer where it was modeled.
 
+A folding phone keeps the tabs in every position, at the side where the system puts them. Decide by the room there is, never by the device. [PageLayout.swift](../app/Sources/App/PageLayout.swift) holds those rules, and `LayoutChecks` covers them without a screen. Open and wide, a page splits at the fold into two halves that scroll on their own: the summary, then the rest. Bent across the middle, the same two parts sit above and below the fold. Mark each part with `.part(.first)` or `.part(.rest)`, use `PageColumns` for two columns and `SetupPage` for a setup step. Put `.foldSheet()` on a sheet so it rests below a bend. Very large text gets one wide column unless the screen is bent.
+
 ## Elevation & Depth
 
 Use a fine inset border for a ledger panel. Reserve the offset shadow for transient confirmation. Let native sheets handle the depth of editors.
