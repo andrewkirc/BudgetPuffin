@@ -237,8 +237,11 @@ struct DebtEditor: View {
       LoanPayment(debt: $d, bills: d.card == nil ? plan.loanBills : [])
       Input("Extra each month ($)", $d.extra)
       if !fromBank { Input("Credit limit ($) · optional", $d.limit) }
-      Divider()
-      DebtOutlook(debt: d)
+      // An empty form isn't a debt that's paid off.
+      if exists || d.card != nil || d.amount != 0 {
+        Divider()
+        DebtOutlook(debt: d)
+      }
       if fromBank && exists && f.home.loan.amount == 0 {
         Button("This is my home’s mortgage") {
           save()
