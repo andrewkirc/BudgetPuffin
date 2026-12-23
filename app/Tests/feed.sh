@@ -18,6 +18,8 @@ swiftc -module-cache-path "$CACHE" -swift-version 5 \
   "$APP_DIR/Sources/Banking/BankModel.swift" \
   "$APP_DIR/Sources/Banking/BankNames.swift" \
   "$APP_DIR/Sources/Banking/BankFeed.swift" \
+  "$APP_DIR/Sources/Banking/CardCredits.swift" \
+  "$APP_DIR/Sources/Banking/BankDecisions.swift" \
   "$APP_DIR/Sources/Banking/RecurringPayments.swift" \
   "$APP_DIR/Sources/Banking/SimpleFIN.swift" \
   "$APP_DIR/Sources/Banking/BankConnection.swift" \

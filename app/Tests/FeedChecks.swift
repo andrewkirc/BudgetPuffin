@@ -302,8 +302,9 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       !p.charges[0].pending && p.charges[0].amount == 9600 && p.charges[0].match == "reservation")
     precondition(p.charges[0].overrideShare == original.overrideShare)
     p.receiveTransactions([row("x", -8000, true), row("credit", 9600)], for: target)
-    precondition(!p.charges[0].pending && p.feed.reviewCount == 1)
-    precondition(p.resolveBank("credit", as: .link(original.id)))
+    // An exact refund from the same shop links itself. It used to ask.
+    precondition(p.charges.contains { $0.id == original.id && !$0.pending } && p.feed.reviewCount == 0)
+    precondition(p.feed.records["credit"]?.decided == true)
     precondition(p.spent == 0 && p.tab == 0 && p.charges[0].reversalOf == original.id)
     p.receiveTransactions([row("payment", 12000)], for: target)
     precondition(
@@ -312,9 +313,12 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(p.feed.reviewCount == 1 && p.resolveBank("posted", as: .link(p.charges[0].id)))
     precondition(p.pending(.primary) == 0 && p.charges[0].amount == 1100)
     p.rules = [Rule(name: "Bistro", amount: 1300, start: snapshot)]
+    // A planned purchase links itself at about the planned price. Any other price still asks.
+    p.receiveTransactions([row("feast", -5200)], for: target)
+    precondition(p.feed.reviewCount == 1 && !p.resolveBank("feast", as: .add, reserve: "wrong"))
+    precondition(p.resolveBank("feast", as: .ignore) && p.planned == 1300)
     p.receiveTransactions([row("meal", -1200)], for: target)
-    precondition(p.feed.reviewCount == 1 && !p.resolveBank("meal", as: .add, reserve: "wrong"))
-    precondition(p.resolveBank("meal", as: .add, reserve: p.bookings[0].key) && p.planned == 0)
+    precondition(p.feed.reviewCount == 0 && p.planned == 0 && p.charges[0].match != nil)
     p.removeActivity(p.charges[0].id)
     p.receiveTransactions([row("meal", -1200)], for: target)
     precondition(p.planned == 1300)
@@ -333,8 +337,9 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     let interval = other.feed.window(start: snapshot, now: later)!
     other.receiveBank(BankBatch(accounts: [fresh], transactions: []), window: interval, now: later)
     precondition(other.pending(.primary) == 0)
+    // The bank posted it after all and nothing else fits, so there's nothing to ask.
     other.receiveTransactions([row("lost", -1100)], for: target)
-    precondition(other.feed.reviewCount == 1 && other.resolveBank("lost", as: .add))
+    precondition(other.feed.reviewCount == 0 && other.feed.records["lost"]?.decided == true)
     precondition(other.charges[0].amount == 1100)
     other.receiveTransactions([row("pending-credit", 300, true)], for: target)
     precondition(other.feed.reviewCount == 0)
@@ -477,7 +482,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       p.members = Member.sample
       let original = shared ? Split(people: [0, 1], otherPercent: 38) : nil
       p.cardSplits[.primary] = original
-      p.rules = [Rule(name: "Market", amount: 5000, start: snapshot)]
+      p.rules = [Rule(name: "Market", amount: 20_000, start: snapshot)]
       p.receiveTransactions([incoming], for: destination)
       precondition(p.feed.reviewCount == 1 && p.feed.protectedMembers.contains(1) == shared)
       p.cardSplits[.primary] = shared ? nil : p.everyone
@@ -490,7 +495,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     var reopened = Plan.personal(on: now)
     reopened.members = Member.sample
     reopened.cardSplits[.primary] = reopened.everyone
-    reopened.rules = [Rule(name: "Market", amount: 5000, start: snapshot)]
+    reopened.rules = [Rule(name: "Market", amount: 20_000, start: snapshot)]
     reopened.receiveTransactions([incoming], for: destination)
     precondition(reopened.resolveBank("split", as: .ignore))
     reopened.members[1] = Member(id: 1, name: "Someone new")
@@ -512,7 +517,8 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     let destination = p.saveCard(name: "Wallet")!
     _ = file.apply(to: &p, card: destination)
     precondition(p.feed.statementCard == destination)
-    precondition(p.feed.reviewCount == 2 && p.charges.count == 1 && p.payments.count == 1)
+    // The file lists the meal twice, so it was bought twice.
+    precondition(p.feed.reviewCount == 1 && p.charges.count == 2 && p.payments.count == 1)
     for review in p.feed.reviews { precondition(p.resolveBank(review.id, as: .add)) }
     precondition(p.charges.count == 3 && p.spent == 8673 && p.posted(destination) == 2673)
     _ = file.apply(to: &p, card: destination)
