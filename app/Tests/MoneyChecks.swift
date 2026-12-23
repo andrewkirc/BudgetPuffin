@@ -141,6 +141,18 @@ import Foundation
     precondition(waiting(p).isEmpty && p.charges[0].bankEntry == "t")
     precondition(p.automaticBudget!.spending == 1_200 && p.flows.first?.amount == 198_800)
 
+    // When the bank reports its refund, the purchase no longer counts as spending.
+    // Recording the refund here too changes nothing more.
+    for (name, cents) in [("SQ *BLUE BOTTLE", 1_200), ("SQ *BLUE BOTTLE", 1_100), ("OTHER", 1_200)] {
+      var back = p
+      back.checking = 198_800 + cents
+      debit(&back, "r", name, -cents, back.today)
+      let full = name != "OTHER" && cents == 1_200
+      precondition(back.automaticBudget!.spending == (full ? 0 : 1_200), "\(name) \(cents)")
+      precondition(!full || back.automaticBudget!.today >= before.today)
+      precondition(back.refund(back.charges[0].id) && back.automaticBudget!.spending == 0)
+    }
+
     // A purchase dated tomorrow leaves checking tomorrow, linked or not.
     for linked in [true, false] {
       var later = plan()
