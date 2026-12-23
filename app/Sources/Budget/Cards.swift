@@ -32,6 +32,16 @@ extension Plan {
     return cardAccounts.first { $0.id == card }?.name ?? "Card"
   }
 
+  // After disconnecting, a purchase leaves the balance by itself. The starting balance adds
+  // back what the bank had already taken for it. Editing or removing the purchase can't
+  // return that money.
+  func tookByBank(_ charge: Charge) -> Int {
+    guard !isDemo, !feed.checkingLinked, charge.leaves >= checkingDate,
+      charge.leaves < today.plus(1), let row = bankEntry(for: charge), !row.pending
+    else { return 0 }
+    return -row.amount
+  }
+
   // Save a purchase and look for the bank's copy of it.
   mutating func record(_ charge: Charge) {
     var entry = charge
@@ -47,7 +57,9 @@ extension Plan {
       }
       // A form can hold a copy from before the bank was disconnected.
       entry.leftChecking = charges[index].leftChecking
+      let before = tookByBank(charges[index])
       charges[index] = entry
+      checking += tookByBank(entry) - before
     } else {
       charges.insert(entry, at: 0)
     }
