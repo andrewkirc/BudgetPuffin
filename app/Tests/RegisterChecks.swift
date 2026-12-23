@@ -739,6 +739,7 @@ import Foundation
     }
     sameAmounts()
     heldBill()
+    paybacksAndHolds()
     connectedAgain()
     // Paid and cleared well after it was due. It's one bill, not a bill and spending.
     for (frequency, late) in [(Frequency.weekly, 4), (.biweekly, 9), (.monthly, 14)] {
@@ -776,6 +777,37 @@ import Foundation
     precondition(after.bills == 150_000 && after.spending == 0)
     precondition(after.remaining == before.remaining && after.lowestBalance == before.lowestBalance)
     precondition(check(p, "held and cleared").ahead.map(\.amount) == ahead)
+  }
+
+  // A payback keeps its own bank entry, and shows while the bank still holds it.
+  static func paybacksAndHolds() {
+    var p = Plan.personal(on: day(1, 10))
+    p.setHousehold(p.members + [Member(id: 1, name: "Riley")])
+    p.schedules = [repeating("Venmo", -20_000, day(1, 10), p)]
+    bank(&p, [("a", 200_000)], since: day(1, 1))
+    let paid = row("riley", day(1, 10), "Venmo", -20_000)
+    p.receiveTransactions(
+      [row("hold", day(1, 10), "Venmo", -20_000, pending: true), paid], for: .checking)
+    var payback = Settlement(date: day(1, 10), member: 1, amount: -20_000, method: .checking)
+    payback.bankEntry = "riley"
+    p.settlements = [payback]
+    p.setActive(p.schedules[0].id, false)
+    p.advance(to: day(1, 12))
+    p.receiveBank(
+      BankBatch(accounts: p.feed.accounts, transactions: [paid]),
+      window: DateInterval(start: day(1, 1), end: day(1, 12)), now: day(1, 12))
+    precondition(p.settlements[0].bankEntry == "riley" && p.feed.checkingMatches["riley"] == nil)
+
+    p = Plan.personal(on: day(1, 10))
+    p.setHousehold(p.members + [Member(id: 1, name: "Riley")])
+    bank(&p, [("a", 100_000)], since: day(1, 1))
+    p.receiveTransactions(
+      [row("in", day(1, 10), "Venmo Riley", 5_000, pending: true)], for: .checking)
+    let received = Settlement(date: day(1, 10), member: 1, amount: 5_000, method: .checking)
+    p.settle(received)
+    precondition(p.settlements[0].bankEntry == "in")
+    let shown = check(p, "payment on its way").past.filter { $0.source == .payback(received.id) }
+    precondition(shown.count == 1 && !shown[0].counts)
   }
 
   // The same account under a new number lists its history again.

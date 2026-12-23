@@ -463,7 +463,8 @@ private struct CheckingHistory {
       taken = Set(known.values)
     }
 
-    mutating func hasArrived(_ item: Manual) -> Bool { known[item.key] != nil || index(of: item) != nil }
+    // A bank entry that isn't posted yet isn't in the list, so it hasn't arrived.
+    mutating func hasArrived(_ item: Manual) -> Bool { index(of: item) != nil }
 
     mutating func index(of item: Manual) -> Int? {
       if let id = known[item.key] { return bank.firstIndex { $0.id == id } }

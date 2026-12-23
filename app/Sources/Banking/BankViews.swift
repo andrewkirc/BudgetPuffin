@@ -11,7 +11,8 @@ extension Workspace {
       plan: $p, bank: $bank, notice: $note, connection: connection, refresh: sync,
       add: newPurchase, delete: deletePurchase
     ) {
-      edit = $0
+      // A purchase opens in the same form from every page.
+      if case .charge(let charge) = $0 { openCharge(charge.id) } else { edit = $0 }
     }
   }
 
@@ -180,7 +181,7 @@ private struct ActivityJournal: View {
         Text("\(posted.usd) final · \(held.usd) not final yet").monospacedDigit()
         if !plan.isSolo {
           Text(
-            "Your share of purchases \(plan.spent.usd) · Others \(plan.periodCharges.reduce(0) { $0 + $1.owed }.usd)"
+            "Your share of purchases \((plan.spent - plan.periodExpenses.reduce(0) { $0 + $1.mine }).usd) · Others \(plan.periodCharges.reduce(0) { $0 + $1.owed }.usd)"
           )
           .font(.callout).foregroundStyle(Color.subtle).monospacedDigit()
         }

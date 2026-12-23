@@ -391,7 +391,8 @@ struct Workspace: View {
               #if os(iOS)
                 .frame(maxWidth: .infinity, minHeight: 45)
               #else
-                .frame(maxWidth: .infinity, minHeight: 37)
+                // Every page fits beside the shortest window.
+                .frame(maxWidth: .infinity, minHeight: full ? 37 : 32)
               #endif
               .background(
                 current == item ? Color.inkAccent : .clear, in: RoundedRectangle(cornerRadius: 11)

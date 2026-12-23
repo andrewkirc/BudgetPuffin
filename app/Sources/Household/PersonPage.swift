@@ -97,8 +97,10 @@ extension Workspace {
             .help("Moves each late bill, including what other people on it owe you.")
         }
         if !bills.isEmpty {
-          Button("See it in your Ledger", systemImage: "chart.xyaxis.line") { page = .cash }
-            .buttonStyle(.borderless)
+          Button("See it in your Ledger", systemImage: "chart.xyaxis.line") {
+            cashMode = 0
+            page = .cash
+          }.buttonStyle(.borderless)
         }
         if inEvents != 0 {
           hint(

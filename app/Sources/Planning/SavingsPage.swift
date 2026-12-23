@@ -230,7 +230,7 @@ extension Workspace {
       if mine && s.pending > 0 {
         hint("Pending purchases of \(s.pending.usd) aren’t counted until they post.")
       }
-      if !p.isSolo || !ledgers.isEmpty { hint("Tabs and group ledgers aren’t included.") }
+      if !p.isSolo || !ledgers.isEmpty { hint("Tabs and events aren’t included.") }
       ViewThatFits(in: .horizontal) {
         HStack(spacing: 10) { debtLinks }
         VStack(alignment: .leading, spacing: 10) { debtLinks }

@@ -627,7 +627,7 @@ extension Plan {
     guard !gone.isEmpty else { return }
     let automatic = Dictionary(
       paymentStatus.matches.map { ($0.row, $0.schedule) }, uniquingKeysWith: { first, _ in first })
-    let bought = Set(charges.compactMap(\.bankEntry))
+    let bought = Set(charges.compactMap(\.bankEntry) + settlements.compactMap(\.bankEntry))
     func rank(_ hold: BankTransaction, _ row: BankTransaction) -> Int? {
       let gap = cal.dateComponents(
         [.day], from: cal.startOfDay(for: hold.date), to: cal.startOfDay(for: row.date)).day ?? .max

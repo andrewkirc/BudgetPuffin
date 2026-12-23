@@ -16,6 +16,7 @@ import Foundation
     transfers()
     earlierTransfers()
     endingASeries()
+    pausedWhileHeld()
     matchedTransfers()
     postedTransfers()
     linkedDestination()
@@ -470,6 +471,37 @@ import Foundation
       precondition(book.plan.currentChecking == 160_000, "\(change)")
       precondition(book.finances.accounts[0].balance == 100_000, "\(change)")
       precondition(book.finances.summary(book.plan, owner: nil).worth == worth, "\(change)")
+    }
+  }
+
+  // Pausing a series while the bank still holds its payment moves nothing yet. The amount
+  // that posts is the one that moves, and taking back the match takes it back out.
+  static func pausedWhileHeld() {
+    for change in 0..<3 {
+      var book = linked([])
+      after(&book) { $0.finances.accounts = [fund(.cash, 100_000)] }
+      after(&book) {
+        $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)]
+      }
+      post(&book, "hold", -40_000, day(1, 10), checking: 200_000, pending: true)
+      let id = book.plan.schedules[0].id
+      after(&book) {
+        var edited = $0.plan.schedules[0]
+        switch change {
+        case 0: $0.plan.setActive(id, false)
+        case 1:
+          edited.rule.name = "Rainy day"
+          $0.plan.saveSchedule(edited)
+        default:
+          edited.rule.amount = -50_000
+          $0.plan.saveSchedule(edited)
+        }
+      }
+      precondition(book.finances.accounts[0].balance == 100_000, "\(change)")
+      post(&book, "posted", -41_000, day(1, 12), checking: 159_000)
+      precondition(book.finances.accounts[0].balance == 141_000, "\(change)")
+      after(&book) { $0.plan.matchChecking("posted", occurrence: nil) }
+      precondition(change != 0 || book.finances.accounts[0].balance == 100_000, "\(change)")
     }
   }
 

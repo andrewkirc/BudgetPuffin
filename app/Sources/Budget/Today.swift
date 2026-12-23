@@ -208,6 +208,7 @@ extension Workspace {
 
   func jump(_ title: String, _ destination: Page) -> some View {
     Button {
+      if destination == .cash { cashMode = 0 }
       page = destination
     } label: {
       HStack {
@@ -274,7 +275,9 @@ extension Workspace {
     case .planned(let id, _):
       if let rule = p.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
     case .card, .cards: edit = p.isDemo ? .budget : .cardPayments
-    default: page = .cash
+    default:
+      cashMode = 0
+      page = .cash
     }
   }
 

@@ -3,7 +3,7 @@ import SwiftUI
 
 extension Workspace {
   @ViewBuilder var plans: some View {
-    let estimate = p.automaticBudget
+    let estimate = register.budget
     if twoColumns {
       HStack(alignment: .top, spacing: 22) {
         allowance(estimate, brief: true)
@@ -20,8 +20,12 @@ extension Workspace {
       )
       .font(.callout).foregroundStyle(Color.subtle)
       line(
-        "Your purchases today",
-        p.charges.filter { $0.purchaseDate == p.today }.reduce(0) { $0 + $1.mine }.usd)
+        "Your spending today",
+        (estimate?.spentToday
+          ?? (p.charges.filter { cal.isDate($0.purchaseDate, inSameDayAs: p.today) }
+            .reduce(0) { $0 + $1.mine }
+            + p.expenses.filter { cal.isDate($0.date, inSameDayAs: p.today) }
+            .reduce(0) { $0 + $1.mine })).usd)
     }
     let suggestions = p.suggestions
     if !suggestions.isEmpty {
