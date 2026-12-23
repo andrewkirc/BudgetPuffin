@@ -114,6 +114,17 @@ import Foundation
     precondition(f.accounts.count == 1 && f.accounts[0].balance == 90_000)
     f.save(fund(.cash, 1), opened: opened)
     precondition(f.accounts.count == 2)
+    // Turning off bank updates stays off, and the total stays put.
+    var invested = fund(.market, 500_000)
+    invested.bankAccount = "roth"
+    invested.bankUpdated = day(1, 6)
+    invested.holdings = [Holding(symbol: "VTI", units: 2_000_000, price: 1_000)]
+    f.accounts = [invested]
+    var stopped = invested
+    stopped.stopBankUpdates()
+    f.save(stopped, opened: invested)
+    precondition(f.accounts[0].bankAccount == nil && f.accounts[0].bankUpdated == nil)
+    precondition(f.accounts[0].value == 500_000 && f.accounts[0].holdingsValue > 0)
   }
 
   static func contributions() {
