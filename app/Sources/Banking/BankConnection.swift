@@ -118,7 +118,7 @@ actor BankKeychain: BankCredentials {
         guard !plan.wrappedValue.isDemo, plan.wrappedValue.feed.id == id else { return }
         plan.wrappedValue.unlinkBank()
         notice.wrappedValue =
-          "Disconnected. Saved balances and activity kept. Revoke access in SimpleFIN Bridge."
+          "Disconnected. Your balances and activity stay. You can end access at SimpleFIN Bridge."
       } catch {
         guard !plan.wrappedValue.isDemo, plan.wrappedValue.feed.id == id else { return }
         plan.wrappedValue.feed.issue =

@@ -102,7 +102,7 @@ struct AccountList: View {
       Button("Disconnect", role: .destructive) { connection?.disconnect() }
     } message: {
       Text(
-        "Refreshes stop. Your saved activity and balances stay. To revoke the token too, disable it at SimpleFIN Bridge."
+        "Refreshes stop. Your saved activity and balances stay. To end access for good, also turn it off at SimpleFIN Bridge."
       )
     }
   }

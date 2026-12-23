@@ -214,6 +214,7 @@ struct CardOnItsWay: View {
   @Binding var plan: Plan
   let id: UUID
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.change) private var change
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -226,7 +227,7 @@ struct CardOnItsWay: View {
         Text("It goes away once checking shows it, or after a week.")
           .foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
         Button("Paid from somewhere else") {
-          plan.paidElsewhere(id)
+          change("This payment no longer counts against checking.") { plan.paidElsewhere(id) }
           dismiss()
         }.buttonStyle(.bordered)
         Text("Use this if the money came from an account that isn’t in this budget.")

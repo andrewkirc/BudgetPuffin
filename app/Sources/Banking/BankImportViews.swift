@@ -351,5 +351,10 @@ func bankSource(_ plan: Plan, target: BankDestination) -> String {
   let pending = account.observedPending ? "Includes purchases that aren’t final" : "May not show purchases that aren’t final"
   let available =
     target == .checking ? account.available.map { " · Available \($0.usd)" } ?? "" : ""
-  return "\(account.bankLabel) · \(account.label) · \(time)\(available) · \(account.issue ?? pending)"
+  // A card's own name is already above this.
+  var name = "\(account.bankLabel) · \(account.label)"
+  if case .card(let card) = target, plan.cardName(card).hasSuffix(account.label) {
+    name = account.bankLabel
+  }
+  return "\(name) · \(time)\(available) · \(account.issue ?? pending)"
 }

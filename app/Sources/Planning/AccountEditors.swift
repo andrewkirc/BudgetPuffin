@@ -114,7 +114,7 @@ struct AccountEditor: View {
         MoneyField(
           a.holdings.isEmpty || a.bankAccount != nil ? "Balance" : "Cash besides holdings",
           text: $balance,
-          note: a.bankAccount == nil ? nil : "Edit this until you reconnect the bank.",
+          note: a.bankAccount == nil ? nil : "You can edit this while the bank isn’t updating it.",
           allowsNegative: a.balance < 0)
         if let note = bankNote(a, plan.feed) { small(note) }
       }

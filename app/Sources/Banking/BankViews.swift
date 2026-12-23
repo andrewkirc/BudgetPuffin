@@ -409,7 +409,8 @@ private struct ActivityJournal: View {
       Text(
         plan.isDemo
           ? "Sample balances plus new purchases. Purchases that aren’t final count toward the total."
-          : "Linked balances come from your bank. The total adds purchases that aren’t final yet."
+          : (plan.feed.linked ? "Linked balances come from your bank. " : "")
+            + "The total adds purchases that aren’t final yet."
       )
       .font(.callout).foregroundStyle(Color.subtle)
       if compact {

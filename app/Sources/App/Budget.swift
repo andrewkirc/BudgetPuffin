@@ -681,7 +681,8 @@ struct Workspace: View {
       #endif
     case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
-    case .paying(let id): CardOnItsWay(plan: $p, id: id)
+    case .paying(let id):
+      CardOnItsWay(plan: $p, id: id).environment(\.change, ChangeAction { change($0, $1) })
     case .period(let part): PeriodItems(plan: p, part: part)
     case .cardPayments(let card): CardPaymentsEditor(model: $p, card: card)
     case .bankEntry(let id):
