@@ -440,7 +440,7 @@ extension PaymentSuggestion {
   }
 }
 
-private struct PaymentEditor: View {
+struct PaymentEditor: View {
   let plan: Plan
   let original: PaymentSuggestion
   let isNew: Bool

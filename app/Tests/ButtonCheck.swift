@@ -6,6 +6,7 @@
 // phone too, then compares where each button is with how many lines its words take.
 // Launch the review build with "button-check" and read Documents/button-check.txt. Optional:
 //   widths=320,390  sizes=large,xxLarge  only=Tabs,Setup  part=1/2  pictures  tall=1400  rows
+//   book=/a/file.json  looks at a saved budget and its bank history instead (see SavedBank).
 #if os(iOS)
   import SwiftUI
   import UIKit
@@ -103,7 +104,9 @@
       let output = documents.appendingPathComponent("button-check.txt")
       try? FileManager.default.removeItem(at: output)
       let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
-      var screens = screens().filter { screen in
+      let saved = list("book")?.first.flatMap { try? Data(contentsOf: URL(fileURLWithPath: $0)) }
+        .flatMap { try? JSONDecoder().decode(SavedBank.self, from: $0) }
+      var screens = (saved.map(bankScreens) ?? screens()).filter { screen in
         only.map { $0.contains { screen.name.localizedCaseInsensitiveContains($0) } } ?? true
       }
       if let part = list("part")?.first?.split(separator: "/").compactMap({ Int($0) }), part.count == 2 {
@@ -214,6 +217,25 @@
 
     // MARK: What to look at
 
+    // A budget made from a bank, and what setup knew before its payments were confirmed.
+    struct SavedBank: Codable {
+      var book: BudgetBook
+      var plan: Plan
+      var history: [BankTransaction]
+      var savings: Set<String>
+    }
+
+    static func bankScreens(_ bank: SavedBank) -> [Screen] {
+      let found = bank.plan.analyzePayments(from: bank.history, savings: bank.savings)
+      var all = Page.allCases.map { page in root("Bank \(page.rawValue)", bank.book) { $0.page = page } }
+      all.append(root("Bank Ledger monthly", bank.book) { w in w.page = .cash; w.cashMode = 2 })
+      all.append(root("Bank Ledger schedules", bank.book) { w in w.page = .cash; w.cashMode = 1 })
+      all += editors(bank.book).map { sheet("Bank sheet \($0)", bank.book, $1) }
+      all.append(accounts("Bank setup accounts", bank.plan.feed.accounts))
+      all.append(review("Bank setup review", bank.plan, found.suggestions))
+      return all + payments("Bank", bank.plan, found.suggestions)
+    }
+
     static func screens() -> [Screen] {
       var all = [Screen]()
       let (demo, hard, blank) = (BudgetBook.demo, longNames(), BudgetBook.personal())
@@ -289,7 +311,7 @@
       var all: [(String, Editor)] = [
         ("new purchase", .charge(p.newCharge())), ("split card", .split(p.cards[0])),
         ("budget", .budget), ("household", .household), ("backup", .backup), ("erase", .erase),
-        ("card payments", .cardPayments()), ("new expense", .expense(ExpenseDraft(p))),
+        ("card payments", .cardPayments(p.cards.last)), ("new expense", .expense(ExpenseDraft(p))),
         ("add person", .person), ("statements", .statements), ("receipt", .receipt(nil)),
         ("new account", .account(Account(name: "", owner: 0, kind: .cash))),
         ("new planned", .rule(Rule(name: "", amount: 0, start: p.today.plus(1), until: p.limit))),
@@ -306,7 +328,21 @@
         all.append(("bill", .schedule(bill)))
         if let next = bill.occurrences(from: p.today, through: p.limit).first?.original { all.append(("payment", .occurrence(bill.id, next))) }
       }
-      if let row = p.feed.checkingTransactions.first { all.append(("bank entry", .bankEntry(row.id))) }
+      // One bank entry for each way it can count, since each offers something else.
+      var uses = Set<String>()
+      for row in p.feed.checkingTransactions.prefix(60) {
+        let use = switch p.use(of: row) {
+        case .free: row.amount > 0 ? "money in" : "money out"
+        case .payment(_, let chosen): chosen ? "matched" : "a bill"
+        case .card: "a card payment"
+        case .other: "other"
+        }
+        if uses.insert(use).inserted { all.append(("bank entry, \(use)", .bankEntry(row.id))) }
+      }
+      if let payment = p.payments.first { all.append(("on its way", .paying(payment.id))) }
+      for part in p.automaticBudget?.parts ?? [] {
+        all.append(("this period, \(part.title)", .period(part)))
+      }
       if let friend = p.members.dropFirst().first {
         let person = TabPerson(id: friend.sharingID, name: friend.name, member: friend.id)
         all += [("settle up", .settlement(person, nil, nil)), ("message", .message(person))]
@@ -380,36 +416,59 @@
             } onSave: { _ in })
         })
       }
-      all.append(Screen(name: "Setup accounts") { _ in
+      all.append(accounts("Setup accounts", bank()))
+      var plan = hard.plan
+      plan.feed.accounts = bank()
+      let day = plan.today
+      let suggestions = [
+        PaymentSuggestion(
+          kind: .income, name: "Northwest Regional Hospital Payroll", amount: 245_000,
+          date: day.plus(4), frequency: .biweekly),
+        PaymentSuggestion(
+          kind: .bill, name: "Puget Sound Energy and Water Utilities", amount: 18_450,
+          date: day.plus(6), frequency: .monthly, included: false, uncertain: true,
+          note: "The amount changes a lot from month to month."),
+        PaymentSuggestion(
+          kind: .bill, name: "Rent", amount: 165_000, date: day.plus(9), frequency: .monthly),
+        PaymentSuggestion(
+          kind: .payoff, name: "Alaska Airlines Visa Signature Business", amount: 84_310,
+          date: day.plus(12), frequency: .monthly, card: plan.cards.last),
+        PaymentSuggestion(
+          kind: .payoff, name: "Freedom Unlimited", amount: 20_000, date: day.plus(14),
+          frequency: .monthly, card: .primary, balance: 184_310),
+      ]
+      all.append(review("Setup review", plan, suggestions))
+      all.append(review("Setup review by hand", .personal(), []))
+      return all + payments("Setup", plan, suggestions)
+    }
+
+    private static func accounts(_ name: String, _ accounts: [BankAccount]) -> Screen {
+      Screen(name: name) { _ in
         let session = BudgetSession()
         try? session.pendingSetup.keep(
-          .init(id: UUID(), budget: nil, attempts: [], decisions: [:]), accounts: bank())
+          .init(id: UUID(), budget: nil, attempts: [], decisions: [:]), accounts: accounts)
         return AnyView(
           BudgetSetup(plan: .personal(), path: .banks, updating: false, pending: session.pendingSetup) { _ in
           } onSave: { _ in })
-      })
-      for manual in [false, true] {
-        all.append(Screen(name: manual ? "Setup review by hand" : "Setup review") { _ in
-          var plan = Plan.personal()
-          plan.feed.accounts = bank()
-          let day = plan.today
-          return AnyView(
-            ReviewScreen(
-              plan: plan,
-              suggestions: manual ? [] : [
-                PaymentSuggestion(
-                  kind: .income, name: "Northwest Regional Hospital Payroll", amount: 245_000,
-                  date: day.plus(4), frequency: .biweekly),
-                PaymentSuggestion(
-                  kind: .bill, name: "Puget Sound Energy and Water Utilities", amount: 18_450,
-                  date: day.plus(6), frequency: .monthly, included: false, uncertain: true,
-                  note: "The amount changes a lot from month to month."),
-                PaymentSuggestion(
-                  kind: .bill, name: "Rent", amount: 165_000, date: day.plus(9), frequency: .monthly),
-              ], manual: manual))
-        })
       }
-      return all
+    }
+
+    private static func review(_ name: String, _ plan: Plan, _ found: [PaymentSuggestion]) -> Screen {
+      Screen(name: name) { _ in
+        AnyView(ReviewScreen(plan: plan, suggestions: found, manual: found.isEmpty))
+      }
+    }
+
+    // One payment of each kind. A card can take its full balance or a set amount.
+    private static func payments(_ label: String, _ plan: Plan, _ found: [PaymentSuggestion]) -> [Screen] {
+      var seen = Set<String>()
+      return found.compactMap { item in
+        let name = "\(label) review sheet \(item.kind)" + (item.balance == nil ? "" : ", set amount")
+        guard seen.insert(name).inserted else { return nil }
+        return Screen(name: name, sheet: true) { _ in
+          AnyView(PaymentEditor(plan: plan, original: item, isNew: false) { _ in })
+        }
+      }
     }
 
     // MARK: Made-up money with long names
@@ -463,8 +522,21 @@
         row("r3", "c1", "Transfer from Bartholomew Featherstonehaugh", 42_500),
       ]
       p.receiveTransactions(entries, for: .checking)
+      // Card entries that wait for an answer, one for each kind of question.
+      let waiting = [
+        row("r4", "x1", "Groceries and household supplies", -20_000),
+        row("r5", "x1", "ONLINE CREDIT 5512", 18_650), row("r6", "x1", "Payment Thank You Mobile", 30_000),
+        row("r7", "x1", "Nordstrom Rack Northgate", -8_900),
+      ]
+      p.receiveTransactions(waiting, for: .card(card))
+      for entry in waiting { p.reopenBank(entry.id) }
+      p.payments.append(CardPayment(card: card, amount: 30_000, date: p.today, source: "SimpleFIN"))
+      p.cardPayoffs = [card: .fixed(20_000)]
       book.plan = p
       book.finances.reconcile(p.members.map(\.id))
+      book.finances.home.value = 62_000_000
+      book.finances.home.loan = Debt(name: "Home", owner: 0, amount: 41_000_000, apr: 625, payment: 210_000)
+      book.finances.profiles[0]?.bills = 300_000
       book.finances.accounts = [
         Account(name: "Emergency Reserve Savings Account", owner: 0, kind: .cash, balance: 1_250_000),
         Account(name: "Vacation and Travel Fund", owner: 0, kind: .cash, balance: 300_000),
