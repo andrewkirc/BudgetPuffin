@@ -14,6 +14,8 @@ import SwiftUI
   private(set) lazy var pendingSetup = PendingBankSetup(store: store)
   @Published var editor: Editor?
   @Published private(set) var erasing = false
+  // Today sums up a new bank setup until it's dismissed or the app closes.
+  @Published var justSetUp = false
   // Every edit moves this forward, so Undo never overwrites newer work.
   private(set) var revision = 0
   private struct UndoPoint {
@@ -157,6 +159,7 @@ import SwiftUI
     ] { UserDefaults.standard.removeObject(forKey: key) }
     screen = .start
     editor = nil
+    justSetUp = false
     undoPoint = nil
     book = .demo
     failure = nil
@@ -194,6 +197,7 @@ struct StartBudget: View {
         var book = BudgetBook.personal(on: plan.today)
         book.plan = plan
         session.start(book)
+        session.justSetUp = plan.feed.linked
       }
     } else {
       GeometryReader { geo in
