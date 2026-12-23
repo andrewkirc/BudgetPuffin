@@ -1,354 +1,553 @@
 // SPDX-License-Identifier: MPL-2.0
-import Charts
 import SwiftUI
 
 extension Workspace {
+  var ledger: some View {
+    LedgerPage(
+      register: Register(p), plan: $p, mode: $cashMode, showLow: $focusLow, page: $page,
+      edit: $edit, animation: animation, gutter: gutter, phone: phone, change: change
+    ) {
+      topBar(.cash)
+    } schedules: {
+      schedules
+    }
+  }
+
+  // The short version on Today, from the same forecast.
   var forecast: some View {
-    let rows = p.daily
-    let first = rows.first { $0.balance < 0 }
-    let floor = rows.min { $0.balance < $1.balance }!
-    let full = page == .cash
-    let selected = activeDay.flatMap { date in rows.last { $0.date <= date } }
-    return VStack(alignment: .leading, spacing: 14) {
-      if full {
-        heading("Checking forecast", "Edit budget") { edit = .budget }
-      } else {
-        jump("Checking forecast", .cash)
-      }
-      if let first {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-          Image(systemName: "exclamationmark.triangle.fill")
-          Text("Short \((-first.balance).usd) on \(first.date.brief)").font(.headline)
-          Spacer(minLength: 0)
-        }.foregroundStyle(Color.coral)
-      } else if !p.isDemo && floor.balance < p.minimumChecking {
-        Label("Below your cushion on \(floor.date.brief)", systemImage: "exclamationmark.circle")
-          .font(.headline).foregroundStyle(Color.coral)
-      } else {
-        Label("Checking covers the plan", systemImage: "checkmark.circle.fill").font(.headline)
-          .foregroundStyle(Color.inkAccent)
-      }
-      if full, let first {
-        let charges = p.flows.filter { $0.date == first.date && $0.amount < 0 }.map { $0.name }
-          .joined(separator: ", ")
-        Text(charges.isEmpty ? "Checking opens below zero." : "First shortfall after \(charges).")
-          .foregroundStyle(Color.subtle).font(.callout)
-      }
-      BalanceChart(rows: rows, low: floor, start: p.today, end: p.forecastEnd, selected: $activeDay)
-        .frame(height: full ? (compact ? 174 : 222) : (compact ? 123 : 146))
-      HStack(alignment: .firstTextBaseline) {
-        if let selected {
-          Text("\(selected.date.brief) · \(selected.name)").font(.callout).lineLimit(2)
-          Spacer()
-          Text(selected.balance.usd).monospacedDigit().fontWeight(.semibold)
-          Button("Clear", systemImage: "xmark.circle.fill") { activeDay = nil }.labelStyle(
-            .iconOnly
-          ).buttonStyle(.plain)
-        } else {
-          Text("Low \(floor.balance.usd)").foregroundStyle(
-            floor.balance < 0 ? Color.coral : Color.primary)
-          Spacer()
-          Text("End \((rows.last?.balance ?? 0).usd)")
-        }
-      }.font(.callout).monospacedDigit()
-      Divider()
-      ViewThatFits(in: .horizontal) {
-        HStack {
-          Text(p.buffer > 0 ? "Simulated" : "What if?").font(.headline)
-          Spacer()
-          scenarioButtons(floor).fixedSize()
-        }
-        VStack(alignment: .leading) { scenarioButtons(floor) }
-      }
-    }.folio()
-  }
-
-  @ViewBuilder func scenarioButtons(_ floor: Flow) -> some View {
-    if floor.balance < 0 {
-      Button("Try \((-floor.balance).usd) transfer", systemImage: "arrow.left.arrow.right") {
-        withAnimation(animation) {
-          p.buffer += -floor.balance
-          activeDay = nil
-        }
-      }.buttonStyle(.bordered).help("Model a transfer from savings today")
+    ForecastCard(register: Register(p), buffer: $p.buffer, animation: animation) {
+      jump("Checking forecast", .cash)
     }
-    if p.buffer > 0 {
-      Button("Undo \(p.buffer.usd)") {
-        withAnimation(animation) {
-          p.buffer = 0
-          activeDay = nil
-        }
-      }
-    }
-    if p.buffer == 0 && floor.balance >= 0 {
-      Button("Adjust cash flow") {
-        page = .cash
-        cashMode = 1
-      }
-    }
-  }
-
-  @ViewBuilder var cash: some View {
-    if twoColumns {
-      HStack(alignment: .top, spacing: 20) {
-        forecast
-        assumptions.frame(width: sideWidth)
-      }
-    } else {
-      forecast
-      assumptions
-    }
-    if !p.overdueCash.isEmpty {
-      VStack(alignment: .leading, spacing: 12) {
-        Text("Overdue payments").font(.editorial(22))
-        Text(
-          "Bills stay reserved until cleared or skipped. Late income is excluded until received."
-        ).font(.callout)
-        ForEach(p.overdueCash, id: \.key) { row in
-          if let schedule = p.schedules.first(where: { $0.id == row.id }) {
-            HStack {
-              line(row.date.brief + " · " + row.name, row.amount.usd)
-              Menu("Resolve") {
-                Button("Mark cleared") {
-                  change("\(row.name) cleared.") { p.clearCash(schedule, date: row.due) }
-                }
-                Button("Skip") {
-                  change("\(row.name) skipped.") { p.skipCash(schedule, date: row.due) }
-                }
-                Button("Change date or amount") { edit = .occurrence(schedule.id, row.due) }
-              }
-            }
-          }
-        }
-      }.folio()
-    }
-    Picker("View", selection: $cashMode) {
-      Text("Balances").tag(0)
-      Text("Schedules").tag(1)
-      Text("Monthly").tag(2)
-    }.labelsHidden().pickerStyle(.segmented)
-    switch cashMode {
-    case 1: schedules
-    case 2: monthly
-    default: running
-    }
-  }
-
-  var assumptions: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      heading("What if?", "Add bill") { newSchedule() }
-      if p.isDemo {
-        Toggle("Include \(BudgetSeed.savingsTransfer.usd) from savings", isOn: $p.transfer)
-      } else {
-        Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
-        line("Checking cushion", p.minimumChecking.usd)
-        if let amount = p.feed.checkingAvailable {
-          Toggle("Use available balance · \(amount.usd)", isOn: $p.useAvailable)
-        }
-        line("Checking", p.currentChecking.usd)
-        line("Forecast through", p.forecastEnd.brief)
-      }
-      if p.includeOpening {
-        Toggle("Collect future shares in February", isOn: $p.early)
-      }
-      Divider()
-      line("Extra transfer", p.buffer.usd, true)
-      Stepper("Adjust by $100", value: $p.buffer, in: 0...max(10_000_000, p.buffer), step: 10000)
-      Text(
-        p.isDemo
-          ? "Transfers are simulations. The full budget or committed spending, whichever is higher, is divided across the 21sts from January. Shared card spending is due in January."
-          : "A simulated transfer only changes this forecast. Edit your income, bills or checking cushion to change your spending estimate. Card balances and holds are due on the selected payment day."
-      ).font(.callout).foregroundStyle(Color.subtle)
-    }.toggleStyle(.row).folio()
-  }
-
-  var running: some View {
-    let floor = low.date
-    let entries = p.flows.filter {
-      !focusLow || abs(cal.dateComponents([.day], from: floor, to: $0.date).day!) <= 10
-    }
-    return VStack(alignment: .leading, spacing: 10) {
-      heading("Running balance", focusLow ? "Show all" : "Around low") { focusLow.toggle() }
-      Text(
-        p.isDemo
-          ? "Select a scheduled entry to edit, clear or skip it. Cleared entries still count once."
-          : "Clearing applies an entry to manual checking today. Linked checking uses the bank balance. Undo in Schedules."
-      )
-      .foregroundStyle(Color.subtle).font(.callout)
-      LazyVStack(spacing: 0) {
-        ForEach(entries) { row in
-          Divider()
-          HStack(spacing: 10) {
-            if !compact {
-              Text(row.date.brief).frame(width: 65, alignment: .leading).foregroundStyle(
-                Color.subtle)
-            }
-            VStack(alignment: .leading, spacing: 4) {
-              Text(row.name).fontWeight(.medium)
-              if compact { Text(row.date.brief).font(.caption).foregroundStyle(Color.subtle) }
-            }
-            Spacer(minLength: 0)
-            if row.cleared {
-              Image(systemName: "checkmark.circle.fill").foregroundStyle(Color.inkAccent)
-                .accessibilityLabel("Cleared")
-            }
-            if compact {
-              VStack(alignment: .trailing, spacing: 4) {
-                balance(row)
-                Text(row.amount.usd).font(.caption).foregroundStyle(Color.subtle)
-              }
-            } else {
-              Text(row.amount.usd).frame(minWidth: 110, alignment: .trailing).foregroundStyle(
-                Color.subtle)
-              balance(row).frame(minWidth: 122, alignment: .trailing)
-            }
-            if let schedule = p.schedules.first(where: { $0.id == row.schedule }) {
-              let due = row.due ?? row.date
-              Menu {
-                Button("Change date or amount") { edit = .occurrence(schedule.id, due) }
-                Button("Edit schedule") { edit = .schedule(schedule) }
-                Button(row.cleared ? "Mark expected" : "Mark cleared") {
-                  change("\(row.name) \(row.cleared ? "is expected again" : "cleared").") {
-                    if row.cleared { p.undoCash(schedule.key(due)) } else { p.clearCash(schedule, date: due) }
-                  }
-                }
-                Button("Skip this payment") {
-                  change("\(row.name) skipped on \(row.date.brief).") {
-                    p.skipCash(schedule, date: due)
-                  }
-                }
-              } label: {
-                Image(systemName: "ellipsis.circle").frame(minWidth: 28, minHeight: 36)
-              }.menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for \(row.name)")
-            } else {
-              Color.clear.frame(width: 28, height: 1)
-            }
-          }.padding(.vertical, 8).monospacedDigit()
-            .background(row.balance < 0 ? Color.coral.opacity(0.08) : Color.clear)
-        }
-      }
-    }.folio()
-  }
-  func balance(_ r: Flow) -> some View {
-    Text(r.balance.usd).fontWeight(.semibold).foregroundStyle(
-      r.balance < 0 ? Color.coral : Color.primary
-    )
-    .accessibilityLabel("Balance \(r.balance.usd)")
-  }
-  var monthly: some View {
-    let rows = p.flows.filter { $0.name != "Opening checking" }
-    let months = Dictionary(grouping: rows) { cal.dateInterval(of: .month, for: $0.date)!.start }
-    return VStack(alignment: .leading, spacing: 16) {
-      Text("Monthly cash flow").font(.editorial(25))
-      Text(
-        "Compare saving 30% of scheduled income with using 70% for expenses. Checking totals include transfers and household settlements."
-      ).foregroundStyle(Color.subtle)
-      ForEach(months.keys.sorted(), id: \.self) { date in
-        let group = months[date]!
-        let income = group.filter { $0.schedule != nil && $0.amount > 0 }.reduce(0) {
-          $0 + $1.amount
-        }
-        let costs = group.filter { $0.amount < 0 }.reduce(0) { $0 - $1.amount }
-        let net = group.reduce(0) { $0 + $1.amount }
-        Divider()
-        line(date.formatted(.dateTime.month(.wide).year()), net.usd, true)
-        line("Scheduled inflow", income.usd)
-        line("All outflows", costs.usd)
-        line("30% to save", share(income, 30).usd)
-        line("70% to spend", (income - share(income, 30)).usd)
-      }
-    }.folio()
   }
 }
 
-struct BalanceChart: View {
-  let rows: [Flow]
-  let low: Flow
-  let start: Date
-  let end: Date
-  private var points: [Flow] {
-    guard var last = rows.last, last.date < end else { return rows }
-    last.id = -1
-    last.date = end
-    return rows + [last]
+// The main account: what happened, where it stands and what comes next.
+struct LedgerPage<Bar: View, Schedules: View>: View {
+  let register: Register
+  @Binding var plan: Plan
+  @Binding var mode: Int
+  @Binding var showLow: Bool
+  @Binding var page: Page?
+  @Binding var edit: Editor?
+  let animation: Animation?
+  let gutter: CGFloat
+  let phone: Bool
+  let change: (String, () -> Void) -> Void
+  @ViewBuilder let bar: () -> Bar
+  @ViewBuilder let schedules: () -> Schedules
+
+  private enum Sheet: Identifiable {
+    case spending, whatIf, date
+    var id: Self { self }
   }
-  @Binding var selected: Date?
+  @State private var sheet: Sheet?
+  @State private var selected: Date?
+  @State private var filter = Register.Filter.all
+  @State private var search = ""
+  @State private var earlier = false
+  @State private var expanded = Set<String>()
+  @State private var marked: String?
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.dynamicTypeSize) private var type
+
+  private var isEmpty: Bool {
+    !plan.isDemo && plan.schedules.isEmpty && plan.rules.isEmpty && register.past.isEmpty
+      && register.ahead.isEmpty && register.current == 0
+  }
+
   var body: some View {
-    let active = selected.flatMap { date in rows.last { $0.date <= date } } ?? low
-    let color = active.balance < 0 ? Color.coral : Color.inkAccent
-    let top = max(100, rows.map(\.balance).max() ?? 0)
-    let lower = Double(min(0, low.balance)) / 100 - Double(top) / 1100
-    let upper = Double(top) / 90
-    let gradient = LinearGradient(
-      colors: [Color.inkAccent.opacity(0.32), Color.inkAccent.opacity(0.05)], startPoint: .top,
-      endPoint: .bottom)
-    Chart {
-      ForEach(points) { r in
-        AreaMark(
-          x: .value("Day", r.date), yStart: .value("Zero", 0),
-          yEnd: .value("Balance", Double(r.balance) / 100)
-        )
-        .interpolationMethod(.stepEnd).foregroundStyle(gradient)
-        LineMark(x: .value("Day", r.date), y: .value("Balance", Double(r.balance) / 100))
-          .interpolationMethod(.stepEnd).lineStyle(StrokeStyle(lineWidth: 2.2, lineJoin: .round))
-          .foregroundStyle(Color.inkAccent)
-      }
-      RuleMark(y: .value("Zero", 0)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 4]))
-        .foregroundStyle(Color.coral.opacity(0.85))
-      RuleMark(x: .value("Point", active.date)).lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
-        .foregroundStyle(color)
-      PointMark(x: .value("Point", active.date), y: .value("Balance", Double(active.balance) / 100))
-        .symbolSize(100).foregroundStyle(Color.panel)
-      PointMark(x: .value("Point", active.date), y: .value("Balance", Double(active.balance) / 100))
-        .symbolSize(54).foregroundStyle(color)
+    ScrollViewReader { proxy in
+      ScrollView {
+        VStack(alignment: .leading, spacing: compact ? 16 : 20) {
+          // Very large text needs the whole screen, so nothing stays pinned there.
+          if type.isAccessibilitySize {
+            bar()
+            pinned
+          }
+          Picker("View", selection: $mode) {
+            Text("Day by day").tag(0)
+            Text("Monthly").tag(2)
+            Text("Schedules").tag(1)
+          }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+            .frame(maxWidth: compact ? .infinity : 420, alignment: .leading)
+          switch mode {
+          case 1: schedules()
+          case 2:
+            lookAhead
+            RegisterMonths(register: register)
+          default:
+            if isEmpty {
+              start
+            } else {
+              outlook(proxy)
+              list(proxy)
+            }
+          }
+        }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }.scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .top, spacing: 0) {
+          if !type.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: phone ? 8 : 12) {
+              bar()
+              pinned
+            }.padding(.horizontal, gutter).padding(.top, phone ? 4 : 18).padding(.bottom, 10)
+              .background(Color.paper.ignoresSafeArea(edges: .top))
+          }
+        }
+        .background(Color.paper.ignoresSafeArea())
+        .sheet(item: $sheet) { item in
+          Group {
+            switch item {
+            case .spending: SpendingSheet(plan: plan, register: register, change: change) {
+              plan.laterSpending = $0
+            }
+            case .whatIf: WhatIfSheet(plan: $plan, register: register)
+            case .date:
+              DateSheet(register: register, start: selected ?? register.today) {
+                show($0, proxy)
+              }
+            }
+          }.tint(Color.inkAccent)
+        }
+    }.onAppear {
+      if showLow { selected = register.low.date }
+      showLow = false
     }
-    .chartXScale(domain: start...max(start.plus(1), end))
-    .chartYScale(domain: lower...upper)
-    .chartXAxis {
-      if end < start.plus(60) {
-        AxisMarks(values: .automatic(desiredCount: 4)) {
-          AxisValueLabel(format: .dateTime.month(.abbreviated).day()).foregroundStyle(Color.subtle)
+  }
+
+  // MARK: The figures that stay in view
+
+  private var pinned: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      let layout =
+        type.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
+        : AnyLayout(HStackLayout(alignment: .top, spacing: compact ? 10 : 28))
+      layout {
+        figure("In checking now", register.current, nil)
+        figure(
+          "Lowest", register.low.balance,
+          register.name(register.low.date) + (register.low.cause.map { ", after \($0)" } ?? ""))
+        figure("On \(register.name(register.end))", register.ending, nil)
+      }
+      if plan.buffer > 0 {
+        HStack(spacing: 10) {
+          Image(systemName: "wand.and.stars").accessibilityHidden(true)
+          Text("What-if: \(plan.buffer.usd) added from savings today")
+            .fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          Button("Undo") { withAnimation(animation) { plan.buffer = 0 } }
+            .buttonStyle(.plain).fontWeight(.bold).underline()
+            .frame(minWidth: 44, minHeight: phone ? 44 : 28).contentShape(Rectangle())
+            .accessibilityLabel("Undo what-if")
+        }.font(.callout).foregroundStyle(Color.paper).padding(.horizontal, 12)
+          .padding(.vertical, phone ? 0 : 5)
+          .background(Color.sea, in: RoundedRectangle(cornerRadius: 11))
+      }
+    }
+  }
+
+  private func figure(_ name: String, _ cents: Int, _ note: String?) -> some View {
+    VStack(alignment: .leading, spacing: 1) {
+      Text(name).font(.caption).foregroundStyle(Color.subtle)
+      Text(cents.usd).font(compact ? .headline : .title3.weight(.semibold)).monospacedDigit()
+        .foregroundStyle(cents < 0 ? Color.coral : Color.primary)
+      if let note {
+        Text(note).font(.caption).foregroundStyle(Color.subtle)
+          .lineLimit(type.isAccessibilitySize ? 3 : compact ? 2 : 1)
+      }
+    }.lineLimit(1).minimumScaleFactor(0.7)
+      .frame(maxWidth: compact ? .infinity : 250, alignment: .leading)
+      .accessibilityElement(children: .combine)
+  }
+
+  // MARK: Forecast
+
+  @ViewBuilder private var lookAhead: some View {
+    if !plan.isDemo {
+      ChoiceRow(
+        choices: Plan.lookAheads.map {
+          (
+            $0, $0 < 12 ? "\($0)M" : "\($0 / 12)Y",
+            "Look ahead " + ($0 < 12 ? plural($0, "month") : plural($0 / 12, "year"))
+          )
+        }, selection: $plan.lookAhead, fills: compact
+      ).frame(maxWidth: compact ? .infinity : nil)
+    }
+  }
+
+  private func outlook(_ proxy: ScrollViewProxy) -> some View {
+    VStack(alignment: .leading, spacing: 14) {
+      if compact {
+        lookAhead
+        // The lowest day and its cause are already in view above.
+        ForecastStatus(register: register, brief: true)
+      } else {
+        HStack(alignment: .top, spacing: 20) {
+          ForecastStatus(register: register)
+          Spacer(minLength: 0)
+          lookAhead.fixedSize()
+        }
+      }
+      RegisterChart(register: register, height: compact ? 190 : 230, selected: $selected)
+      readout(proxy)
+      CoverButtons(register: register) { amount in
+        withAnimation(animation) { plan.buffer += amount }
+      }
+      assumptions
+    }.folio()
+  }
+
+  // The day you touched takes the legend's place. One height keeps the page still.
+  private func readout(_ proxy: ScrollViewProxy) -> some View {
+    HStack(spacing: 10) {
+      if let selected, let balance = register.balance(on: selected) {
+        let names = register.entries(on: selected).map(\.name)
+        VStack(alignment: .leading, spacing: 2) {
+          Text("\(register.name(selected)) · \(balance.usd)").fontWeight(.semibold).monospacedDigit()
+            .foregroundStyle(balance < 0 ? Color.coral : Color.primary)
+          Text(names.isEmpty ? "No bills or income that day" : names.joined(separator: ", "))
+            .font(.callout).foregroundStyle(Color.subtle).lineLimit(1)
+        }
+        Spacer(minLength: 0)
+        Button("Show in list", systemImage: "arrow.down.to.line") { show(selected, proxy) }
+          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.bordered)
+        Button("Clear", systemImage: "xmark.circle.fill") { self.selected = nil }
+          .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
+          .frame(minWidth: phone ? 44 : 28, minHeight: phone ? 44 : 28).contentShape(Rectangle())
+      } else {
+        RegisterLegend(register: register)
+        Spacer(minLength: 0)
+      }
+    }.frame(minHeight: 44)
+  }
+
+  // What the forecast rests on, each a tap away from a change.
+  private var assumptions: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      if !plan.isDemo, register.laterFrom != nil, register.monthly == 0 {
+        Text("This leaves out everyday spending such as groceries and gas after \(plan.end.brief).")
+          .font(.callout).foregroundStyle(Color.subtle)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      if type.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: 8) { adjustments }
+      } else {
+        ScrollView(.horizontal) { HStack(spacing: 8) { adjustments } }
+          .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+      }
+      if let available = plan.feed.checkingAvailable, !plan.isDemo {
+        Toggle(
+          "Start from your bank’s available balance, \(available.usd)", isOn: $plan.useAvailable
+        ).toggleStyle(.row).font(.callout)
+      }
+    }
+  }
+
+  private var adjustments: some View {
+    Group {
+      if !plan.isDemo {
+        Button(
+          register.monthly == 0
+            ? "Add everyday spending" : "Everyday \(register.monthly.wholeUSD) a month",
+          systemImage: "cart"
+        ) { sheet = .spending }
+        Button("Keep \(register.keep.wholeUSD)", systemImage: "umbrella") { edit = .budget }
+          .accessibilityLabel("Always keep \(register.keep.wholeUSD) in checking")
+      }
+      Button("What if?", systemImage: "wand.and.stars") { sheet = .whatIf }
+      Button("Go to date", systemImage: "calendar") { sheet = .date }
+      if plan.isDemo {
+        Button("Edit budget", systemImage: "slider.horizontal.3") { edit = .budget }
+      } else {
+        Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
+      }
+    }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color.inkAccent)
+      .controlSize(phone ? .large : .regular)
+  }
+
+  private var start: some View {
+    PuffinEmptyState(
+      title: "See your balance before it happens",
+      message:
+        "Add what’s in checking, then your next paycheck and bills. Your ledger fills in day by day."
+    ) {
+      VStack(spacing: 10) {
+        Button("Add your checking balance") { edit = .budget }.buttonStyle(.borderedProminent)
+        Button("Add income or a bill") {
+          edit = .schedule(
+            CashSchedule(
+              rule: Rule(
+                name: "", amount: 0, start: plan.today.plus(1), frequency: .monthly,
+                until: plan.limit)))
+        }.buttonStyle(.bordered)
+      }
+    }
+  }
+
+  // MARK: The register
+
+  private func list(_ proxy: ScrollViewProxy) -> some View {
+    let months = register.months(filter, search: search, earlier: earlier)
+    let filtered = filter != .all || !search.trimmingCharacters(in: .whitespaces).isEmpty
+    return VStack(alignment: .leading, spacing: 10) {
+      let layout =
+        compact
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        : AnyLayout(HStackLayout(spacing: 16))
+      layout {
+        searchField
+        ChoiceRow(
+          choices: Register.Filter.allCases.map { ($0, $0.rawValue, "Show \($0.rawValue.lowercased())") },
+          selection: $filter, fills: compact)
+      }
+      if filtered {
+        let found = months.flatMap(\.entries)
+        Text(
+          found.isEmpty
+            ? "Nothing matches between \(register.name(register.start)) and \(register.name(register.end))."
+            : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total"
+        ).font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Color.subtle)
+      } else if type.isAccessibilitySize {
+        // Stacked rows have no columns to name.
+        Text("Each entry shows its amount, then your balance after it.")
+          .font(.caption).foregroundStyle(Color.subtle)
+      } else {
+        HStack(spacing: 0) {
+          if register.ahead.contains(where: \.isEveryday) {
+            Text("Balances include everyday spending day by day.")
+              .fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer(minLength: 12)
+          if compact {
+            Text("Amount\nBalance").multilineTextAlignment(.trailing)
+          } else {
+            Text("Amount").frame(
+              width: RegisterRow.amountWidth(false), alignment: .trailing)
+            Text("Balance").frame(
+              width: RegisterRow.amountWidth(false) + 12, alignment: .trailing)
+          }
+          Color.clear.frame(width: RegisterRow.menuWidth, height: 1)
+        }.font(.caption).foregroundStyle(Color.subtle).accessibilityHidden(true)
+      }
+      RegisterList(
+        register: register, months: months, filtered: filtered, earlier: earlier, marked: marked,
+        linked: plan.feed.checkingLinked, expanded: $expanded,
+        showEarlier: {
+          // Stay where you are. The older rows appear above.
+          let anchor = months.first?.rows.first?.id
+          earlier = true
+          Task { @MainActor in if let anchor { proxy.scrollTo(anchor, anchor: .center) } }
+        }, act: act)
+    }.folio()
+  }
+
+  private var searchField: some View {
+    HStack(spacing: 8) {
+      Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
+      TextField("Search name or amount", text: $search).textFieldStyle(.plain)
+        .autocorrectionDisabled()
+      if !search.isEmpty {
+        Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
+          .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
+          .frame(minWidth: phone ? 44 : 24, minHeight: phone ? 44 : 24).contentShape(Rectangle())
+      }
+    }.padding(.horizontal, 12).frame(minHeight: phone ? 44 : 34)
+      .background(Color.rail, in: RoundedRectangle(cornerRadius: 11))
+  }
+
+  private func show(_ date: Date, _ proxy: ScrollViewProxy) {
+    filter = .all
+    search = ""
+    selected = min(register.end, max(register.start, date))
+    // Days before the recent few are behind "Show earlier".
+    if date < register.today { earlier = true }
+    let months = register.months(earlier: earlier || date < register.today)
+    guard let row = register.row(for: date, in: months) else { return }
+    marked = row
+    Task { @MainActor in
+      withAnimation(animation) { proxy.scrollTo(row, anchor: .center) }
+      try? await Task.sleep(for: .seconds(2.5))
+      withAnimation(animation) { if marked == row { marked = nil } }
+    }
+  }
+
+  // MARK: Actions
+
+  private func act(_ action: RegisterRow.Action, _ entry: LedgerEntry) {
+    switch (action, entry.source) {
+    case (.open, let source): open(source)
+    case (.expand, _):
+      withAnimation(animation) {
+        if expanded.remove(entry.id) == nil { expanded.insert(entry.id) }
+      }
+    case (.clear, .schedule(let id, let date)):
+      guard let schedule = schedule(id) else { return }
+      let done =
+        plan.feed.checkingLinked
+        ? "is already in your bank balance" : entry.amount > 0 ? "received" : "cleared"
+      change("\(entry.name) \(done).") {
+        plan.clearCash(schedule, date: date)
+      }
+    case (.skip, .schedule(let id, let date)):
+      guard let schedule = schedule(id) else { return }
+      change("\(entry.name) skipped on \(entry.date.brief).") {
+        plan.skipCash(schedule, date: date)
+      }
+    case (.restore, .schedule(let id, let date)):
+      change("\(entry.name) restored on \(entry.date.brief).") {
+        plan.skipped.remove(CashSchedule.key(scheduleID: id, date: date))
+      }
+    case (.undoClear, .schedule(let id, let date)):
+      change("\(entry.name) is expected again.") {
+        plan.undoCash(CashSchedule.key(scheduleID: id, date: date))
+      }
+    case (.undoClear, .cleared(let key)):
+      change("\(entry.name) is expected again.") { plan.undoCash(key) }
+    case (.undoClear, .transfer): withAnimation(animation) { plan.buffer = 0 }
+    case (.record, .planned(_, let key)):
+      edit = .charge(plan.newCharge(on: plan.usualSource, name: entry.name, amount: -entry.amount, match: key))
+    default: break
+    }
+  }
+
+  private func schedule(_ id: UUID) -> CashSchedule? { plan.schedules.first { $0.id == id } }
+
+  // The one place that decides what a scheduled payment opens.
+  private func openScheduled(_ id: UUID, on date: Date) {
+    if schedule(id) != nil { edit = .occurrence(id, date) }
+  }
+
+  private func open(_ source: LedgerEntry.Source) {
+    switch source {
+    case .schedule(let id, let date): openScheduled(id, on: date)
+    case .cleared(let key):
+      if let payment = CashSchedule.payment(for: key) {
+        openScheduled(payment.schedule, on: payment.original)
+      }
+    case .charge(let id):
+      if let charge = plan.charges.first(where: { $0.id == id }) { edit = .charge(charge) }
+    case .planned(let id, _):
+      if let rule = plan.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
+    case .cards: edit = plan.isDemo ? .budget : .cardPayments
+    case .rate: sheet = .spending
+    case .allowance: edit = .budget
+    case .tabs: page = .shared
+    case .bank: page = .bank
+    case .transfer: sheet = .whatIf
+    case .none: break
+    }
+  }
+}
+
+// Answer the question first: does checking cover what's coming?
+struct ForecastStatus: View {
+  let register: Register
+  var brief = false
+
+  private var lowest: String {
+    let low = register.low
+    return "Lowest is \(low.balance.usd) on \(register.name(low.date))"
+      + (brief ? "." : low.cause.map { ", after \($0)." } ?? ".")
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      if let first = register.short ?? register.dip {
+        let below = register.short == nil
+        Label {
+          Text(
+            below
+              ? "Below the \(register.keep.usd) you keep on \(register.name(first.date))"
+              : "Short \((-first.balance).usd) on \(register.name(first.date))")
+        } icon: {
+          Image(systemName: below ? "exclamationmark.circle" : "exclamationmark.triangle.fill")
+        }.font(.headline).foregroundStyle(Color.coral)
+        // The first bad day and the worst one are often different.
+        if register.low.date != first.date {
+          if !brief, let cause = first.cause { Text("It starts after \(cause).") }
+          Text(lowest)
+        } else if !brief {
+          Text(
+            (first.cause.map { "After \($0). " } ?? "")
+              + "That’s the lowest point through \(register.name(register.end)).")
         }
       } else {
-        AxisMarks(
-          values: .stride(
-            by: .month,
-            count: max(
-              1, (cal.dateComponents([.month], from: start, to: end).month ?? 0) / (compact ? 3 : 6)
-            ))
-        ) {
-          AxisValueLabel(format: .dateTime.month(.abbreviated)).foregroundStyle(Color.subtle)
-        }
+        Label(
+          "Checking is covered through \(register.name(register.end))",
+          systemImage: "checkmark.circle.fill"
+        ).font(.headline).foregroundStyle(Color.inkAccent)
+        if !brief { Text(lowest) }
+      }
+    }.font(.callout).foregroundStyle(Color.subtle).monospacedDigit()
+      .fixedSize(horizontal: false, vertical: true)
+  }
+}
+
+// Try the smallest step first, or the whole gap at once. Nothing moves.
+struct CoverButtons: View {
+  let register: Register
+  let cover: (Int) -> Void
+
+  var body: some View {
+    if register.coverAll > 0 {
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 10) { buttons }
+        VStack(alignment: .leading, spacing: 8) { buttons }
+      }.buttonStyle(.bordered).tint(Color.inkAccent).monospacedDigit()
+        .help("See the forecast with a transfer from savings today. No money moves.")
+        #if os(iOS)
+          .controlSize(.large)
+        #endif
+    }
+  }
+
+  @ViewBuilder private var buttons: some View {
+    if let first = register.coverFirst {
+      Button("Cover through \(first.month.formatted(.dateTime.month(.wide))), \(first.amount.usd)") {
+        cover(first.amount)
       }
     }
-    .chartYAxis {
-      AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
-        AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-        AxisValueLabel {
-          if let v = value.as(Double.self) {
-            Text(
-              v.formatted(
-                .currency(code: "USD").notation(.compactName).precision(.fractionLength(0...1)))
-            ).foregroundStyle(Color.subtle)
-          }
-        }
+    Button("Cover everything, \(register.coverAll.usd)", systemImage: "arrow.left.arrow.right") {
+      cover(register.coverAll)
+    }
+  }
+}
+
+struct ForecastCard<Title: View>: View {
+  let register: Register
+  @Binding var buffer: Int
+  let animation: Animation?
+  @ViewBuilder let title: () -> Title
+  @State private var selected: Date?
+  @Environment(\.compactCanvas) private var compact
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      title()
+      ForecastStatus(register: register, brief: true)
+      RegisterChart(register: register, height: compact ? 140 : 156, selected: $selected)
+      RegisterLegend(register: register)
+      HStack {
+        Text("Low \(register.low.balance.usd)")
+          .foregroundStyle(register.low.balance < 0 ? Color.coral : Color.primary)
+        Spacer()
+        Text("\(register.name(register.end)) \(register.ending.usd)")
+      }.font(.callout).monospacedDigit()
+      if buffer > 0 || register.coverAll > 0 { Divider() }
+      if buffer > 0 {
+        HStack {
+          Label("What-if: \(buffer.usd) from savings", systemImage: "wand.and.stars")
+            .foregroundStyle(Color.sea)
+          Spacer()
+          Button("Undo") { withAnimation(animation) { buffer = 0 } }.buttonStyle(.bordered)
+            .accessibilityLabel("Undo what-if")
+        }.font(.callout.weight(.medium))
       }
-    }.chartXSelection(value: $selected)
-    #if os(macOS)
-      .chartOverlay { proxy in
-        GeometryReader { geo in
-          Color.clear.contentShape(Rectangle()).onContinuousHover { phase in
-            guard case .active(let point) = phase, let frame = proxy.plotFrame,
-              geo[frame].contains(point)
-            else {
-              selected = nil
-              return
-            }
-            selected = proxy.value(atX: point.x - geo[frame].minX, as: Date.self)
-          }
-        }
+      CoverButtons(register: register) { amount in
+        withAnimation(animation) { buffer += amount }
       }
-    #endif
+    }.folio()
   }
 }

@@ -250,6 +250,13 @@ extension Rule {
 // MARK: - One schedule
 
 extension CashSchedule {
+  // Read a payment's key back into its schedule and original date.
+  static func payment(for key: String) -> (schedule: UUID, original: Date)? {
+    guard let id = UUID(uuidString: String(key.prefix(36))), let time = Double(key.dropFirst(36))
+    else { return nil }
+    return (id, Date(timeIntervalSince1970: time))
+  }
+
   static func dateKey(_ date: Date) -> String { String(Int(date.timeIntervalSince1970)) }
 
   func edit(on original: Date) -> OccurrenceEdit? { overrides?[Self.dateKey(original)] }

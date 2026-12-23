@@ -88,6 +88,20 @@ struct Flow: Identifiable {
   var isAllowance = false
   // With `schedule`, identifies one payment even after its date moves.
   var due: Date?
+  var origin = FlowOrigin.other
+}
+// Where a row comes from, so the ledger can explain it and open the right place.
+enum FlowOrigin: Equatable {
+  case other, opening, savings, transfer, pending, cards
+  // Dates here are the ones on the schedule. A late bill is counted today.
+  case schedule(UUID, Date)
+  case overdue(UUID, Date)
+  case planned(UUID, String)
+  case purchase(UUID)
+  case card(Card)
+  case share(Int)
+  // Spending inside the budget period, and the estimate that continues after it.
+  case allowance, later
 }
 struct ClearedCash: Codable, Identifiable {
   var id: String
@@ -142,6 +156,11 @@ struct Plan: Codable {
   // Set once a checking balance is typed in, so $0 counts as an answer.
   var balanceEntered: Bool?
   var cardSplits: [Card: Split] = [.sampleShared: Split(people: [0, 1])]
+  // How far the ledger looks ahead. Separate from the budget period, so a longer
+  // view never changes the daily allowance. Older saves have no value.
+  var ledgerMonths: Int?
+  // Everyday spending per month after this period. Nil follows the current plan.
+  var laterSpending: Int?
   func newCharge(
     on card: Card = .primary, id: UUID = UUID(), name: String = "",
     amount: Int = 0, pending: Bool = false, match: String? = nil
@@ -258,48 +277,51 @@ struct Plan: Codable {
     var rows = [Flow]()
     func add(
       _ date: Date, _ name: String, _ amount: Int, schedule: UUID? = nil, done: Bool = false,
-      due: Date? = nil
+      due: Date? = nil, _ origin: FlowOrigin = .other
     ) {
       if date <= end && (amount != 0 || rows.isEmpty) {
         rows.append(
           Flow(
             id: rows.count, date: date, name: name, amount: amount, schedule: schedule,
-            cleared: done, due: due))
+            cleared: done, due: due, origin: origin))
       }
     }
-    add(snapshot, "Opening checking", checking, done: true)
-    if transfer { add(snapshot, "From savings", BudgetSeed.savingsTransfer) }
-    if buffer > 0 { add(snapshot, "Extra transfer from savings", buffer) }
+    add(snapshot, "Opening checking", checking, done: true, .opening)
+    if transfer { add(snapshot, "From savings", BudgetSeed.savingsTransfer, .savings) }
+    if buffer > 0 { add(snapshot, "Extra transfer from savings", buffer, .transfer) }
     if received && includeOpening {
-      add(snapshot, "Household · received", BudgetSeed.december, done: true)
+      add(snapshot, "Household · received", BudgetSeed.december, done: true, .share(1))
     }
     for payment in settlements {
       add(
         snapshot, "Received · " + (members.first { $0.id == payment.member }?.name ?? "Member"),
-        payment.amount, done: true)
+        payment.amount, done: true, .share(payment.member))
     }
     for bill in receivables {
-      add(bill.date, bill.name, bill.amount)
+      add(bill.date, bill.name, bill.amount, .share(bill.member))
     }
     for schedule in schedules {
       for item in schedule.occurrences(through: end) where !skipped.contains(item.key) {
         add(
           item.date, item.name, item.amount, schedule: schedule.id,
-          done: cleared.contains(item.key), due: item.original)
+          done: cleared.contains(item.key), due: item.original,
+          .schedule(schedule.id, item.original))
       }
     }
     for purchase in offCard where purchase.card == .checking && purchase.purchaseDate <= end {
-      add(max(snapshot, purchase.purchaseDate), purchase.name, -purchase.amount, done: true)
+      add(
+        max(snapshot, purchase.purchaseDate), purchase.name, -purchase.amount, done: true,
+        .purchase(purchase.id))
     }
     // The issuer still collects other members’ shares on the statement date,
     // even when their reimbursement is due later.
-    add(day(1, 21), "Shared card spending", -(split - offCard.reduce(0) { $0 + $1.owed }))
+    add(day(1, 21), "Shared card spending", -(split - offCard.reduce(0) { $0 + $1.owed }), .cards)
     let count = (1...6).filter { day($0, 21) <= end }.count
     let payments = max(0, max(cap, spent + planned) - offCard.reduce(0) { $0 + $1.mine })
     for m in 0..<count {
       add(
         day(m + 1, 21), "Card payment",
-        -(payments / count) - (m + 1 == count ? payments % count : 0))
+        -(payments / count) - (m + 1 == count ? payments % count : 0), .cards)
     }
     rows.sort { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
     var cash = 0
