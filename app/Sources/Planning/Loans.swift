@@ -17,6 +17,8 @@ struct LoanOffer: Identifiable {
   // Debts already entered that could be the same loan, the likely one first.
   let matches: [LoanPlace]
   let likely: LoanPlace?
+  // Probably here already, by name or for nearly the same amount.
+  let familiar: Bool
   var id: String { bank.id }
 }
 
@@ -110,10 +112,7 @@ extension Finances {
     feed.loanBalances.compactMap { bank in
       guard leftOut?.contains(bank.id) != true, place(of: bank.id) == nil else { return nil }
       let names = [bank.name, bank.accountName, bank.title].map { $0.lowercased() }
-      func near(_ place: LoanPlace) -> Bool {
-        let amount = self[place]?.amount ?? 0
-        return abs(amount - bank.owed) <= max(amount, bank.owed) / 20
-      }
+      func near(_ place: LoanPlace) -> Bool { bank.isNear(self[place]?.amount ?? 0) }
       let open = loanPlaces.filter { place in
         guard let debt = self[place], debt.amount > 0, !feed.updates(debt) else { return false }
         // A car loan isn't the home's loan, unless it's for nearly the same amount.
@@ -127,7 +126,9 @@ extension Finances {
           ?? (close.count == 1 ? close[0] : nil)
       return LoanOffer(
         bank: bank, matches: open.filter { $0 == likely } + open.filter { $0 != likely },
-        likely: likely)
+        likely: likely,
+        familiar: likely != nil
+          || open.contains { near($0) || bank.sharesName(with: self[$0]?.name ?? "") })
     }
   }
 

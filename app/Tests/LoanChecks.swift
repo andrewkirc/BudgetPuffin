@@ -11,6 +11,7 @@ import Foundation
     newBankIDs()
     removed()
     typedDebts()
+    familiarLoans()
     homes()
     otherRoles()
     payments()
@@ -287,6 +288,24 @@ import Foundation
     // A typed 0% is an answer.
     precondition(book.finances.debts[0].rate == 0)
     precondition(book.finances.debts[0].outlook == .done(months: 10, interest: 0))
+  }
+
+  // Adding everything at once leaves out loans that are probably here already.
+  static func familiarLoans() {
+    var book = linked([car, bank("s", "Student Loan (0004)", -700_000)])
+    book.finances.debts = [
+      Debt(name: "Big Red", owner: 0, amount: 1_530_000, apr: 590, payment: 41_000),
+      Debt(name: "Family", owner: 0, amount: 1_480_000, apr: 0, payment: 5_000),
+    ]
+    book.settleSavings(after: nil)
+    func familiar() -> [Bool] { book.finances.loanOffers(book.plan.feed).map(\.familiar) }
+    // Either could be the truck, so neither is suggested. It still isn't new.
+    precondition(book.finances.loanOffers(book.plan.feed)[0].likely == nil)
+    precondition(familiar() == [true, false])
+    book.finances.debts[1] = Debt(name: "Student", owner: 0, amount: 900_000, apr: 0, payment: 0)
+    precondition(familiar() == [true, true], "Part of the name is enough")
+    book.finances.debts[1].name = "Family"
+    precondition(familiar() == [true, false])
   }
 
   static func homes() {

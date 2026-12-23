@@ -138,11 +138,25 @@ struct BankOffer: Identifiable {
   var likely: Account? {
     matches.first.flatMap { bank.names.contains($0.name.lowercased()) ? $0 : nil }
   }
+  // Probably here already, by name or for nearly the same amount.
+  var familiar: Bool {
+    matches.contains { bank.sharesName(with: $0.name) || bank.isNear($0.value) }
+  }
 }
 
 extension BankAccount {
   fileprivate var names: [String] {
     [name.lowercased(), accountName.lowercased(), title.lowercased()]
+  }
+  // One name holds the other. Enough to ask about, but not to suggest.
+  func sharesName(with other: String) -> Bool {
+    let other = other.lowercased()
+    guard !other.isEmpty else { return false }
+    return names.contains { !$0.isEmpty && ($0.contains(other) || other.contains($0)) }
+  }
+  func isNear(_ cents: Int) -> Bool {
+    let size = abs(balance)
+    return abs(cents - size) <= max(cents, size) / 20
   }
 }
 
