@@ -634,26 +634,41 @@ struct Workspace: View {
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
         EntryEditor(l: $ledgers[index], names: tabBook.view(ledgers[index]), e: e)
       }
-    case .bankSetup:
-      BudgetSetup(plan: p, path: .banks, updating: true, pending: session.pendingSetup) { feed in
+    case .bankSetup, .bridge:
+      BudgetSetup(
+        plan: p, path: .banks, updating: true, pending: session.pendingSetup,
+        connection: .init(automatic: $p.feed.automatic) {
+          connection.disconnect(plan: $p, notice: $note)
+        }
+      ) { feed in
         if p.feed.id == feed.id && p.feed.attempts != feed.attempts {
           p.feed.attempts = feed.attempts
         }
         edit = nil
       } onSave: { plan in
+        let added = plan.schedules.count + plan.rules.count > p.schedules.count + p.rules.count
+        // Types can be saved without reaching the bank.
+        let checked =
+          plan.feed.accounts.compactMap(\.through).max() != p.feed.accounts.compactMap(\.through).max()
+        let automatic = p.feed.automatic
         p = plan
+        p.feed.automatic = automatic
         edit = nil
         page = .today
+        note =
+          added
+          ? "Accounts and payments saved."
+          : checked ? "Accounts saved. No new payments found." : "Accounts saved."
         if !finances.bankOffers(p.feed).isEmpty || !finances.loanOffers(p.feed).isEmpty {
           note = "Open Savings to match your bank accounts."
         }
       }
+      .onChange(of: p.feed.linked) { _, linked in if !linked { edit = nil } }
       #if os(macOS)
         .frame(width: 840, height: 610)
       #elseif os(iOS)
         .presentationSizing(.page)
       #endif
-    case .bridge: BridgeSettings(plan: $p, finances: $finances, notice: $note, connection: connection)
     case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
     case .cardPayments(let card): CardPaymentsEditor(model: $p, card: card)

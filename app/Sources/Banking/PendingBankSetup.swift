@@ -14,7 +14,9 @@ import Foundation
 
   private let store: BudgetStore
   private(set) var checkpoint: Checkpoint?
+  // Kept only in memory, so going back to Welcome doesn't download everything again.
   private(set) var accounts: [BankAccount] = []
+  private(set) var activity: BankActivity?
   // If a Keychain write fails after claiming, don't spend another token on retry.
   var unsavedAccess: String?
   var exists: Bool { checkpoint != nil || store.hasBankSetup }
@@ -31,9 +33,10 @@ import Foundation
     return checkpoint
   }
 
-  func keep(_ next: Checkpoint, accounts: [BankAccount]) throws {
+  func keep(_ next: Checkpoint, accounts: [BankAccount], activity: BankActivity? = nil) throws {
     checkpoint = next
     self.accounts = accounts
+    self.activity = activity
     try store.writeBankSetup(PropertyListEncoder().encode(next))
   }
 
@@ -49,6 +52,7 @@ import Foundation
     try store.writeBankSetup(nil)
     checkpoint = nil
     accounts = []
+    activity = nil
     unsavedAccess = nil
   }
 }

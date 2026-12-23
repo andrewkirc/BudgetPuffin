@@ -11,6 +11,14 @@ extension Workspace {
       if p.end < p.today {
         Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
           .buttonStyle(.primary)
+      } else if session.justSetUp && !p.isBlank && p.feed.issue == nil {
+        // Right after setup this takes the place of the reminder below.
+        SetupSummary(
+          p: p, nothingToSpend: estimate?.available == 0,
+          matchAccounts: !finances.bankOffers(p.feed).isEmpty
+            || !finances.loanOffers(p.feed).isEmpty,
+          go: { page = $0 }, dismiss: { session.justSetUp = false }
+        ).frame(maxWidth: 560)
       } else if p.feed.reviewCount > 0 || p.feed.issue != nil {
         Button {
           page = .bank
