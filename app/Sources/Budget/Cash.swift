@@ -2,9 +2,11 @@
 import SwiftUI
 
 extension Workspace {
+  var register: Register { registers.register(for: p) }
+
   var ledger: some View {
     LedgerPage(
-      register: Register(p), plan: $p, mode: $cashMode, showLow: $focusLow, page: $page,
+      register: register, plan: $p, mode: $cashMode, showLow: $focusLow, page: $page,
       edit: $edit, animation: animation, gutter: gutter, phone: phone, change: change
     ) {
       topBar(.cash)
@@ -15,7 +17,7 @@ extension Workspace {
 
   // The short version on Today, from the same forecast.
   var forecast: some View {
-    ForecastCard(register: Register(p), buffer: $p.buffer, animation: animation) {
+    ForecastCard(register: register, buffer: $p.buffer, animation: animation) {
       jump("Checking forecast", .cash)
     }
   }
@@ -82,13 +84,19 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     case spending, whatIf, date
     var id: Self { self }
   }
+  // A row to scroll to, once the list holds it.
+  private struct Goal: Equatable {
+    let row: String
+    let id = UUID()
+  }
   @State private var sheet: Sheet?
-  @State private var selected: Date?
+  @State private var pick = DayPick()
   @State private var filter = Register.Filter.all
   @State private var search = ""
   @State private var earlier = false
   @State private var expanded = Set<String>()
   @State private var marked: String?
+  @State private var goal: Goal?
   @Environment(\.compactCanvas) private var compact
   @Environment(\.dynamicTypeSize) private var type
 
@@ -97,6 +105,9 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       && register.ahead.isEmpty && register.current == 0
   }
 
+  // The empty page explains itself. Three zeros above it wouldn't help.
+  private var showsFigures: Bool { mode != 0 || !isEmpty }
+
   var body: some View {
     ScrollViewReader { proxy in
       ScrollView {
@@ -104,7 +115,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           // Very large text needs the whole screen, so nothing stays pinned there.
           if type.isAccessibilitySize {
             bar()
-            pinned
+            if showsFigures { pinned }
           }
           Picker("View", selection: $mode) {
             Text("Day by day").tag(0)
@@ -121,8 +132,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             if isEmpty {
               start
             } else {
-              outlook(proxy)
-              list(proxy)
+              outlook
+              list
             }
           }
         }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
@@ -132,7 +143,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           if !type.isAccessibilitySize {
             VStack(alignment: .leading, spacing: phone ? 8 : 12) {
               bar()
-              pinned
+              if showsFigures { pinned }
             }.padding(.horizontal, gutter).padding(.top, phone ? 4 : 18).padding(.bottom, 10)
               .background(Color.paper.ignoresSafeArea(edges: .top))
           }
@@ -146,14 +157,17 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             }
             case .whatIf: WhatIfSheet(plan: $plan, register: register)
             case .date:
-              DateSheet(register: register, start: selected ?? register.today) {
-                show($0, proxy)
-              }
+              DateSheet(register: register, start: pick.kept ?? register.today, show: show)
             }
           }.tint(Color.inkAccent)
         }
+        .onChange(of: goal) { _, goal in
+          // Jump, then point the row out. Rows on the way there may not exist yet, so an
+          // animation could stop short.
+          if let goal { proxy.scrollTo(goal.row, anchor: .center) }
+        }
     }.onAppear {
-      if showLow { selected = register.low.date }
+      if showLow { pick.kept = register.low.date }
       showLow = false
     }
   }
@@ -219,7 +233,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     }
   }
 
-  private func outlook(_ proxy: ScrollViewProxy) -> some View {
+  private var outlook: some View {
     VStack(alignment: .leading, spacing: 14) {
       if compact {
         lookAhead
@@ -232,37 +246,13 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           lookAhead.fixedSize()
         }
       }
-      RegisterChart(register: register, height: compact ? 190 : 230, selected: $selected)
-      readout(proxy)
+      RegisterChart(register: register, height: compact ? 190 : 230, pick: pick)
+      DayReadout(register: register, pick: pick, phone: phone, show: show)
       CoverButtons(register: register) { amount in
         withAnimation(animation) { plan.buffer += amount }
       }
       assumptions
     }.folio()
-  }
-
-  // The day you touched takes the legend's place. One height keeps the page still.
-  private func readout(_ proxy: ScrollViewProxy) -> some View {
-    HStack(spacing: 10) {
-      if let selected, let balance = register.balance(on: selected) {
-        let names = register.entries(on: selected).map(\.name)
-        VStack(alignment: .leading, spacing: 2) {
-          Text("\(register.name(selected)) · \(balance.usd)").fontWeight(.semibold).monospacedDigit()
-            .foregroundStyle(balance < 0 ? Color.coral : Color.primary)
-          Text(names.isEmpty ? "No bills or income that day" : names.joined(separator: ", "))
-            .font(.callout).foregroundStyle(Color.subtle).lineLimit(1)
-        }
-        Spacer(minLength: 0)
-        Button("Show in list", systemImage: "arrow.down.to.line") { show(selected, proxy) }
-          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.bordered)
-        Button("Clear", systemImage: "xmark.circle.fill") { self.selected = nil }
-          .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
-          .frame(minWidth: phone ? 44 : 28, minHeight: phone ? 44 : 28).contentShape(Rectangle())
-      } else {
-        RegisterLegend(register: register)
-        Spacer(minLength: 0)
-      }
-    }.frame(minHeight: 44)
   }
 
   // What the forecast rests on, each a tap away from a change.
@@ -330,7 +320,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
 
   // MARK: The register
 
-  private func list(_ proxy: ScrollViewProxy) -> some View {
+  private var list: some View {
     let months = register.months(filter, search: search, earlier: earlier)
     let filtered = filter != .all || !search.trimmingCharacters(in: .whitespaces).isEmpty
     return VStack(alignment: .leading, spacing: 10) {
@@ -378,9 +368,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         linked: plan.feed.checkingLinked, expanded: $expanded,
         showEarlier: {
           // Stay where you are. The older rows appear above.
-          let anchor = months.first?.rows.first?.id
           earlier = true
-          Task { @MainActor in if let anchor { proxy.scrollTo(anchor, anchor: .center) } }
+          goal = months.first?.rows.first.map { Goal(row: $0.id) }
         }, act: act)
     }.folio()
   }
@@ -399,17 +388,17 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 11))
   }
 
-  private func show(_ date: Date, _ proxy: ScrollViewProxy) {
+  private func show(_ date: Date) {
     filter = .all
     search = ""
-    selected = min(register.end, max(register.start, date))
+    pick.kept = min(register.end, max(register.start, date))
     // Days before the recent few are behind "Show earlier".
     if date < register.today { earlier = true }
     let months = register.months(earlier: earlier || date < register.today)
     guard let row = register.row(for: date, in: months) else { return }
     marked = row
+    goal = Goal(row: row)
     Task { @MainActor in
-      withAnimation(animation) { proxy.scrollTo(row, anchor: .center) }
       try? await Task.sleep(for: .seconds(2.5))
       withAnimation(animation) { if marked == row { marked = nil } }
     }
@@ -479,6 +468,46 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     case .bank: page = .bank
     case .transfer: sheet = .whatIf
     case .none: break
+    }
+  }
+}
+
+// The day you chose takes the legend's place. One height keeps the page still.
+private struct DayReadout: View {
+  let register: Register
+  let pick: DayPick
+  let phone: Bool
+  let show: (Date) -> Void
+  @Environment(\.compactCanvas) private var compact
+
+  var body: some View {
+    HStack(spacing: 10) {
+      if let day = pick.kept, let balance = register.balance(on: day) {
+        caption(day, balance)
+        Spacer(minLength: 0)
+        Button("Show in list", systemImage: "arrow.down.to.line") { show(day) }
+          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.bordered)
+        Button("Clear", systemImage: "xmark.circle.fill") { pick.kept = nil }
+          .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
+          .frame(minWidth: phone ? 44 : 28, minHeight: phone ? 44 : 28).contentShape(Rectangle())
+      } else if let day = pick.preview, let balance = register.balance(on: day) {
+        caption(day, balance)
+        Spacer(minLength: 0)
+        Text("Click to keep this day").font(.callout).foregroundStyle(Color.subtle)
+      } else {
+        RegisterLegend(register: register)
+        Spacer(minLength: 0)
+      }
+    }.frame(minHeight: 44)
+  }
+
+  private func caption(_ day: Date, _ balance: Int) -> some View {
+    let names = register.entries(on: day).map(\.name)
+    return VStack(alignment: .leading, spacing: 2) {
+      Text("\(register.name(day)) · \(balance.usd)").fontWeight(.semibold).monospacedDigit()
+        .foregroundStyle(balance < 0 ? Color.coral : Color.primary)
+      Text(names.isEmpty ? "No bills or income that day" : names.joined(separator: ", "))
+        .font(.callout).foregroundStyle(Color.subtle).lineLimit(1)
     }
   }
 }
@@ -562,14 +591,14 @@ struct ForecastCard<Title: View>: View {
   @Binding var buffer: Int
   let animation: Animation?
   @ViewBuilder let title: () -> Title
-  @State private var selected: Date?
+  @State private var pick = DayPick()
   @Environment(\.compactCanvas) private var compact
 
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       title()
       ForecastStatus(register: register, brief: true)
-      RegisterChart(register: register, height: compact ? 140 : 156, selected: $selected)
+      RegisterChart(register: register, height: compact ? 140 : 156, pick: pick)
       RegisterLegend(register: register)
       HStack {
         Text("Low \(register.low.balance.usd)")

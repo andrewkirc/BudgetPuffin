@@ -2,12 +2,11 @@
 import SwiftUI
 
 extension Workspace {
-  var low: Flow { p.daily.min { $0.balance < $1.balance }! }
   var twoColumns: Bool { width >= 874 && !compact }
   var sideWidth: CGFloat { min(440, max(300, width * 0.333)) }
 
   @ViewBuilder var today: some View {
-    let estimate = p.automaticBudget
+    let estimate = register.budget
     if !p.isDemo {
       if p.end < p.today {
         Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
@@ -171,7 +170,7 @@ extension Workspace {
     }
   }
   var nextBills: some View {
-    let rows = p.flows.filter {
+    let rows = register.flows.filter {
       ($0.date > p.today || (!p.isDemo && $0.date == p.today)) && !$0.cleared && !$0.isAllowance
     }.prefix(compact ? 4 : 5)
     return VStack(alignment: .leading, spacing: twoColumns ? 13 : 15) {

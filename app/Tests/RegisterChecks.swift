@@ -17,6 +17,10 @@ import Foundation
     shortfalls()
     months()
     searching()
+    clearedEarlyOrLate()
+    closesMatchTheBudget()
+    remembersTheLastAnswer()
+    anyOrderAddsUp()
     try saving()
     staysQuick()
     print("Register, look-ahead, history, shortfall and monthly checks passed")
@@ -51,11 +55,17 @@ import Foundation
     let ids = (r.past + r.ahead).map(\.id)
     precondition(Set(ids).count == ids.count, "\(label): row ids must be unique")
     precondition(zip(r.closes, r.closes.dropFirst()).allSatisfy { $0.date < $1.date }, label)
+    precondition(r.closes.first!.date == r.start && r.closes.last!.date <= r.end, label)
+    precondition(r.balance(on: r.end.plus(1)) == nil, label)
+    let sections = r.months(earlier: true).map(\.id)
+    precondition(zip(sections, sections.dropFirst()).allSatisfy { $0 < $1 }, "\(label): months")
     // Each month picks up where the last one ended.
     var carried = r.opening
     for month in r.summaries {
       precondition(month.end == carried + month.net, "\(label): month")
-      precondition(month.lowest <= min(carried, month.end) || month.from != month.id, label)
+      // The lowest day counts the balance it was handed, unless the first day changed it.
+      let quiet = !r.closes.contains { $0.date == month.from }
+      precondition(month.lowest <= (quiet ? min(carried, month.end) : month.end), label)
       carried = month.end
     }
     precondition(carried == r.ending, label)
@@ -221,7 +231,7 @@ import Foundation
     ]
     precondition(Register(repeats).suggested == 145_000)
 
-    // When checking can't support all of it, go by what it can.
+    // Tight checking shows up in the forecast. It doesn't change what the plan leaves.
     var tight = plan()
     tight.checking = 170_000
     tight.schedules[1].rule.start = day(1, 12)
@@ -229,7 +239,7 @@ import Foundation
     let limited = tight.automaticBudget!
     precondition(limited.available > 0 && limited.available < limited.remaining)
     let expected = Register(tight).suggested
-    precondition(abs(expected - limited.available) <= 50)
+    precondition(expected == 145_500)
     // One skipped bill or one-time cost must not change every month after it.
     var once = [tight, tight, tight, tight]
     once[0].skipped = [once[0].schedules[2].key(day(1, 10))]
@@ -263,7 +273,25 @@ import Foundation
     own.record(own.newCharge(on: .primary, name: "Sofa", amount: 190_000))
     precondition(Register(own).suggested == 150_000)
     own.manualSchedules = []
-    precondition(Register(own).suggested == 190_000)
+    precondition(Register(own).suggested == 150_000, "Never more than the plan leaves")
+    // With nothing left after bills, go by what's been spent, and say so.
+    own.schedules.removeFirst()
+    let pace = check(own, "no income")
+    precondition(pace.suggested == 190_000 && !pace.fromPlan && Register(plan()).fromPlan)
+    own.manualSchedules = [.primary]
+    precondition(Register(own).suggested == 0)
+    // $500 in a week is $2,174 a month.
+    var week = plan()
+    week.schedules.removeFirst()
+    week.monthly = false
+    week.end = day(1, 7)
+    week.record(week.newCharge(on: .primary, name: "Food", amount: 50_000))
+    precondition(Register(week).suggested == 217_400 && !Register(week).fromPlan)
+    // Little in checking and a lot spent never raises it past the plan.
+    var broke = plan()
+    broke.checking = 10_000
+    broke.record(broke.newCharge(on: .primary, name: "Sofa", amount: 200_000))
+    precondition(broke.automaticBudget!.remaining < 0 && Register(broke).suggested == 150_000)
 
     // One estimated card payment. Later spending already leaves checking day by day.
     var card = plan()
@@ -372,6 +400,32 @@ import Foundation
     r = check(p, "available")
     precondition(r.current == 350_000 && r.ahead.contains { $0.id == "holds" && $0.amount == -10_000 })
     precondition(!r.ahead.contains { $0.name == "Cafe" }, "Its holds already include the cafe")
+    // It can also be the higher one, with a deposit on its way. That isn't spending.
+    p.feed.accounts[0] = BankAccount(
+      id: "a", name: "a", currency: "USD", balance: 350_000, available: 370_000, updated: p.today,
+      since: day(1, 1))
+    let higher = check(p, "available is higher").ahead.first { $0.id == "holds" }!
+    precondition(higher.amount == 20_000 && higher.kind == .income && higher.name != "Bank holds")
+
+    // Cleared before the bank's history starts. The bank's balance covers it already.
+    var before = plan(on: day(1, 10))
+    before.cashHistory = [
+      ClearedCash(id: "old", date: day(1, 5), name: "Electric", amount: -9_000)
+    ]
+    bank(&before, [("a", 250_000)], since: day(1, 10))
+    r = check(before, "cleared before history")
+    precondition(r.start == day(1, 10) && r.past.isEmpty)
+
+    // A late bill skipped before then stays in view, so it can come back.
+    var early = plan(on: day(1, 22))
+    bank(&early, [("a", 250_000)], since: day(1, 21))
+    let rent = early.schedules[1].key(day(1, 20))
+    precondition(check(early, "late").ahead.contains { $0.id == rent && $0.state == .overdue })
+    early.skipped = [rent]
+    r = check(early, "late and skipped")
+    let skipped = (r.past + r.ahead).first { $0.id == rent }!
+    precondition(skipped.state == .skipped && skipped.date == day(1, 21))
+    precondition(skipped.note == "Skipped · Due \(day(1, 20).brief)")
 
     // With two accounts, start where both have history.
     var two = plan(on: day(1, 10))
@@ -437,6 +491,63 @@ import Foundation
     r = check(p, "disconnected by hand")
     precondition(r.current == 248_800 && r.past.map(\.name).last == "Coffee")
     precondition(r.balance(on: day(1, 10)) == 250_000)
+    // Leaving an account out before disconnecting keeps it out.
+    var two = plan(on: day(1, 10))
+    bank(&two, [("a", 100_000), ("b", 50_000)], since: day(1, 1))
+    two.receiveTransactions(
+      [
+        row("1", day(1, 2), "Grocer", -20_000), row("2", day(1, 8), "Gas", -30_000),
+        row("3", day(1, 3), "Books", -5_000, "b"), row("4", day(1, 9), "Tea", -1_000, "b"),
+      ], for: .checking)
+    precondition(two.mapBank(["b": .checking]))
+    let one = check(two, "one account left")
+    two.unlinkBank()
+    r = check(two, "one account disconnected")
+    precondition(two.feed.lastChecking == ["b"] && r.past == one.past && r.opening == one.opening)
+
+    // A purchase the bank hadn't reported leaves on the day you disconnect, even when
+    // it's older than everything the bank has, or than a second account's history.
+    for accounts in [1, 2] {
+      var shoes = plan(on: day(1, 3))
+      bank(
+        &shoes, Array([("a", 250_000), ("b", 50_000)].prefix(accounts)), since: day(12, 25))
+      var purchase = shoes.newCharge(on: .checking, name: "Shoes", amount: 10_000)
+      purchase.purchaseDate = day(12, 30)
+      shoes.record(purchase)
+      shoes.receiveTransactions([row("g", day(1, 1), "Gas", -4_000)], for: .checking)
+      if accounts == 2 {
+        shoes.receiveTransactions([row("t", day(1, 2), "Tea", -400, "b")], for: .checking)
+      }
+      shoes.unlinkBank()
+      r = check(shoes, "older than the bank, \(accounts)")
+      precondition(r.past.last?.name == "Shoes" && r.past.last?.date == day(1, 3))
+    }
+
+    // Paid by hand, posted by the bank, then disconnected the same day. Each shows once.
+    var paid = plan(on: day(1, 10))
+    paid.setHousehold(paid.members + [Member(id: 1, name: "Riley"), Member(id: 2, name: "Sam")])
+    paid.payments = [
+      CardPayment(card: .primary, amount: 50_000, date: day(1, 10), fromChecking: true)
+    ]
+    paid.settlements = [
+      Settlement(date: day(1, 10), member: 1, amount: -7_000),
+      Settlement(date: day(1, 10), member: 2, amount: 3_300),
+    ]
+    let byHand = check(paid, "paid by hand")
+    precondition(byHand.past.map(\.name) == ["Sam", "Card 1 payment", "Riley"])
+    bank(&paid, [("a", 100_000)], since: day(1, 1))
+    paid.receiveTransactions(
+      [
+        row("1", day(1, 9), "Card epay", -50_000), row("2", day(1, 10), "Venmo", -7_000),
+        row("3", day(1, 10), "Zelle", 3_300),
+      ], for: .checking)
+    let posted = check(paid, "paid and posted")
+    precondition(posted.past.map(\.name) == ["Card epay", "Zelle", "Venmo"])
+    paid.unlinkBank()
+    r = check(paid, "paid and disconnected")
+    precondition(r.past.map(\.name) == ["Card epay", "Zelle", "Venmo"])
+    precondition(r.current == 100_000 && r.balance(on: day(1, 9)) == posted.balance(on: day(1, 9)))
+
     // Linking again puts the bank back in charge.
     bank(&p, [("a", 245_000)], since: day(1, 1))
     r = check(p, "linked again")
@@ -564,6 +675,210 @@ import Foundation
     precondition(overdue[0].source == .schedule(late.schedules[1].id, day(1, 20)))
   }
 
+  // Clearing one payment must find its own bank entry, and never the one before it.
+  static func clearedEarlyOrLate() {
+    let cycles: [(Frequency, [Date], next: Date, today: Date)] = [
+      (.weekly, [day(1, 1), day(1, 8), day(1, 15)], day(1, 22), day(1, 21)),
+      (.biweekly, [day(1, 1), day(1, 15)], day(1, 29), day(1, 28)),
+      (.monthly, [day(1, 29)], day(2, 28), day(2, 12)),
+    ]
+    for (frequency, posted, next, today) in cycles {
+      for amount in [200_000, -50_000] {
+        let label = "\(frequency.rawValue) \(amount)"
+        var p = Plan.personal(on: today)
+        p.lookAhead = 1
+        p.checking = 0
+        p.schedules = [
+          repeating("Other", 300_000, day(3, 3), p),
+          CashSchedule(
+            rule: Rule(
+              name: "Childcare", amount: amount, start: posted[0], frequency: frequency,
+              until: day(6, 1))),
+        ]
+        bank(&p, [("a", 900_000)], since: day(1, 1))
+        for (i, date) in posted.enumerated() {
+          p.receiveTransactions([row("\(i)", date, "Childcare", amount)], for: .checking)
+        }
+        let before = p.automaticBudget!
+        let start = check(p, label)
+        precondition(p.overdueCash.isEmpty && before.spending == 0, label)
+        p.clearCash(p.schedules[1], date: next)
+        let after = p.automaticBudget!
+        precondition(after.income == before.income && after.bills == before.bills, label)
+        precondition(after.spending == 0 && p.overdueCash.isEmpty, label)
+        var r = check(p, "\(label) cleared early")
+        // It stays in view to take back, and it's no longer ahead.
+        let waiting = r.past.filter { $0.state == .cleared }
+        precondition(waiting.map(\.source) == [.cleared(p.schedules[1].key(next))], label)
+        precondition(!r.ahead.contains { $0.id == p.schedules[1].key(next) }, label)
+        if next <= p.end && amount < 0 { precondition(r.ending >= start.ending, label) }
+        // Then its own entry takes its place.
+        p.advance(to: next)
+        p.receiveTransactions([row("own", next, "Childcare", amount)], for: .checking)
+        r = check(p, "\(label) arrived")
+        precondition(!r.past.contains { $0.state == .cleared } && p.overdueCash.isEmpty, label)
+        precondition(p.automaticBudget!.spending == 0, label)
+      }
+    }
+    // Paid and cleared well after it was due. It's one bill, not a bill and spending.
+    for (frequency, late) in [(Frequency.weekly, 4), (.biweekly, 9), (.monthly, 14)] {
+      var p = Plan.personal(on: day(1, 4).plus(late))
+      p.schedules = [repeating("Lessons", -9_000, day(1, 4), p, frequency)]
+      bank(&p, [("a", 900_000)], since: day(1, 1))
+      p.receiveTransactions([row("own", p.today, "Check 101", -9_000)], for: .checking)
+      let expected = p.schedules[0].dates(through: p.end).count * 9_000
+      p.clearCash(p.schedules[0], date: day(1, 4))
+      let budget = p.automaticBudget!
+      let label = "\(frequency.rawValue), \(late) days late"
+      precondition(budget.bills == expected && budget.spending == 0, label)
+      precondition(p.overdueCash.isEmpty, label)
+      precondition(check(p, label).past.map(\.id) == ["bank-own"], label)
+    }
+  }
+
+  // The ledger and the budget agree about every day of the period.
+  static func closesMatchTheBudget() {
+    var cards = plan()
+    cards.setHousehold(cards.members + [Member(id: 1, name: "Riley")])
+    cards.record(cards.newCharge(on: .primary, name: "Shoes", amount: 9_900))
+    cards.record(cards.newCharge(on: .checking, name: "Market", amount: 4_200))
+    cards.rules = [
+      Rule(name: "Gifts", amount: 5_000, start: day(1, 9), frequency: .weekly, until: cards.limit)
+    ]
+    var late = plan()
+    late.advance(to: day(1, 22))
+    var tight = plan()
+    tight.checking = 20_000
+    tight.minimumChecking = 15_000
+    tight.buffer = 30_000
+    var feed = plan(on: day(1, 10))
+    bank(&feed, [("a", 250_000)], since: day(1, 1))
+    feed.receiveTransactions(
+      [
+        row("1", day(1, 2), "Grocer", -8_000), row("2", day(1, 10), "Cafe", -900, pending: true),
+      ], for: .checking)
+    var custom = plan()
+    custom.monthly = false
+    custom.end = day(3, 15)
+    for (index, p) in [plan(), cards, late, tight, feed, custom].enumerated() {
+      let r = check(p, "agrees \(index)")
+      precondition(same(r.flows, p.flows) && r.budget == p.automaticBudget, "Budget \(index)")
+      let days = p.daily.filter { $0.date <= p.end }
+      precondition(!days.isEmpty, "Budget \(index)")
+      for flow in days {
+        precondition(r.balance(on: flow.date) == flow.balance, "Budget \(index), \(flow.date.brief)")
+      }
+    }
+  }
+
+  // Redrawing reuses the last register, and any change to the plan replaces it.
+  static func remembersTheLastAnswer() {
+    MainActor.assumeIsolated {
+      let cache = RegisterCache()
+      var p = plan(on: day(1, 10))
+      bank(&p, [("a", 250_000)], since: day(1, 1))
+      p.receiveTransactions([row("1", day(1, 2), "Grocer", -8_000)], for: .checking)
+      @MainActor func matches(_ label: String) {
+        let kept = cache.register(for: p)
+        let fresh = Register(p)
+        precondition(kept.past == fresh.past && kept.ahead == fresh.ahead, label)
+        precondition(kept.today == fresh.today && kept.budget == fresh.budget, label)
+        precondition(kept.current == fresh.current && kept.keep == fresh.keep, label)
+      }
+      matches("first")
+      matches("again")
+      p.buffer = 5_000
+      matches("what-if")
+      p.lookAhead = 12
+      matches("look ahead")
+      p.receiveTransactions([row("2", day(1, 9), "Grocer", -900)], for: .checking)
+      matches("new entry")
+      p.feed.records["2"]?.status = .ignored
+      matches("same number of entries")
+      p.checking += 1
+      matches("new balance")
+      p.advance(to: day(1, 11))
+      matches("next day")
+      p.schedules[0].rule.name = "Salary"
+      matches("new name")
+    }
+  }
+
+  // Whatever happens, in any order, the register adds up and stays in date order.
+  static func anyOrderAddsUp() {
+    struct Dice: RandomNumberGenerator {
+      var state: UInt64
+      mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+      }
+    }
+    let names = ["Pay", "Rent", "Gym", "Cafe", "Transfer to checking"]
+    for seed in 1...60 {
+      var dice = Dice(state: UInt64(seed))
+      func roll(_ range: ClosedRange<Int>) -> Int { Int.random(in: range, using: &dice) }
+      var p = plan(on: day(1, roll(3...28)))
+      p.lookAhead = 1
+      p.setHousehold(p.members + [Member(id: 1, name: "Riley")])
+      p.schedules = names.prefix(3).enumerated().map { i, name in
+        repeating(
+          name, i == 0 ? 90_000 : -20_000 * i, day(1, roll(1...28)), p,
+          Frequency.allCases[roll(0...4)])
+      }
+      // The order of equal rows follows the ID, so keep those the same on every run.
+      for i in p.schedules.indices {
+        p.schedules[i].rule.id = UUID(uuidString: "00000000-0000-0000-0000-00000000000\(i)")!
+      }
+      for step in 0..<14 {
+        let date = p.today.plus(-roll(0...9))
+        switch roll(0...10) {
+        case 0:
+          bank(
+            &p, Array([("a", 200_000), ("b", 70_000)].prefix(roll(1...2))),
+            since: p.today.plus(-roll(0...20)))
+        case 1: if p.feed.linked { p.unlinkBank() }
+        case 2: p.advance(to: p.today.plus(roll(1...6)))
+        case 3, 4:
+          guard p.feed.checkingLinked else { break }
+          let amount = [90_000, -20_000, -40_000, -1_500, 7_000, -7_000][roll(0...5)]
+          let account = p.feed.checkingIDs.sorted()[roll(0...p.feed.checkingIDs.count - 1)]
+          p.receiveTransactions(
+            [
+              row(
+                "\(seed)-\(step)", date, names[roll(0...4)], amount, account,
+                pending: roll(0...4) == 0)
+            ], for: .checking)
+        case 5, 6:
+          let schedule = p.schedules[roll(0...2)]
+          let dates = schedule.dates(through: p.today.plus(20))
+          guard let due = dates.isEmpty ? nil : dates[roll(0...dates.count - 1)] else { break }
+          if roll(0...2) == 0 { p.skipped.insert(schedule.key(due)) } else {
+            p.clearCash(schedule, date: due)
+          }
+        case 7, 8:
+          var purchase = p.newCharge(
+            on: roll(0...2) == 0 ? .primary : .checking, name: names[3], amount: 1_500)
+          purchase.purchaseDate = date
+          p.record(purchase)
+        case 9:
+          p.payments.append(
+            CardPayment(
+              card: .primary, amount: 7_000, date: date, fromChecking: !p.feed.checkingLinked))
+        default:
+          p.settlements.append(
+            Settlement(
+              date: date, toChecking: !p.feed.checkingLinked, member: 1,
+              amount: roll(0...1) == 0 ? 7_000 : -7_000))
+        }
+        let r = check(p, "seed \(seed), step \(step)")
+        precondition(same(r.flows, p.flows), "seed \(seed), step \(step)")
+      }
+    }
+  }
+
   static func shortfalls() {
     var p = plan(on: day(1, 4))
     p.checking = 100_000
@@ -647,11 +962,20 @@ import Foundation
     rejects { $0.ledgerMonths = .max }
     rejects { $0.laterSpending = -1 }
     rejects { $0.laterSpending = .max }
+    // Which accounts were in checking survives a backup.
+    var two = plan()
+    bank(&two, [("a", 100_000), ("b", 50_000)], since: day(1, 1))
+    precondition(two.mapBank(["b": .checking]))
+    book.plan = two
+    let copy = try BudgetBackup(book: book)
+    let kept = try BudgetBackup.open(copy.file, code: copy.code).plan
+    precondition(kept.feed.lastChecking == ["b"])
     // Saved by 0.5.0, before either value existed.
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
       .appendingPathComponent("Fixtures/budget-0.5.0.plist")
     let old = try PropertyListDecoder().decode(BudgetBook.self, from: Data(contentsOf: url)).plan
     precondition(old.ledgerMonths == nil && old.laterSpending == nil && old.lookAhead == 3)
+    precondition(old.feed.lastChecking == nil)
     check(old, "0.5.0 budget")
   }
 

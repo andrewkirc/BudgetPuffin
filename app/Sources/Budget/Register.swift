@@ -60,20 +60,25 @@ struct Register {
   let laterFrom: Date?  // The first day that uses the everyday estimate.
   let monthly: Int
   let suggested: Int
+  let fromPlan: Bool  // `suggested` is what the plan leaves, not the pace of spending.
+  // The budget behind these rows, so Today never has to solve it again.
+  let budget: AutomaticBudget?
+  let flows: [Flow]
   let short: Low?  // The first day that closes below zero.
   let dip: Low?  // The first day that closes below what you keep.
   let low: Low
 
-  init(_ plan: Plan) {
+  init(_ plan: Plan, names: BankNames = BankNames()) {
     let today = cal.startOfDay(for: plan.isDemo ? snapshot : plan.today)
     let end = max(today, cal.startOfDay(for: plan.ledgerEnd))
-    let view = plan.isDemo ? nil : AutomaticBudget.lookAhead(for: plan, through: end)
+    let view = plan.isDemo ? nil : AutomaticBudget.lookAhead(for: plan, through: end, names: names)
     let current = plan.currentChecking
-    let history = CheckingHistory(plan, today: today)
+    let flows = view?.near ?? plan.flows
+    let history = CheckingHistory(plan, view, today: today)
     let laterFrom = view.flatMap { $0.laterFrom <= end ? $0.laterFrom : nil }
 
     var rows = Self.upcoming(
-      plan, flows: view?.flows ?? plan.flows, current: current, today: today)
+      plan, flows: view?.flows ?? flows, current: current, today: today)
     rows += Self.unreceived(plan, overdue: view?.overdue ?? [], today: today)
     let skipped = Self.skipped(plan, from: history.start, through: end)
     rows += skipped.filter { $0.date >= today }
@@ -111,6 +116,9 @@ struct Register {
     self.laterFrom = laterFrom
     monthly = view?.monthly ?? 0
     suggested = view?.suggested ?? 0
+    fromPlan = view?.fromPlan ?? true
+    budget = view?.budget
+    self.flows = flows
     short = future.first { $0.balance < 0 }.map(low)
     dip = future.first { $0.balance < floor }.map(low)
     // Ties go to the earlier day.
@@ -119,8 +127,9 @@ struct Register {
 
   var ending: Int { closes.last?.balance ?? current }
 
-  // The closing balance on any day. Nil before history begins.
+  // The closing balance on any day the register covers. Nil outside it.
   func balance(on date: Date) -> Int? {
+    guard date <= end else { return nil }
     var lower = 0
     var upper = closes.count
     while lower < upper {
@@ -196,12 +205,17 @@ extension Register {
       }
       switch flow.origin {
       case .opening:
-        // The bank's available balance already leaves out its holds.
-        guard flow.amount != current else { continue }
+        // The bank's available balance already leaves out its holds. It can also be the
+        // higher one, with a deposit that hasn't posted.
+        let gap = flow.amount - current
+        guard gap != 0 else { continue }
         rows.append(
           LedgerEntry(
-            id: "holds", date: today, name: "Bank holds", amount: flow.amount - current,
-            state: .expected, kind: .spending, note: "Your bank’s available balance leaves these out"))
+            id: "holds", date: today, name: gap > 0 ? "Pending at your bank" : "Bank holds",
+            amount: gap, state: .expected, kind: gap > 0 ? .income : .spending,
+            note: gap > 0
+              ? "Your bank’s available balance includes this"
+              : "Your bank’s available balance leaves these out"))
       case .savings: add("savings", .expected, .transfer, .transfer, note: "Included in the sample")
       case .transfer:
         add(
@@ -265,18 +279,22 @@ extension Register {
     }
   }
 
-  // Skipped payments stay in place so you can bring them back.
+  // Skipped payments stay in place so you can bring them back. With a bank linked, that
+  // includes one due this period before the bank's history starts.
   private static func skipped(_ plan: Plan, from start: Date, through end: Date) -> [LedgerEntry] {
     guard !plan.skipped.isEmpty else { return [] }
+    let first =
+      plan.feed.checkingLinked ? min(start, cal.startOfDay(for: plan.periodStart)) : start
     return plan.schedules.flatMap { schedule in
       schedule.dates(through: end.plus(1)).compactMap { date in
         let key = schedule.key(date)
         let day = cal.startOfDay(for: date)
-        guard day >= start, day <= end, plan.skipped.contains(key) else { return nil }
+        guard day >= first, day <= end, plan.skipped.contains(key) else { return nil }
         return LedgerEntry(
-          id: key, date: day, name: schedule.rule.name, amount: schedule.rule.amount,
+          id: key, date: max(start, day), name: schedule.rule.name, amount: schedule.rule.amount,
           state: .skipped, kind: schedule.rule.amount > 0 ? .income : .bill,
-          source: .schedule(schedule.id, date), note: "Skipped", counts: false)
+          source: .schedule(schedule.id, date),
+          note: day < start ? "Skipped · Due \(day.brief)" : "Skipped", counts: false)
       }
     }
   }
@@ -292,11 +310,11 @@ extension Register {
   // the budget sets the amount, then one per month for the later estimate. The
   // row sits on its last day, where its balance is that day's close.
   private static func folded(_ rows: [LedgerEntry]) -> [LedgerEntry] {
+    // Monday to Sunday, so a weekend stays together. Jan 1, 2001 was a Monday. These are
+    // all midnights ahead of today, so rounding absorbs the clock changes.
+    let monday = cal.date(from: DateComponents(year: 2001, month: 1, day: 1))!
     func week(_ date: Date) -> Int {
-      // Monday to Sunday, so a weekend stays together. Jan 1, 2001 was a Monday.
-      let monday = cal.date(from: DateComponents(year: 2001, month: 1, day: 1))!
-      let days = cal.dateComponents([.day], from: monday, to: date).day!
-      return days >= 0 ? days / 7 : (days - 6) / 7
+      Int((date.timeIntervalSince(monday) / 86400).rounded()) / 7
     }
     func fold(_ days: [LedgerEntry], id: String) -> LedgerEntry {
       let last = days[days.count - 1]
@@ -339,18 +357,25 @@ extension Register {
 // MARK: - History
 
 // Work out the balance after each past entry, so today's is exactly the current one.
+// Nothing is ever dated before `start`.
 private struct CheckingHistory {
   let start: Date
   let opening: Int
   let fromBank: Bool
   let rows: [LedgerEntry]
 
-  init(_ plan: Plan, today: Date) {
-    guard !plan.isDemo else {
+  // Something entered by hand, and what the budget knows it by.
+  private struct Manual {
+    let key: String
+    let entry: LedgerEntry
+  }
+
+  init(_ plan: Plan, _ view: AutomaticBudget.LookAhead?, today: Date) {
+    guard let view else {
       (start, opening, fromBank, rows) = (today, plan.currentChecking, false, [])
       return
     }
-    let bank = Self.bankRows(plan, today: today)
+    var bank = Self.bankRows(plan, view, today: today)
     if plan.feed.checkingLinked {
       // The bank's balance already includes everything it has posted, so entries
       // made by hand never move it. Start where every account has history.
@@ -359,76 +384,115 @@ private struct CheckingHistory {
           ?? bank.filter { $0.account == id }.map(\.entry.date).min() ?? today
       }
       let from = min(today, starts.max() ?? today)
+      // Something you cleared stays in view until its own bank entry arrives.
+      var match = BankMatch(plan, view, bank.map(\.entry))
+      let recent = max(from, today.plus(-14))
+      let waiting = Self.cleared(plan.cashHistory, today: today)
+        .filter { !match.hasArrived($0) }
+        .map(\.entry).filter { $0.date >= recent }
       let posted = bank.map(\.entry).filter { $0.date >= from }
       start = from
       opening = plan.currentChecking - posted.reduce(0) { $0 + $1.amount }
       fromBank = true
-      rows = posted + Self.waiting(plan, posted: posted, today: today)
+      rows =
+        posted
+        + waiting.map {
+          var row = $0
+          row.note = "Cleared by you. Waiting for your bank."
+          row.counts = false
+          return row
+        }
       return
     }
     // By hand, the same entries that `currentChecking` counts. A linked balance
-    // that was disconnected keeps its bank history before that day.
+    // that was disconnected keeps its bank history through that day.
     let day = min(today, cal.startOfDay(for: plan.checkingDate))
-    var entries = Self.manual(plan, today: today)
-    var earlier = bank.filter { $0.entry.date <= day }
+    bank.removeAll { $0.entry.date > day }
+    var match = BankMatch(plan, view, bank.map(\.entry))
     var balance = plan.checking
-    // The disconnected balance already included anything the bank had posted that
-    // you also entered. Show it once, in the bank's place.
-    var used = Set<Int>()
-    entries.removeAll { entry in
-      guard entry.date <= day,
-        let twin = earlier.indices.first(where: { i in
-          guard !used.contains(i) else { return false }
-          switch entry.source {
-          case .cleared: return Self.same(earlier[i].entry, entry)
-          case .charge: return earlier[i].entry.source == entry.source
-          default: return false
-          }
-        })
-      else { return false }
-      used.insert(twin)
-      balance += entry.amount
-      if case .charge = entry.source { earlier[twin].entry.amount = entry.amount }
-      return true
+    var entries = [LedgerEntry]()
+    for item in Self.manual(plan, today: today) {
+      // The disconnected balance already included anything the bank had posted that you
+      // also entered that day. Show it once, in the bank's place.
+      if item.entry.date == day, let i = match.index(of: item) {
+        balance += item.entry.amount
+        if case .charge = item.entry.source { bank[i].entry.amount = item.entry.amount }
+      } else {
+        entries.append(item.entry)
+      }
     }
-    let accounts = Dictionary(grouping: earlier, by: \.account)
-    let from = accounts.values.compactMap { $0.map(\.entry.date).min() }.max()
-    let posted = earlier.map(\.entry).filter { $0.date >= from ?? day }
-    start = from ?? day
+    let accounts = Dictionary(grouping: bank, by: \.account)
+    let from = accounts.values.compactMap { $0.map(\.entry.date).min() }.max() ?? day
+    let posted = bank.map(\.entry).filter { $0.date >= from }
+    start = from
     opening = balance - posted.reduce(0) { $0 + $1.amount }
     fromBank = !posted.isEmpty
     rows = posted + entries
   }
 
+  // Finds the bank's entry for something entered by hand. The budget has already paired
+  // most of them. The rest can only have an entry that nothing else explains.
+  private struct BankMatch {
+    private let bank: [LedgerEntry]
+    private var known = [String: String]()
+    private let looked: Set<String>
+    private var taken: Set<String>
+
+    init(_ plan: Plan, _ view: AutomaticBudget.LookAhead, _ bank: [LedgerEntry]) {
+      self.bank = bank
+      for item in view.settled { known[item.key] = "bank-" + item.transaction }
+      for (id, entry) in view.paid { known[id.uuidString] = "bank-" + entry }
+      for charge in plan.charges {
+        if let row = plan.bankEntry(for: charge) { known[charge.id.uuidString] = "bank-" + row.id }
+      }
+      looked = view.settledKeys.union(plan.charges.map(\.id.uuidString))
+      taken = Set(known.values)
+    }
+
+    mutating func hasArrived(_ item: Manual) -> Bool { known[item.key] != nil || index(of: item) != nil }
+
+    mutating func index(of item: Manual) -> Int? {
+      if let id = known[item.key] { return bank.firstIndex { $0.id == id } }
+      guard !looked.contains(item.key) else { return nil }
+      let entry = item.entry
+      let cleared = entry.source == .cleared(item.key)
+      func gap(_ i: Int) -> Int {
+        abs(cal.dateComponents([.day], from: bank[i].date, to: entry.date).day ?? .max)
+      }
+      let found = bank.indices.filter { i in
+        !taken.contains(bank[i].id) && bank[i].amount.signum() == entry.amount.signum()
+          && gap(i) <= (cleared ? 14 : 7)
+          && (bank[i].amount == entry.amount
+            || cleared
+              && normalizedRecurringName(bank[i].name) == normalizedRecurringName(entry.name))
+      }.min { gap($0) < gap($1) }
+      if let found { taken.insert(bank[found].id) }
+      return found
+    }
+  }
+
   // Money moved between your own checking accounts leaves the total alone, so a
   // finished transfer stays out. If only one side has posted, the balance has moved.
-  private static func bankRows(_ plan: Plan, today: Date) -> [(account: String, entry: LedgerEntry)]
+  private static func bankRows(_ plan: Plan, _ view: AutomaticBudget.LookAhead, today: Date)
+    -> [(account: String, entry: LedgerEntry)]
   {
     let pool = plan.feed.checkingPool
     let records = plan.feed.records.values.filter {
       $0.status == .checking && pool.contains($0.transaction.account)
         && $0.transaction.amount != 0 && $0.transaction.amount != Int.min
     }.map(\.transaction).sorted { ($0.date, $0.id) < ($1.date, $1.id) }
-    let pairs = checkingTransfers(
-      in: records.filter { plan.feed.checkingMatches[$0.id] == nil }, pool: pool
-    ).pairs.filter { !$0.out.pending && !$0.in.pending }
-    let moved = Set(pairs.flatMap { [$0.out.id, $0.in.id] })
-    let bills = Set(
-      plan.schedules.filter { $0.rule.amount < 0 }.map { normalizedRecurringName($0.rule.name) })
     let known = Set(plan.schedules.map(\.id))
     // A purchase you entered and the bank's entry for it are one row, with your name.
     var purchases = [String: Charge]()
     for charge in plan.charges where charge.amount > 0 {
       if let row = plan.bankEntry(for: charge) { purchases[row.id] = charge }
     }
-    return records.filter { !$0.pending && !moved.contains($0.id) }.map { row in
+    return records.filter { !$0.pending && !view.moved.contains($0.id) }.map { row in
       let match = plan.feed.checkingMatches[row.id].flatMap {
         known.contains($0.scheduleID) ? $0 : nil
       }
       let purchase = purchases[row.id]
-      let bill =
-        purchase == nil
-        && (match != nil || row.payment || bills.contains(normalizedRecurringName(row.name)))
+      let bill = purchase == nil && (match != nil || row.payment || view.bills.contains(row.id))
       return (
         row.account,
         LedgerEntry(
@@ -441,66 +505,51 @@ private struct CheckingHistory {
     }
   }
 
-  private static func same(_ bank: LedgerEntry, _ entry: LedgerEntry) -> Bool {
-    let gap = abs(cal.dateComponents([.day], from: bank.date, to: entry.date).day ?? .max)
-    return gap <= 14 && bank.amount.signum() == entry.amount.signum()
-      && (bank.amount == entry.amount
-        || normalizedRecurringName(bank.name) == normalizedRecurringName(entry.name))
+  private static func cleared(_ items: [ClearedCash], today: Date) -> [Manual] {
+    items.filter { $0.amount != 0 }.map {
+      Manual(
+        key: $0.id,
+        entry: LedgerEntry(
+          id: "cleared-" + $0.id, date: min(today, cal.startOfDay(for: $0.date)), name: $0.name,
+          amount: $0.amount, state: .cleared, kind: $0.amount > 0 ? .income : .bill,
+          source: .cleared($0.id), note: "Cleared by you"))
+    }
   }
 
-  private static func manual(_ plan: Plan, today: Date) -> [LedgerEntry] {
-    var rows = [LedgerEntry]()
+  private static func manual(_ plan: Plan, today: Date) -> [Manual] {
+    var rows = [Manual]()
     func add(
-      _ id: String, _ date: Date, _ name: String, _ amount: Int, _ kind: LedgerEntry.Kind,
-      _ source: LedgerEntry.Source, _ note: String
+      _ prefix: String, _ id: UUID, _ date: Date, _ name: String, _ amount: Int,
+      _ kind: LedgerEntry.Kind, _ source: LedgerEntry.Source, _ note: String
     ) {
       guard date >= plan.checkingDate, amount != 0 else { return }
       rows.append(
-        LedgerEntry(
-          id: id, date: min(today, cal.startOfDay(for: date)), name: name, amount: amount,
-          state: .cleared, kind: kind, source: source, note: note))
+        Manual(
+          key: id.uuidString,
+          entry: LedgerEntry(
+            id: prefix + id.uuidString, date: min(today, cal.startOfDay(for: date)), name: name,
+            amount: amount, state: .cleared, kind: kind, source: source, note: note)))
     }
     for payment in plan.payments where payment.fromChecking {
       add(
-        "paid-" + payment.id.uuidString, payment.date, plan.cardName(payment.card) + " payment",
+        "paid-", payment.id, payment.date, plan.cardName(payment.card) + " payment",
         -payment.amount, .bill, .cards, "Card payment")
     }
     for settlement in plan.settlements where settlement.toChecking {
       let person = plan.members.first { $0.id == settlement.member }?.name ?? "Member"
       add(
-        "settled-" + settlement.id.uuidString, settlement.date, person, settlement.amount,
+        "settled-", settlement.id, settlement.date, person, settlement.amount,
         settlement.amount > 0 ? .income : .bill, .tabs,
         settlement.amount > 0 ? "\(person) paid you" : "You paid \(person)")
     }
-    for entry in plan.cashHistory {
-      add(
-        "cleared-" + entry.id, entry.date, entry.name, entry.amount,
-        entry.amount > 0 ? .income : .bill, .cleared(entry.id), "Cleared by you")
-    }
+    rows += cleared(plan.cashHistory.filter { $0.date >= plan.checkingDate }, today: today)
     for purchase in plan.charges
     where purchase.card == .checking && purchase.leaves < plan.today.plus(1) {
       add(
-        "charge-" + purchase.id.uuidString, purchase.leaves, purchase.name, -purchase.amount,
+        "charge-", purchase.id, purchase.leaves, purchase.name, -purchase.amount,
         purchase.amount > 0 ? .spending : .income, .charge(purchase.id), "Paid from checking")
     }
     return rows
-  }
-
-  // Cleared by hand on a linked account. The bank decides when it counts, so keep
-  // the row in view until its entry arrives.
-  private static func waiting(_ plan: Plan, posted: [LedgerEntry], today: Date) -> [LedgerEntry] {
-    var used = Set<String>()
-    return plan.cashHistory.compactMap { item in
-      let entry = LedgerEntry(
-        id: "cleared-" + item.id, date: min(today, cal.startOfDay(for: item.date)), name: item.name,
-        amount: item.amount, state: .cleared, kind: item.amount > 0 ? .income : .bill,
-        source: .cleared(item.id), note: "Cleared by you. Waiting for your bank.", counts: false)
-      if let twin = posted.first(where: { !used.contains($0.id) && same($0, entry) }) {
-        used.insert(twin.id)
-        return nil
-      }
-      return entry.date >= today.plus(-14) ? entry : nil
-    }
   }
 }
 
@@ -652,6 +701,21 @@ extension Register {
       month = cal.dateInterval(of: .month, for: month.end)!
     }
     return result
+  }
+}
+
+// Pages redraw far more often than a budget changes. Keep the last register for as long
+// as it's asked about the very same plan. The plan holds the day too, so nothing it
+// depends on can change without a new answer.
+@MainActor final class RegisterCache {
+  private var last: (plan: Plan, register: Register)?
+  private let names = BankNames()
+
+  func register(for plan: Plan) -> Register {
+    if let last, last.plan == plan { return last.register }
+    let register = Register(plan, names: names)
+    last = (plan, register)
+    return register
   }
 }
 

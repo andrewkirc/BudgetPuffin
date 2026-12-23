@@ -155,6 +155,7 @@ struct Workspace: View {
   @State var note = ""
   @State private var beforeEdit: (book: BudgetBook, revision: Int, note: String)?
   @State var focusLow = false
+  @State var registers = RegisterCache()
   @State var bank = BankDemo()
   @State var cashMode = 0
   @State var planMode = 0

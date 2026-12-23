@@ -13,7 +13,7 @@ enum BankDestination: Hashable, Codable {
   }
 }
 
-struct BankAccount: Identifiable, Codable {
+struct BankAccount: Identifiable, Codable, Equatable {
   let id: String
   let name: String
   let currency: String
@@ -33,7 +33,7 @@ struct BankAccount: Identifiable, Codable {
   var through: Date?
 }
 
-struct BankTransaction: Identifiable, Codable {
+struct BankTransaction: Identifiable, Codable, Equatable {
   let id: String
   let account: String
   let date: Date
@@ -46,7 +46,7 @@ struct BankTransaction: Identifiable, Codable {
   var source: String { account == Self.statement ? "Apple Card CSV" : "SimpleFIN" }
 }
 
-struct BankRecord: Identifiable, Codable {
+struct BankRecord: Identifiable, Codable, Equatable {
   enum Status: Codable, Equatable {
     case review
     case charge(UUID)
@@ -77,7 +77,7 @@ enum BankPreference: String, Codable {
   case skip, savings, investment
 }
 
-struct BankFeed: Codable {
+struct BankFeed: Codable, Equatable {
   var id = UUID()
   var linked = false
   var automatic = true
@@ -154,10 +154,13 @@ struct BankFeed: Codable {
     }
     return total
   }
-  // The accounts whose transfers stay inside the checking balance. After a
-  // disconnect, the accounts that supplied checking history.
+  // The accounts that made up checking when the bank was disconnected. Older saves
+  // have no value, so every account with checking history counts there.
+  private(set) var lastChecking: Set<String>?
+  // The accounts whose transfers stay inside the checking balance.
   var checkingPool: Set<String> {
     if checkingLinked { return checkingIDs }
+    if let lastChecking { return lastChecking }
     return Set(records.values.filter { $0.destination == .checking }.map(\.transaction.account))
   }
   var linkedCards: Set<Card> {
@@ -187,6 +190,7 @@ struct BankFeed: Codable {
     return min(saved ?? period, period)
   }
 
+  fileprivate mutating func rememberChecking(_ ids: Set<String>) { lastChecking = ids }
   fileprivate mutating func rememberStart(for id: String, period: Date) {
     let start = importStart(for: id, period: period)
     if importStarts == nil { importStarts = [:] }
@@ -665,6 +669,7 @@ extension Plan {
       // Purchases the bank hadn't reported yet still have to leave the balance. They leave
       // today, whenever they were made, so editing one later still counts.
       let balance = checking - waiting.reduce(0) { $0 + $1.amount }
+      feed.rememberChecking(checkingBefore)
       let held = Set(waiting.filter { $0.purchaseDate < today }.map(\.id))
       checkingDate = today
       for i in charges.indices { charges[i].leftChecking = held.contains(charges[i].id) ? today : nil }
@@ -707,11 +712,16 @@ func checkingTransfers(in rows: [BankTransaction], pool: Set<String>, reviewing:
   guard pool.count > 1 else { return result }
   let inPool = rows.filter { pool.contains($0.account) && $0.amount != 0 && $0.amount != Int.min }
   let outflows = inPool.filter { $0.amount < 0 }
-  let inflows = inPool.filter { $0.amount > 0 && !isPayrollDescription($0.name) }
+  let amounts = Set(outflows.map { -$0.amount })
+  let inflows = Dictionary(
+    grouping: inPool.filter { amounts.contains($0.amount) && !isPayrollDescription($0.name) },
+    by: \.amount)
   var pairs = [(out: BankTransaction, in: BankTransaction, gap: Int, score: Int)]()
   for out in outflows {
-    for inflow in inflows
-    where inflow.account != out.account && inflow.amount == -out.amount
+    // Rule out far dates first. A weekly transfer has the same amount for years.
+    for inflow in inflows[-out.amount] ?? []
+    where inflow.account != out.account
+      && abs(inflow.date.timeIntervalSince(out.date)) < 5 * 86400
       && (looksLikeAccountTransfer(out.name) || looksLikeAccountTransfer(inflow.name))
     {
       let gap = abs(cal.dateComponents([.day], from: out.date, to: inflow.date).day ?? .max)
