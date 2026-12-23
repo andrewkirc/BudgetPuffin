@@ -415,6 +415,14 @@ import Foundation
     earlier.purchaseDate = p.today
     moved.record(earlier)
     precondition(moved.currentChecking == 95_000)
+    // Correcting the amount counts. Removing it after that goes back to the bank's balance.
+    var larger = p.charges[0]
+    larger.post(7_000)
+    moved = p
+    moved.record(larger)
+    precondition(moved.currentChecking == 93_000)
+    moved.removeActivity(larger.id)
+    precondition(moved.currentChecking == 95_000)
     p.removeActivity(p.charges[0].id)
     precondition(p.currentChecking == 95_000 && p.charges.isEmpty)
   }
