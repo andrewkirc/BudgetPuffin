@@ -3,6 +3,37 @@ import SwiftUI
 
 // Small pieces every page shares, so forms and empty pages behave the same way.
 
+// Forms sit on the same paper as the pages behind them.
+struct PaperForm<Content: View>: View {
+  @ViewBuilder let content: () -> Content
+  var body: some View {
+    Form {
+      #if os(iOS)
+        content().listRowBackground(Color.panel)
+      #else
+        content()
+      #endif
+    }.formStyle(.grouped).scrollContentBackground(.hidden).background(Color.paper)
+      .presentationBackground(Color.paper)
+  }
+}
+
+// Text boxes in the app's own colors. The system style turns black in dark mode on iPhone.
+struct PaperFieldStyle: TextFieldStyle {
+  func _body(configuration: TextField<Self._Label>) -> some View {
+    #if os(iOS)
+      configuration.textFieldStyle(.plain).padding(.horizontal, 11).padding(.vertical, 9)
+        .background(Color.paper, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).stroke(Color.subtle.opacity(0.35)) }
+    #else
+      configuration.textFieldStyle(.roundedBorder)
+    #endif
+  }
+}
+extension TextFieldStyle where Self == PaperFieldStyle {
+  static var paper: PaperFieldStyle { PaperFieldStyle() }
+}
+
 // A labeled dollar amount with the right keypad and a reason when it can't be used.
 struct MoneyField: View {
   let title: String
@@ -10,6 +41,7 @@ struct MoneyField: View {
   var note: String?
   var allowsNegative = false
   var allowsZero = true
+  @FocusState private var focused: Bool
 
   init(
     _ title: String, text: Binding<String>, note: String? = nil, allowsNegative: Bool = false,
@@ -41,14 +73,22 @@ struct MoneyField: View {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
           TextField(title, text: $text, prompt: Text("0.00"))
             .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
-            .frame(minWidth: 90, maxWidth: 150)
+            .focused($focused).accessibilityLabel(title)
             #if os(iOS)
               .keyboardType(allowsNegative ? .numbersAndPunctuation : .decimalPad)
+              // Grow with the amount, so the $ stays beside it.
+              .fixedSize()
+            #else
+              .frame(minWidth: 90, maxWidth: 150)
             #endif
         }
       } label: {
         Text(title)
       }
+      #if os(iOS)
+        // The whole row starts typing, since the amount itself can be small.
+        .contentShape(Rectangle()).onTapGesture { focused = true }
+      #endif
       if let problem {
         Label(problem, systemImage: "exclamationmark.circle").font(.callout)
           .foregroundStyle(Color.coral)

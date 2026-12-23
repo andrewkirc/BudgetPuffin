@@ -21,7 +21,7 @@ struct CardPaymentsEditor: View {
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
       }.padding(20)
-      Form {
+      PaperForm {
         Section {
           Picker("Card", selection: $card) {
             ForEach(model.cards) { Text(model.cardName($0)).tag($0) }
@@ -127,7 +127,7 @@ struct CardPaymentsEditor: View {
             }
           }
         }
-      }.formStyle(.grouped)
+      }
     }.onAppear { resetDraft() }.onChange(of: card) { _, _ in resetDraft() }
       .confirmationDialog(
         "Remove this payment?",
@@ -168,7 +168,7 @@ struct CardNameButton: View {
     .sheet(isPresented: $editing) {
       VStack(alignment: .leading, spacing: 16) {
         Text(title).font(.editorial(26))
-        TextField("Card name", text: $name).textFieldStyle(.roundedBorder)
+        TextField("Card name", text: $name).textFieldStyle(.paper)
         Text("Choose a unique name up to 64 characters. “Checking” is reserved.")
           .font(.callout).foregroundStyle(Color.subtle)
         HStack {
