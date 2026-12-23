@@ -217,6 +217,15 @@ struct CardOnItsWay: View {
   @Environment(\.change) private var change
 
   var body: some View {
+    #if os(macOS)
+      page.background(Color.paper).frame(width: 420)
+    #else
+      // Very large text needs more than the sheet's height.
+      ScrollView { page }.scrollBounceBehavior(.basedOnSize)
+    #endif
+  }
+
+  private var page: some View {
     VStack(alignment: .leading, spacing: 16) {
       if let payment = plan.payments.first(where: { $0.id == id }) {
         Text("On its way to \(plan.shortCardName(payment.card))").font(.editorial(26))
@@ -238,12 +247,6 @@ struct CardOnItsWay: View {
         Button("Done") { dismiss() }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
       }
     }.padding(20).controlSize(.large)
-      #if os(macOS)
-        .background(Color.paper).frame(width: 420)
-      #else
-        // The whole sheet, also below the button.
-        .presentationBackground(Color.paper).presentationDetents([.medium, .large])
-      #endif
   }
 }
 

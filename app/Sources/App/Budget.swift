@@ -153,7 +153,7 @@ enum Editor: Identifiable {
   var heights: Set<PresentationDetent> {
     switch self {
     case .reset: [.medium]
-    case .person: [.medium, .large]
+    case .person, .paying: [.medium, .large]
     default: [.large]
     }
   }
