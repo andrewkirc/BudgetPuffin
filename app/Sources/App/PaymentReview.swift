@@ -654,6 +654,8 @@ struct PaymentEditor: View {
               excluded.included = false
               excluded.uncertain = false
               excluded.reviewedTransfer = excluded.account != nil
+              // Turning off "Same as my …" says it's a different payment.
+              excluded.isAnother = !draft.follows
               save(excluded)
             }
           }

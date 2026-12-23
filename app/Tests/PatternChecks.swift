@@ -31,6 +31,8 @@ import Foundation
     settling()
     changingBills()
     plannedPurchases()
+    twoPaychecksPlanned()
+    appsNamingNobody()
     precondition(failures.isEmpty, failures.joined(separator: "\n"))
     print("Payment patterns, renamed payments, loans and card due dates passed")
   }
@@ -1041,5 +1043,87 @@ import Foundation
     check(plan.bookings.map(\.name) == ["Mum’s storage"] && plan.feed.reviewCount == 0)
     receive([late, row("card", "PIXELVAULT* 71CD34", -999, day(6, 13), payee: "Pixel Vault")], into: &plan)
     check(plan.bookings.isEmpty && plan.feed.reviewCount == 0 && plan.charges.count == 2)
+  }
+
+  // Two people typed similar pay. A deposit near one of them can be the other's.
+  static func twoPaychecksPlanned() {
+    let fridays = [day(5, 1), day(5, 15), day(5, 29), day(6, 12)]
+    let theirs = rows("chk", "QUILL HARBOR PAYROLL", 240_000, fridays)
+    let mine = rows("chk", "LUMEN WORKS PAYROLL", 249_000, fridays)
+    func planned(_ other: CashSchedule, _ history: [BankTransaction]) -> Plan {
+      var plan = home(history: history).plan
+      plan.schedules = [typed("My Pay", 250_000, day(6, 26), .biweekly), other]
+      return plan
+    }
+    let partner = typed("Partner Pay", 225_000, day(6, 26), .biweekly)
+    let plan = planned(partner, theirs)
+    var found = find(theirs, in: plan)
+    check(found.count == 1 && found[0].uncertain && !found[0].included && !found[0].follows, found)
+    check(found[0].twin?.name == "My Pay" && found[0].note?.contains("Partner Pay") == true, found)
+    // Keeping both as planned doesn't make it either person's pay.
+    func keeping(_ item: PaymentSuggestion, in plan: Plan) -> Plan {
+      var plan = plan
+      var item = item.following(false)
+      item.included = false
+      item.uncertain = false
+      plan.applyReviewedPayments([item])
+      return plan
+    }
+    let kept = keeping(found[0], in: plan)
+    check(kept.schedules == plan.schedules, found)
+    // So the real one still finds its plan.
+    found = find(mine, in: kept)
+    check(found.count == 1 && found[0].twin?.name == "My Pay", found)
+    // With one plan, turning off "Same as my …" says it's someone else's.
+    let raise = rows("chk", "QUILL HARBOR PAYROLL", 230_000, fridays)
+    var alone = home(history: raise).plan
+    alone.schedules = [plan.schedules[0]]
+    var other = find(raise, in: alone)[0]
+    check(other.uncertain && other.twin?.rival == nil, [other])
+    check(keeping(other, in: alone).schedules[0].rule.merchant == raise[0].merchant, [other])
+    other.isAnother = true
+    check(keeping(other, in: alone).schedules == alone.schedules, [other])
+    // Two unclear deposits that each fit their own plan best still belong to it.
+    found = find(mine + theirs, in: plan)
+    check(found.count == 2 && found.allSatisfy { $0.uncertain && $0.twin?.rival == nil }, found)
+
+    // Both paychecks at the bank, another week, another rhythm or the exact amount leave no doubt.
+    found = find(mine + rows("chk", "QUILL HARBOR PAYROLL", 226_000, fridays), in: plan)
+    check(found.count == 2 && found.allSatisfy(\.follows), found)
+    for other in [
+      typed("Partner Pay", 225_000, day(6, 19), .biweekly),
+      typed("Partner Pay", 487_500, day(7, 1), .monthly),
+      typed("Partner Pay", 160_000, day(6, 26), .biweekly),
+    ] {
+      found = find(theirs, in: planned(other, theirs))
+      check(found.count == 1 && found[0].follows && found[0].name == "My Pay", found)
+    }
+    let exact = rows("chk", "LUMEN WORKS PAYROLL", 250_000, fridays)
+    let near = typed("Partner Pay", 241_000, day(6, 19), .biweekly)
+    found = find(exact, in: planned(near, exact))
+    check(found.count == 1 && found[0].follows && found[0].name == "My Pay", found)
+  }
+
+  // "Zelle payment" says how it was paid, not who it's from. It can't be anyone's refund.
+  static func appsNamingNobody() {
+    let dates = [day(4, 5), day(5, 5), day(6, 5)]
+    for (out, back) in [
+      ("ZELLE PAYMENT", "ZELLE PAYMENT FROM SAM"), ("VENMO", "VENMO FROM SAM LORNE"),
+      ("TRANSFER TO IVY MARSH", "ZELLE TRANSFER FROM SAM LORNE"),
+      ("PAYPAL *PIXELVAULT", "PAYPAL *LANTERN TOYS"),
+    ] {
+      let paid = rows("chk", out, -98_000, dates)
+      let found = find(paid + [row("chk", back, 98_000, day(6, 9))])
+      check(found.count == 1 && found[0].history.count == 3, found)
+    }
+    // One that says it came back did, and so did one from the same shop.
+    for (out, back) in [
+      ("ZELLE PAYMENT", "ZELLE PAYMENT RETURNED"),
+      ("PAYPAL *PIXELVAULT 402-555-0142 CA", "PAYPAL *PIXELVAULT"),
+    ] {
+      let paid = rows("chk", out, -98_000, dates)
+      let found = find(paid + [row("chk", back, 98_000, day(6, 9))])
+      check(!found.contains { $0.history.count == 3 }, found)
+    }
   }
 }
