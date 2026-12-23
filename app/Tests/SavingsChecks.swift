@@ -623,6 +623,35 @@ import Foundation
         ], for: .checking)
     }
     precondition(late.finances.accounts[0].balance == 300_000)
+
+    // A transfer the bank already posted is in the balance, so it isn't still to come.
+    for typed in [false, true] {
+      for savings in [[], [bank("save", "Harbor · Savings", 100_000)]] {
+        var once = linked(savings, roles: ["save": .savings])
+        after(&once) {
+          if let row = savings.first {
+            $0.finances.track(row, as: .savings, $0.plan.feed)
+          } else {
+            $0.finances.accounts = [fund(.cash, 100_000)]
+          }
+        }
+        after(&once) {
+          $0.plan.schedules = [schedule(40_000, .once, into: $0.finances.accounts[0].id)]
+        }
+        func coming() -> [Int: Int] {
+          once.finances.contributions(to: once.finances.accounts[0], once.plan).once
+        }
+        precondition(coming() == [1: 40_000])
+        if typed {
+          after(&once) { $0.plan.advance(to: day(1, 10)) }
+          after(&once) { $0.finances.accounts[0].balance = 140_000 }
+        }
+        post(
+          &once, "a", -40_000, day(1, 10), checking: 160_000,
+          savings: savings.map { bank($0.id, $0.name, 140_000, day(1, 10)) })
+        precondition(coming().isEmpty, "The posted transfer counted twice")
+      }
+    }
   }
 
   // A bank-linked destination takes its balance from the bank, never from a schedule.
@@ -1112,6 +1141,18 @@ import Foundation
     account.targetDate = cal.date(byAdding: .month, value: 6, to: day(12, 18))
     book.plan.schedules = [schedule(60_000, .once, from: day(12, 20), into: account.id)]
     precondition(outlook().needed == 10_000)
+    // Deposits stop at the age someone chose, here and in the forecast.
+    book.plan.schedules = []
+    book.finances.profiles = [0: Profile(age: 59, stop: 60)]
+    account = Account(name: "Trip", owner: 0, kind: .cash, balance: 0, target: 240_000)
+    account.targetDate = cal.date(byAdding: .month, value: 24, to: day(12, 18))
+    account.contribution = 10_000
+    book.finances.accounts = [account]
+    precondition(book.finances.outlook(book.plan, owner: nil, months: 24).balances[24] == 120_000)
+    precondition(outlook().status == .behind && outlook().arrival == nil)
+    precondition(outlook().needed == 20_000 && outlook().stops == 12)
+    account.contribution = 20_000
+    precondition(outlook().status == .onTrack && outlook().arrival == 12)
     precondition(centsOrZero("  ") == 0 && centsOrZero("") == 0 && centsOrZero("abc") == nil)
     precondition(centsOrZero("-250") == -25_000)
   }

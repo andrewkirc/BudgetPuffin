@@ -115,6 +115,18 @@ func calendarMonths(from start: Date, to end: Date) -> Int {
 extension Finances {
   func contributions(to account: Account, _ p: Plan?) -> Contributions {
     var result = Contributions(typed: account.kind.saved ? max(0, account.contribution ?? 0) : 0)
+    // The bank can post a payment on its day or a few days early. It's in the balance then.
+    let moved = Set((transfers ?? []).map(\.id))
+    var posted: Set<String>?
+    func arrived(_ key: String, _ date: Date, _ p: Plan) -> Bool {
+      if moved.contains(key) { return true }
+      guard date <= p.today.plus(7),
+        p.feed.records.values.contains(where: { $0.destination == .checking })
+      else { return false }
+      let keys = posted ?? Set(AutomaticBudget.settled(for: p).map(\.key))
+      posted = keys
+      return keys.contains(key)
+    }
     for schedule in p?.schedules ?? [] where schedule.saveTo == account.id {
       let rule = schedule.rule
       guard let p, rule.active, rule.amount < 0 else { continue }
@@ -130,6 +142,7 @@ extension Finances {
       let left = schedule.dates(through: rule.until).filter {
         let key = schedule.key($0)
         return $0 >= today && !p.cleared.contains(key) && !p.skipped.contains(key)
+          && !arrived(key, $0, p)
       }
       guard let last = left.last else { continue }
       if rule.frequency == .once {
@@ -186,6 +199,11 @@ extension Finances {
     account.yearlyReturn ?? (account.kind.invested ? rate : 0)
   }
 
+  // Months until this person stops saving. Without an age still ahead, there's no end.
+  func savingMonths(_ owner: Int) -> Int {
+    profiles[owner].map { $0.age < $0.stop ? ($0.stop - $0.age) * 12 : .max } ?? .max
+  }
+
   // Household totals are the sum of each person's rounded accounts, so views add up.
   func outlook(
     _ p: Plan?, owner: Int?, scope: SavingsScope = .everything, months: Int, rate: Int? = nil
@@ -221,10 +239,10 @@ extension Finances {
       }
       note(0)
       guard months > 0 else { continue }
-      let retires = profiles[person].map { $0.age < $0.stop ? ($0.stop - $0.age) * 12 : .max }
+      let retires = savingMonths(person)
       for month in 1...months {
         var invested = 0
-        if month <= retires ?? .max {
+        if month <= retires {
           for i in mine.indices {
             let regular = plans[i].regular(in: month)
             let amount = regular + plans[i].once[month, default: 0]
@@ -300,6 +318,8 @@ struct GoalOutlook: Equatable {
   var arrival: Int?
   var due: Int?
   var needed: Int?
+  // Months until deposits stop, when that comes before the goal is reached.
+  var stops: Int?
   var status = Status.noPace
 }
 
@@ -315,10 +335,11 @@ extension Finances {
       return result
     }
     let growth = monthlyGrowth(yearlyReturn(account))
+    let stops = savingMonths(account.owner)
     func arrival(within limit: Int, _ regular: (Int) -> Int) -> Int? {
       var value = Double(account.value)
       for month in 1...limit {
-        value += Double(regular(month) + plan.once[month, default: 0])
+        if month <= stops { value += Double(regular(month) + plan.once[month, default: 0]) }
         if value > 0 { value *= growth }
         if value.rounded() >= Double(account.target) { return month }
       }
@@ -345,6 +366,7 @@ extension Finances {
     } else if result.arrival != nil {
       result.status = .going
     }
+    if result.monthly > 0, stops < result.arrival ?? .max { result.stops = stops }
     return result
   }
 }
