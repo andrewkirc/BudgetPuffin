@@ -307,8 +307,7 @@ struct BudgetForm: View {
     }
     copy.minimumChecking = floor
     if !model.feed.checkingLinked {
-      copy.checking = balance
-      copy.checkingDate = opening
+      copy.setChecking(balance, on: opening)
       if !model.isDemo { copy.balanceEntered = true }
     }
     copy.periodStart = period
@@ -426,6 +425,7 @@ struct RuleForm: View {
   @Environment(\.dismiss) var dismiss
   @State private var amount = ""
   @State private var income = false
+  @State private var countsEarlier = true
   var body: some View {
     let cash = schedule != nil
     let existing =
@@ -458,7 +458,7 @@ struct RuleForm: View {
         if let i = model.schedules.firstIndex(where: { $0.id == rule.id }) {
           model.schedules[i] = schedule
         } else {
-          model.schedules.append(schedule)
+          model.addSchedule(schedule, countingEarlier: countsEarlier)
         }
       } else {
         if let i = model.rules.firstIndex(where: { $0.id == rule.id }) {
@@ -488,6 +488,9 @@ struct RuleForm: View {
           DatePicker(
             "Last date", selection: $rule.until,
             in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)
+        }
+        if cash && !existing {
+          EarlierPayments(p: model, rule: rule, income: income, counts: $countsEarlier)
         }
         Toggle("Include", isOn: $rule.active)
       } footer: {
