@@ -59,6 +59,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   @State private var pick = DayPick()
   @State private var filter = Register.Filter.all
   @State private var search = ""
+  @FocusState private var searching: Bool
   @State private var earlier = false
   @State private var expanded = Set<String>()
   @State private var marked: String?
@@ -111,6 +112,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           }
         }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .environment(\.scroller, proxy)
       }.scrollDismissesKeyboard(.interactively)
         .modifier(pull)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -350,7 +352,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
       TextField("Name, amount or date", text: $search).textFieldStyle(.plain)
-        .autocorrectionDisabled()
+        .autocorrectionDisabled().focused($searching)
       if !search.isEmpty {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
@@ -358,6 +360,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
     }.padding(.horizontal, 12).frame(minHeight: phone ? 44 : 34)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 11))
+      .staysInView(whileTyping: searching, anchor: .top)
   }
 
   private func show(_ date: Date) {

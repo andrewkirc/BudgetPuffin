@@ -134,7 +134,7 @@ private struct BankStatementPreview: View {
         }
       }
       ButtonRow(.edges) {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Button("Import \(rows.count)") {
           guard let card else { return }
           var next = plan
@@ -208,7 +208,8 @@ private struct BankReview: View {
           + (row.pending ? " · Not final yet" : "")
       ).font(.callout).foregroundStyle(Color.subtle)
       Text(question.why).fixedSize(horizontal: false, vertical: true)
-      ButtonRow { answers(question) }
+      // Every answer in the list keeps the same shape, whatever its words.
+      ToolRow { answers(question) }
       if let reason { Text(reason).foregroundStyle(Color.coral) }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }

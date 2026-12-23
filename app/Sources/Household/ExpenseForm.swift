@@ -55,8 +55,9 @@ struct ExpenseForm: View {
           split(roster)
           more
           if draft.existing {
-            Button("Remove expense", role: .destructive) { removing = true }
-              .frame(minHeight: 44)
+            Button(role: .destructive) { removing = true } label: {
+              Text("Remove expense").tappable()
+            }
               .confirmationDialog(
                 "Remove \(draft.name)?", isPresented: $removing, titleVisibility: .visible
               ) {
@@ -469,7 +470,7 @@ struct ExpenseForm: View {
         }
       }
       ButtonRow(.edges) {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Button("Save", action: save).buttonStyle(.primary)
           .keyboardShortcut(.defaultAction).disabled(problem != nil)
       }.controlSize(.large)

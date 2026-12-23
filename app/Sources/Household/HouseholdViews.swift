@@ -117,7 +117,7 @@ struct HouseholdEditor: View {
       }
       Divider()
       ButtonRow(.edges) {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Button("Save") {
           if !model.isDemo {
             for member in model.members where !trimmed.contains(member) {
@@ -232,7 +232,7 @@ struct SplitChoice: View {
           }.monospacedDigit()
         }
       }
-    }
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
   // Whole percentages that always reach 100. Your part takes up the rest, so
@@ -279,7 +279,7 @@ struct SplitForm: View {
       }
       Divider()
       ButtonRow(.edges) {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Button("Save split") {
           model.cardSplits[card] = split
           dismiss()

@@ -42,6 +42,7 @@ private struct ActivityJournal: View {
   @State private var managing = false
   @State private var confirming: Charge?
   @State private var filter: Card?
+  @FocusState private var searching: Bool
 
   private var posted: Int { plan.cards.reduce(0) { $0 + plan.posted($1) } }
   private var held: Int { plan.cards.reduce(0) { $0 + plan.pending($1) } }
@@ -239,6 +240,7 @@ private struct ActivityJournal: View {
             .accessibilityHidden(true)
           TextField("Name, amount or date", text: $query).textFieldStyle(.plain)
             .autocorrectionDisabled().accessibilityLabel("Search by name, amount or date")
+            .focused($searching)
           if !query.isEmpty {
             Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
               .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
@@ -246,6 +248,7 @@ private struct ActivityJournal: View {
           }
         }.padding(.horizontal, 12).frame(minHeight: 44)
           .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+          .staysInView(whileTyping: searching, anchor: .top)
         NamePicker(
           "Paid with", selection: $filter, shows: filter.map(plan.shortCardName) ?? "All purchases"
         ) {
@@ -597,7 +600,7 @@ private struct ConnectionSheet: View {
       }
       Divider()
       ButtonRow(.edges) {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         if bank.connection != .linked || bank.expired != nil {
           Button(bank.connection == .preview ? "Connect demo" : "Reconnect") {
             bank.connect()
@@ -775,7 +778,7 @@ struct ChargeForm: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         ButtonRow(.edges) {
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
           Button(hold && !charge.pending ? "Save as final" : "Save") {
             if duplicate != nil { saveDuplicate = true } else { save() }
           }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
@@ -888,12 +891,11 @@ struct ChargeForm: View {
           Chip(title: model.shortCardName(card), selected: charge.card == card) { charge.card = card }
         }
         if !allCards && model.cards.count > cards.count {
-          Button("More (\(model.cards.count - cards.count))", systemImage: "ellipsis") {
-            allCards = true
-          }.buttonStyle(.quiet).frame(minHeight: 44)
+          Button { allCards = true } label: {
+            Label("More (\(model.cards.count - cards.count))", systemImage: "ellipsis").tappable()
+          }.buttonStyle(.quiet)
         } else if !model.isDemo {
           CardNameButton(plan: $model) { charge.card = $0 }.buttonStyle(.quiet)
-            .frame(minHeight: 44)
         }
       }
     }
@@ -1033,8 +1035,7 @@ struct ChargeForm: View {
     let name =
       charge.amount < 0
       ? (charge.reversalOf == nil ? "Remove credit" : "Undo refund") : "Delete purchase"
-    return Button(name, role: .destructive) { removing = true }
-      .frame(minHeight: 44)
+    return Button(role: .destructive) { removing = true } label: { Text(name).tappable() }
       .confirmationDialog("\(name)?", isPresented: $removing, titleVisibility: .visible) {
         Button(name, role: .destructive) {
           guard current == original else { return }

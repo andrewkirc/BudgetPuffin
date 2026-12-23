@@ -20,8 +20,7 @@ extension Workspace {
           p: p, nothingToSpend: estimate?.available == 0,
           matchAccounts: !finances.bankOffers(p.feed).isEmpty
             || !finances.loanOffers(p.feed).isEmpty,
-          go: { page = $0 }, dismiss: { session.justSetUp = false }
-        ).frame(maxWidth: 560)
+          go: { page = $0 }, dismiss: { session.justSetUp = false })
       } else if p.feed.reviewCount > 0 || p.feed.issue != nil {
         Button {
           page = .bank
@@ -178,18 +177,24 @@ extension Workspace {
           }
         }.font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
         Divider()
-        Button("Review income and bills", systemImage: "calendar") {
-          cashMode = 1
-          page = .cash
-        }
-        if current != .plan {
-          Button("Planned purchases", systemImage: "list.bullet") { page = .plan }
-        }
-        if p.feed.linked && !p.feed.needsToken {
-          Button("Add another bank", systemImage: "building.columns") {
-            edit = .bankSetup
-          }.disabled(connection.busy)
-        }
+        Group {
+          Button {
+            cashMode = 1
+            page = .cash
+          } label: {
+            Label("Review income and bills", systemImage: "calendar").tappable()
+          }
+          if current != .plan {
+            Button { page = .plan } label: {
+              Label("Planned purchases", systemImage: "list.bullet").tappable()
+            }
+          }
+          if p.feed.linked && !p.feed.needsToken {
+            Button { edit = .bankSetup } label: {
+              Label("Add another bank", systemImage: "building.columns").tappable()
+            }.disabled(connection.busy)
+          }
+        }.closeTargetGap(6)
       }.buttonStyle(.quiet).folio()
     } else {
       sampleSummary
@@ -505,7 +510,7 @@ struct Allowance: View {
               Text("\(p.allowanceStart.brief) – \(p.end.brief)").font(.callout)
                 .fixedSize(horizontal: false, vertical: true)
               Image(systemName: "slider.horizontal.3").font(.callout)
-            }.frame(
+            }.tappable().frame(
               maxWidth: type.isAccessibilitySize ? .infinity : small ? 190 : 280,
               minHeight: small ? 44 : 30, alignment: .leading)
           }.buttonStyle(.plain).accessibilityLabel(

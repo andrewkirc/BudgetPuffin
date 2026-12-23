@@ -151,7 +151,7 @@ struct ReceiptEditor: View {
       }.disabled(reading)
       Divider()
       ButtonRow(.edges) {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         if reading { ProgressView().controlSize(.small) }
         Button(existing == nil ? "Save purchase" : "Update purchase") { save() }
           .buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(!canSave)

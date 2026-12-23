@@ -125,6 +125,8 @@ extension ToggleStyle where Self == RowToggleStyle {
 
 // One sentence and one next step in place of a page of zeros.
 struct PuffinEmptyState<Actions: View>: View {
+  // Match the height of a taller card beside it.
+  var fills = false
   let title: String
   let message: String
   @ViewBuilder var actions: () -> Actions
@@ -138,7 +140,7 @@ struct PuffinEmptyState<Actions: View>: View {
       Text(message).foregroundStyle(Color.subtle).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 430)
       actions().controlSize(.large).oneLine().frame(maxWidth: 430)
-    }.padding(.vertical, 18).frame(maxWidth: .infinity).folio()
+    }.padding(.vertical, 18).frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil).folio()
   }
 }
 
@@ -149,6 +151,15 @@ extension View {
       frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
     #else
       contentShape(Rectangle())
+    #endif
+  }
+
+  // Use on the button when its larger target leaves too much space around the words.
+  func closeTargetGap(_ gap: CGFloat = 8) -> some View {
+    #if os(iOS)
+      padding(.vertical, -gap)
+    #else
+      self
     #endif
   }
 }
@@ -288,7 +299,17 @@ struct ToolRow<Content: View>: View {
   init(@ViewBuilder content: () -> Content) { self.content = content() }
 
   var body: some View {
-    Wrap(spacing: 10) { content }.environment(\.yieldsIcons, true)
+    Wrap { content }.labelStyle(Tight()).environment(\.yieldsIcons, true)
+  }
+
+  // Keeps the icon close, so two short tools share a line on the narrowest phone.
+  private struct Tight: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: 5) {
+        configuration.icon
+        configuration.title
+      }
+    }
   }
 }
 
@@ -305,7 +326,14 @@ struct Wrap: Layout {
   private func spots(_ width: CGFloat, _ subviews: Subviews) -> [Spot] {
     var point = CGPoint.zero
     var height: CGFloat = 0
-    return subviews.map { view in
+    var line = 0
+    var spots = [Spot]()
+    // Words beside a taller button sit at its middle.
+    func center() {
+      for index in line..<spots.count { spots[index].point.y += (height - spots[index].size.height) / 2 }
+      line = spots.count
+    }
+    for view in subviews {
       var size = view.sizeThatFits(.unspecified)
       var proposal = ProposedViewSize.unspecified
       // One that's wider than the whole row still gets a row of its own.
@@ -315,15 +343,16 @@ struct Wrap: Layout {
         size.width = min(size.width, width)
       }
       if point.x > 0 && point.x + size.width > width {
+        center()
         point = CGPoint(x: 0, y: point.y + height + spacing)
         height = 0
       }
-      defer {
-        point.x += size.width + spacing
-        height = max(height, size.height)
-      }
-      return Spot(point: point, size: size, proposal: proposal)
+      spots.append(Spot(point: point, size: size, proposal: proposal))
+      point.x += size.width + spacing
+      height = max(height, size.height)
     }
+    center()
+    return spots
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

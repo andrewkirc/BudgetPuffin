@@ -90,7 +90,7 @@
       UIView.setAnimationsEnabled(false)
       try? await Task.sleep(for: .seconds(1))
       let widths =
-        list("widths")?.compactMap(Double.init) ?? [320, 375, 390, 466, 669, 744, 951, 1024, 1310]
+        list("widths")?.compactMap(Double.init) ?? [320, 375, 390, 466, 669, 744, 951, 1024, 1180, 1310]
       let named: [String: (DynamicTypeSize, UIContentSizeCategory)] = [
         "large": (.large, .large), "xxLarge": (.xxLarge, .extraExtraLarge),
         "accessibility2": (.accessibility2, .accessibilityLarge),
@@ -228,6 +228,12 @@
     static func bankScreens(_ bank: SavedBank) -> [Screen] {
       let found = bank.plan.analyzePayments(from: bank.history, savings: bank.savings)
       var all = Page.allCases.map { page in root("Bank \(page.rawValue)", bank.book) { $0.page = page } }
+      // A made-up bank can be so clear that nothing waits. Ask again about a few entries.
+      var asking = bank.book
+      for entry in asking.plan.decidedEntries.prefix(4) { asking.plan.reopenBank(entry.id) }
+      let charges = asking.plan.feed.records.values.filter { $0.chargeID != nil }.sorted { $0.id < $1.id }
+      for entry in charges.prefix(3) { asking.plan.reopenBank(entry.id) }
+      all.append(root("Bank Activity, to review", asking) { $0.page = .bank })
       all.append(root("Bank Ledger monthly", bank.book) { w in w.page = .cash; w.cashMode = 2 })
       all.append(root("Bank Ledger schedules", bank.book) { w in w.page = .cash; w.cashMode = 1 })
       all += editors(bank.book).map { sheet("Bank sheet \($0)", bank.book, $1) }
@@ -355,6 +361,7 @@
         all.append(("investment", .account(account)))
       }
       if let debt = f.debts.first { all.append(("debt", .loan(debt))) }
+      all.append(("new debt", .loan(Debt(name: "", owner: 0, amount: 0, apr: 0, payment: 0))))
       if let event = book.ledgers.first {
         all.append(("event details", .ledger(event)))
         if let entry = event.entries.first { all.append(("event entry", .entry(event.id, entry))) }

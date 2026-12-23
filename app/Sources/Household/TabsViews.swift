@@ -43,7 +43,8 @@ extension Workspace {
               .buttonStyle(.primary)
             Button("Split an expense") { splitExpense() }.buttonStyle(.secondary)
           }
-          Button("Start a trip or event") { newEvent() }.buttonStyle(.quiet)
+          Button { newEvent() } label: { Text("Start a trip or event").tappable() }
+            .buttonStyle(.quiet)
         }
       }
     } else {

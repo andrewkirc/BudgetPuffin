@@ -135,7 +135,7 @@ struct DateSheet: View {
         HStack {
           Text("Go to date").font(.editorial(27))
           Spacer()
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         }
         if ready {
           DatePicker(
@@ -248,9 +248,9 @@ struct BankEntrySheet: View {
           // The app would only match it again, so say what it was instead.
           matches(row, income ? "Match to other income" : "Match to another bill", besides: match.key)
           if !income {
-            button("Count as a purchase instead", "cart") {
+            button("Count as a purchase", "cart") {
               open(.charge(plan.purchase(for: row)))
-            }
+            }.accessibilityLabel("Count as a purchase instead")
           }
         }
       case .card(let card):
