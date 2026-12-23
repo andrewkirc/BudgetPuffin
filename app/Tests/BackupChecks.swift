@@ -29,7 +29,9 @@ import Foundation
     precondition(p.mapBank(mapping))
     let rows = ["a", "b"].map {
       BankTransaction(
-        id: $0, account: "card", date: date, name: "Private dinner", amount: -8001, pending: false)
+        // A statement file and the bank can both list one purchase, so the second one asks.
+        id: $0, account: $0 == "a" ? "card" : BankTransaction.statement, date: date,
+        name: "Private dinner", amount: -8001, pending: false)
     }
     p.receiveTransactions(rows, for: .card(.primary))
     precondition(p.charges.count == 1 && p.feed.reviewCount == 1)

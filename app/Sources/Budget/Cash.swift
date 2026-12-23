@@ -416,6 +416,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
     case (.undoClear, .cleared(let key)):
       change("\(entry.name) is expected again.") { plan.undoCash(key) }
+    case (.elsewhere, .paying(let id)):
+      change("This payment no longer counts against checking.") { plan.paidElsewhere(id) }
     case (.undoClear, .transfer): withAnimation(animation) { plan.buffer = 0 }
     case (.record, .planned(_, let key)):
       edit = .charge(plan.newCharge(on: plan.usualSource, name: entry.name, amount: -entry.amount, match: key))
@@ -441,6 +443,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     case .planned(let id, _):
       if let rule = plan.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
     case .cards: edit = plan.isDemo ? .budget : .cardPayments(card)
+    case .paying(let id): edit = .paying(id)
     case .rate: sheet = .spending
     case .allowance: edit = .budget
     case .person(let member): openPerson(member)

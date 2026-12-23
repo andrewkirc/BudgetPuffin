@@ -57,9 +57,7 @@ private struct ActivityJournal: View {
     VStack(alignment: .leading, spacing: 22) {
       // Entries waiting for a decision come first.
       if !plan.isDemo {
-        if let record = plan.feed.reviews.first {
-          BankReview(plan: $plan, record: record).id(record.id)
-        }
+        if plan.feed.reviewCount > 0 { BankReviewList(plan: $plan) }
         if plan.feed.issue != nil {
           bankPanel
         } else if !plan.feed.linked && !hidBankRow {
@@ -77,6 +75,7 @@ private struct ActivityJournal: View {
         demoControls.folio()
       } else {
         if plan.feed.issue == nil { bankPanel }
+        BankDecided(plan: $plan)
         CheckingActivity(plan: $plan) { open(.bankEntry($0)) }
       }
       if !plan.isDemo && !plan.feed.skippedEntries.isEmpty {
@@ -89,7 +88,7 @@ private struct ActivityJournal: View {
                 .font(.callout).foregroundStyle(Color.subtle)
               Button("Review again") {
                 change("Returned to review at the top of Activity.") {
-                  plan.feed.records[entry.id]?.status = .review
+                  plan.reopenBank(entry.id)
                 }
               }
             }

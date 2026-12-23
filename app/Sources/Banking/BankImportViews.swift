@@ -156,114 +156,119 @@ private struct BankStatementPreview: View {
   }
 }
 
-struct BankReview: View {
+// Everything waiting for an answer, with the reason and the likeliest answer first.
+struct BankReviewList: View {
+  @Binding var plan: Plan
+  @State private var showsAll = false
+  @Environment(\.change) private var change
+
+  private static let few = 5
+
+  var body: some View {
+    let reviews = plan.feed.reviews
+    let safe = plan.safeReviews.count
+    VStack(alignment: .leading, spacing: 14) {
+      Label("To review · \(reviews.count)", systemImage: "arrow.triangle.merge")
+        .font(.headline).foregroundStyle(Color.coral).accessibilityAddTraits(.isHeader)
+      if safe > 0 && reviews.count > 1 {
+        VStack(alignment: .leading, spacing: 6) {
+          Button(safe == 1 ? "Accept 1 suggestion" : "Accept \(safe) suggestions") {
+            change("\(plural(safe, "entry", "entries")) sorted.") { plan.acceptSafeReviews() }
+          }.buttonStyle(.primary)
+          Text("Uses the first answer wherever it’s a clear fit.")
+            .font(.callout).foregroundStyle(Color.subtle)
+        }
+      }
+      LazyVStack(alignment: .leading, spacing: 14) {
+        ForEach(showsAll ? reviews : Array(reviews.prefix(Self.few))) { record in
+          Divider()
+          BankReview(plan: $plan, record: record, alone: reviews.count == 1)
+        }
+      }
+      if reviews.count > Self.few && !showsAll {
+        Button("Show all \(reviews.count)") { showsAll = true }.buttonStyle(.borderless)
+      }
+    }.folio()
+  }
+}
+
+private struct BankReview: View {
   @Binding var plan: Plan
   let record: BankRecord
-  @State private var reserve: String?
+  let alone: Bool
   @State private var reason: String?
   @Environment(\.change) private var change
 
   var body: some View {
     let row = record.transaction
-    let matches = plan.bankMatches(record)
-    VStack(alignment: .leading, spacing: 12) {
-      Label("Review · \(plan.feed.reviewCount) remaining", systemImage: "arrow.triangle.merge")
-        .font(.headline).foregroundStyle(Color.coral)
+    let question = plan.question(for: record)
+    VStack(alignment: .leading, spacing: 8) {
       LabeledContent(row.title, value: (-row.amount).usd).font(.headline).monospacedDigit()
       Text(
-        "\(record.destination.name(in: plan)) · \(row.source) · \(row.date.formatted(date: .abbreviated, time: .omitted))"
-      )
-      .foregroundStyle(Color.subtle)
-      if row.amount < 0 {
-        if !matches.isEmpty {
-          Text(
-            row.pending
-              ? "Not final yet. Link a purchase to keep its current split."
-              : "Link the original to keep its receipt and split. Posting uses the new amount.")
-        }
-        if !plan.bookings.isEmpty {
-          // A menu label wraps at large text sizes, where a picker's value is cut off.
-          Menu {
-            Picker("Planned purchase", selection: $reserve) {
-              Text("Keep existing plan").tag(String?.none)
-              ForEach(plan.bookings, id: \.key) { item in
-                Text("\(item.name) · \(item.date.brief) · \(item.amount.usd)").tag(
-                  Optional(item.key))
-              }
-            }
-          } label: {
-            let chosen = plan.bookings.first { $0.key == reserve }
-            Label(
-              chosen.map { "Planned: \($0.name), \($0.date.brief), \($0.amount.usd)" }
-                ?? "Keep existing plan", systemImage: "chevron.up.chevron.down"
-            ).multilineTextAlignment(.leading).frame(minHeight: 44)
-          }.menuIndicator(.hidden)
-          if let item = plan.bookings.first(where: { $0.key == reserve }) {
-            let share = apportion(
-              -row.amount, weights: (record.splitAtArrival ?? .personal).weights)[
-                Member.owner, default: 0]
-            Text(
-              plan.isSolo
-                ? "Adding this purchase replaces the \(item.amount.usd) you planned."
-                : "Adding this purchase replaces \(item.amount.usd) with your \(share.usd) share.")
-              .font(.callout).foregroundStyle(Color.subtle)
-          } else {
-            Text(plan.isSolo ? "Choose a planned purchase to replace it." : "Choose a planned purchase to replace it with your share.").font(.callout).foregroundStyle(
-              Color.subtle)
-          }
-        }
-      } else if row.pending {
-        Text("This credit isn’t final yet. Review it later. Your spending is unchanged.")
-      } else {
-        Text(
-          row.payment
-            ? "Already entered this payment?"
-            : plan.isSolo
-              ? "Payments lower card debt. Credits also reduce spending."
-              : "Payments lower card debt. Credits also reduce spending. A full refund reverses the original split."
-        )
+        "\(record.destination.name(in: plan)) · \(row.date.formatted(date: .abbreviated, time: .omitted))"
+          + (row.pending ? " · Not final yet" : "")
+      ).font(.callout).foregroundStyle(Color.subtle)
+      Text(question.why).fixedSize(horizontal: false, vertical: true)
+      ViewThatFits(in: .horizontal) {
+        HStack(spacing: 10) { answers(question) }
+        VStack(alignment: .leading, spacing: 8) { answers(question) }
       }
-      if !row.payment && (row.amount < 0 || !row.pending) {
-        ForEach(matches) { charge in
-          let title = row.amount > 0 && charge.amount > 0 ? "Refund" : "Link"
-          Button("\(title) \(charge.name) · \(charge.purchaseDate.brief) · \(charge.amount.usd)") {
-            resolve(.link(charge.id))
-          }.buttonStyle(.bordered)
-        }
-      }
-      if row.amount > 0 && !row.pending, case .card(let card) = record.destination {
-        ForEach(plan.payments.filter { $0.card == card && $0.amount == row.amount }) { payment in
-          Button("Link payment · \(payment.date.brief) · \(payment.amount.usd)") {
-            resolve(.payment(payment.id))
-          }.buttonStyle(.bordered)
-        }
-        Button("Record card payment") { resolve(.payment(nil)) }.buttonStyle(.bordered)
-      }
-      if !row.payment && (row.amount < 0 || !row.pending) {
-        let title =
-          row.amount < 0 ? (matches.isEmpty ? "Add purchase" : "Add separately") : "Record credit"
-        Button(title) { resolve(.add) }.buttonStyle(.primary)
-      }
-      Button { resolve(.ignore) } label: { Text("Skip this entry").tappable() }
-        .buttonStyle(.borderless)
       if let reason { Text(reason).foregroundStyle(Color.coral) }
-    }.folio().onAppear {
-      guard reserve == nil && row.amount < 0 else { return }
-      let likely = plan.bookings.filter {
-        $0.amount > 0 && (row.isFrom($0.name) || $0.merchant == row.merchant)
-          && abs(cal.dateComponents([.day], from: $0.date, to: row.date).day ?? 99) <= 7
-      }
-      if likely.count == 1 { reserve = likely[0].key }
-    }
+    }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func resolve(_ decision: Plan.BankDecision) {
+  @ViewBuilder private func answers(_ question: BankQuestion) -> some View {
+    let main = Button(question.main.button) { resolve(question.main) }
+      .accessibilityLabel("\(question.main.button), \(record.transaction.title)")
+    if alone { main.buttonStyle(.primary) } else { main.buttonStyle(.bordered) }
+    Menu {
+      ForEach(question.others) { choice in Button(choice.title) { resolve(choice) } }
+      Divider()
+      Button("Skip this entry") { resolve(.init(id: -1, title: "", decision: .ignore)) }
+    } label: {
+      Text("Something else").frame(minHeight: 30)
+    }.fixedSize().accessibilityLabel("Something else for \(record.transaction.title)")
+  }
+
+  private func resolve(_ choice: BankQuestion.Choice) {
     var next = plan
-    guard next.resolveBank(record.id, as: decision, reserve: reserve) else {
-      reason = "This entry changed. Check the selection and try again."
+    guard next.resolveBank(record.id, as: choice.decision, reserve: choice.reserve) else {
+      reason = "This entry changed. Check the choices and try again."
       return
     }
-    change("Review saved.") { plan = next }
+    change("\(record.transaction.title) sorted.") { plan = next }
+  }
+}
+
+// What was recorded without asking, so nothing happens out of sight.
+struct BankDecided: View {
+  @Binding var plan: Plan
+  @Environment(\.change) private var change
+
+  var body: some View {
+    let entries = plan.decidedEntries
+    if !entries.isEmpty {
+      DisclosureGroup {
+        LazyVStack(alignment: .leading, spacing: 12) {
+          Text("The bank’s entries made these clear. Change any that look wrong.")
+            .font(.callout).foregroundStyle(Color.subtle)
+          ForEach(entries) { record in
+            let row = record.transaction
+            Divider()
+            LabeledContent(row.title, value: (-row.amount).usd).font(.headline).monospacedDigit()
+            Text(plan.decision(for: record)).fixedSize(horizontal: false, vertical: true)
+            Text("\(record.destination.name(in: plan)) · \(row.date.brief)")
+              .font(.callout).foregroundStyle(Color.subtle)
+            Button("Change") {
+              change("\(row.title) is back in the review list.") { plan.reopenBank(record.id) }
+            }.accessibilityLabel("Change \(row.title)")
+              .disabled(!plan.canReopen(record))
+          }
+        }.padding(.top, 12)
+      } label: {
+        Text("Sorted for you (\(entries.count))").font(.headline)
+      }.folio()
+    }
   }
 }
 

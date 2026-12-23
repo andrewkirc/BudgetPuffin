@@ -230,35 +230,35 @@ struct BankEntrySheet: View {
   }
 
   @ViewBuilder private func actions(_ row: BankTransaction) -> some View {
-    let match = plan.feed.checkingMatches[row.id]
-    let matched = match.flatMap { found in plan.schedules.first { $0.id == found.scheduleID } }
-    // Nothing else explains it yet: not a transfer, a card payment or a purchase.
-    let free = !row.pending && plan.openEntries().contains { $0.id == row.id }
+    let income = row.amount > 0
     VStack(alignment: .leading, spacing: 4) {
-      if let matched {
-        Text("Counted as \(matched.rule.name).").font(.callout)
-        button("Undo this match", "arrow.uturn.backward") {
-          change("Match removed.") { plan.matchChecking(row.id, occurrence: nil) }
+      switch plan.use(of: row) {
+      case .payment(let match, let chosen):
+        if let name = plan.schedules.first(where: { $0.id == match.scheduleID })?.rule.name {
+          Text("Counted as \(name).").font(.callout)
         }
-      } else if free {
-        let income = row.amount > 0
+        if chosen {
+          button("Undo this match", "arrow.uturn.backward") {
+            change("Match removed.") { plan.matchChecking(row.id, occurrence: nil) }
+          }
+        } else if !row.pending {
+          // The app would only match it again, so say what it was instead.
+          matches(row, income ? "Match to other income" : "Match to another bill", besides: match.key)
+          if !income {
+            button("Count as a purchase instead", "cart") {
+              open(.charge(plan.purchase(for: row)))
+            }
+          }
+        }
+      case .card(let card):
+        Text("Counted as a payment to \(plan.shortCardName(card)).").font(.callout)
+          .fixedSize(horizontal: false, vertical: true)
+        button("See card payments", "creditcard") { open(.cardPayments(card)) }
+      case .free where !row.pending:
         button(income ? "Make this repeating income" : "Make this a bill", "repeat") {
           open(.schedule(repeating(row), income: income))
         }
-        let options = plan.bankOccurrences(for: row)
-        if !options.isEmpty {
-          Menu {
-            ForEach(options, id: \.key) { item in
-              Button("\(item.name) · \(item.date.brief) · \(item.amount.usd)") {
-                change("Matched to \(item.name).") {
-                  plan.matchChecking(row.id, occurrence: item)
-                }
-              }
-            }
-          } label: {
-            label(income ? "Match to expected income" : "Match to a bill", "link")
-          }
-        }
+        matches(row, income ? "Match to expected income" : "Match to a bill")
         if !income {
           button("Add to someone’s tab", "person.2") {
             open(.expense(ExpenseDraft(plan, splitting: row)))
@@ -276,9 +276,29 @@ struct BankEntrySheet: View {
             label("Someone paid you back", "person.2")
           }
         }
+      case .free, .other: EmptyView()
       }
       button("Find it in Activity", "magnifyingglass") { find(row.title) }
     }.folio()
+  }
+
+  @ViewBuilder private func matches(
+    _ row: BankTransaction, _ title: String, besides key: String? = nil
+  ) -> some View {
+    let options = plan.bankOccurrences(for: row).filter { $0.key != key }
+    if !options.isEmpty {
+      Menu {
+        ForEach(options, id: \.key) { item in
+          Button("\(item.name) · \(item.date.brief) · \(item.amount.usd)") {
+            change("Matched to \(item.name).") {
+              plan.matchChecking(row.id, occurrence: item)
+            }
+          }
+        }
+      } label: {
+        label(title, "link")
+      }
+    }
   }
 
   // A monthly series that starts after this entry, so it isn't counted a second time.

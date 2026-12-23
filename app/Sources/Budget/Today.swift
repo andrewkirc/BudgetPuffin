@@ -111,6 +111,7 @@ extension Workspace {
     case .plan: page = .plan
     case .activity: page = .bank
     case .budget: edit = .budget
+    case .items(let part): edit = .period(part)
     }
   }
 
@@ -127,10 +128,15 @@ extension Workspace {
       VStack(alignment: .leading, spacing: 12) {
         heading("This period", "Adjust") { edit = .budget }
         Text("\(p.periodStart.brief) – \(p.end.brief)").font(.callout).foregroundStyle(Color.subtle)
-        line("Take-home income", estimate.income.usd, true)
-        line("Bills & savings", estimate.bills.usd)
-        line("Other spending", estimate.spending.usd)
-        line("Planned purchases", estimate.planned.usd)
+        ForEach(estimate.parts, id: \.self) { part in
+          Button { edit = .period(part) } label: {
+            HStack(spacing: 8) {
+              line(part.title, estimate.amount(part).usd, part == .income)
+              Image(systemName: "chevron.right").font(.caption.bold())
+                .foregroundStyle(Color.subtle).accessibilityHidden(true)
+            }.tappable()
+          }.buttonStyle(.plain).accessibilityHint("Shows the entries")
+        }
         Divider()
         line("Income left", estimate.remaining.usd, true)
           .foregroundStyle(estimate.remaining < 0 ? Color.coral : Color.primary)
@@ -288,12 +294,6 @@ extension Workspace {
 
   // Open what a coming payment is made from.
   func open(_ flow: Flow) {
-    if case .pending = flow.origin,
-      let id = p.pendingEntry(named: flow.name, amount: flow.amount)
-    {
-      edit = .bankEntry(id)
-      return
-    }
     switch flow.origin {
     case .schedule(let id, let date), .overdue(let id, let date): edit = .occurrence(id, date)
     case .purchase(let id): openCharge(id)
@@ -301,8 +301,10 @@ extension Workspace {
     case .payback(let id): openPayment(id)
     case .planned(let id, _):
       if let rule = p.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
-    case .card(let card): edit = p.isDemo ? .budget : .cardPayments(card)
+    case .card(let card), .paying(let card, nil): edit = p.isDemo ? .budget : .cardPayments(card)
     case .cards: edit = p.isDemo ? .budget : .cardPayments()
+    case .paying(_, let id?): edit = .paying(id)
+    case .bank(let id), .pending(let id): edit = .bankEntry(id)
     default:
       cashMode = 0
       page = .cash

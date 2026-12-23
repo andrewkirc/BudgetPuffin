@@ -350,8 +350,7 @@ extension Finances {
             if retirementScope.includes(mine[i].kind) { invested += regular }
           }
         }
-        // Without an age, deposits go on. The page asks for one.
-        if let profile, !profile.hasAge || profile.age * 12 + month <= profile.stop * 12 {
+        if let profile, profile.deposits(in: month) {
           let raise = pow(1 + Double(profile.raise) / 10000, Double((month - 1) / 12))
           // The Retirement deposit is the person's total. Deposits already going into
           // an account are part of it, so only the rest is added here.
@@ -394,7 +393,7 @@ extension Finances {
 
   // Deposits entered on the Retirement page that no account explains yet.
   func unassignedDeposit(_ p: Plan?, owner: Int?) -> Int {
-    profiles.filter { (owner == nil || $0.key == owner) && $0.value.age < $0.value.stop }
+    profiles.filter { (owner == nil || $0.key == owner) && $0.value.deposits(in: 1) }
       .reduce(0) { sum, row in
         let known = accounts.filter { $0.owner == row.key && retirementScope.includes($0.kind) }
           .reduce(0) { $0 + contributions(to: $1, p).regular(in: 1) }
