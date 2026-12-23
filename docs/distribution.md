@@ -1,6 +1,6 @@
 # BudgetPuffin builds and releases
 
-The [BudgetPuffin workflow](../.github/workflows/budgetpuffin.yml) runs on GitHub-hosted [Apple Silicon runners](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md). Pull requests and pushes to `main` trigger app builds when they change Swift sources, property lists, artwork, the sample receipt, the bundled license, app tests or build and packaging scripts. Website-only changes use the separate [Website workflow](../.github/workflows/website.yml). A change to both runs both workflows.
+The [BudgetPuffin workflow](../.github/workflows/budgetpuffin.yml) runs on GitHub’s `xcode-27` [Apple Silicon runners](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md). Pull requests and pushes to `main` trigger app builds when they change Swift sources, property lists, artwork, the sample receipt, the bundled license, app tests or build and packaging scripts. Website-only changes use the separate [Website workflow](../.github/workflows/website.yml). A change to both runs both workflows.
 
 To build any revision on demand, select **Actions → BudgetPuffin → Run workflow** and choose a branch. Manual and automatic test builds run `sh app/Tests/run.sh`, check the signing rules with synthetic profiles, compile the Mac and iOS CloudKit code, and upload **BudgetPuffin-test-packages**. These builds need no Apple account. Download and unpack the artifact to get the individual archives. Version tags still run the release process regardless of the files changed.
 
@@ -30,7 +30,7 @@ ls "$BUDGETPUFFIN_BUILD_DIR/packages"
 
 The packager compiles the Swift sources under `app/Sources/` with optimization, verifies code signatures, checks each executable's platform and validates the phone and tablet device families. `./app/scripts/build.sh device` also works independently. Use `BUDGETPUFFIN_CLOUD=1 ./app/scripts/build.sh mac` or `BUDGETPUFFIN_CLOUD=1 ./app/scripts/build.sh device` for compile checks only. Those builds lack the entitlements needed to use iCloud.
 
-The iPhone Duo layout compiles only with Xcode 27.1 or later. A build from an older Xcode leaves it out and uses the usual phone and tablet layouts. Check the `xcodebuild -version` line in the workflow log before saying a release supports it.
+The iPhone Duo layout compiles only with Xcode 27.1 or later. The workflow uses 27.1. A build from an older Xcode leaves it out and uses the usual phone and tablet layouts.
 
 ## Release a version
 
