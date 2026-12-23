@@ -949,15 +949,55 @@ extension Plan {
     row.pending && feed.records[row.id]?.missingSince != nil
   }
 
-  func paysCard(_ row: BankTransaction) -> Bool {
-    guard row.amount < 0 else { return false }
-    return payments.contains { $0.amount == -row.amount && near($0.date, row) }
-      || feed.records.values.contains {
-        // The card's side of a payment that hasn't been reviewed yet.
-        $0.destination != .checking && $0.transaction.amount == -row.amount
-          && ($0.status == .review || $0.status == .awaitingCredit)
-          && near($0.transaction.date, row)
-      }
+  func paysCard(_ row: BankTransaction) -> Bool { cardPaid(by: row) != nil }
+
+  private func cardPaid(by row: BankTransaction) -> Card? {
+    guard row.amount < 0 else { return nil }
+    let recorded = payments.filter { $0.amount == -row.amount && near($0.date, row) }.min {
+      abs($0.date.timeIntervalSince(row.date)) < abs($1.date.timeIntervalSince(row.date))
+    }
+    if let recorded { return recorded.card }
+    // The card's side of a payment that hasn't been reviewed yet.
+    let waiting = feed.records.values.filter {
+      $0.destination != .checking && $0.transaction.amount == -row.amount
+        && ($0.status == .review || $0.status == .awaitingCredit)
+        && near($0.transaction.date, row)
+    }.min { $0.id < $1.id }
+    guard case .card(let card)? = waiting?.destination else { return nil }
+    return card
+  }
+
+  // What a checking entry already counts as.
+  enum EntryUse: Equatable {
+    case free
+    // A bill or income, by its schedule and original date. The app matched it unless `chosen`.
+    case payment(CheckingMatch, chosen: Bool)
+    case card(Card)
+    // A purchase, a payment between you and someone, a transfer or a refund.
+    case other
+  }
+
+  // Read from the forecast, so the answer always agrees with the totals. It runs the
+  // forecast, so ask once.
+  func use(of row: BankTransaction) -> EntryUse {
+    if let match = feed.checkingMatches[row.id] {
+      return schedules.contains { $0.id == match.scheduleID } ? .payment(match, chosen: true) : .other
+    }
+    let status = paymentStatus
+    if let match = status.matches.first(where: { $0.row == row.id }) {
+      return .payment(CheckingMatch(scheduleID: match.schedule, date: match.date), chosen: false)
+    }
+    guard openEntries().contains(where: { $0.id == row.id }) else { return .other }
+    guard status.explained.contains(row.id) else { return .free }
+    return cardPaid(by: row).map { .card($0) } ?? .other
+  }
+
+  // The purchase this entry is, for when the app took it for a bill.
+  func purchase(for row: BankTransaction) -> Charge {
+    var charge = newCharge(on: .checking, name: row.purchaseName, amount: -row.amount)
+    charge.purchaseDate = min(today, cal.startOfDay(for: row.date))
+    charge.bankEntry = row.id
+    return charge
   }
 
   // A bill or income that is due around then, or for exactly that amount.

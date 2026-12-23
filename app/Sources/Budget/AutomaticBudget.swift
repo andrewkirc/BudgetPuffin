@@ -33,9 +33,15 @@ struct SettledCash {
 // Reading a bank's wording is most of the work, and a name always reads the same way.
 // Whoever keeps this decides how long the names stay in memory.
 final class BankNames {
-  private var known = [String: AutomaticBudget.CheckingName]()
+  // Everything a name is read from. Some entries only differ in the bank's note.
+  private struct Text: Hashable {
+    let name: String
+    let payee: String?
+    let memo: String?
+  }
+  private var known = [Text: AutomaticBudget.CheckingName]()
   fileprivate subscript(row: BankTransaction) -> AutomaticBudget.CheckingName {
-    let text = row.payee.map { row.name + "\n" + $0 } ?? row.name
+    let text = Text(name: row.name, payee: row.payee, memo: row.memo)
     if let name = known[text] { return name }
     let name = AutomaticBudget.CheckingName(row)
     known[text] = name
@@ -78,6 +84,7 @@ extension AutomaticBudget {
     // How the bank's entries were read. Showing them must never guess again.
     let settled: [SettledCash]
     let settledKeys: Set<String>
+    let matches: [PaymentStatus.Match]
     let paid: [UUID: String]
     let moved: Set<String>
     let bills: Set<String>
@@ -131,7 +138,8 @@ extension AutomaticBudget {
       near: rows(for: plan, result, events: result.events, through: result.horizonEnd),
       flows: rows(for: plan, result, events: events, through: end), overdue: result.overdue,
       suggested: suggested, fromPlan: fromPlan, monthly: monthly, laterFrom: from,
-      settled: result.settled, settledKeys: result.status.settled, paid: result.paid,
+      settled: result.settled, settledKeys: result.status.settled,
+      matches: result.status.matches, paid: result.paid,
       moved: result.moved,
       bills: Set(
         result.entries.filter {
@@ -1216,7 +1224,7 @@ extension AutomaticBudget {
       status: PaymentStatus(
         settled: accounted,
         overdue: Set(overdue.map { CashSchedule.key(scheduleID: $0.id, date: $0.due) }),
-        matches: bankMatches),
+        matches: bankMatches, explained: consumedTxIDs),
       settled: settled,
       refunded: refunded,
       paid: paid,
