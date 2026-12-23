@@ -652,7 +652,12 @@ extension Plan {
     let prior = feed.mapping
     let cards = feed.linkedCards
     let checkingWasLinked = feed.checkingLinked
-    let waiting = unreportedCheckingPurchases
+    let waiting =
+      unreportedCheckingPurchases
+      + charges.filter {
+        $0.card == .checking && $0.amount > 0 && bankEntry(for: $0)?.pending == true
+          && !hasRefund($0)
+      }
     let checkingBefore = feed.checkingIDs
     guard !isDemo, feed.setMapping(next) else { return false }
     for id in next.keys { feed.rememberStart(for: id, period: periodStart) }
@@ -662,7 +667,7 @@ extension Plan {
       }
     }
     if checkingWasLinked && !feed.checkingLinked {
-      // Purchases the bank hadn't reported yet still have to leave the balance. They leave
+      // Purchases the bank hadn't posted yet still have to leave the balance. They leave
       // today, whenever they were made, so editing one later still counts.
       let balance = checking - waiting.reduce(0) { $0 + $1.amount }
       let held = Set(waiting.filter { $0.purchaseDate < today }.map(\.id))
