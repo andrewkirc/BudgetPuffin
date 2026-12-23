@@ -305,8 +305,7 @@ struct BudgetForm: View {
     }
     copy.minimumChecking = floor
     if !model.feed.checkingLinked {
-      copy.checking = balance
-      copy.checkingDate = opening
+      copy.setChecking(balance, on: opening)
     }
     copy.periodStart = period
     copy.allowanceStart = max(first, period)
