@@ -414,6 +414,9 @@ struct PaymentStatus {
   var settled = Set<String>()
   var overdue = Set<String>()
   var matches = [Match]()
+  // Checking entries that already count as something: one of these, a card payment, a
+  // purchase and so on.
+  var explained = Set<String>()
 }
 
 // What the preview of an edit depends on. It runs the forecast, so it's only made again when

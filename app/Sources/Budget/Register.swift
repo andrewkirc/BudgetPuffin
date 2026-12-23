@@ -546,15 +546,19 @@ private struct CheckingHistory {
     for payment in plan.settlements {
       if let row = plan.bankEntry(for: payment) { paybacks[row.id] = payment }
     }
+    // A payment the bank settled by itself counts as that bill or income too.
+    let automatic = Dictionary(
+      view.matches.map { ($0.row, $0.schedule) }, uniquingKeysWith: { first, _ in first })
     return records.filter { !$0.pending && !view.moved.contains($0.id) }.map { row in
       let match = plan.feed.checkingMatches[row.id].flatMap {
         known.contains($0.scheduleID) ? $0 : nil
       }
+      let paid = match?.scheduleID ?? automatic[row.id]
       let purchase = purchases[row.id]
       let payback = paybacks[row.id]
       let bill =
         purchase == nil
-        && (payback != nil || match != nil || row.payment || view.bills.contains(row.id))
+        && (payback != nil || paid != nil || row.payment || view.bills.contains(row.id))
       return (
         row.account,
         LedgerEntry(
@@ -565,7 +569,7 @@ private struct CheckingHistory {
           source: purchase.map { .charge($0.id) } ?? payback.map { .payback($0.id) }
             ?? match.map { .schedule($0.scheduleID, $0.date) } ?? .bank(row.id),
           words: row.words
-            + (match.flatMap { found in plan.schedules.first { $0.id == found.scheduleID } }
+            + (paid.flatMap { id in plan.schedules.first { $0.id == id } }
               .map { [$0.rule.name] } ?? []))
       )
     }
