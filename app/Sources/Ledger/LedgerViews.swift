@@ -330,7 +330,7 @@ extension Workspace {
             .foregroundStyle((position ?? 0).tabColor).lineLimit(2).minimumScaleFactor(0.7)
         }
       }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-      FlowLayout(spacing: 10) {
+      Wrap(spacing: 10) {
         if position == nil {
           Button("Choose yourself", systemImage: "person.crop.circle") { edit = .ledger(stored) }
             .buttonStyle(.primary)

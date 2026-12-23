@@ -177,7 +177,7 @@ struct ExpenseForm: View {
           .fixedSize(horizontal: false, vertical: true)
       } else {
         Text("Paid by").font(.headline)
-        FlowLayout {
+        Wrap {
           ForEach(roster) { person in
             Chip(title: person.name, person: person, selected: draft.payer == person.id) {
               draft.payer = person.id
@@ -218,7 +218,7 @@ struct ExpenseForm: View {
     let theirName = others.count == 1 ? others[0].name : "They"
     return VStack(alignment: .leading, spacing: 14) {
       Text("Split with").font(.headline)
-      FlowLayout {
+      Wrap {
         ForEach(roster) { person in
           Chip(
             title: person.name, person: person, selected: draft.people.contains(person.id)
@@ -235,7 +235,7 @@ struct ExpenseForm: View {
       }
       if naming || roster.count == 1 { newPerson(roster) }
       if roster.count > 1 {
-        FlowLayout {
+        Wrap {
           Chip(title: "Split equally", selected: draft.quick == .equal) {
             draft.splitEqually()
             if draft.people == [draft.you], let first = roster.dropFirst().first {

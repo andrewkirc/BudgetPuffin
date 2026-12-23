@@ -43,7 +43,7 @@ extension Workspace {
             .foregroundStyle(balance.tabColor).lineLimit(2).minimumScaleFactor(0.7)
         }
       }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-      FlowLayout(spacing: 10) {
+      Wrap(spacing: 10) {
         if balance != 0 {
           Button("Settle up", systemImage: "checkmark.circle") {
             edit = .settlement(person, nil, nil)
@@ -192,7 +192,7 @@ struct PersonHistory: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("History").font(.editorial(23)).accessibilityAddTraits(.isHeader)
       if !events.isEmpty {
-        FlowLayout {
+        Wrap {
           Chip(title: "All", selected: filter == nil) { filter = nil }
           Chip(title: "Home", selected: filter == .home) { filter = .home }
           ForEach(events, id: \.id) { event in

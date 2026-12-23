@@ -142,39 +142,6 @@ struct PuffinEmptyState<Actions: View>: View {
   }
 }
 
-// The accent turns light in dark mode. iPhone and iPad still draw white text on it, which
-// is hard to read. The page color contrasts with the accent in both. Mac picks its own.
-#if os(iOS)
-  struct PrimaryButton: PrimitiveButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-      Styled(configuration: configuration)
-    }
-
-    private struct Styled: View {
-      let configuration: Configuration
-      @Environment(\.isEnabled) private var enabled
-
-      var body: some View {
-        Button(role: configuration.role, action: configuration.trigger) {
-          if enabled {
-            configuration.label.foregroundStyle(Color.paper)
-          } else {
-            configuration.label
-          }
-        }.buttonStyle(.borderedProminent)
-      }
-    }
-  }
-
-  extension PrimitiveButtonStyle where Self == PrimaryButton {
-    static var primary: PrimaryButton { PrimaryButton() }
-  }
-#else
-  extension PrimitiveButtonStyle where Self == BorderedProminentButtonStyle {
-    static var primary: BorderedProminentButtonStyle { BorderedProminentButtonStyle() }
-  }
-#endif
-
 extension View {
   // Use inside the label of a small text or icon button, so a fingertip can hit it.
   func tappable() -> some View {
@@ -235,7 +202,7 @@ struct Chip: View {
         if let person {
           PersonBadge(name: person.name, id: person.tint, size: 24)
         }
-        Text(title).font(.callout.weight(selected ? .semibold : .regular)).lineLimit(2)
+        ShortName(title).font(.callout.weight(selected ? .semibold : .regular))
         if selected { Image(systemName: "checkmark").font(.caption.bold()) }
       }
       .padding(.leading, person == nil ? 14 : 8).padding(.trailing, 14)
@@ -254,7 +221,7 @@ struct Chip: View {
   }
 }
 
-// Places children in rows, moving to the next row when one doesn't fit.
+// Lines up chips and moves to the next row when one doesn't fit. Use ButtonRow for buttons.
 struct Wrap: Layout {
   var spacing: CGFloat = 8
 
@@ -263,7 +230,11 @@ struct Wrap: Layout {
     var height: CGFloat = 0
     return subviews.map { view in
       var size = view.sizeThatFits(.unspecified)
-      size.width = min(size.width, width)
+      // One that's wider than the whole row still gets a row of its own.
+      if size.width > width {
+        size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        size.width = min(size.width, width)
+      }
       if point.x > 0 && point.x + size.width > width {
         point = CGPoint(x: 0, y: point.y + height + spacing)
         height = 0
