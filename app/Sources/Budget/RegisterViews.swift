@@ -132,6 +132,7 @@ struct RegisterRow: View {
         .labelStyle(.iconOnly).buttonStyle(.plain).rotationEffect(.degrees(expanded ? 180 : 0))
         .foregroundStyle(Color.inkAccent)
         .frame(width: Self.menuWidth, height: 44).contentShape(Rectangle())
+        .help(expanded ? "Hide \(parts)" : "Show \(parts)")
     } else if entry.state == .skipped {
       Button("Restore \(entry.name)", systemImage: "arrow.uturn.backward") { act(.restore) }
         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent)
@@ -144,7 +145,7 @@ struct RegisterRow: View {
         Image(systemName: "ellipsis").foregroundStyle(Color.subtle)
           .frame(width: Self.menuWidth, height: 44).contentShape(Rectangle())
       }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .accessibilityLabel("Options for \(entry.name)")
+        .accessibilityLabel("Options for \(entry.name)").help("Options")
     }
   }
 

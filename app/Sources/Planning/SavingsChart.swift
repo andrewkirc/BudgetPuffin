@@ -116,7 +116,7 @@ struct SavingsChart: View {
             position: .top, spacing: 3, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
           ) {
             Text("Today").font(.caption.weight(.semibold)).foregroundStyle(Color.subtle)
-          }
+          }.accessibilityHidden(true)
         if let selected {
           let active = active(selected)
           RuleMark(x: .value("Selected", active.date))

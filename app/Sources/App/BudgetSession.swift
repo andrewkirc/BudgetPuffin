@@ -13,6 +13,8 @@ import SwiftUI
   let connection = BankConnection()
   private(set) lazy var pendingSetup = PendingBankSetup(store: store)
   @Published var editor: Editor?
+  // The Mac's menu bar asks for a refresh by moving this forward.
+  @Published var refreshes = 0
   @Published private(set) var erasing = false
   // Today sums up a new bank setup until it's dismissed or the app closes.
   @Published var justSetUp = false

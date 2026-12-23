@@ -122,7 +122,7 @@ actor BankKeychain: BankCredentials {
       } catch {
         guard !plan.wrappedValue.isDemo, plan.wrappedValue.feed.id == id else { return }
         plan.wrappedValue.feed.issue =
-          "Couldn't remove the Keychain entry. Revoke access in SimpleFIN Bridge and retry."
+          "Couldn’t remove the Keychain entry. Revoke access in SimpleFIN Bridge and retry."
       }
     }
   }

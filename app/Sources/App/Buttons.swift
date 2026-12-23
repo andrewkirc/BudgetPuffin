@@ -44,12 +44,45 @@ private struct ButtonWords: ViewModifier {
   }
   func body(content: Content) -> some View {
     if fills {
-      content.iconYields().oneLine().frame(maxWidth: .infinity, minHeight: least)
+      content.iconYields().oneLine().levelIcon().frame(maxWidth: .infinity, minHeight: least)
     } else if yields {
-      content.iconYields().oneLine().frame(minHeight: least)
+      content.iconYields().oneLine().levelIcon().frame(minHeight: least)
     } else {
-      content.oneLine()
+      content.oneLine().levelIcon()
     }
+  }
+}
+
+#if os(macOS)
+  // A Mac button is as tall as what's inside, and each icon has a height of its own. This
+  // gives an icon the height of one line of words, so neighbors match.
+  private struct OneLineTall: Layout {
+    let line: CGFloat
+    private func size(_ view: LayoutSubview, _ proposal: ProposedViewSize) -> CGSize {
+      var size = view.sizeThatFits(proposal)
+      if abs(size.height - line) <= 4 { size.height = line }
+      return size
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+      subviews.first.map { size($0, proposal) } ?? .zero
+    }
+    func placeSubviews(
+      in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+      subviews.first?.place(
+        at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
+        proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+  }
+#endif
+
+extension View {
+  @ViewBuilder fileprivate func levelIcon() -> some View {
+    #if os(macOS)
+      OneLineTall(line: 16) { self }
+    #else
+      self
+    #endif
   }
 }
 
@@ -140,9 +173,14 @@ struct MenuButton<Items: View>: View {
     Menu {
       items
     } label: {
-      Group {
-        if let icon { Label(title, systemImage: icon) } else { Text(title) }
-      }.buttonWords()
+      // The Mac draws the icon right against the words.
+      #if os(iOS)
+        Group {
+          if let icon { Label(title, systemImage: icon) } else { Text(title) }
+        }.buttonWords()
+      #else
+        Text(title).buttonWords()
+      #endif
     }.menuStyle(.button).buttonStyle(.bordered).modifier(Stretch(on: fills)).layoutPriority(2)
   }
 

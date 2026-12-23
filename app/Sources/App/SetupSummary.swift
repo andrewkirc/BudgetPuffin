@@ -41,7 +41,7 @@ struct SetupSummary: View {
         Spacer()
         Button(action: dismiss) {
           Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).tappable()
-        }.buttonStyle(.plain).foregroundStyle(Color.subtle)
+        }.buttonStyle(.plain).foregroundStyle(Color.subtle).help("Dismiss")
       }
       VStack(alignment: .leading, spacing: 6) {
         Text(found)

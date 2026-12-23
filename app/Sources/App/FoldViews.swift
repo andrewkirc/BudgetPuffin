@@ -81,7 +81,7 @@ private struct FoldSheet: ViewModifier {
       content.presentationDetents(across ? heights.union([.medium]) : heights)
         .presentationBackground(Color.paper)
     #else
-      content
+      content.presentationBackground(Color.paper)
     #endif
   }
 }
@@ -115,12 +115,15 @@ struct PageColumns<Main: View, Aside: View>: View {
       : AnyLayout(HStackLayout(alignment: .top, spacing: 22))
     layout {
       // Each column takes the height it needs. Offered the other's, it can cut off a line.
+      // VoiceOver reads one column to its end before the other.
       VStack(alignment: .leading, spacing: spacing) { main() }
         .fixedSize(horizontal: false, vertical: !level)
-        .frame(maxWidth: .infinity, alignment: .leading).part(first)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain).part(first)
       VStack(alignment: .leading, spacing: spacing) { side() }
         .fixedSize(horizontal: false, vertical: !level)
-        .frame(maxWidth: aside ?? .infinity, alignment: .leading).part(.rest)
+        .frame(maxWidth: aside ?? .infinity, alignment: .leading)
+        .accessibilityElement(children: .contain).part(.rest)
     }.fixedSize(horizontal: false, vertical: level)
   }
 }

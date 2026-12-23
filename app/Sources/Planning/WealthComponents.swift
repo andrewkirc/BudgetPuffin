@@ -243,6 +243,7 @@ struct WealthSheet<Content: View>: View {
         VStack(alignment: .leading, spacing: 15) {
           content()
         }
+        .valuesAtEdge()
         .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
       }

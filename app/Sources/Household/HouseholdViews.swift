@@ -65,6 +65,7 @@ struct HouseholdEditor: View {
                   Button("Remove \(person.name)", systemImage: "minus.circle", role: .destructive) {
                     people.removeAll { $0.id == id }
                   }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                    .help("Remove \(person.name)")
                 }
               }
               if model.isDemo && id != 0 {
@@ -260,7 +261,7 @@ struct SplitForm: View {
     VStack(spacing: 0) {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
-          Text("Always split this card").font(.editorial(28))
+          Text("Always split this card").font(.editorial(28)).accessibilityAddTraits(.isHeader)
           Label(model.cardName(card), systemImage: "creditcard").font(.headline)
           SplitChoice(members: model.members, split: $split).frame(
             maxWidth: .infinity, alignment: .leading

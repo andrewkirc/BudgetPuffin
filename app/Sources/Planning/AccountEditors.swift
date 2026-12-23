@@ -240,19 +240,22 @@ struct AccountEditor: View {
       )
       ForEach($a.holdings) { $h in
         let id = h.id
+        let name = h.symbol.isEmpty ? "holding" : h.symbol
         VStack(spacing: 10) {
           HStack {
-            TextField("Symbol", text: $h.symbol)
+            TextField("Symbol", text: $h.symbol).accessibilityLabel("Symbol")
             Text(h.value.usd).monospacedDigit()
             Button(role: .destructive) {
               a.holdings.removeAll { $0.id == id }
             } label: {
-              Label("Remove holding", systemImage: "minus.circle").labelStyle(.iconOnly).tappable()
-            }
+              Label("Remove \(name)", systemImage: "minus.circle").labelStyle(.iconOnly).tappable()
+            }.help("Remove holding")
           }
           Input("Units", $h.units, 6, 0...999_999_999_999)
           Input("Price ($)", $h.price, 2, 0...99_999_999)
         }.folio()
+          // Every holding has the same fields, so say which one they belong to.
+          .accessibilityElement(children: .contain).accessibilityLabel(name)
       }
       if !a.holdings.isEmpty && a.bankAccount == nil {
         LabeledContent("Account total", value: ((centsOrZero(balance) ?? 0) + a.holdingsValue).usd)
