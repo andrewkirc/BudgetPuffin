@@ -186,6 +186,37 @@ extension View {
   }
 }
 
+// A choice whose answer can be long. A menu-style picker lets a wrapped answer run over the
+// row below, so this lays the answer out itself.
+struct LongPicker<Value: Hashable, Choices: View>: View {
+  let title: String
+  let answer: String
+  @Binding var selection: Value
+  @ViewBuilder let choices: () -> Choices
+  @Environment(\.dynamicTypeSize) private var type
+
+  var body: some View {
+    let layout =
+      type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 16))
+    Menu {
+      Picker(title, selection: $selection, content: choices).pickerStyle(.inline).labelsHidden()
+    } label: {
+      layout {
+        Text(title).foregroundStyle(Color.primary).layoutPriority(1)
+        HStack(spacing: 5) {
+          Text(answer).multilineTextAlignment(type.isAccessibilitySize ? .leading : .trailing)
+            .fixedSize(horizontal: false, vertical: true)
+          Image(systemName: "chevron.up.chevron.down").font(.caption.bold())
+        }.foregroundStyle(Color.inkAccent)
+          .frame(maxWidth: .infinity, alignment: type.isAccessibilitySize ? .leading : .trailing)
+      }.padding(.vertical, 4).tappable().accessibilityHidden(true)  // The menu says all of this.
+    }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+      .accessibilityLabel(title).accessibilityValue(answer)
+  }
+}
+
 // Makes a quick change from any part of a page, with a message and an Undo.
 struct ChangeAction {
   var run: (String, () -> Void) -> Void = { _, work in work() }

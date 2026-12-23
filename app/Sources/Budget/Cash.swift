@@ -59,6 +59,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   @State private var pick = DayPick()
   @State private var filter = Register.Filter.all
   @State private var search = ""
+  @FocusState private var searching: Bool
   @State private var earlier = false
   @State private var expanded = Set<String>()
   @State private var marked: String?
@@ -68,6 +69,14 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
 
   // A phone has no room to keep the figures in view. Very large text needs the whole screen.
   private var pins: Bool { !type.isAccessibilitySize && !phone }
+
+  // Room to keep the search at the top while a short list of results sits above the keyboard.
+  private var room: CGFloat {
+    #if os(iOS)
+      if searching { return 480 }
+    #endif
+    return 32
+  }
 
   private var isEmpty: Bool {
     !plan.isDemo && plan.schedules.isEmpty && plan.rules.isEmpty && register.past.isEmpty
@@ -109,7 +118,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
               list
             }
           }
-        }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
+        }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, room)
           .frame(maxWidth: .infinity, alignment: .leading)
       }.scrollDismissesKeyboard(.interactively)
         .modifier(pull)
@@ -140,6 +149,12 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           // animation could stop short.
           if let goal { proxy.scrollTo(goal.row, anchor: .center) }
         }
+        #if os(iOS)
+          // The keyboard would cover everything found, so bring the search up to the title.
+          .onChange(of: searching) { _, searching in
+            if searching { withAnimation(animation) { proxy.scrollTo("search", anchor: .top) } }
+          }
+        #endif
     }.onChange(of: showLow, initial: true) { _, show in
       if show { pick.kept = register.low.date }
       showLow = false
@@ -306,7 +321,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         : AnyLayout(HStackLayout(spacing: 16))
       layout {
-        searchField
+        searchField.id("search")
         ChoiceRow(
           choices: Register.Filter.allCases.map { ($0, $0.rawValue, "Show \($0.rawValue.lowercased())") },
           selection: $filter, fills: compact)
@@ -355,7 +370,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
       TextField("Name, amount or date", text: $search).textFieldStyle(.plain)
-        .autocorrectionDisabled()
+        .autocorrectionDisabled().focused($searching)
       if !search.isEmpty {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)

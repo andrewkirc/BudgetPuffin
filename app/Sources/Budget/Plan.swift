@@ -11,6 +11,8 @@ let horizon = day(6, 30)
 extension Date {
   func plus(_ days: Int) -> Date { cal.date(byAdding: .day, value: days, to: self)! }
   var brief: String { formatted(.dateTime.month(.abbreviated).day()) }
+  // The same, for lines that wrap. The month never leaves its day.
+  var unbroken: String { brief.replacingOccurrences(of: " ", with: "\u{A0}") }
   var weekend: Bool { [1, 7].contains(cal.component(.weekday, from: self)) }
 }
 extension Int {

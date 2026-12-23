@@ -511,6 +511,10 @@ struct Workspace: View {
   }
 
   func scrolling(_ item: Page) -> some View {
+    ScrollViewReader { proxy in scroller(item, proxy) }
+  }
+
+  private func scroller(_ item: Page, _ proxy: ScrollViewProxy) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: compact ? 16 : 22) {
         if type.isAccessibilitySize { topBar(item) }
@@ -518,7 +522,7 @@ struct Workspace: View {
         case .today: today
         case .plan: plans
         case .shared: tabsPage
-        case .bank: activity
+        case .bank: activity(toSearch: { proxy.scrollTo("search", anchor: .top) })
         case .cash: EmptyView()
         case .worth: worthPage
         case .goals: goalsPage

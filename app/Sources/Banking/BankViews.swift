@@ -6,10 +6,10 @@ extension Workspace {
     connection.refresh(plan: $p, notice: $note, automatic: automatic)
   }
 
-  var activity: some View {
+  func activity(toSearch: @escaping () -> Void) -> some View {
     ActivityJournal(
       plan: $p, bank: $bank, notice: $note, connection: connection, query: $activitySearch,
-      refresh: sync, add: newPurchase, delete: deletePurchase
+      refresh: sync, add: newPurchase, delete: deletePurchase, toSearch: toSearch
     ) {
       // A purchase opens in the same form from every page.
       if case .charge(let charge) = $0 { openCharge(charge.id) } else { edit = $0 }
@@ -34,6 +34,7 @@ private struct ActivityJournal: View {
   let refresh: () -> Void
   let add: () -> Void
   let delete: (Charge) -> Void
+  let toSearch: () -> Void
   let open: (Editor) -> Void
   @Environment(\.compactCanvas) private var compact
   @Environment(\.dynamicTypeSize) private var type
@@ -42,6 +43,7 @@ private struct ActivityJournal: View {
   @State private var managing = false
   @State private var confirming: Charge?
   @State private var filter: Card?
+  @FocusState private var searching: Bool
 
   private var posted: Int { plan.cards.reduce(0) { $0 + plan.posted($1) } }
   private var held: Int { plan.cards.reduce(0) { $0 + plan.pending($1) } }
@@ -245,13 +247,18 @@ private struct ActivityJournal: View {
             .accessibilityHidden(true)
           TextField("Name, amount or date", text: $query).textFieldStyle(.plain)
             .autocorrectionDisabled().accessibilityLabel("Search by name, amount or date")
+            .focused($searching)
           if !query.isEmpty {
             Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
               .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
               .frame(minWidth: 44, minHeight: 44)
           }
         }.padding(.horizontal, 12).frame(minHeight: 44)
-          .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+          .background(Color.panel, in: RoundedRectangle(cornerRadius: 12)).id("search")
+          #if os(iOS)
+            // The keyboard would cover everything found.
+            .onChange(of: searching) { _, searching in if searching { toSearch() } }
+          #endif
         Picker("Paid with", selection: $filter) {
           Text("All purchases").tag(Card?.none)
           ForEach(plan.usedSources) { Text(plan.shortCardName($0)).tag(Optional($0)) }
@@ -962,17 +969,20 @@ struct ChargeForm: View {
           .fixedSize(horizontal: false, vertical: true)
       }
       if showsPlan {
-        LabeledContent("Planned purchase") {
-          Picker("Planned purchase", selection: $charge.match) {
-            Text("Not planned").tag(String?.none)
-            if let key = current?.match {
-              Text("Keep original match").tag(Optional(key))
-            }
-            ForEach(model.bookings.filter { $0.amount > 0 }, id: \.key) { booking in
-              Text("\(booking.name) · \(booking.date.brief) · \(booking.amount.usd)").tag(
-                Optional(booking.key))
-            }
-          }.labelsHidden()
+        let plans = model.bookings.filter { $0.amount > 0 }
+        let line = { (booking: Booking) in
+          "\(booking.name) · \(booking.date.unbroken) · \(booking.amount.usd)"
+        }
+        LongPicker(
+          title: "Planned purchase",
+          answer: charge.match == nil
+            ? "Not planned"
+            : plans.first { $0.key == charge.match }.map(line) ?? "Keep original match",
+          selection: $charge.match
+        ) {
+          Text("Not planned").tag(String?.none)
+          if let key = current?.match { Text("Keep original match").tag(Optional(key)) }
+          ForEach(plans, id: \.key) { Text(line($0)).tag(Optional($0.key)) }
         }
         Text("Picking one counts this instead of the planned amount.")
           .font(.callout).foregroundStyle(Color.subtle)
@@ -1076,25 +1086,26 @@ struct BankEntryPicker: View {
       ? Array(plan.bankEntryChoices(for: charge).prefix(12)) : []
     if charge.card == .checking && charge.source == nil && !choices.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
-        LabeledContent("In your bank as") {
-          Picker(
-            "In your bank as",
-            selection: Binding(
-              get: { choices.contains { $0.id == charge.bankEntry } ? charge.bankEntry ?? "" : "" },
-              set: { id in
-                charge.bankEntry = id
-                if let row = choices.first(where: { $0.id == id }) { amount = raw(-row.amount) }
-              })
-          ) {
-            Text("Not there yet").tag("")
-            ForEach(choices) { row in
-              Text("\(row.title) · \((-row.amount).usd) · \(row.date.brief)").tag(row.id)
-            }
-          }.labelsHidden()
+        LongPicker(
+          title: "In your bank as",
+          answer: choices.first { $0.id == charge.bankEntry }.map(line) ?? "Not there yet",
+          selection: Binding(
+            get: { choices.contains { $0.id == charge.bankEntry } ? charge.bankEntry ?? "" : "" },
+            set: { id in
+              charge.bankEntry = id
+              if let row = choices.first(where: { $0.id == id }) { amount = raw(-row.amount) }
+            })
+        ) {
+          Text("Not there yet").tag("")
+          ForEach(choices) { row in Text(line(row)).tag(row.id) }
         }
         Text("Choose the matching bank entry so this purchase counts once.")
           .font(.callout).foregroundStyle(Color.subtle)
       }
     }
+  }
+
+  private func line(_ row: BankTransaction) -> String {
+    "\(row.title) · \((-row.amount).usd) · \(row.date.unbroken)"
   }
 }

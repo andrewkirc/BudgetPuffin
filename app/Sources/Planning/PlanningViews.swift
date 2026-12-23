@@ -90,7 +90,10 @@ struct Input: View {
                 ? .numbersAndPunctuation : (places == 0 ? .numberPad : .decimalPad)
             )
           #endif
-          .frame(width: places == 0 && range.upperBound < 10000 ? 74 : (places > 2 ? 145 : 120))
+          // "Not set" needs more room than a short number.
+          .frame(
+            width: places == 0 && range.upperBound < 10000
+              ? (clear == nil ? 74 : 92) : (places > 2 ? 145 : 120))
           .onChange(of: focused) { _, v in
             if v && !blank {
               let text = decimalText(n, places)
@@ -256,13 +259,16 @@ struct LoanPayment: View {
   var body: some View {
     let bill = bills.first { $0.id == debt.bill }
     if !bills.isEmpty {
-      LabeledContent("Paid by") {
-        Picker("Paid by", selection: Binding(get: { bill?.id }, set: choose)) {
-          Text("An amount I enter").tag(nil as UUID?)
-          ForEach(bills) {
-            Text("\($0.rule.name) · \((-$0.rule.monthlyAmount).usd)").tag(Optional($0.id))
-          }
-        }.labelsHidden().pickerStyle(.menu)
+      let own = "An amount I enter"
+      // The amount is on the next line.
+      LongPicker(
+        title: "Paid by", answer: bill?.rule.name ?? own,
+        selection: Binding(get: { bill?.id }, set: choose)
+      ) {
+        Text(own).tag(nil as UUID?)
+        ForEach(bills) {
+          Text("\($0.rule.name) · \((-$0.rule.monthlyAmount).usd)").tag(Optional($0.id))
+        }
       }
     }
     if bill != nil {
@@ -743,8 +749,8 @@ extension Workspace {
                 : "Add the property value"
             ),
             (
-              (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Monthly payment",
-              "Principal and interest"
+              (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Principal and interest",
+              "Each month"
             ),
             (total.usd, "Total interest", "\(rows.count) payments left"),
             warning: h.value > 0 && h.equity < 0)
@@ -887,7 +893,9 @@ extension Workspace {
   // How Emergency fund counts the payment.
   private func paymentNote(_ h: Home) -> String {
     switch finances.mortgageBill(p) {
-    case .paid: "One of your bills pays this, so Emergency fund counts it once."
+    case .paid:
+      "One of your bills pays this, so Emergency fund counts it once."
+        + (h.ready && h.loan.payment > h.payment ? " It can include taxes and insurance." : "")
     case .unsure where h.loan.payment > 0 || h.ready:
       "One of your bills may already pay this. Choose it here or on Emergency fund."
     default:
