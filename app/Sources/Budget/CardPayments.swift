@@ -29,15 +29,17 @@ struct CardPaymentsEditor: View {
       }.padding(20)
       PaperForm {
         Section {
-          Picker("Card", selection: $card) {
-            ForEach(model.cards) { Text(model.shortCardName($0)).tag($0) }
+          LabeledContent("Card") {
+            NamePicker("Card", selection: $card, shows: model.shortCardName(card)) {
+              ForEach(model.cards) { Text(model.shortCardName($0)).tag($0) }
+            }.labelsHidden()
           }
           if !model.isDemo {
             HStack {
               CardNameButton(plan: $model, existing: card)
               Spacer()
               CardNameButton(plan: $model) { card = $0 }
-            }.buttonStyle(.borderless)
+            }.buttonStyle(.quiet)
           }
           LabeledContent("Posted balance", value: model.posted(card).usd)
           LabeledContent("Pending", value: model.pending(card).usd)
@@ -179,9 +181,8 @@ struct CardNameButton: View {
         TextField("Card name", text: $name).textFieldStyle(.paper)
         Text("Choose a unique name up to 64 characters. “Checking” is reserved.")
           .font(.callout).foregroundStyle(Color.subtle)
-        HStack {
+        ButtonRow(.edges) {
           Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
-          Spacer()
           Button("Save") {
             guard let id = plan.saveCard(existing, name: name) else { return }
             saved(id)

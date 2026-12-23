@@ -30,7 +30,7 @@ struct BankPanel: View {
         Text("Last refresh \(date.formatted(date: .abbreviated, time: .shortened))")
           .font(.callout).foregroundStyle(Color.subtle)
       }
-      HStack {
+      ButtonRow {
         if connection.busy {
           ProgressView().controlSize(.small)
           Text("Updating…")
@@ -38,7 +38,7 @@ struct BankPanel: View {
           Button("Refresh", systemImage: "arrow.clockwise") {
             connection.refresh(plan: $plan, notice: $notice)
           }.buttonStyle(.primary)
-          Button("Manage accounts") { open(.bridge) }.buttonStyle(.bordered)
+          Button("Manage accounts") { open(.bridge) }.buttonStyle(.secondary)
         } else {
           Button(
             feed.needsToken ? "Manage access" : feed.linked ? "Choose accounts" : "Connect accounts"
@@ -49,9 +49,9 @@ struct BankPanel: View {
       }
       Button(reading ? "Reading file…" : "Import Apple Card CSV", systemImage: "doc.badge.plus") {
         filePicker = true
-      }.disabled(reading || connection.busy).font(.callout).buttonStyle(.borderless)
+      }.disabled(reading || connection.busy).font(.callout).buttonStyle(.quiet)
       Button("Card payments", systemImage: "creditcard") { open(.cardPayments()) }
-        .font(.callout).buttonStyle(.borderless)
+        .font(.callout).buttonStyle(.quiet)
     }
     .fileImporter(isPresented: $filePicker, allowedContentTypes: [.commaSeparatedText, .plainText])
     { result in
@@ -108,7 +108,7 @@ private struct BankStatementPreview: View {
       )
       .font(.callout)
       HStack {
-        Picker("Import to", selection: $card) {
+        NamePicker("Import to", selection: $card, shows: card.map(plan.cardName) ?? "Choose a card") {
           Text("Choose a card").tag(Card?.none)
           ForEach(plan.cards) { id in Text(plan.cardName(id)).tag(Optional(id)) }
         }
@@ -133,9 +133,8 @@ private struct BankStatementPreview: View {
           }
         }
       }
-      HStack {
+      ButtonRow(.edges) {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
         Button("Import \(rows.count)") {
           guard let card else { return }
           var next = plan
@@ -226,25 +225,25 @@ struct BankReview: View {
       if !row.payment && (row.amount < 0 || !row.pending) {
         ForEach(matches) { charge in
           let title = row.amount > 0 && charge.amount > 0 ? "Refund" : "Link"
-          Button("\(title) \(charge.name) · \(charge.purchaseDate.brief) · \(charge.amount.usd)") {
-            resolve(.link(charge.id))
-          }.buttonStyle(.bordered)
+          PickButton(
+            title, charge.name, detail: "\(charge.purchaseDate.brief) · \(charge.amount.usd)"
+          ) { resolve(.link(charge.id)) }
         }
       }
       if row.amount > 0 && !row.pending, case .card(let card) = record.destination {
         ForEach(plan.payments.filter { $0.card == card && $0.amount == row.amount }) { payment in
-          Button("Link payment · \(payment.date.brief) · \(payment.amount.usd)") {
+          PickButton("Link", "Payment", detail: "\(payment.date.brief) · \(payment.amount.usd)") {
             resolve(.payment(payment.id))
-          }.buttonStyle(.bordered)
+          }
         }
-        Button("Record card payment") { resolve(.payment(nil)) }.buttonStyle(.bordered)
+        Button("Record card payment") { resolve(.payment(nil)) }.buttonStyle(.secondary)
       }
       if !row.payment && (row.amount < 0 || !row.pending) {
         let title =
           row.amount < 0 ? (matches.isEmpty ? "Add purchase" : "Add separately") : "Record credit"
         Button(title) { resolve(.add) }.buttonStyle(.primary)
       }
-      Button("Skip this entry") { resolve(.ignore) }.buttonStyle(.borderless)
+      Button("Skip this entry") { resolve(.ignore) }.buttonStyle(.quiet)
       if let reason { Text(reason).foregroundStyle(Color.coral) }
     }.folio().onAppear {
       guard reserve == nil && row.amount < 0 else { return }

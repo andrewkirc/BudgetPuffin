@@ -128,7 +128,7 @@ struct EditFooter: View {
   @Environment(\.dismiss) var dismiss
   @State var confirm = false
   var body: some View {
-    HStack {
+    ButtonRow(exists ? .edges : .trailing) {
       if exists {
         // iPad shows the question and explanation only when both are asked for.
         Button("\(action)…", role: .destructive) { confirm = true }
@@ -140,8 +140,9 @@ struct EditFooter: View {
           } message: {
             Text(explanation)
           }
+          // In a stack, Save and Cancel come before it.
+          .layoutPriority(-1)
       }
-      Spacer()
       Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
       Button("Save") {
         save()
@@ -219,8 +220,11 @@ struct DebtEditor: View {
         TextField("Account name", text: $d.name)
         if people.count > 1 {
           LabeledContent("Owner") {
-            Picker("Owner", selection: $d.owner) { ForEach(people) { Text($0.name).tag($0.id) } }
-              .labelsHidden().pickerStyle(.menu)
+            NamePicker(
+              "Owner", selection: $d.owner, shows: people.first { $0.id == d.owner }?.name ?? ""
+            ) {
+              ForEach(people) { Text($0.name).tag($0.id) }
+            }.labelsHidden()
           }
         }
         if fromBank {
@@ -228,7 +232,7 @@ struct DebtEditor: View {
           if let note = bankNote(d, plan.feed, from: plan.feed.origin(of: d.bankAccount)) {
             small(note)
           }
-          Button("Stop updating from the bank") { d.stopBankUpdates() }.buttonStyle(.borderless)
+          Button("Stop updating from the bank") { d.stopBankUpdates() }.buttonStyle(.quiet)
         } else {
           Input("Outstanding ($)", $d.amount)
           if let note = bankNote(d, plan.feed) { small(note) }
@@ -246,7 +250,7 @@ struct DebtEditor: View {
           save()
           f.makeHomeLoan(d.id)
           dismiss()
-        }.buttonStyle(.borderless)
+        }.buttonStyle(.quiet)
       }
     }
   }
@@ -257,7 +261,7 @@ struct DebtEditor: View {
     let bill = bills.first { $0.id == d.bill }
     if !bills.isEmpty {
       LabeledContent("Paid by") {
-        Picker(
+        NamePicker(
           "Paid by",
           selection: Binding(
             get: { bill?.id },
@@ -266,13 +270,13 @@ struct DebtEditor: View {
               if let next = bills.first(where: { $0.id == id }) {
                 d.payment = -next.rule.monthlyAmount
               }
-            })
+            }), shows: bill?.rule.name ?? "An amount I enter"
         ) {
           Text("An amount I enter").tag(nil as UUID?)
           ForEach(bills) {
             Text("\($0.rule.name) · \((-$0.rule.monthlyAmount).usd)").tag(Optional($0.id))
           }
-        }.labelsHidden().pickerStyle(.menu)
+        }.labelsHidden()
       }
     }
     if bill != nil {
@@ -346,10 +350,10 @@ extension Workspace {
       }
       Spacer()
       if !p.isSolo {
-        Picker("View", selection: $owner) {
+        NamePicker("View", selection: $owner, shows: owner.map(person) ?? "Everyone") {
           Text("Everyone").tag(nil as Int?)
           ForEach(p.members) { Text($0.name).tag(Optional($0.id)) }
-        }.pickerStyle(.menu).labelsHidden()
+        }.labelsHidden()
           .frame(maxWidth: compact ? 155 : 220, alignment: .trailing)
       }
     }
@@ -400,7 +404,7 @@ extension Workspace {
       hint(
         "Cards you pay in full aren’t included. You have \(plural(cards.count, "card")) with \(cards.reduce(0) { $0 + p.posted($1) }.usd)."
       )
-      Menu("Include a card that carries a balance") {
+      Menu("Include a card balance") {
         ForEach(cards) { card in
           Button("\(p.cardName(card)) · \(p.posted(card).usd)") {
             finances.carriedCards = (finances.carriedCards ?? []).union([card])
@@ -564,8 +568,11 @@ extension Workspace {
             + " without income."
         ) {
           if owner ?? 0 == 0 && monthly > 0 {
-            Button("Use my recurring bills · \(monthly.wholeUSD) a month") { useBills(monthly) }
-              .buttonStyle(.primary)
+            Button {
+              useBills(monthly)
+            } label: {
+              ShortName("Use my bills · \(monthly.wholeUSD)")
+            }.buttonStyle(.primary)
           }
         }
       } else {
@@ -626,8 +633,11 @@ extension Workspace {
           Input("Monthly essentials ($)", b.bills)
           if m.id == 0 && monthly > 0 {
             if b.wrappedValue.bills != monthly && safety.bills > 0 {
-              Button("Use my recurring bills · \(monthly.wholeUSD)") { useBills(monthly) }
-                .buttonStyle(.borderless)
+              Button {
+                useBills(monthly)
+              } label: {
+                ShortName("Use my bills · \(monthly.wholeUSD)")
+              }.buttonStyle(.quiet)
             }
             billList(bills)
           }
@@ -776,11 +786,12 @@ extension Workspace {
           WealthPair {
             Input("Share for \(person(0)) (%)", $finances.ownership, 0, 0...100)
             LabeledContent("Other \(100 - finances.ownership)%") {
-              Picker(
-                "Co-owner", selection: Binding(get: { partner }, set: { finances.coOwner = $0 })
+              NamePicker(
+                "Co-owner", selection: Binding(get: { partner }, set: { finances.coOwner = $0 }),
+                shows: person(partner)
               ) {
                 ForEach(p.members.filter { $0.id != 0 }) { Text($0.name).tag($0.id) }
-              }.labelsHidden().pickerStyle(.menu)
+              }.labelsHidden()
             }
           }
         }
@@ -902,8 +913,10 @@ extension Workspace {
               edit = .account(Account(name: "", owner: owner ?? 0, kind: .retirement))
             }.buttonStyle(.primary)
             if scope == .retirement && otherInvestments > 0 {
-              Button("Use my other investments · \(otherInvestments.wholeUSD)") {
+              Button {
                 change("Other investments included.") { finances.otherInvestments = true }
+              } label: {
+                ShortName("Use my investments · \(otherInvestments.wholeUSD)")
               }
             }
           }

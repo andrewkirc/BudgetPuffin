@@ -189,7 +189,7 @@ import Foundation
       link(&m, balance: posted ? 198_000 : 200_000)
       if posted { post(&m, "z", -2_000) }
       precondition(m.automaticBudget!.spending == 2_000)
-      // "Already out of my bank balance" has nothing left to wait for.
+      // "Already out of my bank" has nothing left to wait for.
       precondition(waiting(m) == (method == .checking && !posted ? [-2_000] : []))
       let before = m.automaticBudget
       m.unlinkBank()

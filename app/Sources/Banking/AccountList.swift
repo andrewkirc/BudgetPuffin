@@ -53,7 +53,7 @@ struct AccountList: View {
           VStack(alignment: .leading, spacing: 20) {
             Button(action: back) {
               Label("Back", systemImage: "chevron.left").tappable()
-            }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
+            }.buttonStyle(.quiet).keyboardShortcut(.cancelAction)
             if feed.accounts.isEmpty {
               empty
             } else {
@@ -178,7 +178,7 @@ struct AccountList: View {
       if left > 1 {
         Divider()
         Button("Skip the other \(left)") { model.skipRemaining() }
-          .buttonStyle(.borderless).frame(minHeight: 44)
+          .buttonStyle(.quiet).frame(minHeight: 44)
           .accessibilityHint("Leaves them out. You can change each one.")
       }
     }
@@ -192,15 +192,14 @@ struct AccountList: View {
           ?? "We can’t tell from its name\(model.activity == nil ? "" : " or activity")."
       )
         .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
-      Wrap {
+      ButtonRow {
         if let hint = model.hint(for: account) {
           Button("Use \(title(hint))") { model.choose(hint, for: account) }
-            .buttonStyle(.bordered)
+            .buttonStyle(.secondary)
         }
-        Menu(model.hint(for: account) == nil ? "Choose a type" : "Something else") {
+        MenuButton(model.hint(for: account) == nil ? "Choose a type" : "Something else") {
           types(account)
         }
-        .menuStyle(.button).buttonStyle(.bordered).fixedSize()
         .accessibilityLabel("Choose a type for \(account.label)")
         .focused($keyboardRow, equals: account.id)
         .accessibilityFocused($focusedRow, equals: account.id)
@@ -257,7 +256,7 @@ struct AccountList: View {
               ? account.issue ?? "Try refreshing later." : "Only USD accounts are supported."
           ).font(.subheadline).foregroundStyle(Color.subtle)
           if (model.choices[account.id] ?? .skip) != .skip {
-            Button("Skip it") { model.choose(.skip, for: account) }.buttonStyle(.bordered)
+            Button("Skip it") { model.choose(.skip, for: account) }.buttonStyle(.secondary)
               .accessibilityLabel("Skip \(account.label)")
               .focused($keyboardRow, equals: account.id)
               .accessibilityFocused($focusedRow, equals: account.id)
@@ -337,15 +336,18 @@ struct AccountList: View {
     // A card can already be in the budget, entered by hand or from an earlier connection.
     let cards = model.availableCards
     if role == .newCard && !cards.isEmpty {
-      Picker(
+      let choice = model.choices[account.id] ?? .newCard
+      NamePicker(
         "Same card as",
         selection: Binding(
           get: { model.choices[account.id] ?? .newCard },
-          set: { model.choose($0, for: account) })
+          set: { model.choose($0, for: account) }),
+        shows: cards.first { BankUse.card($0) == choice }.map(model.draft.cardName)
+          ?? "None, it’s a new card"
       ) {
         Text("None, it’s a new card").tag(BankUse.newCard)
         ForEach(cards) { Text(model.draft.cardName($0)).tag(BankUse.card($0)) }
-      }.pickerStyle(.menu)
+      }
     }
   }
 
@@ -393,7 +395,7 @@ struct AccountList: View {
           }
         }
         Link(destination: SimpleFIN.manage) {
-          actionLabel("Manage access in SimpleFIN", "arrow.up.right.square")
+          actionLabel("Manage in SimpleFIN", "arrow.up.right.square")
         }
         if !updating {
           Divider()
@@ -436,14 +438,14 @@ struct AccountList: View {
       } else if feed.needsToken && connection != nil {
         message(BankFailure.revoked.localizedDescription, problem: true)
         Button("Disconnect this device", role: .destructive) { disconnecting = true }
-          .buttonStyle(.bordered)
+          .buttonStyle(.secondary)
       } else {
         if let problem = model.problem ?? feed.issue { message(problem, problem: true) }
         if left > 0 {
           HStack {
             Text("\(plural(left, "account")) left").fontWeight(.semibold)
             Spacer()
-            Button("Show") { jump = model.unresolved.first?.id }.buttonStyle(.bordered)
+            Button("Show") { jump = model.unresolved.first?.id }.buttonStyle(.secondary)
               .accessibilityLabel("Show the next account that needs an answer")
           }.frame(minHeight: 44)
         } else if let issue = model.selectionIssue {
@@ -452,7 +454,7 @@ struct AccountList: View {
             Button("Show the account") {
               if quiet.contains(where: { $0.id == id }) { showQuiet = true }
               jump = id
-            }.buttonStyle(.bordered)
+            }.buttonStyle(.secondary)
           }
         } else {
           let checking = model.checkingTotal
@@ -463,10 +465,10 @@ struct AccountList: View {
           }
           Button(action: next) {
             Text(model.existing ? "Save and check for payments" : "Find income and bills")
-              .fontWeight(.semibold).frame(maxWidth: .infinity)
-          }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
+              .fontWeight(.semibold)
+          }.buttonStyle(.primary).fullWidth().keyboardShortcut(.defaultAction)
           if model.canSaveTypes {
-            Button("Save without checking", action: saveOnly).buttonStyle(.borderless)
+            Button("Save without checking", action: saveOnly).buttonStyle(.quiet)
               .frame(minHeight: 44)
           }
         }

@@ -155,12 +155,12 @@ struct PaymentReview: View {
           if item.id != waiting.first?.id { Divider().padding(.vertical, 12) }
           VStack(alignment: .leading, spacing: 10) {
             row(item)
-            Wrap {
+            ButtonRow {
               Button { settle(item, included: true) } label: { choice("Include") }
                 .accessibilityLabel("Include \(item.name)")
               Button { settle(item, included: false) } label: { choice("Leave out") }
                 .accessibilityLabel("Leave out \(item.name)")
-            }.buttonStyle(.bordered).padding(.leading, type.isAccessibilitySize ? 0 : 44)
+            }.buttonStyle(.secondary).padding(.leading, type.isAccessibilitySize ? 0 : 44)
           }
         }
       }.folio()

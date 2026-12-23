@@ -62,11 +62,11 @@ struct LedgerEditor: View {
     WealthSheet(title: exists ? "Event details" : "New event", footer: footer) {
       TextField("Event name", text: $l.name, prompt: Text("Lake weekend, kitchen remodel"))
       LabeledContent("Type") {
-        Picker("Type", selection: $l.kind) {
+        NamePicker("Type", selection: $l.kind, shows: l.kind.rawValue) {
           ForEach(EventKind.allCases, id: \.self) { kind in
             Label(kind.rawValue, systemImage: kind.icon).tag(kind)
           }
-        }.labelsHidden().pickerStyle(.menu)
+        }.labelsHidden()
       }
       Input("Budget ($) · optional", $l.budget)
       if l.kind == .wedding { Input("Guest count", $l.guests, 0, 0...9999) }
@@ -165,8 +165,9 @@ struct EntryEditor: View {
 
   private func memberPicker(_ title: String, _ id: Binding<Int>) -> some View {
     LabeledContent(title) {
-      Picker(title, selection: id) { ForEach(l.people) { Text(names.person($0.id)).tag($0.id) } }
-        .labelsHidden().pickerStyle(.menu)
+      NamePicker(title, selection: id, shows: names.person(id.wrappedValue)) {
+        ForEach(l.people) { Text(names.person($0.id)).tag($0.id) }
+      }.labelsHidden()
     }
   }
 
@@ -237,9 +238,9 @@ struct EntryEditor: View {
       save: { l.save(e) })
     WealthSheet(title: l.name, footer: footer) {
       LabeledContent("Type") {
-        Picker("Type", selection: $e.kind) {
+        NamePicker("Type", selection: $e.kind, shows: e.kind.rawValue) {
           ForEach(EntryKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.pickerStyle(.menu).labelsHidden()
+        }.labelsHidden()
       }
       TextField("Description", text: $e.name)
       DatePicker(
@@ -330,7 +331,7 @@ extension Workspace {
             .foregroundStyle((position ?? 0).tabColor).lineLimit(2).minimumScaleFactor(0.7)
         }
       }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-      Wrap(spacing: 10) {
+      ButtonRow {
         if position == nil {
           Button("Choose yourself", systemImage: "person.crop.circle") { edit = .ledger(stored) }
             .buttonStyle(.primary)
@@ -338,17 +339,17 @@ extension Workspace {
           Button("Add expense", systemImage: "plus") { splitExpense(in: stored) }
             .buttonStyle(.primary)
         }
-        Menu("Add other", systemImage: "ellipsis.circle") {
+        MenuButton("Add other", systemImage: "ellipsis.circle") {
           Button("Planned cost", systemImage: "calendar") { newEntry(.estimate, in: stored) }
           Button("Refund", systemImage: "arrow.uturn.left") { newEntry(.refund, in: stored) }
           Button("Payment between others", systemImage: "arrow.left.arrow.right") {
             newEntry(.transfer, in: stored)
           }
-        }.fixedSize()
+        }
         Button("Details", systemImage: "slider.horizontal.3") { edit = .ledger(stored) }
         Button("Use again", systemImage: "doc.on.doc") { edit = .ledger(stored.reuse()) }
           .help("Copy the people and budget without the costs")
-      }.buttonStyle(.bordered).controlSize(.large)
+      }.buttonStyle(.secondary).controlSize(.large)
     }.folio()
   }
 
@@ -427,7 +428,7 @@ extension Workspace {
         .accessibilityHint("Opens \(e.name)")
       if own && e.kind == .estimate && e.included && you != nil {
         Button("Mark paid") { edit = .expense(ExpenseDraft(p, paying: e, in: stored)) }
-          .buttonStyle(.bordered).accessibilityLabel("Mark \(e.name) paid")
+          .buttonStyle(.secondary).accessibilityLabel("Mark \(e.name) paid")
       }
     }
   }
@@ -467,7 +468,7 @@ extension Workspace {
               payment.date = p.today
               payment.name = "Payment"
               edit = .entry(stored.id, payment)
-            }.buttonStyle(.bordered)
+            }.buttonStyle(.secondary)
           }
         }
       }
@@ -502,7 +503,7 @@ extension Workspace {
       hint("On \(cleared.date.brief) you evened out what your tabs still showed. No money moved.")
       Button("Open those amounts again") {
         change("Those amounts are open again.") { p.removeSettlement(cleared.id) }
-      }.buttonStyle(.bordered)
+      }.buttonStyle(.secondary)
     }
   }
 }

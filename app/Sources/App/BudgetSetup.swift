@@ -101,7 +101,7 @@ struct BudgetSetup: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         Button("Back", systemImage: "chevron.left") { leave() }
-          .buttonStyle(.borderless).keyboardShortcut(.cancelAction)
+          .buttonStyle(.quiet).keyboardShortcut(.cancelAction)
         // While typing on a phone, the picture would push Back off the screen.
         if !typingOnPhone {
           Coast().frame(height: 128).background(Color.tide)
@@ -128,13 +128,13 @@ struct BudgetSetup: View {
           Text("Enter a dollar amount such as 1250.50.").font(.callout).foregroundStyle(Color.coral)
         }
         Button(action: prepareManualReview) {
-          Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
-        }.buttonStyle(.primary).controlSize(.large)
+          Text("Add income and bills").frame(minHeight: 32)
+        }.buttonStyle(.primary).fullWidth().controlSize(.large)
           .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
         Button(pending.exists ? "Continue bank setup" : "Connect my banks instead") {
           draft = original
           path = .banks
-        }.buttonStyle(.borderless)
+        }.buttonStyle(.quiet)
       }.frame(maxWidth: 440).padding(24).frame(maxWidth: .infinity)
     }.defaultScrollAnchor(.center, for: .alignment).scrollDismissesKeyboard(.interactively)
   }

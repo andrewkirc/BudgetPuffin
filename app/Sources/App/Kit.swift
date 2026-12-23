@@ -137,7 +137,7 @@ struct PuffinEmptyState<Actions: View>: View {
         .accessibilityAddTraits(.isHeader)
       Text(message).foregroundStyle(Color.subtle).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 430)
-      actions().controlSize(.large)
+      actions().controlSize(.large).oneLine().frame(maxWidth: 430)
     }.padding(.vertical, 18).frame(maxWidth: .infinity).folio()
   }
 }
@@ -221,18 +221,86 @@ struct Chip: View {
   }
 }
 
+// One thing to pick from a few, such as a purchase from the bank. It's a row, so a long name
+// may wrap. The short word at the end says what picking it does.
+struct PickButton: View {
+  let verb: String
+  let name: String
+  let detail: String
+  let action: () -> Void
+
+  init(_ verb: String, _ name: String, detail: String, action: @escaping () -> Void) {
+    self.verb = verb
+    self.name = name
+    self.detail = detail
+    self.action = action
+  }
+
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(name).fontWeight(.medium).foregroundStyle(Color.primary)
+          Text(detail).font(.callout).monospacedDigit().foregroundStyle(Color.subtle)
+        }.fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        Text(verb).fontWeight(.semibold).foregroundStyle(Color.inkAccent).lineLimit(1).fixedSize()
+      }.multilineTextAlignment(.leading).padding(.horizontal, 14).padding(.vertical, 9)
+        .frame(minHeight: 44).background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+    }.buttonStyle(.plain).accessibilityElement(children: .ignore)
+      .accessibilityAddTraits(.isButton).accessibilityLabel("\(verb) \(name), \(detail)")
+  }
+}
+
+// Puts a few choices across the whole width and shares out the spare room evenly, so a long
+// one isn't squeezed to match a short one.
+struct EvenRow: Layout {
+  var spacing: CGFloat = 0
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    let natural = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, sizes.count - 1))
+    let room = proposal.width.map { $0.isFinite ? $0 : natural } ?? natural
+    return CGSize(width: room, height: sizes.map(\.height).max() ?? 0)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+    let used = widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1))
+    let extra = (bounds.width - used) / CGFloat(max(1, widths.count))
+    var x = bounds.minX
+    for (view, width) in zip(subviews, widths) {
+      view.place(
+        at: CGPoint(x: x, y: bounds.minY),
+        proposal: ProposedViewSize(width: max(0, width + extra), height: bounds.height))
+      x += width + extra + spacing
+    }
+  }
+}
+
 // Lines up chips and moves to the next row when one doesn't fit. Use ButtonRow for buttons.
 struct Wrap: Layout {
   var spacing: CGFloat = 8
 
-  private func rows(_ width: CGFloat, _ subviews: Subviews) -> [(CGPoint, CGSize)] {
+  private struct Spot {
+    var point: CGPoint
+    var size: CGSize
+    var proposal: ProposedViewSize
+  }
+
+  private func spots(_ width: CGFloat, _ subviews: Subviews) -> [Spot] {
     var point = CGPoint.zero
     var height: CGFloat = 0
     return subviews.map { view in
       var size = view.sizeThatFits(.unspecified)
+      var proposal = ProposedViewSize.unspecified
       // One that's wider than the whole row still gets a row of its own.
       if size.width > width {
-        size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+        proposal = ProposedViewSize(width: width, height: nil)
+        size = view.sizeThatFits(proposal)
         size.width = min(size.width, width)
       }
       if point.x > 0 && point.x + size.width > width {
@@ -243,25 +311,24 @@ struct Wrap: Layout {
         point.x += size.width + spacing
         height = max(height, size.height)
       }
-      return (point, size)
+      return Spot(point: point, size: size, proposal: proposal)
     }
   }
 
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let width = proposal.width ?? .infinity
-    let places = rows(width, subviews)
+    let spots = spots(proposal.width ?? .infinity, subviews)
     return CGSize(
-      width: proposal.width ?? places.map { $0.0.x + $0.1.width }.max() ?? 0,
-      height: places.map { $0.0.y + $0.1.height }.max() ?? 0)
+      width: proposal.width ?? spots.map { $0.point.x + $0.size.width }.max() ?? 0,
+      height: spots.map { $0.point.y + $0.size.height }.max() ?? 0)
   }
 
   func placeSubviews(
     in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
   ) {
-    for (view, place) in zip(subviews, rows(bounds.width, subviews)) {
+    for (view, spot) in zip(subviews, spots(bounds.width, subviews)) {
       view.place(
-        at: CGPoint(x: bounds.minX + place.0.x, y: bounds.minY + place.0.y),
-        proposal: ProposedViewSize(place.1))
+        at: CGPoint(x: bounds.minX + spot.point.x, y: bounds.minY + spot.point.y),
+        proposal: spot.proposal)
     }
   }
 }

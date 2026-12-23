@@ -40,9 +40,8 @@ struct AddPersonForm: View {
       .font(.callout).foregroundStyle(taken ? Color.coral : Color.subtle)
       .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
-      HStack {
+      ButtonRow(.edges) {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
         Button("Add", action: save).buttonStyle(.primary)
           .keyboardShortcut(.defaultAction).disabled(clean.isEmpty || taken)
       }.controlSize(.large)

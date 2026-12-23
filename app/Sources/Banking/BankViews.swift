@@ -147,26 +147,22 @@ private struct ActivityJournal: View {
       }
       Text("Import purchases from your bank").font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
-      HStack {
-        Button("Connect") { open(.bankSetup) }.buttonStyle(.bordered).fixedSize()
+      ButtonRow {
+        Button("Connect") { open(.bankSetup) }.buttonStyle(.secondary)
         Button {
           hidBankRow = true
         } label: {
           Label("Hide the bank offer", systemImage: "xmark").labelStyle(.iconOnly).tappable()
         }.buttonStyle(.plain)
-      }
+      }.fixedSize()
     }.padding(.horizontal, 14).padding(.vertical, 8)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
   }
 
   private var demoRow: some View {
-    let layout =
-      type.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-      : AnyLayout(HStackLayout(spacing: 12))
-    return layout {
+    SideAction {
       Text(nextUpdate).font(.callout).foregroundStyle(Color.subtle)
-        .frame(maxWidth: .infinity, alignment: .leading)
+    } action: {
       Button("Simulate update", systemImage: "arrow.clockwise") { refresh() }
         .buttonStyle(.primary).disabled(bank.review != nil)
     }.padding(.horizontal, 14).padding(.vertical, 10)
@@ -206,15 +202,15 @@ private struct ActivityJournal: View {
           .foregroundStyle(Color.subtle)
       }
       if bank.connection == .linked && bank.expired == nil {
-        Button("Manage connection") { managing = true }.buttonStyle(.bordered)
+        Button("Manage connection") { managing = true }.buttonStyle(.secondary)
       } else {
         Button(bank.connection == .preview ? "Connect accounts" : "Reconnect accounts") {
           managing = true
         }.buttonStyle(.primary).controlSize(.large)
       }
-      Button("Import sample Apple Card statement", systemImage: "doc.badge.plus") {
+      Button("Import sample statement", systemImage: "doc.badge.plus") {
         notice = bank.importApple()
-      }.font(.callout).buttonStyle(.borderless).disabled(bank.review != nil)
+      }.font(.callout).buttonStyle(.quiet).disabled(bank.review != nil)
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -230,14 +226,11 @@ private struct ActivityJournal: View {
 
   private var transactions: some View {
     LazyVStack(alignment: .leading, spacing: 10) {
-      let header =
-        type.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-        : AnyLayout(HStackLayout())
-      header {
+      HeadingRow {
         Text("Purchases").font(.editorial(23)).accessibilityAddTraits(.isHeader)
-        if !type.isAccessibilitySize { Spacer() }
-        Button("Add purchase", systemImage: "plus") { add() }.buttonStyle(.bordered)
+      } action: {
+        Button("Add purchase", systemImage: "plus") { add() }.buttonStyle(.secondary)
+          .help("Add purchase")
       }
       let checking = plan.checkingRows(matching: query)
       if !plan.charges.isEmpty || !plan.feed.checkingTransactions.isEmpty || !query.isEmpty {
@@ -253,10 +246,15 @@ private struct ActivityJournal: View {
           }
         }.padding(.horizontal, 12).frame(minHeight: 44)
           .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
-        Picker("Paid with", selection: $filter) {
+        NamePicker(
+          "Paid with", selection: $filter, shows: filter.map(plan.shortCardName) ?? "All purchases"
+        ) {
           Text("All purchases").tag(Card?.none)
           ForEach(plan.usedSources) { Text(plan.shortCardName($0)).tag(Optional($0)) }
-        }.fixedSize()
+        }
+        #if os(macOS)
+          .fixedSize()
+        #endif
       }
       if entries.isEmpty && checking.isEmpty {
         Text(
@@ -484,8 +482,8 @@ private struct ActivityJournal: View {
           }.font(.callout).monospacedDigit()
         }
         if plan.isDemo && bank.expired == card {
-          Button("Reconnect \(plan.cardName(card))") { managing = true }.foregroundStyle(
-            Color.coral)
+          Button("Reconnect") { managing = true }.foregroundStyle(Color.coral)
+            .accessibilityLabel("Reconnect \(plan.cardName(card))")
         }
       }
     }
@@ -598,9 +596,8 @@ private struct ConnectionSheet: View {
         }.padding(.horizontal, 20).padding(.bottom, 20)
       }
       Divider()
-      HStack {
+      ButtonRow(.edges) {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
         if bank.connection != .linked || bank.expired != nil {
           Button(bank.connection == .preview ? "Connect demo" : "Reconnect") {
             bank.connect()
@@ -646,19 +643,16 @@ private struct ImportReview: View {
             ? "Already entered this dinner? Link it to keep the current amount and split."
             : "Already entered this purchase? Link it to update the total and keep its split.")
         ForEach(matches) { entry in
-          Button {
-            notice = bank.accept(&plan, matching: entry.id, useReserve: useReserve)
-          } label: {
-            Text("Link \(entry.name) · \(entry.purchaseDate.brief) · \(entry.amount.usd)")
-          }.buttonStyle(.bordered)
+          PickButton(
+            "Link", entry.name, detail: "\(entry.purchaseDate.brief) · \(entry.amount.usd)"
+          ) { notice = bank.accept(&plan, matching: entry.id, useReserve: useReserve) }
         }
       }
-      HStack {
+      ButtonRow(.edges) {
         Button("Cancel") {
           bank.cancelReview()
           notice = "No changes made."
         }
-        Spacer()
         Button(matches.isEmpty ? "Add purchase" : "Add separately") {
           notice = bank.accept(&plan, useReserve: useReserve)
         }.buttonStyle(.primary)
@@ -780,9 +774,8 @@ struct ChargeForm: View {
           Text(missing).font(.callout).foregroundStyle(Color.subtle)
             .fixedSize(horizontal: false, vertical: true)
         }
-        HStack {
+        ButtonRow(.edges) {
           Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-          Spacer()
           Button(hold && !charge.pending ? "Save as final" : "Save") {
             if duplicate != nil { saveDuplicate = true } else { save() }
           }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
@@ -873,7 +866,7 @@ struct ChargeForm: View {
     if model.isSolo, charge.source != nil, let saved = current, model.canSplit(saved) {
       Button("Split with someone", systemImage: "person.2") {
         split(ExpenseDraft(model, splitting: saved))
-      }.buttonStyle(.bordered).controlSize(.large)
+      }.buttonStyle(.secondary).controlSize(.large)
     }
     if hasMore {
       DisclosureGroup(isExpanded: $more) {
@@ -897,9 +890,9 @@ struct ChargeForm: View {
         if !allCards && model.cards.count > cards.count {
           Button("More (\(model.cards.count - cards.count))", systemImage: "ellipsis") {
             allCards = true
-          }.buttonStyle(.borderless).frame(minHeight: 44)
+          }.buttonStyle(.quiet).frame(minHeight: 44)
         } else if !model.isDemo {
-          CardNameButton(plan: $model) { charge.card = $0 }.buttonStyle(.borderless)
+          CardNameButton(plan: $model) { charge.card = $0 }.buttonStyle(.quiet)
             .frame(minHeight: 44)
         }
       }
@@ -964,7 +957,12 @@ struct ChargeForm: View {
       }
       if showsPlan {
         LabeledContent("Planned purchase") {
-          Picker("Planned purchase", selection: $charge.match) {
+          NamePicker(
+            "Planned purchase", selection: $charge.match,
+            shows: charge.match == nil
+              ? "Not planned"
+              : model.bookings.first { $0.key == charge.match }?.name ?? "Keep original match"
+          ) {
             Text("Not planned").tag(String?.none)
             if let key = current?.match {
               Text("Keep original match").tag(Optional(key))
@@ -1078,14 +1076,14 @@ struct BankEntryPicker: View {
     if charge.card == .checking && charge.source == nil && !choices.isEmpty {
       VStack(alignment: .leading, spacing: 6) {
         LabeledContent("In your bank as") {
-          Picker(
+          NamePicker(
             "In your bank as",
             selection: Binding(
               get: { choices.contains { $0.id == charge.bankEntry } ? charge.bankEntry ?? "" : "" },
               set: { id in
                 charge.bankEntry = id
                 if let row = choices.first(where: { $0.id == id }) { amount = raw(-row.amount) }
-              })
+              }), shows: choices.first { $0.id == charge.bankEntry }?.title ?? "Not there yet"
           ) {
             Text("Not there yet").tag("")
             ForEach(choices) { row in

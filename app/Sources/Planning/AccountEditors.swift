@@ -96,9 +96,9 @@ struct AccountEditor: View {
       TextField("Name", text: $a.name, prompt: Text("Such as Rainy day fund"))
         .accessibilityLabel("Account name")
       LabeledContent("Type") {
-        Picker("Type", selection: $a.kind) {
+        NamePicker("Type", selection: $a.kind, shows: a.kind.title) {
           ForEach(AssetKind.allCases, id: \.self) { Text($0.title).tag($0) }
-        }.labelsHidden().pickerStyle(.menu)
+        }.labelsHidden()
       }
       if fromBank {
         LabeledContent("Balance", value: a.balance.usd).monospacedDigit().font(.headline)
@@ -109,7 +109,7 @@ struct AccountEditor: View {
           // Only the draft changes here. Saving it also stops the bank adding it again.
           a.stopBankUpdates()
           balance = raw(a.balance)
-        }.buttonStyle(.borderless)
+        }.buttonStyle(.quiet)
       } else {
         MoneyField(
           a.holdings.isEmpty || a.bankAccount != nil ? "Balance" : "Cash besides holdings",
@@ -147,9 +147,9 @@ struct AccountEditor: View {
   @ViewBuilder private var options: some View {
     if !plan.isSolo {
       LabeledContent("Owner") {
-        Picker("Owner", selection: $a.owner) {
+        NamePicker("Owner", selection: $a.owner, shows: plan.members.first { $0.id == a.owner }?.name ?? "") {
           ForEach(plan.members) { Text($0.name).tag($0.id) }
-        }.labelsHidden().pickerStyle(.menu)
+        }.labelsHidden()
       }
     }
     if a.kind.saved {
@@ -219,12 +219,12 @@ struct AccountEditor: View {
   private var holdings: some View {
     VStack(alignment: .leading, spacing: 12) {
       Divider()
-      HStack {
+      HeadingRow {
         Text("Holdings").font(.headline)
-        Spacer()
+      } action: {
         Button("Add holding", systemImage: "plus") {
           a.holdings.append(Holding(symbol: "", units: 0, price: 0))
-        }.disabled(!a.kind.invested)
+        }.disabled(!a.kind.invested).help("Add holding")
       }
       small(
         !a.kind.invested
@@ -309,17 +309,23 @@ struct GoalEditor: View {
     WealthSheet(title: isNew ? "Add goal" : a.name, footer: footer) {
       if isNew && !plan.isSolo {
         LabeledContent("Whose goal") {
-          Picker("Whose goal", selection: Binding(get: { a.owner }, set: give)) {
+          NamePicker(
+            "Whose goal", selection: Binding(get: { a.owner }, set: give),
+            shows: plan.members.first { $0.id == a.owner }?.name ?? ""
+          ) {
             ForEach(plan.members) { Text($0.name).tag($0.id) }
-          }.labelsHidden().pickerStyle(.menu)
+          }.labelsHidden()
         }
       }
       if isNew && !free.isEmpty {
         LabeledContent("Save it in") {
-          Picker("Save it in", selection: Binding(get: { a.id }, set: choose)) {
+          NamePicker(
+            "Save it in", selection: Binding(get: { a.id }, set: choose),
+            shows: free.first { $0.id == a.id }?.name ?? "A new account"
+          ) {
             Text("A new account").tag(known ? UUID.none : a.id)
             ForEach(free) { Text("\($0.name) · \($0.value.wholeUSD)").tag($0.id) }
-          }.labelsHidden().pickerStyle(.menu)
+          }.labelsHidden()
         }
       }
       if !known {
@@ -385,7 +391,7 @@ struct GoalEditor: View {
           monthly = raw(amount)
         } label: {
           Text("Use \(amount.wholeUSD) a month").tapHeight()
-        }.buttonStyle(.bordered)
+        }.buttonStyle(.secondary)
       }
       if draft.kind.invested && draft.gap > 0 {
         note("Assumes a \(rateText(f.yearlyReturn(draft))) yearly return.")

@@ -35,16 +35,14 @@ extension Workspace {
 
   // Short links between pages that answer the next question.
   func related(_ pages: [Page]) -> some View {
-    let buttons = ForEach(pages) { item in
-      Button {
-        page = item
-      } label: {
-        Label(item.rawValue, systemImage: item.icon).tapHeight()
-      }.buttonStyle(.bordered)
-    }
-    return ViewThatFits(in: .horizontal) {
-      HStack(spacing: 10) { buttons }
-      VStack(alignment: .leading, spacing: 10) { buttons }
+    ButtonRow {
+      ForEach(pages) { item in
+        Button {
+          page = item
+        } label: {
+          Label(item.rawValue, systemImage: item.icon).tapHeight()
+        }.buttonStyle(.secondary)
+      }
     }.frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .contain).accessibilityLabel("Related pages")
   }
@@ -112,7 +110,7 @@ extension Workspace {
               ? "Add all \(fresh.count) as new" : "Add the other \(fresh.count) as new"
           ) {
             change("\(fresh.count) accounts added.") { fresh.forEach { $0.add(nil) } }
-          }.buttonStyle(.bordered)
+          }.buttonStyle(.secondary)
             #if os(iOS)
               .controlSize(.large)
             #endif
@@ -121,11 +119,7 @@ extension Workspace {
           Divider()
           VStack(alignment: .leading, spacing: 10) {
             line(offer.title, offer.amount.usd, true)
-            let actions = offerActions(offer)
-            ViewThatFits(in: .horizontal) {
-              HStack(spacing: 10) { actions }
-              VStack(alignment: .leading, spacing: 10) { actions }
-            }.buttonStyle(.bordered)
+            ButtonRow { offerActions(offer) }.buttonStyle(.secondary)
               #if os(iOS)
                 .controlSize(.large)
               #endif
@@ -137,14 +131,18 @@ extension Workspace {
 
   @ViewBuilder private func offerActions(_ offer: Offer) -> some View {
     if let match = offer.likely {
-      Button("It’s my \(match.name)") { link(offer, to: match) }.buttonStyle(.primary)
+      Button {
+        link(offer, to: match)
+      } label: {
+        ShortName(match.name, before: "It’s my ")
+      }.buttonStyle(.primary)
     }
     if !offer.others.isEmpty {
-      Menu(offer.likely == nil ? "It’s one I have" : "Another one") {
+      MenuButton(offer.likely == nil ? "It’s one I have" : "Another one") {
         ForEach(offer.others) { row in
           Button("\(row.name) · \(row.cents.usd)") { link(offer, to: row) }
         }
-      }.fixedSize()
+      }
     }
     Button("Add as new") { change("\(offer.bank.title) added.") { offer.add(nil) } }
     Button("Leave out") {
@@ -181,7 +179,7 @@ extension Workspace {
           edit = .schedule(first)
         } label: {
           Text("Choose an account").tapHeight()
-        }.buttonStyle(.bordered)
+        }.buttonStyle(.secondary)
       }.folio()
     }
   }
@@ -223,9 +221,14 @@ extension Workspace {
       Button {
         page = .retire
       } label: {
-        hint(
-          "The forecast also includes \(rest.wholeUSD) a month from the Retirement page that isn’t tied to an account."
-        ).multilineTextAlignment(.leading)
+        HStack(spacing: 10) {
+          hint(
+            "The forecast also includes \(rest.wholeUSD) a month from the Retirement page that isn’t tied to an account."
+          ).multilineTextAlignment(.leading)
+          Spacer(minLength: 0)
+          Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)
+            .accessibilityHidden(true)
+        }.contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityHint("Opens Retirement")
     }
     let hidden = finances.hiddenBanks(p.feed)
@@ -329,10 +332,7 @@ extension Workspace {
         hint("Pending purchases of \(s.pending.usd) aren’t counted until they post.")
       }
       if !p.isSolo || !ledgers.isEmpty { hint("Tabs and events aren’t included.") }
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 10) { debtLinks }
-        VStack(alignment: .leading, spacing: 10) { debtLinks }
-      }
+      ButtonRow { debtLinks }
     }.folio()
   }
 
@@ -341,12 +341,12 @@ extension Workspace {
       page = .mortgage
     } label: {
       Label("Home and mortgage", systemImage: "house").tapHeight()
-    }.buttonStyle(.bordered)
+    }.buttonStyle(.secondary)
     Button {
       page = .debt
     } label: {
       Label("Debt payoff", systemImage: "percent").tapHeight()
-    }.buttonStyle(.bordered)
+    }.buttonStyle(.secondary)
   }
 }
 
@@ -448,10 +448,16 @@ private struct SavingsOverview: View {
   // A picker with one person in it is only noise.
   @ViewBuilder private var people: some View {
     if !plan.isSolo {
-      Picker("Whose accounts", selection: $owner) {
+      NamePicker(
+        "Whose accounts", selection: $owner,
+        shows: plan.members.first { $0.id == owner }?.name ?? "Everyone"
+      ) {
         Text("Everyone").tag(nil as Int?)
         ForEach(plan.members) { Text($0.name).tag(Optional($0.id)) }
-      }.pickerStyle(.menu).labelsHidden().fixedSize()
+      }.labelsHidden()
+        #if os(macOS)
+          .fixedSize()
+        #endif
     }
   }
 
@@ -511,7 +517,7 @@ private struct HomeValuePrompt: View {
           if let value { save(value) }
         } label: {
           Text("Add home value").tapHeight()
-        }.buttonStyle(.bordered).disabled(value == nil)
+        }.buttonStyle(.secondary).disabled(value == nil)
       }
     }
   }
@@ -537,7 +543,7 @@ extension Workspace {
           let ready = s.accounts.filter { $0.kind == .cash && $0.value >= 10_000 }
             .sorted { $0.value > $1.value }.prefix(3)
           ForEach(ready) { a in
-            Button("Make \(a.name) a goal · \(a.value.wholeUSD)") { edit = .goal(a) }
+            PickButton("Make a goal", a.name, detail: a.value.wholeUSD) { edit = .goal(a) }
           }
         }
       }

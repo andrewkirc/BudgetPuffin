@@ -124,9 +124,8 @@ struct DraftSheet<Content: View>: View {
     VStack(alignment: .leading, spacing: 0) {
       Text(title).font(.editorial(27)).padding(20)
       PaperForm { content() }.scrollDismissesKeyboard(.interactively)
-      HStack {
+      ButtonRow(.edges) {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
         Button("Save") {
           save()
           dismiss()

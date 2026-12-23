@@ -387,7 +387,7 @@ struct Workspace: View {
                   .font(.system(size: full ? 16 : 20, weight: .medium))
                 if full {
                   Text(item.rawValue).lineLimit(1).minimumScaleFactor(0.8)
-                  Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
               }
               .font(.body.weight(current == item ? .semibold : .regular))
@@ -423,6 +423,7 @@ struct Workspace: View {
             ) { manageBank() }
           }
         }.buttonStyle(.plain).font(.headline).foregroundStyle(Color.inkAccent)
+          .iconYields().oneLine()
           .padding(.horizontal, 8).padding(.bottom, 12)
         Text(
           p.isDemo
@@ -447,7 +448,7 @@ struct Workspace: View {
   }
 
   var leaveSampleLabel: String {
-    session.hasPersonalBook ? "Return to my budget" : "Start my budget"
+    session.hasPersonalBook ? "Back to my budget" : "Start my budget"
   }
 
   private var sidebarSettingsLabel: some View {
@@ -554,7 +555,8 @@ struct Workspace: View {
   }
 
   func topBar(_ item: Page) -> some View {
-    HStack(spacing: 12) {
+    let short = width < 860  // The buttons beside the date need the room.
+    return HStack(spacing: 12) {
       if phone && !tabs.contains(item) {
         Button("Back", systemImage: "chevron.left") { showMore = true }.labelStyle(.iconOnly)
       }
@@ -566,12 +568,12 @@ struct Workspace: View {
         if item == .today {
           Text(
             p.isDemo
-              ? (phone ? "Fri, Dec 18 · Demo" : "Friday, December 18, 2026 · Demo")
-              : p.today.formatted(date: phone ? .abbreviated : .complete, time: .omitted)
+              ? (short ? "Fri, Dec 18 · Demo" : "Friday, December 18, 2026 · Demo")
+              : p.today.formatted(date: short ? .abbreviated : .complete, time: .omitted)
           )
           .font(.callout).foregroundStyle(Color.subtle)
         }
-      }
+      }.layoutPriority(phone ? 0 : 5)  // The buttons beside it can drop to icons.
       Spacer(minLength: 0)
       if phone {
         Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
@@ -587,24 +589,35 @@ struct Workspace: View {
         }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent).font(
           .largeTitle
         ).frame(minWidth: 44, minHeight: 44)
-      } else {
-        if item.everyday {
-          Button(updateTitle, systemImage: "arrow.triangle.2.circlepath") { sync() }
-            .labelStyle(.iconOnly).accessibilityLabel(updateTitle)
-            .keyboardShortcut("u").help(updateTitle)
-          Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
-            .accessibilityLabel("Itemize receipt").keyboardShortcut("r")
-          Button("Plan purchase", systemImage: "calendar.badge.plus") { newRule() }
-            .keyboardShortcut("p").help("Plan purchase")
-          Button("Bill or income", systemImage: "banknote") { newSchedule() }
-            .keyboardShortcut("b").help("Bill or income")
-          Button("Add purchase", systemImage: "plus") { newPurchase() }
-            .buttonStyle(.primary).keyboardShortcut("n").help("Add purchase")
-        }
+      } else if item.everyday {
+        // Every label fits, or only the main one, or none.
+        ViewThatFits(in: .horizontal) {
+          pageActions(others: true, main: true)
+          pageActions(others: false, main: true)
+          pageActions(others: false, main: false)
+        }.layoutPriority(4)
       }
     }
-    .labelStyle(AdaptiveLabels(iconOnly: width < 830 && !phone))
-    .buttonStyle(.bordered).controlSize(phone ? .regular : .large)
+    .buttonStyle(.secondary).controlSize(phone ? .regular : .large)
+  }
+
+  private func pageActions(others: Bool, main: Bool) -> some View {
+    HStack(spacing: 12) {  // Drops labels instead of moving buttons.
+      Button(updateTitle, systemImage: "arrow.triangle.2.circlepath") { sync() }
+        .labelStyle(.iconOnly).accessibilityLabel(updateTitle)
+        .keyboardShortcut("u").help(updateTitle)
+      Group {
+        Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
+          .accessibilityLabel("Itemize receipt").keyboardShortcut("r").help("Itemize receipt")
+        Button("Plan purchase", systemImage: "calendar.badge.plus") { newRule() }
+          .keyboardShortcut("p").help("Plan purchase")
+        Button("Bill or income", systemImage: "banknote") { newSchedule() }
+          .keyboardShortcut("b").help("Bill or income")
+      }.labelStyle(AdaptiveLabels(iconOnly: !others))
+      Button("Add purchase", systemImage: "plus") { newPurchase() }
+        .labelStyle(AdaptiveLabels(iconOnly: !main))
+        .buttonStyle(.primary).keyboardShortcut("n").help("Add purchase")
+    }
   }
 
   @ViewBuilder var addActions: some View {
@@ -718,7 +731,7 @@ struct Workspace: View {
         Text("Reset the sample?").font(.editorial(27))
         Text("This clears all edits, events and simulated bank activity.").foregroundStyle(
           Color.subtle)
-        HStack {
+        ButtonRow {
           Button("Cancel") { edit = nil }.keyboardShortcut(.cancelAction)
           Button("Reset demo", role: .destructive) {
             finances = .sample
@@ -782,7 +795,8 @@ struct Workspace: View {
       Text(name).font(.editorial(compact ? 22 : 25)).accessibilityAddTraits(.isHeader)
       Spacer()
       Button(action: work) {
-        Text(action).font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent).tappable()
+        Text(action).font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent)
+          .lineLimit(1).fixedSize().tappable()
       }.buttonStyle(.plain)
     }
   }

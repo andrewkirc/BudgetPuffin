@@ -8,6 +8,7 @@ import SwiftUI
 //   SideAction     words with one button beside them
 //   HeadingRow     a heading with a small action at its far end
 //   MenuButton     a menu that sits with other buttons
+//   NamePicker     a menu that chooses between names
 //   ShortName      a name inside a button
 
 // MARK: One line of words
@@ -28,14 +29,38 @@ private struct OneLine: ViewModifier {
 
 private struct ButtonWords: ViewModifier {
   @Environment(\.fillsButtons) private var fills
+  @Environment(\.controlSize) private var size
+  // The system's own padding brings this to 44 points. Larger buttons are already there.
+  private var least: CGFloat? {
+    #if os(iOS)
+      size == .regular ? 32 : nil
+    #else
+      nil
+    #endif
+  }
   func body(content: Content) -> some View {
-    content.modifier(OneLine()).frame(maxWidth: fills ? .infinity : nil)
+    if fills {
+      content.iconYields().oneLine().frame(maxWidth: .infinity, minHeight: least)
+    } else {
+      content.oneLine()
+    }
   }
 }
 
 extension View {
+  // For a button with the system's own style, or a few of them.
+  func oneLine() -> some View { modifier(OneLine()) }
+  // An icon beside words gives up its room before the words do.
+  func iconYields() -> some View {
+    ViewThatFits(in: .horizontal) {
+      self
+      labelStyle(.titleOnly)
+    }
+  }
   // For the label of a button or menu that can't use the styles below.
   func buttonWords() -> some View { modifier(ButtonWords()) }
+  // For one button, or a few, across the whole width.
+  func fullWidth() -> some View { environment(\.fillsButtons, true) }
 }
 
 // A system style with one-line words. The button gets its room before any text beside it.
@@ -97,6 +122,7 @@ struct MenuButton<Items: View>: View {
   let title: String
   var icon: String?
   let items: Items
+  @Environment(\.fillsButtons) private var fills
 
   init(_ title: String, systemImage: String? = nil, @ViewBuilder items: () -> Items) {
     self.title = title
@@ -111,7 +137,53 @@ struct MenuButton<Items: View>: View {
       Group {
         if let icon { Label(title, systemImage: icon) } else { Text(title) }
       }.buttonWords()
-    }.menuStyle(.button).buttonStyle(.bordered).layoutPriority(2)
+    }.menuStyle(.button).buttonStyle(.bordered).modifier(Stretch(on: fills)).layoutPriority(2)
+  }
+
+  // A Mac menu ignores the width of its label.
+  private struct Stretch: ViewModifier {
+    let on: Bool
+    func body(content: Self.Content) -> some View {
+      #if os(macOS)
+        if #available(macOS 26, *), on { content.buttonSizing(.flexible) } else { content }
+      #else
+        content
+      #endif
+    }
+  }
+}
+
+// Chooses between names, such as people, cards or accounts. The system's own picker breaks a
+// long name onto more lines. `shows` is the chosen name, without its amount or date.
+struct NamePicker<Value: Hashable, Choices: View>: View {
+  let title: String
+  @Binding var selection: Value
+  let shows: String
+  let choices: Choices
+
+  init(
+    _ title: String, selection: Binding<Value>, shows: String, @ViewBuilder choices: () -> Choices
+  ) {
+    self.title = title
+    _selection = selection
+    self.shows = shows
+    self.choices = choices()
+  }
+
+  var body: some View {
+    let picker = Picker(title, selection: $selection) { choices }
+    #if os(macOS)
+      picker.pickerStyle(.menu)
+    #else
+      Menu {
+        picker.pickerStyle(.inline).labelsHidden()
+      } label: {
+        HStack(spacing: 5) {
+          ShortName(shows)
+          Image(systemName: "chevron.up.chevron.down").font(.footnote)
+        }.frame(minHeight: 34).contentShape(Rectangle().inset(by: -5))
+      }.accessibilityLabel(title).accessibilityValue(shows)
+    #endif
   }
 }
 
@@ -133,42 +205,50 @@ struct ButtonRow<Content: View>: View {
   }
 
   var body: some View {
-    ButtonRowLayout(place: place) { content }
-      .environment(\.fillsButtons, true)
-      // For buttons that keep the system's own style, such as Cancel.
-      .modifier(OneLine())
+    ViewThatFits(in: .horizontal) {
+      ButtonLines(shape: .together, place: place) { content }
+      ButtonLines(shape: .pairs) { content }
+      // Icons go before the words do, and from every button at once.
+      ButtonLines(shape: .pairs) { content }.labelStyle(.titleOnly)
+      ButtonLines(shape: .stack) { content }
+    }
+    .fullWidth()
+    // For buttons that keep the system's own style, such as Cancel.
+    .oneLine()
   }
 
-  private struct ButtonRowLayout: Layout {
-    var place: Place
-    var spacing: CGFloat = 10
+  private struct ButtonLines: Layout {
+    let shape: ButtonShape
+    var place = Place.leading
+    private let spacing: CGFloat = 10
 
-    private func order(_ views: Subviews) -> [Int] {
-      views.indices.sorted { (views[$0].priority, $1) > (views[$1].priority, $0) }
-    }
-
+    // Asked without a width, a group answers with the width it needs to look right.
     private func frames(_ room: CGFloat?, _ views: Subviews) -> (frames: [CGRect], size: CGSize) {
-      let sizes = views.map { $0.sizeThatFits(.unspecified) }
-      let widths = sizes.map { $0.width.rounded(.up) }
-      let lines = ButtonLines.fit(widths, in: room ?? .infinity, spacing: spacing)
-      var frames = Array(repeating: CGRect.zero, count: views.count)
-      if lines.count < 2, ButtonLines.width(widths, spacing) <= room ?? .infinity {
-        let height = sizes.map(\.height).max() ?? 0
-        let natural = ButtonLines.width(widths, spacing)
-        let full = place != .leading && room?.isFinite == true
-        let extra = full ? max(0, (room ?? 0) - natural) : 0
-        var x: CGFloat = place == .trailing || views.count == 1 ? extra : 0
-        for (index, width) in widths.enumerated() {
-          if place == .edges && index == 1 { x += extra }
-          frames[index] = CGRect(x: x, y: 0, width: width, height: height)
-          x += width + spacing
-        }
-        return (frames, CGSize(width: natural + extra, height: height))
+      // A stack puts the most important button first.
+      let order = views.indices.sorted {
+        shape == .together
+          ? $0 < $1 : (views[$0].priority, $1) > (views[$1].priority, $0)
       }
-      let (room, order) = (room ?? 0, order(views))
+      let ideal = order.map { views[$0].sizeThatFits(.unspecified) }
+      let widths = ideal.map { $0.width.rounded(.up) }
+      let needed = shape.width(for: widths, spacing: spacing)
+      var frames = Array(repeating: CGRect.zero, count: views.count)
+      if shape == .together {
+        let height = ideal.map(\.height).max() ?? 0
+        let spare = place == .leading ? 0 : max(0, (room ?? 0) - needed)
+        guard spare.isFinite else { return (frames, CGSize(width: needed, height: height)) }
+        var x = place == .trailing || views.count == 1 ? spare : 0
+        for index in views.indices {
+          if place == .edges && index == 1 { x += spare }
+          frames[index] = CGRect(x: x, y: 0, width: widths[index], height: height)
+          x += widths[index] + spacing
+        }
+        return (frames, CGSize(width: needed + spare, height: height))
+      }
+      let full = room.map { $0.isFinite ? $0 : needed } ?? needed
       var y: CGFloat = 0
-      for line in lines {
-        let width = (room - spacing * CGFloat(line.count - 1)) / CGFloat(line.count)
+      for line in shape.lines(views.count) {
+        let width = (full - spacing * CGFloat(line.count - 1)) / CGFloat(line.count)
         let line = line.map { order[$0] }
         let height = line.map { views[$0].sizeThatFits(.init(width: width, height: nil)).height }
           .max() ?? 0
@@ -178,7 +258,7 @@ struct ButtonRow<Content: View>: View {
         }
         y += height + spacing
       }
-      return (frames, CGSize(width: room, height: max(0, y - spacing)))
+      return (frames, CGSize(width: full, height: max(0, y - spacing)))
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -191,29 +271,43 @@ struct ButtonRow<Content: View>: View {
       for (view, frame) in zip(subviews, frames(bounds.width, subviews).frames) {
         view.place(
           at: CGPoint(x: bounds.minX + frame.midX, y: bounds.minY + frame.midY), anchor: .center,
-          proposal: ProposedViewSize(width: frame.width, height: nil))
+          proposal: shape == .together
+            ? .unspecified : ProposedViewSize(width: frame.width, height: nil))
       }
     }
   }
 }
 
-// Which buttons share a line, from the width each one needs. Kept apart from the drawing
+// How a group of buttons is arranged, and the width that takes. Kept apart from the drawing
 // so ButtonChecks can test it.
-enum ButtonLines {
-  static func width(_ widths: [CGFloat], _ spacing: CGFloat) -> CGFloat {
-    widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1))
+enum ButtonShape: CaseIterable {
+  case together, pairs, stack
+
+  // Which buttons share each line. An odd one out goes first, across the full width.
+  func lines(_ count: Int) -> [[Int]] {
+    let all = Array(0..<count)
+    switch self {
+    case .together: return [all]
+    case .stack: return all.map { [$0] }
+    case .pairs:
+      let first = count % 2
+      return (first == 1 ? [[0]] : [])
+        + stride(from: first, to: count, by: 2).map { [$0, $0 + 1] }
+    }
   }
 
-  static func fit(_ widths: [CGFloat], in room: CGFloat, spacing: CGFloat) -> [[Int]] {
-    guard width(widths, spacing) > room else { return [Array(widths.indices)] }
-    // An odd one out goes first, across the full width. The rest pair up below it.
-    let first = widths.count % 2
-    let half = (room - spacing) / 2
-    guard widths.count > 2, widths.dropFirst(first).allSatisfy({ $0 <= half }) else {
-      return widths.indices.map { [$0] }
+  func width(for widths: [CGFloat], spacing: CGFloat) -> CGFloat {
+    switch self {
+    case .together: return widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1))
+    case .stack: return widths.max() ?? 0
+    case .pairs:
+      // Two buttons that don't fit side by side are better off stacked.
+      guard widths.count > 2 else { return .infinity }
+      return lines(widths.count).map { line in
+        (line.map { widths[$0] }.max() ?? 0) * CGFloat(line.count)
+          + spacing * CGFloat(line.count - 1)
+      }.max() ?? 0
     }
-    return (first == 1 ? [[0]] : [])
-      + stride(from: first, to: widths.count, by: 2).map { [$0, $0 + 1] }
   }
 }
 
@@ -237,7 +331,7 @@ struct SideAction<Words: View, Action: View>: View {
   var body: some View {
     SideLayout(least: least) {
       words.frame(maxWidth: .infinity, alignment: .leading)
-      action.environment(\.fillsButtons, true)
+      action.fullWidth()
     }
   }
 
