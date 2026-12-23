@@ -90,7 +90,7 @@ extension Workspace {
       savePay: { pay, earlier in
         change("\(pay.rule.name) added.") { p.addSchedule(pay, countingEarlier: earlier) }
       },
-      editPay: { edit = .schedule($0) }, addBill: newSchedule)
+      editPay: { edit = .schedule($0) }, addBill: { newSchedule() })
   }
 
   func open(_ link: EstimateLink) {

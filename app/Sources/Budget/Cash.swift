@@ -110,11 +110,12 @@ extension Workspace {
               line(row.date.brief + " · " + row.name, row.amount.usd)
               Menu("Resolve") {
                 Button("Mark cleared") {
-                  change("\(row.name) cleared.") { p.clearCash(schedule, date: row.date) }
+                  change("\(row.name) cleared.") { p.clearCash(schedule, date: row.due) }
                 }
                 Button("Skip") {
-                  change("\(row.name) skipped.") { p.skipped.insert(schedule.key(row.date)) }
+                  change("\(row.name) skipped.") { p.skipCash(schedule, date: row.due) }
                 }
+                Button("Change date or amount") { edit = .occurrence(schedule.id, row.due) }
               }
             }
           }
@@ -202,18 +203,18 @@ extension Workspace {
               balance(row).frame(minWidth: 122, alignment: .trailing)
             }
             if let schedule = p.schedules.first(where: { $0.id == row.schedule }) {
-              let key = schedule.key(row.date)
+              let due = row.due ?? row.date
               Menu {
+                Button("Change date or amount") { edit = .occurrence(schedule.id, due) }
                 Button("Edit schedule") { edit = .schedule(schedule) }
                 Button(row.cleared ? "Mark expected" : "Mark cleared") {
                   change("\(row.name) \(row.cleared ? "is expected again" : "cleared").") {
-                    if row.cleared { p.undoCash(key) } else { p.clearCash(schedule, date: row.date) }
+                    if row.cleared { p.undoCash(schedule.key(due)) } else { p.clearCash(schedule, date: due) }
                   }
                 }
                 Button("Skip this payment") {
                   change("\(row.name) skipped on \(row.date.brief).") {
-                    p.skipped.insert(key)
-                    p.cleared.remove(key)
+                    p.skipCash(schedule, date: due)
                   }
                 }
               } label: {
@@ -233,41 +234,6 @@ extension Workspace {
       r.balance < 0 ? Color.coral : Color.primary
     )
     .accessibilityLabel("Balance \(r.balance.usd)")
-  }
-  var schedules: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      heading("Income & bills", "Add schedule") { newSchedule() }
-      if !p.skipped.isEmpty { Button("Restore all skipped payments") { p.skipped.removeAll() } }
-      if !p.cashHistory.isEmpty {
-        DisclosureGroup("Cleared payments") {
-          ForEach(p.cashHistory.reversed()) { entry in
-            HStack {
-              line(entry.date.brief + " · " + entry.name, entry.amount.usd)
-              Button("Undo") { p.undoCash(entry.id) }
-            }
-          }
-        }
-      }
-      ForEach($p.schedules) { $schedule in
-        Divider()
-        HStack {
-          Toggle(schedule.rule.name, isOn: $schedule.rule.active).labelsHidden().toggleStyle(
-            .switch)
-          Button {
-            edit = .schedule(schedule)
-          } label: {
-            VStack(alignment: .leading, spacing: 4) {
-              line(schedule.rule.name, schedule.rule.amount.usd, true)
-              Text(
-                "\(schedule.rule.frequency.rawValue) · From \(schedule.rule.start.brief)\(schedule.exceptions.isEmpty ? "" : " · Skips April")"
-              )
-              .font(.callout).foregroundStyle(Color.subtle)
-            }.contentShape(Rectangle())
-          }.buttonStyle(.plain)
-          Image(systemName: "chevron.right").foregroundStyle(Color.subtle)
-        }
-      }
-    }.folio()
   }
   var monthly: some View {
     let rows = p.flows.filter { $0.name != "Opening checking" }

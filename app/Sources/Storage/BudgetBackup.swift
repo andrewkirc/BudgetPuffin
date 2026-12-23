@@ -140,7 +140,9 @@ extension BudgetBackup {
       p.rules.count + p.schedules.count <= 1024,
       (p.rules + p.schedules.map(\.rule)).allSatisfy({
         date($0.start) && date($0.until) && (-999_999_999...999_999_999).contains($0.amount)
-      }), p.schedules.allSatisfy({ $0.exceptions.allSatisfy(date) })
+          && $0.monthDays.map({ (1...2).contains($0.count) && $0.allSatisfy((1...31).contains) })
+            != false
+      }), p.schedules.allSatisfy({ $0.exceptions.allSatisfy(date) && validEdits($0) })
     else { throw Problem.invalid }
 
     let charges = Dictionary(uniqueKeysWithValues: p.charges.map { ($0.id, $0) })
@@ -207,6 +209,17 @@ extension BudgetBackup {
       }), distinct(book.ledgers), book.ledgers.allSatisfy(validLedger),
       validFinances(book.finances, ids: ids)
     else { throw Problem.invalid }
+  }
+
+  fileprivate static func validEdits(_ schedule: CashSchedule) -> Bool {
+    let edits = schedule.overrides ?? [:]
+    return edits.count <= 5000
+      && edits.allSatisfy { key, edit in
+        guard let time = Int(key), String(time) == key else { return false }
+        return date(Date(timeIntervalSince1970: Double(time))) && edit.date.map(date) != false
+          && edit.amount.map({ (-999_999_999...999_999_999).contains($0) && $0 != 0 }) != false
+          && (edit.note?.count ?? 0) <= OccurrenceEdit.noteLimit
+      }
   }
 
   fileprivate static func validLedger(_ ledger: Ledger) -> Bool {

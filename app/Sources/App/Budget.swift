@@ -98,7 +98,9 @@ enum Editor: Identifiable {
   case rule(Rule)
   case budget, reset, household, examples, cardPayments, backup, bridge, bankSetup, erase
   case settlement(Member)
-  case schedule(CashSchedule)
+  case schedule(CashSchedule, income: Bool = false)
+  // One payment, by its schedule and original date.
+  case occurrence(UUID, Date)
   case receipt(UUID?)
   case account(Account)
   case loan(Debt)
@@ -125,6 +127,7 @@ enum Editor: Identifiable {
     case .bridge: 17
     case .bankSetup: 18
     case .erase: 19
+    case .occurrence: 20
     }
   }
   // Bank access, backups and erasing have their own confirmations.
@@ -602,7 +605,10 @@ struct Workspace: View {
     case .rule(let r): RuleForm(model: $p, rule: r, notice: $note)
     case .budget: BudgetForm(model: $p)
     case .settlement(let member): SettleForm(p: $p, member: member)
-    case .schedule(let s): RuleForm(model: $p, rule: s.rule, notice: $note, schedule: s)
+    case .schedule(let s, let income):
+      ScheduleEditor(model: $p, notice: $note, schedule: s, income: income)
+    case .occurrence(let id, let date):
+      OccurrenceEditor(model: $p, notice: $note, id: id, original: date)
     case .examples: examples
     case .reset:
       VStack(spacing: 18) {
@@ -661,11 +667,13 @@ struct Workspace: View {
     edit = .rule(
       Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit))
   }
-  func newSchedule() {
+  func newSchedule(income: Bool = false) {
     edit = .schedule(
       CashSchedule(
-        rule: Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit)
-      ))
+        rule: Rule(
+          name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: Rule.never,
+          ends: false)),
+      income: income)
   }
   func heading(_ name: String, _ action: String, _ work: @escaping () -> Void) -> some View {
     HStack {

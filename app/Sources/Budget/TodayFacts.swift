@@ -25,7 +25,7 @@ extension Plan {
   mutating func addSchedule(_ schedule: CashSchedule, countingEarlier: Bool) {
     var schedule = schedule
     let earlier = countingEarlier ? earlierDates(schedule.rule) : []
-    if let first = earlier.first { schedule.rule.start = first }
+    if let first = earlier.first { schedule.rule = schedule.rule.starting(on: first) }
     for date in earlier {
       let key = schedule.key(date)
       cleared.insert(key)

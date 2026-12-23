@@ -485,6 +485,14 @@ private struct PaymentEditor: View {
           frequency: draft.frequency, until: plan.limit),
         income: draft.kind == .income, counts: $draft.countsEarlier)
     }
+    if draft.frequency == .twice {
+      // The second day follows from the first. Schedules can change it later.
+      Text(
+        CashSchedule(
+          rule: Rule(name: "", amount: 0, start: draft.date, frequency: .twice)
+        ).summary + "."
+      ).font(.callout).foregroundStyle(Color.subtle)
+    }
   }
 
   private var cardDay: some View {
