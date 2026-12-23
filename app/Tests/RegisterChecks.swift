@@ -487,8 +487,8 @@ import Foundation
     precondition(by.current == 240_000)
     precondition((by.past + by.ahead).filter { $0.name == "Shoes" }.count == 1)
 
-    // Disconnecting then starts the manual balance on that purchase's day. Older
-    // balances and everything the bank posted since stay as they were.
+    // An earlier one leaves on the day you disconnect. Older balances and everything the
+    // bank posted stay as they were.
     var early = plan(on: day(1, 10))
     bank(&early, [("a", 250_000)], since: day(1, 1))
     for (name, cents, date) in [("Shoes", 10_000, day(1, 7)), ("Coffee", 1_200, day(1, 9))] {
@@ -503,15 +503,16 @@ import Foundation
       ], for: .checking)
     let linked = check(early, "before an early start")
     early.unlinkBank()
-    precondition(early.checkingDate == day(1, 7))
-    by = check(early, "early start")
+    precondition(early.checkingDate == day(1, 10))
+    by = check(early, "early purchase")
     precondition(by.current == 240_000)
-    precondition(by.past.map(\.name) == ["Payroll", "Shoes", "Gas", "Coffee"], "Each row once")
-    precondition(by.balance(on: day(1, 6)) == linked.balance(on: day(1, 6)))
-    precondition(by.balance(on: day(1, 8)) == linked.balance(on: day(1, 8))! - 10_000)
+    precondition(by.past.map(\.name) == ["Payroll", "Gas", "Coffee", "Shoes"], "Each row once")
+    for date in [day(1, 6), day(1, 8), day(1, 9)] {
+      precondition(by.balance(on: date) == linked.balance(on: date))
+    }
     // A date you choose yourself is a fresh start. Later bank entries aren't in it.
     early.charges.removeAll { $0.name == "Shoes" }
-    early.checking = 100_000
+    early.setChecking(100_000, on: day(1, 7))
     by = check(early, "your own start")
     precondition(by.balance(on: day(1, 7)) == 100_000 && !by.past.contains { $0.name == "Gas" })
 
