@@ -13,7 +13,8 @@ struct BudgetBook: Codable {
   func holdsLess(than old: Self) -> Bool {
     func parts(_ book: Self) -> [Int] {
       [
-        book.finances.accounts.count, book.finances.debts.count, book.ledgers.count,
+        book.finances.accounts.count, book.finances.accounts.filter { $0.target > 0 }.count,
+        book.finances.debts.count, book.plan.payments.count, book.ledgers.count,
         book.ledgers.reduce(0) { $0 + $1.entries.count }, book.plan.rules.count,
         book.plan.cardSplits.count,
       ]
