@@ -21,12 +21,18 @@ extension Int {
 func share(_ amount: Int, _ percent: Int) -> Int {
   Int((Double(amount) * Double(percent) / 100).rounded())
 }
+// Raw values are saved in budgets. Add cases, but never change one.
 enum Frequency: String, CaseIterable, Codable {
   case once = "Once"
   case weekly = "Weekly"
   case biweekly = "Every two weeks"
-  case monthly = "Monthly"
+  case twice = "Twice a month"
+  case four = "Every four weeks"
   case five = "Every five weeks"
+  case monthly = "Monthly"
+  case quarterly = "Every three months"
+  case semiannual = "Every six months"
+  case yearly = "Yearly"
 }
 struct Rule: Identifiable, Codable {
   var id = UUID()
@@ -34,28 +40,19 @@ struct Rule: Identifiable, Codable {
   var amount: Int
   var start: Date
   var frequency: Frequency = .once, until: Date = horizon, active = true
-  func dates(through end: Date) -> [Date] {
-    guard active else { return [] }
-    var d = start
-    var n = 0
-    var result = [Date]()
-    while d <= min(end, until) {
-      result.append(d)
-      n += 1
-      switch frequency {
-      case .once: return result
-      case .monthly: d = cal.date(byAdding: .month, value: n, to: start)!
-      case .weekly: d = d.plus(7)
-      case .biweekly: d = d.plus(14)
-      case .five: d = d.plus(35)
-      }
-    }
-    return result
-  }
+  // Days of the month this lands on, when the start date alone can't say. 31 is the
+  // last day. Two days for twice a month. Nil follows the start date.
+  var monthDays: [Int]?
+  // True when `until` was chosen, false when the series never ends. Older saves have
+  // no value and filled in a date five years ahead.
+  var ends: Bool?
 }
 struct Booking: Identifiable {
   let id: UUID, date: Date, name: String, amount: Int
-  var key: String { id.uuidString + "-" + String(Int(date.timeIntervalSince1970)) }
+  // The date a schedule first gave this payment. It differs from `date` once it's moved.
+  var original: Date?
+  var due: Date { original ?? date }
+  var key: String { id.uuidString + "-" + String(Int(due.timeIntervalSince1970)) }
 }
 struct Charge: Identifiable, Codable, Equatable {
   var id = UUID()
@@ -88,6 +85,8 @@ struct Flow: Identifiable {
   var schedule: UUID?
   var cleared = false
   var isAllowance = false
+  // With `schedule`, identifies one payment even after its date moves.
+  var due: Date?
 }
 struct ClearedCash: Codable, Identifiable {
   var id: String
@@ -254,13 +253,15 @@ struct Plan: Codable {
   var flows: [Flow] {
     if !isDemo { return liveFlows }
     var rows = [Flow]()
-    func add(_ date: Date, _ name: String, _ amount: Int, schedule: UUID? = nil, done: Bool = false)
-    {
+    func add(
+      _ date: Date, _ name: String, _ amount: Int, schedule: UUID? = nil, done: Bool = false,
+      due: Date? = nil
+    ) {
       if date <= end && (amount != 0 || rows.isEmpty) {
         rows.append(
           Flow(
             id: rows.count, date: date, name: name, amount: amount, schedule: schedule,
-            cleared: done))
+            cleared: done, due: due))
       }
     }
     add(snapshot, "Opening checking", checking, done: true)
@@ -278,13 +279,10 @@ struct Plan: Codable {
       add(bill.date, bill.name, bill.amount)
     }
     for schedule in schedules {
-      for date in schedule.dates(through: end) {
-        let key = schedule.key(date)
-        if !skipped.contains(key) {
-          add(
-            date, schedule.rule.name, schedule.rule.amount, schedule: schedule.id,
-            done: cleared.contains(key))
-        }
+      for item in schedule.occurrences(through: end) where !skipped.contains(item.key) {
+        add(
+          item.date, item.name, item.amount, schedule: schedule.id,
+          done: cleared.contains(item.key), due: item.original)
       }
     }
     for purchase in offCard where purchase.card == .checking {
@@ -321,14 +319,17 @@ struct CashSchedule: Identifiable, Codable {
   var exceptions: Set<Date> = []
   // Bank-detected income can share a name, amount and payday across checking accounts.
   var incomeAccount: String? = nil
+  // One-time changes, by the original date of the payment they change.
+  var overrides: [String: OccurrenceEdit]? = nil
+  // Weekend dates move back to Friday.
+  var beforeWeekend: Bool? = nil
+  // The earlier part of this series, kept as it was when a later edit took over.
+  var continues: UUID? = nil
   var id: UUID { rule.id }
   static func key(scheduleID: UUID, date: Date) -> String {
     scheduleID.uuidString + String(Int(date.timeIntervalSince1970))
   }
   func key(_ date: Date) -> String { Self.key(scheduleID: id, date: date) }
-  func dates(through end: Date) -> [Date] {
-    rule.dates(through: end).filter { !exceptions.contains($0) }
-  }
 
   static var samples: [CashSchedule] {
     func item(
@@ -536,13 +537,14 @@ extension Plan {
     return due()
   }
 
+  // `date` is the payment's original date, even if it was moved.
   mutating func clearCash(_ schedule: CashSchedule, date: Date) {
-    let key = schedule.key(date)
-    guard !cleared.contains(key) && !skipped.contains(key) else { return }
-    cleared.insert(key)
+    let item = schedule.occurrence(on: date)
+    guard !cleared.contains(item.key) && !skipped.contains(item.key) else { return }
+    cleared.insert(item.key)
     if !isDemo {
       cashHistory.append(
-        ClearedCash(id: key, date: today, name: schedule.rule.name, amount: schedule.rule.amount))
+        ClearedCash(id: item.key, date: today, name: item.name, amount: item.amount))
     }
   }
 

@@ -574,13 +574,14 @@ extension Plan {
     guard !row.pending else { return [] }
     let taken = Set(feed.checkingMatches.values.map(\.key))
     return schedules.flatMap { schedule in
-      schedule.dates(through: min(forecastEnd, row.date.plus(14))).compactMap { date -> Booking? in
-        let key = schedule.key(date)
-        guard date >= row.date.plus(-14), schedule.rule.amount.signum() == row.amount.signum(),
-          !taken.contains(key), !skipped.contains(key), !cleared.contains(key)
+      schedule.occurrences(through: min(forecastEnd, row.date.plus(14))).compactMap {
+        item -> Booking? in
+        guard item.date >= row.date.plus(-14), item.amount.signum() == row.amount.signum(),
+          !taken.contains(item.key), !skipped.contains(item.key), !cleared.contains(item.key)
         else { return nil }
         return Booking(
-          id: schedule.id, date: date, name: schedule.rule.name, amount: schedule.rule.amount)
+          id: schedule.id, date: item.date, name: item.name, amount: item.amount,
+          original: item.original)
       }
     }.sorted { abs($0.amount - row.amount) < abs($1.amount - row.amount) }
   }
@@ -594,7 +595,7 @@ extension Plan {
         bankOccurrences(for: row.transaction).contains(where: { $0.key == occurrence.key }),
         let schedule = schedules.first(where: { $0.id == occurrence.id })
       else { return false }
-      let match = CheckingMatch(scheduleID: schedule.id, date: occurrence.date)
+      let match = CheckingMatch(scheduleID: schedule.id, date: occurrence.due)
       cleared.insert(match.key)
       feed.checkingMatches[id] = match
     } else if let match = feed.checkingMatches.removeValue(forKey: id) {

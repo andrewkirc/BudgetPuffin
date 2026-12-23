@@ -27,18 +27,27 @@ extension AutomaticBudget {
     project(plan).overdue
   }
 
+  // Payments already accounted for, by a person or by the bank, and those still late.
+  static func status(for plan: Plan) -> (settled: Set<String>, overdue: Set<String>) {
+    let result = project(plan)
+    return (
+      result.settled,
+      Set(result.overdue.map { CashSchedule.key(scheduleID: $0.id, date: $0.due) })
+    )
+  }
+
   static func flows(for plan: Plan) -> [Flow] {
     let result = project(plan)
     var rows = [Flow]()
     func append(
       _ date: Date, _ name: String, _ amount: Int, schedule: UUID? = nil, cleared: Bool = false,
-      isAllowance: Bool = false
+      isAllowance: Bool = false, due: Date? = nil
     ) {
       guard date <= result.horizonEnd, amount != 0 || rows.isEmpty else { return }
       rows.append(
         Flow(
           id: rows.count, date: date, name: name, amount: amount, schedule: schedule,
-          cleared: cleared, isAllowance: isAllowance))
+          cleared: cleared, isAllowance: isAllowance, due: due))
     }
 
     append(result.today, "Opening checking", result.startingChecking, cleared: true)
@@ -46,7 +55,7 @@ extension AutomaticBudget {
       append(result.today, "Extra transfer from savings", plan.buffer)
     }
     for event in result.events {
-      append(event.date, event.name, event.amount, schedule: event.schedule)
+      append(event.date, event.name, event.amount, schedule: event.schedule, due: event.due)
     }
     for step in result.allocations where step.amount > 0 {
       append(step.date, "Daily spending", -step.amount, isAllowance: true)
@@ -70,6 +79,7 @@ extension AutomaticBudget {
     let name: String
     let amount: Int
     let schedule: UUID?
+    var due: Date? = nil
   }
 
   private struct CheckingName {
@@ -101,7 +111,7 @@ extension AutomaticBudget {
   private struct ScheduleOccurrence {
     let schedule: CashSchedule
     let name: CheckingName
-    let rawDate: Date
+    let original: Date  // Identity. The payment is due on `day`.
     let day: Date
     let key: String
     let amount: Int
@@ -128,6 +138,7 @@ extension AutomaticBudget {
     let events: [CashEvent]
     let allocations: [DailyStep]
     let overdue: [Booking]
+    let settled: Set<String>
   }
 
   private struct PassResult {
@@ -191,19 +202,16 @@ extension AutomaticBudget {
     var scheduleNames = [UUID: CheckingName]()
     var occurrences = [ScheduleOccurrence]()
     for schedule in plan.schedules {
-      let amount = schedule.rule.amount
-      guard amount != 0, amount != Int.min else { continue }
       let name = CheckingName(schedule.rule.name)
       scheduleNames[schedule.id] = name
-      for rawDate in schedule.dates(through: horizonEnd) {
-        let key = schedule.key(rawDate)
-        guard !plan.skipped.contains(key) else { continue }
-        let day = cal.startOfDay(for: rawDate)
+      for item in schedule.occurrences(through: horizonEnd) where !plan.skipped.contains(item.key) {
+        guard item.amount != 0, item.amount != Int.min else { continue }
+        let day = cal.startOfDay(for: item.date)
         let inPeriod = day >= periodStart && day <= periodEnd
         occurrences.append(
           ScheduleOccurrence(
-            schedule: schedule, name: name, rawDate: rawDate, day: day, key: key, amount: amount,
-            inPeriod: inPeriod))
+            schedule: schedule, name: name, original: item.original, day: day, key: item.key,
+            amount: item.amount, inPeriod: inPeriod))
       }
     }
     occurrences.sort {
@@ -243,9 +251,9 @@ extension AutomaticBudget {
     func editedMatchMaxGap(for frequency: Frequency) -> Int {
       switch frequency {
       case .weekly: 3
-      case .biweekly: 6
-      case .monthly: 13
-      case .five, .once: 14
+      case .biweekly, .twice: 6
+      case .monthly, .four: 13
+      case .five, .once, .quarterly, .semiannual, .yearly: 14
       }
     }
 
@@ -413,15 +421,18 @@ extension AutomaticBudget {
 
     // Pass 4c: Current-period actuals for repeating schedules whose start advanced past an
     // already-posted occurrence (e.g. midmonth onboarding where start is next cycle).
-    for schedule in plan.schedules where schedule.rule.active && schedule.rule.frequency != .once {
+    // A series that took over from an earlier one leaves these to it.
+    let scheduleIDs = Set(plan.schedules.map(\.id))
+    for schedule in plan.schedules
+    where schedule.rule.active && schedule.rule.frequency != .once
+      && schedule.continues.map(scheduleIDs.contains) != true
+    {
       let amount = schedule.rule.amount
       guard amount != 0, amount != Int.min else { continue }
       let startDay = cal.startOfDay(for: schedule.rule.start)
       let untilDay = cal.startOfDay(for: schedule.rule.until)
       guard startDay > periodStart && startDay <= untilDay else { continue }
-      let priorSlots = priorOccurrenceDates(
-        before: startDay, frequency: schedule.rule.frequency,
-        from: periodStart, through: min(periodEnd, today))
+      let priorSlots = schedule.rule.slots(from: periodStart, through: min(periodEnd, today))
       let scheduleName = scheduleNames[schedule.id] ?? CheckingName(schedule.rule.name)
       let tolerance = priorTolerance(for: schedule.rule.frequency)
       for slot in priorSlots {
@@ -437,6 +448,8 @@ extension AutomaticBudget {
       }
     }
 
+    let settled = handledOccKeys
+
     // Pass 5: Remaining unhandled CashSchedule occurrences.
     for occ in occurrences where !handledOccKeys.contains(occ.key) {
       if occ.day >= today {
@@ -446,14 +459,14 @@ extension AutomaticBudget {
         events.append(
           CashEvent(
             date: occ.day, name: occ.schedule.rule.name, amount: occ.amount,
-            schedule: occ.schedule.id))
+            schedule: occ.schedule.id, due: occ.original))
       } else if !plan.feed.checkingLinked {
         if occ.day >= checkingDate {
           // Overdue manual occurrence: reserve overdue bills on today; exclude late income.
           overdue.append(
             Booking(
-              id: occ.schedule.id, date: occ.rawDate, name: occ.schedule.rule.name,
-              amount: occ.amount))
+              id: occ.schedule.id, date: occ.day, name: occ.schedule.rule.name,
+              amount: occ.amount, original: occ.original))
           if occ.amount < 0 {
             if occ.inPeriod { bills += -occ.amount }
             events.append(
@@ -470,8 +483,8 @@ extension AutomaticBudget {
         // unpaid past bills stay cash-reserved on today; missing overdue income never inflates allowance.
         overdue.append(
           Booking(
-            id: occ.schedule.id, date: occ.rawDate, name: occ.schedule.rule.name,
-            amount: occ.amount))
+            id: occ.schedule.id, date: occ.day, name: occ.schedule.rule.name,
+            amount: occ.amount, original: occ.original))
         if occ.amount < 0 {
           bills += -occ.amount
           events.append(
@@ -850,7 +863,8 @@ extension AutomaticBudget {
       startingChecking: startingChecking,
       events: events,
       allocations: finalPass.allocations,
-      overdue: overdue.sorted { $0.date < $1.date })
+      overdue: overdue.sorted { $0.date < $1.date },
+      settled: settled)
   }
 
   private static func buildBaseBalances(
@@ -1017,16 +1031,17 @@ extension AutomaticBudget {
     switch frequency {
     case .once: 0
     case .weekly: 2
-    case .biweekly: 3
-    case .monthly, .five: 4
+    case .biweekly, .twice: 3
+    case .monthly, .four, .five, .quarterly, .semiannual, .yearly: 4
     }
   }
 
   private static func pastMatchMaxGap(for frequency: Frequency) -> Int {
     switch frequency {
     case .weekly: 3
-    case .biweekly: 6
-    case .once, .monthly, .five: 14
+    case .biweekly, .twice: 6
+    case .four: 13
+    case .once, .monthly, .five, .quarterly, .semiannual, .yearly: 14
     }
   }
 
@@ -1034,33 +1049,10 @@ extension AutomaticBudget {
     switch frequency {
     case .once: 0
     case .weekly: 3
-    case .biweekly: 5
-    case .monthly, .five: 14
+    case .biweekly, .twice: 5
+    case .four: 13
+    case .monthly, .five, .quarterly, .semiannual, .yearly: 14
     }
-  }
-
-  private static func priorOccurrenceDates(
-    before startDay: Date, frequency: Frequency, from lower: Date, through upper: Date
-  ) -> [Date] {
-    guard frequency != .once, lower <= upper else { return [] }
-    var dates = [Date]()
-    var step = 1
-    while step <= 64 {
-      let candidate: Date
-      switch frequency {
-      case .once: return dates
-      case .weekly: candidate = startDay.plus(-7 * step)
-      case .biweekly: candidate = startDay.plus(-14 * step)
-      case .five: candidate = startDay.plus(-35 * step)
-      case .monthly:
-        guard let d = cal.date(byAdding: .month, value: -step, to: startDay) else { return dates }
-        candidate = cal.startOfDay(for: d)
-      }
-      if candidate < lower { break }
-      if candidate <= upper { dates.append(candidate) }
-      step += 1
-    }
-    return dates.reversed()
   }
 
   private static func cleanName(_ raw: String) -> String {
