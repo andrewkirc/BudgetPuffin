@@ -14,6 +14,8 @@ import Foundation
     amounts()
     pay()
     moneyFromPeople()
+    appsWithoutNames()
+    payBesideRepayments()
     subscriptions()
     savingsTransfers()
     renamedPay()
@@ -22,6 +24,8 @@ import Foundation
     secondPayments()
     typedByHand()
     cardPayoffs()
+    setAmounts()
+    shortMonths()
     paidCycles()
     settling()
     changingBills()
@@ -273,6 +277,10 @@ import Foundation
     // Pay seen once asks for the next date.
     found = find([row("chk", "LUMEN WORKS PAYROLL", 210_000, day(6, 12))])
     check(found.count == 1 && found[0].uncertain && !found[0].included, found)
+    // Saying yes to one paycheck would leave later months without income.
+    check(found[0].needsDates && found[0].note?.contains("only one paycheck") == true, found)
+    check(found[0].frequency != .once, found)
+    check(find(rows("chk", "LUMEN WORKS PAYROLL", 210_000, fridays)).allSatisfy { !$0.needsDates })
     // Cents of interest aren't income to plan around.
     check(find(rows("chk", "INTEREST PAYMENT", 12, [day(3, 31), day(4, 30), day(5, 31)])).isEmpty)
   }
@@ -293,6 +301,89 @@ import Foundation
     // Paying a person every month is offered, but left for a yes.
     found = find(rows("chk", "ZELLE PAYMENT TO WREN DOYLE", -65_000, dates))
     check(found.count == 1 && found[0].kind == .bill && !found[0].included, found)
+  }
+
+  // Some banks name only the service as the payee. The person is in the bank's text.
+  static func appsWithoutNames() {
+    let dates = [day(4, 5), day(5, 5), day(6, 5)]
+    let rent = rows("chk", "ZELLE PAYMENT TO IVY MARSH", -98_000, dates, payee: "Zelle")
+    let lessons = rows(
+      "chk", "ZELLE PAYMENT TO WREN DOYLE", -6_400, [day(4, 11), day(5, 11), day(6, 11)],
+      payee: "Zelle")
+    let once = [
+      row("chk", "ZELLE PAYMENT TO TESS LORNE", -2_350, day(5, 19), payee: "Zelle"),
+      row("chk", "ZELLE PAYMENT FROM TESS LORNE", 41_000, day(6, 8), payee: "Zelle"),
+    ]
+    let found = find(rent + lessons + once)
+    check(Set(found.map(\.merchant)).count == 2 && found.count == 2, found)
+    check(found.map(\.amount).sorted() == [6_400, 98_000], found)
+    // Money from one person doesn't undo a payment to another.
+    let mixed = rent + [row("chk", "ZELLE PAYMENT FROM WREN DOYLE", 98_000, day(6, 9), payee: "Zelle")]
+    check(find(mixed).contains { $0.kind == .bill && $0.history.count == 3 }, find(mixed))
+    let transfers = rows("chk", "ZELLE TRANSFER TO IVY MARSH", -98_000, dates, payee: "Zelle")
+      + [row("chk", "ZELLE TRANSFER FROM WREN DOYLE", 98_000, day(6, 9), payee: "Zelle")]
+    check(find(transfers).contains { $0.kind == .bill && $0.history.count == 3 }, find(transfers))
+    // Moving money to savings and straight back is nothing to plan.
+    let back = [
+      row("chk", "ONLINE TRANSFER TO SAV", -13_370, day(6, 4)),
+      row("sav", "Deposit", 13_370, day(6, 4)),
+      row("chk", "ONLINE TRANSFER FROM SAV", 13_370, day(6, 9)),
+    ]
+    check(find(back).isEmpty, find(back))
+    // Nor does it pay someone else's rent.
+    var plan = home(history: rent).plan
+    plan.applyReviewedPayments(
+      find(rent, in: plan).map {
+        var item = $0
+        item.included = true
+        item.uncertain = false
+        return item
+      })
+    check(plan.schedules.count == 1)
+    plan.advance(to: day(7, 6))
+    func due() -> Bool { !AutomaticBudget.overdueCash(for: plan).isEmpty }
+    receive([row("chk", "ZELLE PAYMENT TO WREN DOYLE", -60_000, day(7, 5), payee: "Zelle")], into: &plan)
+    check(due())
+    receive(
+      [
+        row("chk", "ZELLE PAYMENT TO WREN DOYLE", -60_000, day(7, 5), payee: "Zelle"),
+        row("chk", "ZELLE PAYMENT TO IVY MARSH", -98_000, day(7, 5), payee: "Zelle"),
+      ], into: &plan)
+    check(!due())
+  }
+
+  // An employer also pays back expenses. Neither says anything about the other.
+  static func payBesideRepayments() {
+    let fridays = [day(4, 17), day(5, 1), day(5, 15), day(5, 29), day(6, 12)]
+    let pay = rows("chk", "LUMEN WORKS PAYROLL", 210_000, fridays, payee: "Lumen Works")
+    func income(_ extra: [BankTransaction]) -> [PaymentSuggestion] {
+      find(pay + extra).filter { $0.kind == .income }
+    }
+    func isPay(_ item: PaymentSuggestion) -> Bool {
+      item.amount == 210_000 && item.included && !item.uncertain && item.frequency == .biweekly
+        && item.date == day(6, 26)
+    }
+    // The newest row is a refund, a one-off repayment, or a third regular one.
+    var found = income([row("chk", "LUMEN WORKS REFUND", 3_350, day(6, 14), payee: "Lumen Works")])
+    check(found.count == 1 && found.allSatisfy(isPay), found)
+    found = income([
+      row("chk", "LUMEN WORKS EXPENSE REIMB", 8_365, day(6, 14), payee: "Lumen Works")
+    ])
+    check(found.count == 1 && found.allSatisfy(isPay), found)
+    let repaid = rows(
+      "chk", "LUMEN WORKS EXPENSE REIMB", 7_650, [day(4, 13), day(5, 13), day(6, 13)],
+      payee: "Lumen Works")
+    found = income(repaid)
+    check(found.filter(isPay).count == 1 && found.count == 2, found)
+    // A newer paycheck doesn't vouch for the repayments.
+    let earlier = rows(
+      "chk", "LUMEN WORKS EXPENSE REIMB", 7_650, [day(4, 8), day(5, 8), day(6, 8)],
+      payee: "Lumen Works")
+    for list in [repaid, earlier] {
+      let extra = income(list).filter { !isPay($0) }
+      check(extra.count == 1 && extra[0].amount == 7_650 && !extra[0].included, extra)
+      check(extra.first?.note?.contains("paid back") == true, extra)
+    }
   }
 
   static func subscriptions() {
@@ -450,6 +541,8 @@ import Foundation
     check(found.count == 1, found)
     found[0].name = "Car"
     plan.applyReviewedPayments(found)
+    // The bill remembers which loan it pays, so the long view counts it once.
+    check(plan.schedules.map(\.paysLoan) == ["loan"])
     let more = [day(7, 11), day(8, 1)]
     let later = loan + rows("chk", "ONLINE PAYMENT", -38_900, more)
       + rows("loan", "Payment", 38_900, more)
@@ -544,15 +637,18 @@ import Foundation
 
     // The same small amount each month is paying the card down.
     let steady = [paid("card", 15_300, day(4, 20)), paid("card", 15_300, day(5, 20))]
-    item = payoff(400_000, steady)
+    item = find(steady, in: owing(400_000, steady)).first { $0.kind == .payoff }!
     check(item.amount == 15_300 && item.balance == 400_000 && item.frequency == .monthly, [item])
     check(item.included && item.note?.contains(400_000.usd) == true, [item])
     var (plan, card) = home(owed: 400_000)
     plan.applyReviewedPayments([item])
-    check(plan.schedules.map(\.rule.amount) == [-15_300] && plan.manualSchedules.contains(card))
-    check(plan.schedules[0].rule.start == day(6, 20) && plan.paymentDay[card] == 20)
+    // It stays with the card instead of becoming a bill beside the card's own purchases.
+    check(plan.cardPayoffs == [card: .fixed(15_300)] && plan.schedules.isEmpty)
+    check(plan.paymentDay[card] == 20 && !plan.manualSchedules.contains(card))
+    let due = AutomaticBudget.flows(for: plan).filter { $0.amount < 0 && !$0.isAllowance }
+    check(due.map(\.amount) == [-15_300] && due.map(\.date) == [day(6, 20)])
     plan.applyReviewedPayments([item])
-    check(plan.schedules.count == 1)
+    check(plan.cardPayoffs == [card: .fixed(15_300)])
     // Equal payments close to the balance clear it.
     item = payoff(16_000, steady)
     check(item.amount == 16_000 && item.balance == nil && item.frequency == .once, [item])
@@ -572,6 +668,81 @@ import Foundation
     check(!item.uncertain && item.date == day(7, 3), [item])
   }
 
+  // Setup reads every card row before it suggests payments.
+  static func owing(_ owed: Int, _ history: [BankTransaction]) -> Plan {
+    var plan = home(owed: owed).plan
+    plan.feed.keepEarlier(history, since: today.plus(-89), period: plan.periodStart, today: today)
+    receive(history, into: &plan)
+    return plan
+  }
+
+  static func setAmounts() {
+    func payoff(_ owed: Int, _ history: [BankTransaction]) -> PaymentSuggestion {
+      let found = find(history, in: owing(owed, history)).filter { $0.kind == .payoff }
+      check(found.count == 1, found)
+      return found[0]
+    }
+    func bought(_ amount: Int, _ date: Date) -> BankTransaction {
+      row("card", "Corner Shop", -amount, date)
+    }
+    let paidTwice = [paid("card", 15_300, day(4, 24)), paid("card", 15_300, day(5, 24))]
+    // Two small bills paid in full, then a sofa. The next bill is the whole sofa.
+    let sofa = [
+      bought(15_300, day(4, 2)), bought(15_300, day(5, 2)), bought(240_000, day(6, 9)),
+    ]
+    var item = payoff(240_000, paidTwice + sofa)
+    check(item.amount == 240_000 && item.balance == nil && item.frequency == .once, [item])
+    check(item.included && !item.uncertain, [item])
+    // Without the purchases nobody can tell, so nothing smaller is assumed.
+    item = find(paidTwice, in: home(owed: 240_000).plan).first { $0.kind == .payoff }!
+    check(item.amount == 240_000 && item.balance == nil, [item])
+    // The same two payments on a balance that was there all along are an installment.
+    item = payoff(400_000, paidTwice)
+    check(item.amount == 15_300 && item.balance == 400_000 && item.frequency == .monthly, [item])
+
+    // Anyone can switch, in both directions.
+    item = item.paying(.full)
+    check(item.amount == 400_000 && item.balance == nil && item.frequency == .once, [item])
+    var plan = owing(400_000, paidTwice)
+    let card = plan.cards[0]
+    plan.applyReviewedPayments([item])
+    check(plan.cardPayoffs == [card: .full], [item])
+    item = item.paying(.fixed(25_500))
+    check(item.amount == 25_500 && item.balance == 400_000 && item.frequency == .monthly, [item])
+    plan.applyReviewedPayments([item])
+    check(plan.cardPayoffs == [card: .fixed(25_500)], [item])
+    // What someone chose is still there after another scan.
+    item = find(paidTwice, in: plan).first { $0.kind == .payoff }!
+    check(item.amount == 25_500 && item.balance == 400_000, [item])
+  }
+
+  // A payment on the 30th still leaves checking in February.
+  static func shortMonths() {
+    func date(_ year: Int, _ month: Int, _ day: Int) -> Date {
+      cal.date(from: DateComponents(year: year, month: month, day: day))!
+    }
+    for (chosen, dates) in [(30, [date(2025, 12, 30), date(2026, 1, 30)]), (31, [date(2025, 12, 31), date(2026, 1, 31)])] {
+      for choice in [.full, .fixed(15_300)] as [CardPayoff] {
+        var (plan, card) = home(owed: 400_000)
+        plan.advance(to: date(2026, 2, 10))
+        plan.feed.accounts = plan.feed.accounts.map {
+          BankAccount(
+            id: $0.id, name: $0.name, currency: "USD", balance: $0.balance, available: nil,
+            updated: plan.today)
+        }
+        let history = dates.map { paid("card", 15_300, $0) }
+        let item = find(history, in: plan).first { $0.kind == .payoff }!.paying(choice)
+        plan.applyReviewedPayments([item])
+        check(plan.paymentDay[card] == chosen, [item])
+        let due = AutomaticBudget.flows(for: plan).filter { $0.amount < 0 && !$0.isAllowance }
+        check(due.first?.date == date(2026, 2, 28), [item])
+        check(due.first?.amount == (choice == .full ? -400_000 : -15_300), [item])
+        let later = CardForecast.all(plan)[card]!.dues(through: date(2026, 4, 1)).map(\.date)
+        check(choice == .full || later == [date(2026, 2, 28), date(2026, 3, chosen)], [item])
+      }
+    }
+  }
+
   // The plan itself skips a card payment that was just made.
   static func paidCycles() {
     var (plan, card) = home(owed: 51_000)
@@ -585,6 +756,33 @@ import Foundation
     plan.paymentDay[card] = 28
     receive([paid("card", 20_000, day(6, 2))], into: &plan)
     check(plan.nextPayment(for: card) == day(6, 28))
+    // Paid early, after this month's date has passed: the next date is paid too.
+    (plan, card) = home(owed: 0)
+    plan.paymentDay[card] = 5
+    plan.today = day(6, 28)
+    check(plan.nextPayment(for: card) == day(7, 5))
+    receive([paid("card", 62_000, day(6, 27)), paid("chk", 62_000, day(6, 27))], into: &plan)
+    check(plan.nextPayment(for: card) == day(8, 5))
+    // What was bought since is due then, not now.
+    plan.record(plan.newCharge(on: card, name: "Shoes", amount: 6_000, pending: true))
+    let due = AutomaticBudget.lookAhead(for: plan, through: day(8, 20)).flows.filter {
+      if case .card = $0.origin { return true } else { return false }
+    }
+    check(due.map(\.date) == [day(8, 5)] && due.map(\.amount) == [-6_000])
+    // A credit that turned out not to be a payment doesn't pay for the month.
+    (plan, card) = home(owed: 51_000)
+    plan.paymentDay[card] = 17
+    let credit = paid("card", 62_000, day(6, 14))
+    func next(_ status: BankRecord.Status) -> Date {
+      var plan = plan
+      plan.feed.records[credit.id] = BankRecord(
+        transaction: credit, destination: .card(card), status: status)
+      return plan.nextPayment(for: card)
+    }
+    check(next(.review) == day(7, 17))
+    for status in [BankRecord.Status.ignored, .superseded, .expired, .charge(UUID())] {
+      check(next(status) == day(6, 17))
+    }
   }
 
   // Bank rows settle the planned payment they belong to, whatever it's called now.
@@ -606,12 +804,22 @@ import Foundation
     plan.today = day(6, 21)
     receive([row("chk", "NORTHWAVE MOBILE BILL", -7_150, day(6, 20))], into: &plan)
     check(!due(plan).contains("Mum’s phone"), found)
+    check(AutomaticBudget.overdueCash(for: plan).map(\.name) == ["My phone"], found)
     receive(
       [
         row("chk", "NORTHWAVE MOBILE BILL", -7_150, day(6, 20)),
         row("chk", "NORTHWAVE MOBILE BILL", -4_650, day(6, 19)),
       ], into: &plan)
     check(due(plan).isEmpty, found)
+
+    // Too early to be Mum's, and Mum's amount, so it isn't mine either.
+    plan = home(history: lines).plan
+    plan.applyReviewedPayments(found)
+    plan.today = day(6, 30)
+    receive([row("chk", "NORTHWAVE MOBILE BILL", -7_150, day(6, 5))], into: &plan)
+    check(
+      AutomaticBudget.overdueCash(for: plan).map(\.name).sorted() == ["Mum’s phone", "My phone"],
+      found)
   }
 
   static func unpaid(_ rule: Rule, _ history: [BankTransaction]) -> Bool {
@@ -640,9 +848,26 @@ import Foundation
     // Nor does something far smaller from the same payee.
     let small = row("chk", "TIDEWATER ELEC 0418843 PMT", -500, day(6, 19), payee: "Tidewater Electric")
     check(unpaid(bill("Power", 8_600, "tidewater electric"), [small]))
+    // Some banks only say who it was in the note. Each entry is read with its own.
+    let bills = [bill("Harbor Gym", 4_000, nil), bill("Coastal Water", 4_000, nil)]
+    for ids in [["a", "b"], ["b", "a"]] {
+      var (plan, _) = home()
+      plan.schedules = bills.map { CashSchedule(rule: $0) }
+      plan.today = day(6, 20)
+      let notes = [("HARBOR GYM", -4_100), ("COASTAL WATER", -3_900)]
+      receive(
+        zip(ids, notes).map { id, note in
+          var entry = row("chk", "ACH DEBIT", note.1, day(6, 18), id: id)
+          entry.memo = note.0
+          return entry
+        }, into: &plan)
+      let paid = plan.paymentStatus.matches
+      check(paid.count == 2 && paid.first { $0.row == ids[0] }?.schedule == bills[0].id)
+    }
   }
 
-  // A subscription that arrives waits to be matched. Other shopping there is added as usual.
+  // A subscription that arrives near its price takes the plan's place by itself. Other shopping
+  // there is added as usual, and the plan can be brought back.
   static func plannedPurchases() {
     var (plan, card) = home()
     plan.rules = [
@@ -656,7 +881,23 @@ import Foundation
         row("card", "PIXELVAULT* 88AB12", -1_099, day(6, 18), payee: "Pixel Vault"),
         row("card", "PIXELVAULT* 90XY77", -7_400, day(6, 19), payee: "Pixel Vault"),
       ], into: &plan)
-    check(plan.charges.filter { $0.card == card }.map(\.amount) == [7_400])
-    check(plan.feed.reviewCount == 1)
+    check(plan.charges.filter { $0.card == card }.map(\.amount).sorted() == [1_099, 7_400])
+    check(plan.feed.reviewCount == 0 && plan.bookings.isEmpty)
+    let id = plan.decidedEntries.first { $0.transaction.amount == -1_099 }!.id
+    check(plan.reopenBank(id) && plan.bookings.count == 1 && plan.feed.reviewCount == 1)
+
+    // Two plans at one shop for the same price each take the charge nearest their own date.
+    (plan, _) = home()
+    plan.rules = [(12, "Mum’s storage"), (18, "Photo storage")].map {
+      Rule(
+        name: $0.1, amount: 999, start: day(6, $0.0), frequency: .monthly, until: day(12, 31),
+        merchant: "pixel vault")
+    }
+    plan.today = day(6, 20)
+    let late = row("card", "PIXELVAULT* 88AB12", -999, day(6, 17), payee: "Pixel Vault")
+    receive([late], into: &plan)
+    check(plan.bookings.map(\.name) == ["Mum’s storage"] && plan.feed.reviewCount == 0)
+    receive([late, row("card", "PIXELVAULT* 71CD34", -999, day(6, 13), payee: "Pixel Vault")], into: &plan)
+    check(plan.bookings.isEmpty && plan.feed.reviewCount == 0 && plan.charges.count == 2)
   }
 }

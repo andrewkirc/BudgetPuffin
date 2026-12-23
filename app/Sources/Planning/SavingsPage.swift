@@ -57,6 +57,7 @@ extension Workspace {
     let bank: BankAccount
     let likely: Match?
     let others: [Match]
+    let familiar: Bool
     let amount: Int
     // Nil adds it as something new.
     let add: (UUID?) -> Void
@@ -87,14 +88,14 @@ extension Workspace {
       return Offer(
         bank: offer.bank, likely: offer.likely.map(match),
         others: offer.matches.filter { $0.id != offer.likely?.id }.map(match),
-        amount: offer.bank.balance
+        familiar: offer.familiar, amount: offer.bank.balance
       ) { finances.track(offer.bank, as: offer.role, linking: $0, p.feed) }
     }
       + loans.map { offer in
         Offer(
           bank: offer.bank, likely: offer.likely.flatMap(match),
           others: offer.matches.filter { $0 != offer.likely }.compactMap(match),
-          amount: -offer.bank.owed
+          familiar: offer.familiar, amount: -offer.bank.owed
         ) { finances.trackLoan(offer.bank, linking: $0.map(place), p.feed) }
       }
   }
@@ -103,7 +104,8 @@ extension Workspace {
     let offers = offers(page)
     if !offers.isEmpty {
       // Adding one that looks like something already here would count it twice.
-      let fresh = offers.filter { $0.likely == nil }
+      let fresh = offers.filter { !$0.familiar }
+      let left = offers.count - fresh.count
       VStack(alignment: .leading, spacing: 14) {
         Label("Match your bank accounts", systemImage: "building.columns").font(.headline)
         hint(
@@ -111,10 +113,13 @@ extension Workspace {
         )
         if fresh.count > 1 {
           Button(
-            fresh.count == offers.count
+            left == 0
               ? "Add all \(fresh.count) as new" : "Add the other \(fresh.count) as new"
           ) {
-            change("\(fresh.count) accounts added.") { fresh.forEach { $0.add(nil) } }
+            change(
+              "\(fresh.count) accounts added."
+                + (left == 0 ? "" : " \(left) may already be here, so choose below.")
+            ) { fresh.forEach { $0.add(nil) } }
           }.buttonStyle(.bordered)
             #if os(iOS)
               .controlSize(.large)
@@ -148,11 +153,15 @@ extension Workspace {
           Button("\(row.name) · \(row.cents.usd)") { link(offer, to: row) }
         }
       }.fixedSize()
+        .accessibilityLabel(
+          (offer.likely == nil ? "It’s one I have, " : "Another one, ") + offer.title)
     }
+    // Every account has these two, so VoiceOver says whose they are.
     Button("Add as new") { change("\(offer.bank.title) added.") { offer.add(nil) } }
+      .accessibilityLabel("Add as new, \(offer.title)")
     Button("Leave out") {
       change("\(offer.bank.title) left out.") { finances.leaveOut(offer.id) }
-    }
+    }.accessibilityLabel("Leave out \(offer.title)")
   }
 
   private func link(_ offer: Offer, to match: Offer.Match) {
@@ -540,7 +549,9 @@ extension Workspace {
           let ready = s.accounts.filter { $0.kind == .cash && $0.value >= 10_000 }
             .sorted { $0.value > $1.value }.prefix(3)
           ForEach(ready) { a in
-            Button("Make \(a.name) a goal · \(a.value.wholeUSD)") { edit = .goal(a) }
+            Button { edit = .goal(a) } label: {
+              Text("Make \(a.name) a goal · \(a.value.wholeUSD)").tappable()
+            }
           }
         }
       }.part(.first)

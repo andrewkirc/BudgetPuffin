@@ -8,7 +8,7 @@ extension Workspace {
     first: PagePart = .first,
     @ViewBuilder main: @escaping () -> Main, @ViewBuilder aside: @escaping () -> Aside
   ) -> some View {
-    PageColumns(aside: twoColumns ? sideWidth : nil, first: first, main: main) {
+    PageColumns(aside: twoColumns ? sideWidth : nil, first: first, level: true, main: main) {
       aside().environment(\.compactCanvas, compact || twoColumns)
     }
   }
@@ -249,6 +249,9 @@ struct WealthSheet<Content: View>: View {
       .scrollDismissesKeyboard(.interactively)
       Divider()
       footer.padding(.horizontal, 22).padding(.vertical, 15)
+        #if os(iOS)
+          .controlSize(.large)
+        #endif
     }
     .background(Color.paper)
     .tint(Color.inkAccent)

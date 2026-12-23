@@ -82,7 +82,7 @@ struct BankSetup: View {
         }.keyboardShortcut(.cancelAction)
         Spacer()
         Text("Connect").foregroundStyle(Color.subtle)
-      }.buttonStyle(.borderless).disabled(locked)
+      }.buttonStyle(.borderless).disabled(locked).clearsWindowButtons()
       if !model.restoreFailed {
         Coast().frame(height: 130).background(Color.tide)
           .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
@@ -241,7 +241,7 @@ struct BankSetup: View {
         #if os(macOS)
           .keyboardShortcut(.defaultAction)
         #endif
-    }.folio()
+    }.folio().staysInView(whileTyping: tokenFieldFocused, anchor: .bottom)
     Label(
       "We only read your clipboard when you paste. Your access key stays in Keychain on this device.",
       systemImage: "lock"

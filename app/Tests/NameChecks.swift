@@ -43,6 +43,15 @@ import Foundation
     expect(
       title("Zelle payment to JANE Q DOE 10000000001", "Zelle Transfer To Jane Q Doe"),
       "Zelle to Jane Q Doe")
+    // Some banks name only the service. The person or shop is in the bank's text.
+    expect(title("PAYPAL *WREN DOYLE", "PayPal"), "PayPal · Wren Doyle")
+    expect(title("ZELLE PAYMENT TO WREN DOYLE 10000000001", "Zelle"), "Zelle to Wren Doyle")
+    expect(title("ZELLE TO WREN DOYLE", "Zelle Payment"), "Zelle to Wren Doyle")
+    expect(title("VENMO PAYMENT WREN DOYLE", "Venmo"), "Venmo Payment Wren Doyle")
+    expect(title("CASH APP*WREN DOYLE", "Cash App"), "Cash App · Wren Doyle")
+    expect(title("PAYPAL INST XFER NOODLE BAR WEB ID: PAYPALSI11", "PayPal Transfer"),
+      "Paypal Inst Xfer Noodle Bar")
+    expect(title("PIXEL APP STORE", "App Store"), "App Store")
     // No payee: older entries and statement files.
     expect(title("SQ *BLUE HERON COFFEE 0417 OAKRIDGE CA"), "Blue Heron Coffee 0417 Oakridge CA")
     expect(title("DELI 90210"), "Deli")
@@ -68,6 +77,13 @@ import Foundation
         != key("CITY BANK WEB PYMT ****2222", "City Bank Payment"))
     precondition(key("AplPay TST* NOODLE BAR", "Aplpay") != key("AplPay TST* SOUP BAR", "Aplpay"))
     precondition(key("LUMEN WORKS", "Direct Deposit") != key("ELM STREET", "Direct Deposit"))
+    for service in ["Zelle", "PayPal", "Venmo", "Cash App", "Zelle Payment"] {
+      precondition(
+        key("\(service) TO WREN DOYLE", service) != key("\(service) TO IVY MARSH", service))
+      precondition(
+        key("\(service) TO WREN DOYLE 1000000001", service)
+          == key("\(service) TO WREN DOYLE 1000000002", service))
+    }
     // The month a bill is for doesn't matter, unless it's someone's name.
     precondition(key("HILL HOA NOV DUES", nil) == key("HILL HOA DEC DUES", nil))
     precondition(key("HILL HOA", "Hill Dues May") == key("HILL HOA", "Hill Dues June"))

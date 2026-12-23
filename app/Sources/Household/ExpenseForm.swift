@@ -16,8 +16,9 @@ struct ExpenseForm: View {
   @State private var newName = ""
   @State private var removing = false
   @State private var dueEdited: Bool
-  // Balances don't change while you type, so work them out once.
+  // Balances and bank purchases don't change while you type, so work them out once.
   @State private var book: TabBook
+  @State private var found: [Plan.Splittable]
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var type
   @FocusState private var focus: Field?
@@ -36,6 +37,7 @@ struct ExpenseForm: View {
     _details = State(initialValue: draft.currency != "USD")
     _dueEdited = State(initialValue: draft.existing)
     _book = State(initialValue: TabBook(plan.wrappedValue, ledgers.wrappedValue))
+    _found = State(initialValue: draft.isBlank ? plan.wrappedValue.splittable(5) : [])
   }
 
   var body: some View {
@@ -53,8 +55,9 @@ struct ExpenseForm: View {
           split(roster)
           more
           if draft.existing {
-            Button("Remove expense", role: .destructive) { removing = true }
-              .frame(minHeight: 44)
+            Button(role: .destructive) { removing = true } label: {
+              Text("Remove expense").tappable()
+            }
               .confirmationDialog(
                 "Remove \(draft.name)?", isPresented: $removing, titleVisibility: .visible
               ) {
@@ -79,17 +82,14 @@ struct ExpenseForm: View {
         .frame(width: 540, height: 740)
       #endif
       // With purchases to pick from, the keyboard would only cover them.
-      .onAppear { if draft.amount == 0 && plan.splittable(1).isEmpty { focus = .amount } }
+      .onAppear { if draft.amount == 0 && found.isEmpty { focus = .amount } }
       .onChange(of: amount) { _, text in draft.amount = max(0, parse(text) ?? 0) }
       .onChange(of: rate) { _, text in draft.rate = exchange(text) }
   }
 
   // Most costs to share are already here from the bank. Offer those before a blank form.
   @ViewBuilder private var recent: some View {
-    if !draft.existing && draft.original == nil && draft.bankEntry == nil && draft.amount == 0
-      && draft.name.isEmpty && draft.payerIsYou
-    {
-      let found = plan.splittable(5)
+    if draft.isBlank {
       if !found.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
           Text("From your bank").font(.headline).accessibilityAddTraits(.isHeader)
@@ -125,14 +125,9 @@ struct ExpenseForm: View {
     }
   }
 
-  // Start over from something the bank has, keeping who it's being split with.
   private func use(_ next: ExpenseDraft) {
-    var next = next
-    next.people = draft.people
-    next.added = draft.added
-    next.event = draft.event
-    draft = next
-    amount = grouped(next.amount)
+    draft = draft.replaced(by: next)
+    amount = grouped(draft.amount)
     typed = [:]
     focus = nil
   }
@@ -171,7 +166,7 @@ struct ExpenseForm: View {
     VStack(alignment: .leading, spacing: 12) {
       if draft.fromBank {
         Label(
-          "You, from \(plan.shortCardName(draft.card)). Your bank sets the amount.",
+          "You, from \(plan.shortCardName(draft.card)). Your bank sets the amount and date.",
           systemImage: "lock"
         ).font(.callout).foregroundStyle(Color.subtle)
           .fixedSize(horizontal: false, vertical: true)
@@ -251,9 +246,12 @@ struct ExpenseForm: View {
             }
             draft.theyOweAll()
           }
-          Chip(title: "You owe all", selected: draft.quick == .you) {
-            if let person = others.first ?? roster.dropFirst().first {
-              draft.youOweAll(person.id)
+          // Your bank shows you paid, so nobody else did.
+          if !draft.fromBank {
+            Chip(title: "You owe all", selected: draft.quick == .you) {
+              if let person = others.first ?? roster.dropFirst().first {
+                draft.youOweAll(person.id)
+              }
             }
           }
         }
@@ -379,7 +377,7 @@ struct ExpenseForm: View {
           "Date", selection: $draft.date,
           in: (plan.isDemo ? snapshot : Limits.earliest)...max(plan.today, draft.date),
           displayedComponents: .date
-        )
+        ).disabled(draft.fromBank)
         .onChange(of: draft.date) { _, date in
           if !dueEdited || draft.due < date {
             draft.due = ExpenseDraft.usualDue(plan, card: draft.card, date: date)
@@ -408,7 +406,7 @@ struct ExpenseForm: View {
             #if os(iOS)
               .textInputAutocapitalization(.characters)
             #endif
-        }
+        }.disabled(draft.fromBank)
         if draft.foreign != nil {
           LabeledContent("1 \(draft.currency.uppercased()) in dollars") {
             TextField("1.0000", text: $rate).multilineTextAlignment(.trailing)
@@ -450,6 +448,12 @@ struct ExpenseForm: View {
         if problem == .name {
           Text("Add what it was for to save.").font(.callout).foregroundStyle(Color.subtle)
             .fixedSize(horizontal: false, vertical: true)
+        } else if let row = draft.unmatched(plan) {
+          Label(
+            "\(row.title) in your bank no longer matches this, so both will count.",
+            systemImage: "exclamationmark.circle"
+          ).font(.callout).foregroundStyle(Color.amber)
+            .fixedSize(horizontal: false, vertical: true)
         } else if let twin = draft.twin(plan) {
           Label(
             "\(twin.name) for the same amount is already saved on \(twin.date.brief).",
@@ -463,7 +467,7 @@ struct ExpenseForm: View {
         }
       }
       HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("Save", action: save).buttonStyle(.primary)
           .keyboardShortcut(.defaultAction).disabled(problem != nil)

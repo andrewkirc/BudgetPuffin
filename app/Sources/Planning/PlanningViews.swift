@@ -90,7 +90,10 @@ struct Input: View {
                 ? .numbersAndPunctuation : (places == 0 ? .numberPad : .decimalPad)
             )
           #endif
-          .frame(width: places == 0 && range.upperBound < 10000 ? 74 : (places > 2 ? 145 : 120))
+          // "Not set" needs a little more room than a short number.
+          .frame(
+            width: places == 0 && range.upperBound < 10000
+              ? (clear == nil ? 74 : 88) : (places > 2 ? 145 : 120))
           .onChange(of: focused) { _, v in
             if v && !blank {
               let text = decimalText(n, places)
@@ -131,7 +134,7 @@ struct EditFooter: View {
     HStack {
       if exists {
         // iPad shows the question and explanation only when both are asked for.
-        Button("\(action)…", role: .destructive) { confirm = true }
+        Button(role: .destructive) { confirm = true } label: { Text("\(action)…").tappable() }
           .confirmationDialog(question, isPresented: $confirm, titleVisibility: .visible) {
             Button(action, role: .destructive) {
               remove()
@@ -142,7 +145,7 @@ struct EditFooter: View {
           }
       }
       Spacer()
-      Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+      Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
       Button("Save") {
         save()
         dismiss()
@@ -153,12 +156,14 @@ struct EditFooter: View {
 
 struct DebtEditor: View {
   @Binding var f: Finances
+  @Binding var notice: String
   let plan: Plan
   @State private var d: Debt
   private let opened: Debt
 
-  init(f: Binding<Finances>, plan: Plan, d: Debt) {
+  init(f: Binding<Finances>, notice: Binding<String>, plan: Plan, d: Debt) {
     _f = f
+    _notice = notice
     self.plan = plan
     _d = State(initialValue: d)
     opened = d
@@ -171,22 +176,7 @@ struct DebtEditor: View {
     !f.modelCards && d.card.map { f.carriedCards?.contains($0) == true } == true
   }
 
-  private func save() {
-    if let card = d.card {
-      f.cardPlans[card] = d
-    } else if let i = f.debts.firstIndex(where: { $0.id == d.id }) {
-      var next = d
-      // The bank can send a newer balance while this is open.
-      if d.bankAccount == opened.bankAccount {
-        if d.amount == opened.amount { next.amount = f.debts[i].amount }
-        next.bankAccount = f.debts[i].bankAccount
-        next.bankUpdated = f.debts[i].bankUpdated
-      }
-      f.debts[i] = next
-    } else {
-      f.debts.append(d)
-    }
-  }
+  private func save() { f.save(d, opened: opened) }
 
   var body: some View {
     let exists = d.card == nil && f.debts.contains { $0.id == d.id }
@@ -196,6 +186,7 @@ struct DebtEditor: View {
       remove: {
         if let card = d.card {
           f.carriedCards?.remove(card)
+          notice = "\(d.name) left out."
         } else {
           f.debts.removeAll { $0.id == d.id }
         }
@@ -236,7 +227,7 @@ struct DebtEditor: View {
       }
       Input("Interest rate, APR (%)", optional: $d.rate, 2, 0...10000)
       if d.rate == nil { small("It’s on your statement. Banks don’t send it.") }
-      payment
+      LoanPayment(debt: $d, bills: d.card == nil ? plan.loanBills : [])
       Input("Extra each month ($)", $d.extra)
       if !fromBank { Input("Credit limit ($) · optional", $d.limit) }
       Divider()
@@ -245,40 +236,10 @@ struct DebtEditor: View {
         Button("This is my home’s mortgage") {
           save()
           f.makeHomeLoan(d.id)
+          notice = "Moved to Mortgage."
           dismiss()
         }.buttonStyle(.borderless)
       }
-    }
-  }
-
-  // A bill that pays the loan keeps the payment right by itself.
-  @ViewBuilder private var payment: some View {
-    let bills = d.card == nil ? plan.loanBills : []
-    let bill = bills.first { $0.id == d.bill }
-    if !bills.isEmpty {
-      LabeledContent("Paid by") {
-        Picker(
-          "Paid by",
-          selection: Binding(
-            get: { bill?.id },
-            set: { id in
-              d.bill = id
-              if let next = bills.first(where: { $0.id == id }) {
-                d.payment = -next.rule.monthlyAmount
-              }
-            })
-        ) {
-          Text("An amount I enter").tag(nil as UUID?)
-          ForEach(bills) {
-            Text("\($0.rule.name) · \((-$0.rule.monthlyAmount).usd)").tag(Optional($0.id))
-          }
-        }.labelsHidden().pickerStyle(.menu)
-      }
-    }
-    if bill != nil {
-      LabeledContent("Monthly payment", value: d.payment.usd).monospacedDigit()
-    } else {
-      Input("Monthly payment ($)", optional: $d.payment.zeroIsUnset)
     }
   }
 
@@ -288,6 +249,38 @@ struct DebtEditor: View {
   }
 
   @Environment(\.dismiss) private var dismiss
+}
+
+// A bill that pays the loan keeps the payment right by itself.
+struct LoanPayment: View {
+  @Binding var debt: Debt
+  let bills: [CashSchedule]
+
+  var body: some View {
+    let bill = bills.first { $0.id == debt.bill }
+    if !bills.isEmpty {
+      LabeledContent("Paid by") {
+        Picker("Paid by", selection: Binding(get: { bill?.id }, set: choose)) {
+          Text("An amount I enter").tag(nil as UUID?)
+          ForEach(bills) {
+            Text("\($0.rule.name) · \((-$0.rule.monthlyAmount).usd)").tag(Optional($0.id))
+          }
+        }.labelsHidden().pickerStyle(.menu)
+      }
+    }
+    if bill != nil {
+      LabeledContent("Monthly payment", value: debt.payment.usd).monospacedDigit()
+    } else {
+      Input("Monthly payment ($)", optional: $debt.payment.zeroIsUnset)
+    }
+  }
+
+  private func choose(_ id: UUID?) {
+    var next = debt
+    next.bill = id
+    if let bill = bills.first(where: { $0.id == id }) { next.payment = -bill.rule.monthlyAmount }
+    debt = next
+  }
 }
 
 extension Binding where Value == Int {
@@ -400,13 +393,10 @@ extension Workspace {
       hint(
         "Cards you pay in full aren’t included. You have \(plural(cards.count, "card")) with \(cards.reduce(0) { $0 + p.posted($1) }.usd)."
       )
-      Menu("Include a card that carries a balance") {
+      Menu {
         ForEach(cards) { card in
           Button("\(p.cardName(card)) · \(p.posted(card).usd)") {
-            finances.carriedCards = (finances.carriedCards ?? []).union([card])
-            if let debt = finances.payoffDebts(p, owner: owner).first(where: { $0.card == card }) {
-              edit = .loan(debt)
-            }
+            edit = .loan(finances.cardDebt(card, p))
           }
         }
         if cards.count > 1 {
@@ -415,9 +405,11 @@ extension Workspace {
             change("Card balances included.") { finances.modelCards = true }
           }
         }
+      } label: {
+        Text("Include a card that carries a balance").tappable().multilineTextAlignment(.leading)
       }
       // On one line, very large text would push the page past both edges of a phone.
-      .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true).multilineTextAlignment(.leading)
+      .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true).closeTargetGap()
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -472,8 +464,10 @@ extension Workspace {
       }.folio()
     } side: {
       heading("Loans and cards", "Add debt") { newDebt() }
-      LazyVGrid(columns: panels, spacing: 18) {
-        ForEach(debts) { d in debtPanel(d) }
+      // One debt gets the whole width, not half of an empty row.
+      let columns = twoColumns && debts.count > 1
+      LazyVGrid(columns: columns ? panels : [GridItem(.flexible())], spacing: 18) {
+        ForEach(debts) { d in debtPanel(d, narrow: columns) }
       }
     }
   }
@@ -484,7 +478,7 @@ extension Workspace {
       count: twoColumns ? 2 : 1)
   }
 
-  private func debtPanel(_ d: Debt) -> some View {
+  private func debtPanel(_ d: Debt, narrow: Bool) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         VStack(alignment: .leading, spacing: 3) {
@@ -496,7 +490,8 @@ extension Workspace {
         }
         Spacer()
         Text(d.amount.usd).font(.headline).monospacedDigit()
-        Button("Edit") { edit = .loan(d) }.accessibilityLabel("Edit \(d.name)")
+        Button { edit = .loan(d) } label: { Text("Edit").tappable() }
+          .accessibilityLabel("Edit \(d.name)")
       }
       if d.limit > 0 {
         WealthTrack(part: d.amount, total: d.limit, color: d.amount > d.limit ? .coral : .inkAccent)
@@ -519,7 +514,7 @@ extension Workspace {
       if d.rate != nil && d.amount > 0 {
         Divider()
         Text("Monthly payments by term").font(.subheadline.weight(.semibold))
-        monthlyOptions([12, 24, 36, 48], narrow: twoColumns) { d.payment(for: $0) }
+        monthlyOptions([12, 24, 36, 48], narrow: narrow) { d.payment(for: $0) }
       }
     }.folio()
   }
@@ -563,7 +558,7 @@ extension Workspace {
       if safety.bills == 0 {
         if !p.isSolo { scope() }
         PuffinEmptyState(
-          title: "How long would your savings last?",
+          fills: twoColumns, title: "How long would your savings last?",
           message: "Enter what you have to pay each month. You’ll see how many months "
             + (safety.cash > 0 ? "\(safety.cash.usd) would cover" : "you could cover")
             + " without income."
@@ -634,6 +629,7 @@ extension Workspace {
               Button("Use my recurring bills · \(monthly.wholeUSD)") { useBills(monthly) }
                 .buttonStyle(.borderless)
             }
+            mortgageChoice
             billList(bills)
           }
           WealthPair {
@@ -664,15 +660,46 @@ extension Workspace {
     }
   }
 
+  // The mortgage isn't counted while one of the bills could already be it.
+  @ViewBuilder private var mortgageChoice: some View {
+    let payment = finances.monthlyPayment(.home)
+    if case .unsure(let bills) = finances.mortgageBill(p), payment > 0,
+      finances.home.loan.amount > 0
+    {
+      hint(
+        "Your mortgage, \(payment.usd) a month, isn’t counted yet. One of your bills may already pay it."
+      )
+      Menu("Choose the bill") {
+        ForEach(bills) { bill in
+          Button("\(bill.rule.name) · \((-bill.rule.monthlyAmount).usd)") {
+            change("\(bill.rule.name) pays your mortgage.") { finances.home.loan.bill = bill.id }
+          }
+        }
+        Divider()
+        Button("None of these. Count it too") {
+          change("Your mortgage counts too.") {
+            finances.home.loan.otherBills = (finances.home.loan.otherBills ?? []).union(
+              bills.map(\.id))
+          }
+        }
+      }.fixedSize()
+    }
+  }
+
   // Exactly what the recurring bills figure counts, so a missing one is easy to spot.
-  private func billList(_ bills: [(name: String, cents: Int)]) -> some View {
+  private func billList(_ bills: [Essential]) -> some View {
     let missing = finances.loansWithoutPayment
+    let home = missing.contains("your mortgage")
+    let place = !home ? "Debt payoff" : missing.count == 1 ? "Mortgage" : "Mortgage or Debt payoff"
     return DisclosureGroup {
       VStack(alignment: .leading, spacing: 8) {
-        ForEach(bills.indices, id: \.self) { i in line(bills[i].name, bills[i].cents.usd) }
+        ForEach(bills.indices, id: \.self) { i in
+          line(bills[i].name, bills[i].cents.usd)
+          if let note = bills[i].note { hint(note) }
+        }
         if !missing.isEmpty {
           hint(
-            "The payment on \(ListFormatter.localizedString(byJoining: missing)) isn’t known yet. If it isn’t listed, add it on \(missing == ["your mortgage"] ? "Mortgage" : "Debt payoff")."
+            "The payment on \(ListFormatter.localizedString(byJoining: missing)) isn’t known yet. If it isn’t listed, add it on \(place)."
           )
         }
         hint("Leaves out food and anything you pay by card. Add those yourself.")
@@ -840,34 +867,52 @@ extension Workspace {
         secondHome
           ? "Only a comparison. This home stays out of your net worth."
           : "This home counts toward your net worth.")
-    }.folio()
+    }
+    // As tall as the loan terms beside it.
+    .frame(maxHeight: twoColumns ? .infinity : nil, alignment: .top).folio()
   }
 
-  // Where the balance comes from, and a way out if the bank's loan isn't for this home.
+  // Where the balance comes from, what pays it, and a way out if the bank's loan isn't for
+  // this home.
   @ViewBuilder private func homeBank(_ h: Home) -> some View {
     if let note = bankNote(h.loan, p.feed, from: p.feed.origin(of: h.loan.bankAccount)) {
       hint(note)
-      if h.loan.payment > 0, h.ready {
-        let bill = p.loanBills.first { $0.id == h.loan.bill }?.rule.name
-        hint(
-          "You pay \(h.loan.payment.usd) a month\(bill.map { " as \($0)" } ?? ""). It may include taxes and insurance."
-        )
-      }
-      if p.feed.supplies(h.loan) {
-        Menu("Change this loan") {
-          Button("Stop updating from the bank") {
-            change("Your mortgage stops updating from the bank.") {
-              finances.home.loan.stopBankUpdates()
-            }
+    }
+    if h.loan.amount > 0 {
+      LoanPayment(debt: $finances.home.loan, bills: p.loanBills)
+      hint(paymentNote(h))
+    }
+    if p.feed.supplies(h.loan) {
+      Menu {
+        Button("Stop updating from the bank") {
+          change("Your mortgage stops updating from the bank.") {
+            finances.home.loan.stopBankUpdates()
           }
-          Button("Not for this home. Move it to Debt payoff") {
-            let bank = p.feed.accounts.first { $0.id == h.loan.bankAccount }
-            change("Moved to Debt payoff.") {
-              finances.moveHomeLoan(named: bank?.title ?? "Loan")
-            }
+        }
+        Button("Not for this home. Move it to Debt payoff") {
+          let bank = p.feed.accounts.first { $0.id == h.loan.bankAccount }
+          change("Moved to Debt payoff.") {
+            finances.moveHomeLoan(named: bank?.title ?? "Loan")
           }
-        }.fixedSize()
-      }
+        }
+      } label: {
+        Text("Change this loan").tappable()
+      }.fixedSize().closeTargetGap()
+    }
+  }
+
+  // How Emergency fund counts the payment.
+  private func paymentNote(_ h: Home) -> String {
+    switch finances.mortgageBill(p) {
+    case .paid: "One of your bills pays this, so Emergency fund counts it once."
+    case .unsure where h.loan.payment > 0 || h.ready:
+      "One of your bills may already pay this. Choose it here or on Emergency fund."
+    default:
+      h.loan.payment > 0
+        ? "Emergency fund uses this. It can include taxes and insurance."
+        : h.ready
+          ? "Until you add it, Emergency fund uses \(h.payment.usd), your principal and interest."
+          : "Emergency fund uses this once you add it."
     }
   }
 

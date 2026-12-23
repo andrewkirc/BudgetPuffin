@@ -138,6 +138,14 @@ extension BudgetBackup {
       p.periodStart <= p.end, p.end <= p.limit.plus(1), input.contains(p.minimumChecking),
       amount.contains(p.checking), (0...100).contains(p.weekendPercent),
       p.paymentDay.values.allSatisfy({ (1...31).contains($0) }),
+      (p.cardPayoffs ?? [:]).values.allSatisfy({
+        if case .fixed(let cents) = $0 { return cents > 0 && input.contains(cents) }
+        return true
+      }),
+      (p.feed.earlier ?? [:]).count <= 10_000,
+      (p.feed.earlier ?? [:]).allSatisfy({ id, row in
+        !id.isEmpty && date(row.date) && amount.contains(row.amount) && row.amount != 0
+      }),
       p.ledgerMonths.map(Plan.lookAheads.contains) != false,
       p.laterSpending.map(input.contains) != false,
       p.feed.lastChecking.map({ $0.count <= 1024 && !$0.contains("") }) != false,
@@ -161,6 +169,7 @@ extension BudgetBackup {
       p.schedules.allSatisfy({ schedule in
         schedule.exceptions.allSatisfy(date) && validEdits(schedule)
           && (schedule.saveToBank?.utf8.count ?? 0) <= 2048
+          && (schedule.paysLoan?.utf8.count ?? 0) <= 2048
           && schedule.saveTo.map({ id in book.finances.accounts.contains { $0.id == id } }) != false
       }),
       p.schedules.reduce(0, { $0 + ($1.overrides?.count ?? 0) }) <= 5000, pastPayments(p) <= 100_000
@@ -265,6 +274,8 @@ extension BudgetBackup {
         && amount.contains(d.payment) && [d.extra, d.limit].allSatisfy(input.contains)
         && d.bankUpdated.map(date) != false
         && d.bankAccount.map { (1...2048).contains($0.utf8.count) } != false
+        && (d.bankPayment ?? 0) >= 0 && amount.contains(d.bankPayment ?? 0)
+        && (d.otherBills ?? []).count <= 10_000
     }
     let rates = -2000...2000
     return (1...60).contains(f.years) && (1...60).contains(f.eventYear)

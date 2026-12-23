@@ -59,6 +59,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   @State private var pick = DayPick()
   @State private var filter = Register.Filter.all
   @State private var search = ""
+  @FocusState private var searching: Bool
   @State private var earlier = false
   @State private var expanded = Set<String>()
   @State private var marked: String?
@@ -101,7 +102,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             }
           }
         }
-      }.modifier(pull)
+      }.environment(\.scroller, proxy).modifier(pull)
         .safeAreaInset(edge: .top, spacing: 0) {
           if !type.isAccessibilitySize {
             VStack(alignment: .leading, spacing: phone ? 8 : 12) {
@@ -361,7 +362,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
       TextField("Name, amount or date", text: $search).textFieldStyle(.plain)
-        .autocorrectionDisabled()
+        .autocorrectionDisabled().focused($searching)
       if !search.isEmpty {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
@@ -369,6 +370,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
     }.padding(.horizontal, 12).frame(minHeight: phone ? 44 : 34)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 11))
+      .staysInView(whileTyping: searching, anchor: .top)
   }
 
   private func show(_ date: Date) {
@@ -419,6 +421,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
     case (.undoClear, .cleared(let key)):
       change("\(entry.name) is expected again.") { plan.undoCash(key) }
+    case (.elsewhere, .paying(let id)):
+      change("This payment no longer counts against checking.") { plan.paidElsewhere(id) }
     case (.undoClear, .transfer): withAnimation(animation) { plan.buffer = 0 }
     case (.record, .planned(_, let key)):
       edit = .charge(plan.newCharge(on: plan.usualSource, name: entry.name, amount: -entry.amount, match: key))
@@ -444,6 +448,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     case .planned(let id, _):
       if let rule = plan.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
     case .cards: edit = plan.isDemo ? .budget : .cardPayments(card)
+    case .paying(let id): edit = .paying(id)
     case .rate: sheet = .spending
     case .allowance: edit = .budget
     case .person(let member): openPerson(member)

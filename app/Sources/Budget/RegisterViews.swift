@@ -3,7 +3,7 @@ import SwiftUI
 
 // One entry. The date, amount and balance keep the same place on every row.
 struct RegisterRow: View {
-  enum Action { case open, clear, skip, restore, undoClear, record, expand }
+  enum Action { case open, clear, skip, restore, undoClear, record, elsewhere, expand }
   let entry: LedgerEntry
   var showsDate = true
   var expanded = false
@@ -149,6 +149,7 @@ struct RegisterRow: View {
     case .transfer: "Change what-if"
     case .person: "Open tab"
     case .payback: "Edit payment"
+    case .paying: "See why it’s held"
     case .cards: "Card payments"
     case .bank: "Details"
     default: entry.amount > 0 ? "Edit income" : "Edit bill"
@@ -171,6 +172,7 @@ struct RegisterRow: View {
     case (.cleared, _): [("Mark as not cleared", .undoClear)]
     case (.planned, _) where entry.amount < 0: [("Record purchase", .record)]
     case (.transfer, .simulated): [("Undo what-if", .undoClear)]
+    case (.paying, _): [("Paid from somewhere else", .elsewhere)]
     default: []
     }
   }
@@ -345,11 +347,13 @@ struct ChoiceRow<Value: Hashable>: View {
   @Binding var selection: Value
   var fills = false
   @Environment(\.dynamicTypeSize) private var type
+  // Room for a choice such as Day by day, which grows with the text.
+  @ScaledMetric(relativeTo: .callout) private var words = 84
 
   var body: some View {
     if type.isAccessibilitySize {
       // Wrap instead of shortening the words. The look-ahead choices are short.
-      let least: CGFloat = choices.allSatisfy { $0.title.count < 4 } ? 88 : 136
+      let least = choices.allSatisfy { $0.title.count < 4 } ? 88 : max(136, words)
       LazyVGrid(columns: [GridItem(.adaptive(minimum: least), spacing: 8)], spacing: 8) {
         choice(wide: true, padding: 8)
       }

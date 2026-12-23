@@ -8,19 +8,31 @@ import Foundation
     newLoans()
     refreshes()
     try keepsAfterDisconnect()
+    newBankIDs()
+    try paymentAfterReconnect()
     removed()
     typedDebts()
+    familiarLoans()
     homes()
     otherRoles()
     payments()
+    usualPayments()
+    clearedPayment()
     bills()
+    mortgagePayments()
+    escrow()
+    typedMortgage()
+    stoppedMortgage()
     try olderBudgets()
     cards()
+    carriedCard()
     unknownTerms()
     try holdings()
+    oldHoldings()
     names()
     returns()
     retirement()
+    clearedAge()
     print("Bank loans, payments, holdings, names, returns and retirement passed")
   }
 
@@ -159,6 +171,98 @@ import Foundation
     precondition(restored.finances.home.loan.rate == 400 && restored.finances.home.term == 300)
   }
 
+  // Connecting again can give the same loans new ids. Nothing counts twice, and the terms,
+  // payments and bills stay with each loan.
+  static func newBankIDs() {
+    var book = linked([mortgage, car])
+    book.plan.schedules = [
+      bill("HOME PMT", 220_000), bill("MOTORS 1", 20_000), bill("MOTORS 2", 21_000),
+    ]
+    book.plan.schedules[0].paysLoan = "m"
+    book.plan.schedules[1].paysLoan = "c"
+    book.plan.schedules[2].paysLoan = "c"
+    book.settleSavings(after: nil)
+    after(&book) {
+      $0.finances.home.loan.rate = 400
+      $0.finances.home.term = 300
+      $0.finances.debts[0].payment = 40_000
+    }
+    let worth = totals(book).worth
+    func essentials() -> Int { book.finances.essentials(book.plan).reduce(0) { $0 + $1.cents } }
+    precondition(essentials() == 261_000 && book.plan.monthlyBills == 261_000)
+    after(&book) { $0.plan.unlinkBank() }
+    after(&book) {
+      $0.plan.feed.id = UUID()
+      $0.plan.feed.linked = true
+      $0.plan.feed.accounts = [
+        bank("m9", "HOME MORTGAGE (0001)", -20_000_000, day(1, 8)),
+        bank("c9", "Truck Loan (0002)", -1_500_000, day(1, 8)),
+      ]
+      $0.plan.feed.setLoans(["m9", "c9"])
+    }
+    precondition(totals(book).worth == worth, "Nothing counts until someone answers")
+    let offers = book.finances.loanOffers(book.plan.feed)
+    precondition(offers.map(\.likely) == [.home, .debt(book.finances.debts[0].id)])
+    after(&book) {
+      for offer in offers {
+        precondition($0.finances.trackLoan(offer.bank, linking: offer.likely, $0.plan.feed))
+      }
+    }
+    precondition(totals(book).worth == worth && book.finances.debts.count == 1)
+    precondition(book.finances.home.loan.rate == 400 && book.finances.home.term == 300)
+    precondition(book.finances.home.loan.bill == book.plan.schedules[0].id)
+    precondition(book.finances.debts[0].payment == 40_000)
+    precondition(book.finances.loanOffers(book.plan.feed).isEmpty)
+    precondition(essentials() == 261_000, "The two halves still are the car payment")
+    after(&book) {
+      $0.plan.feed.accounts[1] = bank("c9", "Truck Loan (0002)", -1_460_000, day(1, 9))
+    }
+    precondition(book.finances.debts[0].amount == 1_460_000)
+  }
+
+  // The bank's payment is still followed after a reconnect, under the same id or a new one.
+  // One someone typed or cleared is theirs, and stays.
+  static func paymentAfterReconnect() throws {
+    func loan(_ id: String, _ payment: Int?, _ date: Date) -> BankAccount {
+      var account = bank(id, "Truck Loan (0002)", -1_500_000, date)
+      account.loanPayment = payment
+      return account
+    }
+    for id in ["c", "c9"] {
+      for (mine, before, later) in [(nil, 42_500, 43_000), (50_000, 50_000, 50_000), (0, 0, 0)] {
+        var start = linked([loan("c", 41_000, day(1, 4))])
+        start.settleSavings(after: nil)
+        if let mine { after(&start) { $0.finances.debts[0].payment = mine } }
+        let backup = try BudgetBackup(book: start)
+        after(&start) { $0.plan.unlinkBank() }
+        for var book in [start, try BudgetBackup.open(backup.file, code: backup.code)] {
+          func receive(_ payment: Int?, _ date: Date) {
+            after(&book) {
+              $0.plan.feed.accounts = [loan(id, payment, date)]
+              $0.plan.feed.setLoans([id])
+            }
+          }
+          after(&book) {
+            $0.plan.feed.id = UUID()
+            $0.plan.feed.linked = true
+          }
+          receive(42_500, day(1, 8))
+          after(&book) {
+            for offer in $0.finances.loanOffers($0.plan.feed) {
+              $0.finances.trackLoan(offer.bank, linking: offer.likely, $0.plan.feed)
+            }
+          }
+          precondition(book.finances.debts.map(\.payment) == [before], "\(id) \(mine ?? -1)")
+          // One reply without a payment changes nothing, and the next one is followed again.
+          receive(nil, day(1, 9))
+          precondition(book.finances.debts[0].payment == before)
+          receive(43_000, day(1, 10))
+          precondition(book.finances.debts[0].payment == later)
+        }
+      }
+    }
+  }
+
   static func removed() {
     var book = linked([mortgage, car])
     book.settleSavings(after: nil)
@@ -230,6 +334,24 @@ import Foundation
     // A typed 0% is an answer.
     precondition(book.finances.debts[0].rate == 0)
     precondition(book.finances.debts[0].outlook == .done(months: 10, interest: 0))
+  }
+
+  // Adding everything at once leaves out loans that are probably here already.
+  static func familiarLoans() {
+    var book = linked([car, bank("s", "Student Loan (0004)", -700_000)])
+    book.finances.debts = [
+      Debt(name: "Big Red", owner: 0, amount: 1_530_000, apr: 590, payment: 41_000),
+      Debt(name: "Family", owner: 0, amount: 1_480_000, apr: 0, payment: 5_000),
+    ]
+    book.settleSavings(after: nil)
+    func familiar() -> [Bool] { book.finances.loanOffers(book.plan.feed).map(\.familiar) }
+    // Either could be the truck, so neither is suggested. It still isn't new.
+    precondition(book.finances.loanOffers(book.plan.feed)[0].likely == nil)
+    precondition(familiar() == [true, false])
+    book.finances.debts[1] = Debt(name: "Student", owner: 0, amount: 900_000, apr: 0, payment: 0)
+    precondition(familiar() == [true, true], "Part of the name is enough")
+    book.finances.debts[1].name = "Family"
+    precondition(familiar() == [true, false])
   }
 
   static func homes() {
@@ -370,6 +492,206 @@ import Foundation
     precondition(book.finances.debts[0].payment == 50_000)
   }
 
+  // Extra payments never pass for the usual one, and the answer is the same every time.
+  static func usualPayments() {
+    let last = day(12, 8)
+    func every(_ days: Int, _ count: Int, _ cents: Int, until end: Date = last)
+      -> [BankTransaction]
+    {
+      (0..<count).map { row("\(cents)-\($0)", cents, end.plus(-days * $0)) }
+    }
+    let usual = every(31, 3, 41_000)
+    precondition(usualLoanPayment(usual + every(7, 9, 2_000)) == 41_000, "A little each week")
+    precondition(usualLoanPayment(usual + every(31, 3, 5_000)) == 41_000, "Extra on the same day")
+    precondition(
+      usualLoanPayment(usual + every(31, 3, 5_000, until: last.plus(7))) == 41_000,
+      "Extra later in the month")
+    // A lower payment that took over from the old one is the usual one now.
+    let earlier = last.plus(-62)
+    precondition(
+      usualLoanPayment(every(31, 2, 41_000, until: earlier) + every(31, 2, 39_000)) == 39_000)
+    // A short refresh can show the payment once and the extra twice.
+    var book = linked([car])
+    func note(_ rows: [BankTransaction]) -> Int? {
+      book.plan.feed.noteLoanPayments(rows)
+      return book.plan.feed.accounts[1].loanPayment
+    }
+    precondition(note(usual) == 41_000)
+    precondition(note(every(31, 1, 41_000, until: last.plus(-7)) + every(31, 2, 5_000)) == 41_000)
+    precondition(note(every(31, 1, 41_000, until: earlier) + every(31, 2, 39_000)) == 39_000)
+  }
+
+  // Clearing the payment is an answer too, and it stays, whatever the bank shows next.
+  static func clearedPayment() {
+    var book = linked([car])
+    book.plan.feed.accounts[1].loanPayment = 41_000
+    book.settleSavings(after: nil)
+    precondition(book.finances.debts[0].payment == 41_000)
+    after(&book) { $0.finances.debts[0].payment = 0 }
+    precondition(book.finances.debts[0].payment == 0)
+    func refresh(_ cents: Int, _ date: Date) {
+      after(&book) {
+        $0.plan.feed.accounts[1] = bank("c", "Truck Loan (0002)", -1_460_000, date)
+        $0.plan.feed.accounts[1].loanPayment = cents
+      }
+    }
+    refresh(41_000, day(1, 7))
+    precondition(book.finances.debts[0].payment == 0 && book.finances.debts[0].amount == 1_460_000)
+    refresh(42_000, day(1, 8))
+    precondition(book.finances.debts[0].payment == 0)
+    // Typing what the bank shows follows it again.
+    after(&book) { $0.finances.debts[0].payment = 42_000 }
+    refresh(43_000, day(1, 9))
+    precondition(book.finances.debts[0].payment == 43_000)
+    // Budgets saved before the bank's payment was noted go by the one they last had.
+    book.finances.debts[0].bankPayment = nil
+    refresh(44_000, day(1, 10))
+    precondition(book.finances.debts[0].payment == 44_000)
+    after(&book) { $0.finances.debts[0].payment = 50_000 }
+    book.finances.debts[0].bankPayment = nil
+    refresh(45_000, day(1, 11))
+    precondition(book.finances.debts[0].payment == 50_000)
+  }
+
+  // A mortgage counts once in the emergency fund, whatever its bank says about the payment.
+  static func mortgagePayments() {
+    func essentials(_ book: BudgetBook) -> Int {
+      book.finances.essentials(book.plan).reduce(0) { $0 + $1.cents }
+    }
+    var book = linked([mortgage])
+    book.plan.schedules = [bill("Electric", 10_000), bill("HOME PMT", 220_000)]
+    book.settleSavings(after: nil)
+    after(&book) { $0.finances.home.loan.rate = 600 }
+    precondition(book.finances.loansWithoutPayment == ["your mortgage"])
+    precondition(essentials(book) == 230_000)
+    // With the rate and the time left, the principal and interest are known.
+    after(&book) { $0.finances.home.term = 360 }
+    let terms = book.finances.home.payment
+    precondition(terms > 100_000 && book.finances.home.loan.payment == 0)
+    precondition(book.finances.loansWithoutPayment.isEmpty)
+    // The large bill could be the payment, so counting both waits for an answer.
+    precondition(book.finances.mortgageBill(book.plan) == .unsure([book.plan.schedules[1]]))
+    precondition(essentials(book) == 230_000)
+    after(&book) { $0.finances.home.loan.otherBills = [$0.plan.schedules[1].id] }
+    precondition(essentials(book) == 230_000 + terms)
+    // An amount someone enters is better than the one worked out, and they can take it back.
+    after(&book) { $0.finances.home.loan.payment = 150_000 }
+    precondition(essentials(book) == 380_000)
+    after(&book) { $0.finances.home.loan.payment = 0 }
+    precondition(essentials(book) == 230_000 + terms)
+    // Choosing the bill that pays it counts it once.
+    after(&book) { $0.finances.home.loan.bill = $0.plan.schedules[1].id }
+    precondition(book.finances.home.loan.payment == 220_000 && essentials(book) == 230_000)
+  }
+
+  // The lender counts principal and interest. The bill that names it has taxes on top.
+  static func escrow() {
+    func lender(_ name: String) -> BudgetBook {
+      var loan = BankAccount(
+        id: "l", name: "Birchwood Credit · \(name) (0001)", currency: "USD", balance: -20_000_000,
+        available: nil, updated: day(1, 4))
+      loan.institution = "Birchwood Credit"
+      loan.loanPayment = 180_000
+      var book = linked([loan])
+      book.plan.schedules = [bill("BIRCHWOOD CREDIT PMT", 220_000)]
+      book.settleSavings(after: nil)
+      return book
+    }
+    // Nothing comes on top of a car loan, so a bill that far off isn't assumed to pay it.
+    precondition(lender("Truck Loan").finances.debts[0].bill == nil)
+    let home = lender("HOME MORTGAGE")
+    precondition(home.finances.essentials(home.plan).map(\.cents) == [220_000])
+    precondition(home.finances.home.loan.bill == home.plan.schedules[0].id)
+  }
+
+  // A mortgage typed by hand counts too, once, with or without a bank.
+  static func typedMortgage() {
+    func essentials(_ book: BudgetBook) -> Int {
+      book.finances.essentials(book.plan).reduce(0) { $0 + $1.cents }
+    }
+    func home(_ schedules: [CashSchedule]) -> BudgetBook {
+      var book = BudgetBook.personal(on: day(1, 4))
+      book.finances.home.loan.amount = 20_000_000
+      book.finances.home.loan.rate = 600
+      book.finances.home.term = 360
+      book.plan.schedules = schedules
+      book.settleSavings(after: nil)
+      return book
+    }
+    let electric = bill("Electric", 10_000)
+    let alone = home([electric])
+    let terms = alone.finances.home.payment
+    precondition(terms > 100_000 && essentials(alone) == 10_000 + terms)
+    let line = alone.finances.essentials(alone.plan).last!
+    precondition(line.name == "Mortgage" && line.note?.contains("rate and months left") == true)
+    precondition(alone.finances.essentials(alone.plan)[0].note == nil)
+    // A bill that says it's the mortgage is the payment, with taxes and insurance on top.
+    let named = home([electric, bill("BIRCHWOOD MORTGAGE", 220_000)])
+    precondition(essentials(named) == 230_000 && named.finances.mortgageBill(named.plan) == .paid)
+    // So is one for the same payment to the cent, and one someone chose.
+    precondition(essentials(home([electric, bill("HOME PMT", terms)])) == 10_000 + terms)
+
+    // Any other bill that's large enough could be it. Ask, and count neither answer twice.
+    var asked = home([electric, bill("ACME SERVICING", 220_000)])
+    precondition(asked.finances.mortgageBill(asked.plan) == .unsure([asked.plan.schedules[1]]))
+    precondition(essentials(asked) == 230_000)
+    var chosen = asked
+    after(&chosen) { $0.finances.home.loan.bill = $0.plan.schedules[1].id }
+    precondition(chosen.finances.home.loan.payment == 220_000 && essentials(chosen) == 230_000)
+    after(&asked) { $0.finances.home.loan.otherBills = [$0.plan.schedules[1].id] }
+    precondition(essentials(asked) == 230_000 + terms)
+    // The answer outlasts an edit to that bill. A new bill is a new question.
+    let old = asked.plan.schedules[1]
+    after(&asked) {
+      var next = old
+      next.rule.id = UUID()
+      next.rule.amount = -230_000
+      next.continues = old.id
+      $0.plan.schedules[1] = next
+    }
+    precondition(asked.finances.mortgageBill(asked.plan) == .none)
+    after(&asked) { $0.plan.schedules.append(bill("Tuition", 300_000)) }
+    precondition(asked.finances.mortgageBill(asked.plan) == .unsure([asked.plan.schedules[2]]))
+    // Two that say mortgage, or one too small to be all of it, don't settle it either.
+    let halves = home([bill("MTG 1", terms / 2), bill("MTG 2", terms / 2)])
+    precondition(halves.finances.mortgageBill(halves.plan) == .unsure(halves.plan.schedules))
+    // A bill that pays another loan isn't the mortgage.
+    var car = home([bill("ACME SERVICING", 220_000)])
+    car.finances.debts = [Debt(name: "Truck", owner: 0, amount: 900_000, apr: 0, payment: 0)]
+    after(&car) { $0.finances.debts[0].bill = $0.plan.schedules[0].id }
+    precondition(essentials(car) == 220_000 + terms)
+    // Without a rate or a payment there's nothing to count, and the page says so.
+    var bare = home([electric])
+    after(&bare) { $0.finances.home.loan.rate = nil }
+    precondition(essentials(bare) == 10_000)
+    precondition(bare.finances.loansWithoutPayment == ["your mortgage"])
+    // The sample's own bill for its mortgage counts once.
+    let sample = Finances.sample.essentials(.demo)
+    precondition(sample.allSatisfy { $0.note == nil } && sample.contains { $0.name == "Mortgage" })
+  }
+
+  // Stopping the bank's updates changes who keeps the balance, not what's owed each month.
+  static func stoppedMortgage() {
+    func essentials(_ book: BudgetBook) -> Int {
+      book.finances.essentials(book.plan).reduce(0) { $0 + $1.cents }
+    }
+    var loan = mortgage
+    loan.loanPayment = 180_000
+    var book = linked([loan])
+    book.settleSavings(after: nil)
+    precondition(essentials(book) == 180_000)
+    after(&book) { $0.finances.home.loan.stopBankUpdates() }
+    precondition(book.finances.home.loan.bankAccount == nil && essentials(book) == 180_000)
+    // The bills the bank showed paying it still do.
+    var halves = linked([loan])
+    halves.plan.schedules = [bill("PMT 1", 90_000), bill("PMT 2", 100_000)]
+    for i in 0...1 { halves.plan.schedules[i].paysLoan = "m" }
+    halves.settleSavings(after: nil)
+    precondition(essentials(halves) == 190_000)
+    after(&halves) { $0.finances.home.loan.stopBankUpdates() }
+    precondition(essentials(halves) == 190_000)
+  }
+
   static func bills() {
     func paying(_ schedules: [CashSchedule]) -> BudgetBook {
       var book = linked([car])
@@ -422,6 +744,52 @@ import Foundation
     // Two that fit: don't guess. Still never count the payment twice.
     let two = paying([bill("SAMPLE MOTORS PMT", 41_000), bill("Piano lessons", 41_000)])
     precondition(two.finances.debts[0].bill == nil && essentials(two) == 82_000)
+
+    // The bank showed this bill landing in the loan. It is the payment, even when the lender
+    // reports another amount, or none.
+    func seen(_ name: String, _ cents: Int, in loan: String) -> CashSchedule {
+      var made = bill(name, cents)
+      made.paysLoan = loan
+      return made
+    }
+    var landed = paying([bill("Rent", 120_000), seen("SAMPLE MOTORS PMT", 48_000, in: "c")])
+    precondition(landed.finances.debts[0].bill == landed.plan.schedules[1].id)
+    precondition(landed.finances.debts[0].payment == 48_000 && essentials(landed) == 168_000)
+    // Someone who enters their own amount keeps it, and the bill is still counted once.
+    after(&landed) {
+      $0.finances.debts[0].bill = nil
+      $0.finances.debts[0].payment = 41_000
+    }
+    after(&landed) { $0.plan.feed.lastSync = day(1, 6) }
+    precondition(landed.finances.debts[0].bill == nil && landed.finances.debts[0].payment == 41_000)
+    precondition(essentials(landed) == 168_000)
+    // Two halves of one payment are both bills, and the loan adds nothing.
+    let halves = paying([seen("MOTORS 1", 20_000, in: "c"), seen("MOTORS 2", 21_000, in: "c")])
+    precondition(halves.finances.debts[0].bill == nil && essentials(halves) == 41_000)
+
+    // A loan alone at its bank is paid by the one bill that names the bank.
+    func lender(_ loans: Int, _ schedules: [CashSchedule]) -> BudgetBook {
+      var debts: [BankAccount] = []
+      for number in 1...loans {
+        var account = BankAccount(
+          id: "n\(number)", name: "Birchwood Credit · Truck Loan (000\(number))", currency: "USD",
+          balance: -900_000, available: nil, updated: day(1, 4))
+        account.institution = "Birchwood Credit"
+        debts.append(account)
+      }
+      var book = linked(debts)
+      book.plan.schedules = schedules
+      book.settleSavings(after: nil)
+      return book
+    }
+    let named = lender(1, [bill("Rent", 120_000), bill("BIRCHWOOD CREDIT PMT", 30_000)])
+    precondition(named.finances.debts[0].bill == named.plan.schedules[1].id)
+    precondition(named.finances.debts[0].payment == 30_000 && essentials(named) == 150_000)
+    // With two loans there, or two bills that name it, don't guess.
+    let pair = lender(2, [bill("BIRCHWOOD CREDIT PMT", 30_000)])
+    precondition(pair.finances.debts.allSatisfy { $0.bill == nil } && essentials(pair) == 30_000)
+    let both = lender(1, [bill("BIRCHWOOD CREDIT PMT", 30_000), bill("Birchwood Credit card", 9_000)])
+    precondition(both.finances.debts[0].bill == nil && essentials(both) == 39_000)
     // Without a payment, say which loan is missing.
     var quiet = linked([mortgage, car])
     quiet.settleSavings(after: nil)
@@ -496,6 +864,35 @@ import Foundation
     precondition((try? BudgetBackup(book: book)) != nil)
     book.finances.carriedCards = [Card()]
     precondition((try? BudgetBackup(book: book)) == nil)
+  }
+
+  // Adding a card that carries a balance happens when its terms are saved, not before.
+  static func carriedCard() {
+    var book = BudgetBook.personal(on: day(1, 4))
+    let travel = book.plan.saveCard(name: "Travel")!
+    let store = book.plan.saveCard(name: "Store")!
+    book.plan.manualOpening = [travel: 60_000, store: 20_000]
+    book.settleSavings(after: nil)
+    func shown() -> [String] { book.finances.payoffDebts(book.plan, owner: nil).map(\.name) }
+    let before = book
+    // What the editor opens with. Cancel stops here and leaves nothing behind.
+    let opened = book.finances.cardDebt(travel, book.plan)
+    precondition(opened.name == "Travel" && opened.amount == 60_000 && opened.rate == nil)
+    precondition(shown().isEmpty && book.finances.carriedCards == nil)
+    var draft = opened
+    draft.rate = 2_400
+    draft.payment = 5_000
+    after(&book) { $0.finances.save(draft, opened: opened) }
+    precondition(shown() == ["Travel"] && book.finances.carriedCards == [travel])
+    precondition(book.finances.payoffDebts(book.plan, owner: nil)[0].rate == 2_400)
+    // Undo puts back the copy from before the editor opened, and the card goes with it.
+    book = before
+    precondition(!book.settleSavings(after: before) && shown().isEmpty)
+    precondition(book.finances.carriedCards == nil && book.finances.cardPlans.isEmpty)
+    // With every card included, saving terms doesn't also pick this one.
+    book.finances.modelCards = true
+    book.finances.save(draft, opened: opened)
+    precondition(shown().count == 2 && book.finances.carriedCards == nil)
   }
 
   static func unknownTerms() {
@@ -616,13 +1013,52 @@ import Foundation
     let changes: [(inout Finances) -> Void] = [
       { $0.debts[0].bankAccount = "m" }, { $0.debts[0].bankAccount = "" },
       { $0.accounts[0].bankAccount = "c" }, { $0.debts[0].amount = -1 },
-      { $0.debts[0].payment = .max }, { $0.debts[0].bankUpdated = .distantFuture },
+      { $0.debts[0].payment = .max }, { $0.debts[0].bankPayment = .max }, { $0.debts[0].bankUpdated = .distantFuture },
       { $0.accounts[0].bankHoldings = [BankHolding(symbol: "A", name: "A", shares: 1, value: .max)] },
       { $0.accounts[0].bankHoldings = Array(repeating: list[0], count: 501) },
     ]
     for (i, change) in changes.enumerated() {
       let accepted = try opens(change)
       precondition(!accepted, "Damaged data \(i) should not open")
+    }
+  }
+
+  // The bank's list explains the bank's balance, not one someone typed since.
+  static func oldHoldings() {
+    func fund(_ date: Date) -> BankAccount {
+      var account = bank("f", "Brokerage (0006)", 1_000_000, date)
+      account.holdings = [BankHolding(symbol: "AAA", name: "AAA Fund", shares: 2, value: 900_000)]
+      return account
+    }
+    var book = linked([], [fund(day(1, 4))])
+    book.plan.feed.setPreferences(["f": .investment])
+    book.settleSavings(after: nil)
+    after(&book) { $0.plan.unlinkBank() }
+    let opened = book.finances.accounts[0]
+    func saved(_ change: (inout Account) -> Void) -> BudgetBook {
+      var next = book
+      var draft = opened
+      change(&draft)
+      after(&next) { $0.finances.save(draft, opened: opened) }
+      return next
+    }
+    precondition(saved { $0.name = "Long term" }.finances.accounts[0].holdingLines.count == 2)
+    let removed = saved { $0.bankHoldings = nil }
+    precondition(removed.finances.accounts[0].value == 1_000_000)
+    precondition(removed.finances.accounts[0].bankHoldings == nil)
+    let typed = saved { $0.balance = 1_200_000 }
+    precondition(typed.finances.accounts[0].value == 1_200_000)
+    precondition(typed.finances.accounts[0].holdingLines.isEmpty, "Not cash and other")
+    // Both still pick up where they left off, with the bank's list.
+    for var next in [removed, typed] {
+      after(&next) {
+        $0.plan.feed.id = UUID()
+        $0.plan.feed.linked = true
+        $0.plan.feed.accounts = [fund(day(1, 8))]
+        $0.plan.feed.setPreferences(["f": .investment])
+      }
+      precondition(next.finances.accounts.map(\.value) == [1_000_000])
+      precondition(next.finances.accounts[0].holdingLines.count == 2)
     }
   }
 
@@ -711,5 +1147,22 @@ import Foundation
     precondition(book.finances.profiles[1]?.hasAge == false)
     // In older budgets a deposit counted as an answer, and it still does.
     precondition(Profile(monthly: 100).hasAge && !Profile().hasAge)
+  }
+
+  // Clearing the age leaves the stop age behind. Deposits go on, and the notice agrees.
+  static func clearedAge() {
+    var book = BudgetBook.personal(on: day(1, 4))
+    book.finances.rate = 0
+    book.finances.profiles[0] = Profile(age: 35, stop: 30, monthly: 25_000, ageConfirmed: false)
+    func bothSay(_ cents: Int) -> Bool {
+      let next = book.finances.outlook(book.plan, owner: nil, scope: .retirement, months: 1)
+      return next.added[1] == cents
+        && book.finances.unassignedDeposit(book.plan, owner: nil) == cents
+    }
+    precondition(bothSay(25_000))
+    book.finances.profiles[0]?.ageConfirmed = true
+    precondition(bothSay(0))
+    book.finances.profiles[0]?.stop = 36
+    precondition(bothSay(25_000))
   }
 }

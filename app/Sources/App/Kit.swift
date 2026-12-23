@@ -125,6 +125,8 @@ extension ToggleStyle where Self == RowToggleStyle {
 
 // One sentence and one next step in place of a page of zeros.
 struct PuffinEmptyState<Actions: View>: View {
+  // Match the height of a taller card beside it.
+  var fills = false
   let title: String
   let message: String
   @ViewBuilder var actions: () -> Actions
@@ -138,7 +140,7 @@ struct PuffinEmptyState<Actions: View>: View {
       Text(message).foregroundStyle(Color.subtle).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 430)
       actions().controlSize(.large)
-    }.padding(.vertical, 18).frame(maxWidth: .infinity).folio()
+    }.padding(.vertical, 18).frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil).folio()
   }
 }
 
@@ -182,6 +184,15 @@ extension View {
       frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
     #else
       contentShape(Rectangle())
+    #endif
+  }
+
+  // Use on the button when its larger target leaves too much space around the words.
+  func closeTargetGap(_ gap: CGFloat = 8) -> some View {
+    #if os(iOS)
+      padding(.vertical, -gap)
+    #else
+      self
     #endif
   }
 }

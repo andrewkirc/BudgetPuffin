@@ -100,12 +100,15 @@ struct PageColumns<Main: View, Aside: View>: View {
   var aside: CGFloat?
   var spacing: CGFloat?
   var first = PagePart.first
+  // Both columns end together, so a card can fill the shorter one.
+  var level = false
   @ViewBuilder let main: () -> Main
   @ViewBuilder let side: () -> Aside
   @Environment(\.compactCanvas) private var compact
 
   var body: some View {
     let spacing = spacing ?? (compact ? 16 : 22)
+    let level = level && aside != nil
     let layout =
       aside == nil
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
@@ -113,12 +116,12 @@ struct PageColumns<Main: View, Aside: View>: View {
     layout {
       // Each column takes the height it needs. Offered the other's, it can cut off a line.
       VStack(alignment: .leading, spacing: spacing) { main() }
-        .fixedSize(horizontal: false, vertical: true)
+        .fixedSize(horizontal: false, vertical: !level)
         .frame(maxWidth: .infinity, alignment: .leading).part(first)
       VStack(alignment: .leading, spacing: spacing) { side() }
-        .fixedSize(horizontal: false, vertical: true)
+        .fixedSize(horizontal: false, vertical: !level)
         .frame(maxWidth: aside ?? .infinity, alignment: .leading).part(.rest)
-    }
+    }.fixedSize(horizontal: false, vertical: level)
   }
 }
 
@@ -207,20 +210,22 @@ struct SetupPage<About: View, Steps: View>: View {
         beside
         ? AnyLayout(HStackLayout(alignment: centered ? .center : .top, spacing: room > wide ? 44 : 28))
         : AnyLayout(VStackLayout(spacing: spacing))
-      FoldStack(gutter: gutter, column: beside ? 870 : 440, centered: centered || split == nil) {
-        layout {
-          VStack(alignment: .leading, spacing: 18) {
-            about(
-              SetupRoom(
-                roomy: room > wide || split != nil,
-                tight: typing && !beside && split == nil && geo.size.height < 600))
+      ScrollViewReader { proxy in
+        FoldStack(gutter: gutter, column: beside ? 870 : 440, centered: centered || split == nil) {
+          layout {
+            VStack(alignment: .leading, spacing: 18) {
+              about(
+                SetupRoom(
+                  roomy: room > wide || split != nil,
+                  tight: typing && !beside && split == nil && geo.size.height < 560))
+            }
+            // Buttons need the width more than the picture does.
+            .frame(maxWidth: beside && room <= wide ? room * 0.4 : .infinity, alignment: .leading)
+            .part(.first)
+            VStack(alignment: .leading, spacing: 18, content: steps)
+              .frame(maxWidth: .infinity, alignment: .leading).part(.rest)
           }
-          // Buttons need the width more than the picture does.
-          .frame(maxWidth: beside && room <= wide ? room * 0.4 : .infinity, alignment: .leading)
-          .part(.first)
-          VStack(alignment: .leading, spacing: 18, content: steps)
-            .frame(maxWidth: .infinity, alignment: .leading).part(.rest)
-        }
+        }.environment(\.scroller, proxy)
       }
       .environment(\.foldSplit, split).environment(\.windowFold, geo.windowFold)
     }
