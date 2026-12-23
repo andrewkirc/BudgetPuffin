@@ -6,7 +6,7 @@ REPO_ROOT="$(cd "$APP_DIR/.." && pwd)"
 python3 "$APP_DIR/scripts/test_release.py"
 CACHE="$REPO_ROOT/.build/swift-cache"
 mkdir -p "$CACHE"
-for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks SharingChecks BackupChecks AutomaticChecks RecurringChecks OnboardingChecks MoneyChecks; do
+for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks SharingChecks BackupChecks AutomaticChecks RecurringChecks OnboardingChecks MoneyChecks SavingsChecks; do
   swiftc -module-cache-path "$CACHE" \
     "$APP_DIR/Sources/Budget/BudgetSeed.swift" \
     "$APP_DIR/Sources/Budget/Money.swift" \
@@ -22,6 +22,8 @@ for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks S
     "$APP_DIR/Sources/Household/Household.swift" \
     "$APP_DIR/Sources/Receipts/ReceiptScan.swift" \
     "$APP_DIR/Sources/Planning/Planning.swift" \
+    "$APP_DIR/Sources/Planning/SavingsForecast.swift" \
+    "$APP_DIR/Sources/Planning/SavingsModel.swift" \
     "$APP_DIR/Sources/Ledger/Ledger.swift" \
     "$APP_DIR/Tests/$test.swift" \
     -o "$CACHE/$test"

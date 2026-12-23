@@ -604,7 +604,7 @@ struct Workspace: View {
         HStack {
           Button("Cancel") { edit = nil }.keyboardShortcut(.cancelAction)
           Button("Reset demo", role: .destructive) {
-            finances = Finances()
+            finances = .sample
             ledgers = Ledger.samples()
             eventID = nil
             owner = nil

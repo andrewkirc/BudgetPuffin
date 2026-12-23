@@ -1,0 +1,523 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+
+// Balance history, transfers into savings and bank-linked accounts. Everything here
+// runs from one place, BudgetBook.settleSavings, after any change to the budget.
+
+// What an account held at the end of a day. One per account per day.
+struct BalancePoint: Codable, Equatable {
+  enum Source: String, Codable { case start, edit, bank, transfer, price }
+  var account: UUID
+  var day: Date
+  var cents: Int
+  var source: Source
+}
+
+// Money added to an account when a payment cleared. Undo takes this exact amount
+// back out of this account, even if the schedule changed in between.
+struct SavingsTransfer: Identifiable, Codable, Equatable {
+  var id: String  // The cleared payment's key.
+  var account: UUID
+  var amount: Int
+  var transaction: String?  // The posted bank entry, when there is one.
+  var automatic: Bool?  // The bank entry settled it. Nobody marked it cleared.
+}
+
+// MARK: - Balance history
+
+struct BalanceChange: Equatable {
+  var cents: Int
+  // Nil means a full month. Otherwise the first day this balance was tracked.
+  var since: Date?
+  var label: String {
+    let when = since.map { "since \($0.brief)" } ?? "since last month"
+    return cents == 0 ? "No change \(when)" : "\(cents.signedUSD) \(when)"
+  }
+}
+
+struct DayTotal: Equatable {
+  var day: Date
+  var cents: Int
+}
+
+extension Finances {
+  static let historyLimit = 600
+
+  func points(for id: UUID) -> [BalancePoint] {
+    (history ?? []).filter { $0.account == id }.sorted { $0.day < $1.day }
+  }
+
+  // Compare with the balance a month ago, or with the first one if tracking is newer.
+  func change(_ account: Account, today: Date) -> BalanceChange? {
+    let rows = points(for: account.id)
+    let month = cal.date(byAdding: .month, value: -1, to: cal.startOfDay(for: today))!
+    if let past = rows.last(where: { $0.day <= month }) {
+      return BalanceChange(cents: account.value - past.cents, since: nil)
+    }
+    guard let first = rows.first, first.day < cal.startOfDay(for: today) else { return nil }
+    return BalanceChange(cents: account.value - first.cents, since: first.day)
+  }
+
+  func change(owner: Int?, scope: SavingsScope, today: Date) -> BalanceChange? {
+    let changes = accounts.filter {
+      (owner == nil || $0.owner == owner) && scope.includes($0.kind)
+    }.compactMap { change($0, today: today) }
+    guard !changes.isEmpty else { return nil }
+    return BalanceChange(
+      cents: changes.reduce(0) { $0 + $1.cents },
+      since: changes.contains { $0.since == nil } ? nil : changes.compactMap(\.since).min())
+  }
+
+  // The recorded total for each day something changed, ending with today.
+  func timeline(owner: Int?, scope: SavingsScope, today: Date) -> [DayTotal] {
+    let mine = accounts.filter { (owner == nil || $0.owner == owner) && scope.includes($0.kind) }
+    let ids = Set(mine.map(\.id))
+    var latest = [UUID: Int]()
+    var total = 0
+    var result = [DayTotal]()
+    for row in (history ?? []).filter({ ids.contains($0.account) }).sorted(by: { $0.day < $1.day })
+    where row.day <= today {
+      total += row.cents - latest[row.account, default: 0]
+      latest[row.account] = row.cents
+      if result.last?.day == row.day { result.removeLast() }
+      result.append(DayTotal(day: row.day, cents: total))
+    }
+    let now = DayTotal(day: cal.startOfDay(for: today), cents: mine.reduce(0) { $0 + $1.value })
+    if result.last?.day == now.day { result.removeLast() }
+    return result + [now]
+  }
+
+  fileprivate mutating func record(
+    _ account: Account, on day: Date, source: BalancePoint.Source, keep: Bool = false
+  ) {
+    var rows = points(for: account.id)
+    // A clock or time zone change can put today before the last entry.
+    if let last = rows.last, last.day >= day {
+      rows[rows.count - 1].cents = account.value
+      if !keep { rows[rows.count - 1].source = source }
+    } else {
+      rows.append(
+        BalancePoint(account: account.id, day: day, cents: account.value, source: source))
+    }
+    if rows.count > Self.historyLimit {
+      // Keep each day for about a year, then the last entry of each month.
+      let recent = day.plus(-400)
+      var month = [Date: BalancePoint]()
+      for row in rows where row.day < recent {
+        month[cal.dateInterval(of: .month, for: row.day)!.start] = row
+      }
+      rows = month.values.sorted { $0.day < $1.day } + rows.filter { $0.day >= recent }
+      rows = Array(rows.suffix(Self.historyLimit))
+    }
+    history = (history ?? []).filter { $0.account != account.id } + rows
+  }
+}
+
+// MARK: - Bank accounts
+
+struct BankOffer: Identifiable {
+  let bank: BankAccount
+  let role: BankPreference
+  // Accounts already on the page that could be the same money. Same name first.
+  let matches: [Account]
+  var id: String { bank.id }
+}
+
+extension BankAccount {
+  // "Chase · Savings" reads as "Savings" under its bank.
+  var shortName: String {
+    guard let institution, name.hasPrefix(institution + " · ") else { return name }
+    return String(name.dropFirst(institution.count + 3))
+  }
+}
+
+extension BankFeed {
+  // Accounts the person marked as savings or investments, with a balance we can use.
+  var savings: [(bank: BankAccount, role: BankPreference)] {
+    guard linked else { return [] }
+    let roles = preferences
+    return accounts.compactMap { account in
+      guard let role = roles[account.id], role != .skip, account.currency == "USD",
+        account.issue == nil
+      else { return nil }
+      return (account, role)
+    }
+  }
+
+  // While this is true the bank balance is the truth, and nothing here adjusts it.
+  func supplies(_ account: Account) -> Bool {
+    guard linked, let id = account.bankAccount, let role = preferences[id] else { return false }
+    return role != .skip
+  }
+}
+
+extension Finances {
+  private func matches(for bank: BankAccount, role: BankPreference, _ feed: BankFeed) -> [Account] {
+    let present = Set(feed.savings.map(\.bank.id))
+    let names = [bank.name.lowercased(), bank.shortName.lowercased()]
+    let open = accounts.filter {
+      (role == .savings ? $0.kind == .cash : $0.kind.invested)
+        && $0.bankAccount.map(present.contains) != true
+    }
+    let same = open.filter { names.contains($0.name.lowercased()) }
+    return same + open.filter { row in !same.contains { $0.id == row.id } }
+  }
+
+  // Ask before adding a bank account that may already be on the page.
+  func bankOffers(_ feed: BankFeed) -> [BankOffer] {
+    feed.savings.compactMap { bank, role in
+      guard leftOut?.contains(bank.id) != true,
+        !accounts.contains(where: { $0.bankAccount == bank.id })
+      else { return nil }
+      return BankOffer(bank: bank, role: role, matches: matches(for: bank, role: role, feed))
+    }
+  }
+
+  func hiddenBanks(_ feed: BankFeed) -> [BankOffer] {
+    feed.savings.filter { leftOut?.contains($0.bank.id) == true }
+      .map { BankOffer(bank: $0.bank, role: $0.role, matches: []) }
+  }
+
+  mutating func track(_ bank: BankAccount, as role: BankPreference, linking id: UUID? = nil) {
+    leftOut?.remove(bank.id)
+    guard role != .skip, !accounts.contains(where: { $0.bankAccount == bank.id }) else { return }
+    if let i = accounts.firstIndex(where: { $0.id == id }) {
+      accounts[i].bankAccount = bank.id
+      accounts[i].balance = bank.balance
+      accounts[i].bankUpdated = bank.updated
+      return
+    }
+    let taken = Set(accounts.map { $0.name.lowercased() })
+    let short = bank.shortName
+    let words = Set(bank.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+    let retirement = !words.isDisjoint(with: [
+      "ira", "roth", "401k", "401", "403b", "403", "457b", "pension", "retirement", "sep",
+    ])
+    accounts.append(
+      Account(
+        name: String((taken.contains(short.lowercased()) ? bank.name : short).prefix(80)),
+        owner: Member.owner, kind: role == .savings ? .cash : retirement ? .retirement : .market,
+        balance: bank.balance, bankAccount: bank.id, bankUpdated: bank.updated))
+  }
+
+  mutating func leaveOut(_ id: String) { leftOut = (leftOut ?? []).union([id]) }
+
+  // Keep the account and its total, and stop taking balances from the bank.
+  mutating func stopBankUpdates(_ id: UUID) {
+    guard let i = accounts.firstIndex(where: { $0.id == id }) else { return }
+    if let bank = accounts[i].bankAccount { leaveOut(bank) }
+    accounts[i].stopBankUpdates()
+  }
+}
+
+extension Account {
+  mutating func stopBankUpdates() {
+    guard bankAccount != nil else { return }
+    balance -= holdingsValue  // The bank balance included them. The total stays put.
+    bankAccount = nil
+    bankUpdated = nil
+  }
+}
+
+// MARK: - One pass after every change
+
+extension BudgetBook {
+  // Update linked balances, move cleared transfers into their account once and note
+  // today's balances. `before` is the same budget just before this change. Running it
+  // again without a new change does nothing. Returns true if the budget changed.
+  @discardableResult
+  mutating func settleSavings(after before: BudgetBook?) -> Bool {
+    let before = before.flatMap { $0.plan.isDemo == plan.isDemo ? $0 : nil }
+    let start = (finances, plan.schedules)
+    var sources = [UUID: BalancePoint.Source]()
+    if !plan.isDemo {
+      refreshLinkedAccounts(after: before, &sources)
+      forgetRemovedAccounts()
+      moveTransfers(after: before, &sources)
+    } else {
+      forgetRemovedAccounts()
+    }
+
+    let today = cal.startOfDay(for: plan.today)
+    var last = [UUID: BalancePoint]()
+    for row in finances.history ?? [] where last[row.account].map({ $0.day <= row.day }) != false {
+      last[row.account] = row
+    }
+    for account in finances.accounts where last[account.id]?.cents != account.value {
+      let prior = before?.finances.accounts.first { $0.id == account.id }
+      let priced = prior.map {
+        $0.balance == account.balance && $0.holdingsValue != account.holdingsValue
+      }
+      finances.record(
+        account, on: today,
+        source: last[account.id] == nil
+          ? .start : sources[account.id] ?? (priced == true ? .price : .edit),
+        // The first entry stays marked as the start, even when it changes that day.
+        keep: last[account.id].map { $0.source == .start && $0.day == today } == true)
+    }
+    return finances.history != start.0.history || finances.transfers != start.0.transfers
+      || finances.leftOut != start.0.leftOut
+      || !finances.accounts.elementsEqual(start.0.accounts, by: { $0.isSame(as: $1) })
+      || !plan.schedules.elementsEqual(start.1) {
+        $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank
+      }
+  }
+
+  // Deleting an account takes its history and its place in schedules with it.
+  private mutating func forgetRemovedAccounts() {
+    let ids = Set(finances.accounts.map(\.id))
+    if finances.history?.contains(where: { !ids.contains($0.account) }) == true {
+      finances.history?.removeAll { !ids.contains($0.account) }
+    }
+    if finances.transfers?.contains(where: { !ids.contains($0.account) }) == true {
+      finances.transfers?.removeAll { !ids.contains($0.account) }
+    }
+    for i in plan.schedules.indices {
+      if let id = plan.schedules[i].saveTo, !ids.contains(id) { plan.schedules[i].saveTo = nil }
+      // Setup matched this transfer to a bank account before it had an account here.
+      if let bank = plan.schedules[i].saveToBank,
+        let account = finances.accounts.first(where: { $0.bankAccount == bank })
+      {
+        if plan.schedules[i].saveTo == nil { plan.schedules[i].saveTo = account.id }
+        plan.schedules[i].saveToBank = nil
+      }
+    }
+  }
+
+  private mutating func refreshLinkedAccounts(
+    after before: BudgetBook?, _ sources: inout [UUID: BalancePoint.Source]
+  ) {
+    let feed = plan.feed
+    guard feed.linked else { return }
+    // Money counted in checking, on a card or as a loan can't also be savings.
+    let elsewhere = Set(feed.mapping.keys).union(feed.loans)
+    for account in finances.accounts {
+      guard let bank = account.bankAccount, elsewhere.contains(bank),
+        let i = finances.accounts.firstIndex(where: { $0.id == account.id })
+      else { continue }
+      if account.target == 0 && account.locked == 0 && account.contribution == nil
+        && account.holdings.isEmpty
+      {
+        finances.accounts.remove(at: i)
+      } else {
+        // Keep the goal someone set here. Its money now shows in the other place.
+        finances.accounts[i].bankAccount = nil
+        finances.accounts[i].bankUpdated = nil
+        finances.accounts[i].balance = -account.holdingsValue
+        sources[account.id] = .bank
+      }
+    }
+
+    if let before, before.plan.feed.id == feed.id {
+      let kept = Set(finances.accounts.compactMap(\.bankAccount))
+      for account in before.finances.accounts {
+        // Someone removed a linked account. Don't add it back on the next refresh.
+        if let bank = account.bankAccount, !kept.contains(bank), !elsewhere.contains(bank) {
+          finances.leaveOut(bank)
+        }
+      }
+    }
+    let roles = feed.preferences
+    let earlier = before?.plan.feed.preferences ?? roles
+    for (bank, role) in feed.savings {
+      // Choosing the type again is a clear request to see the account.
+      let chosen = earlier[bank.id] != role
+      if chosen && finances.leftOut?.contains(bank.id) == true {
+        finances.leftOut?.remove(bank.id)
+      }
+      if let i = finances.accounts.firstIndex(where: { $0.bankAccount == bank.id }) {
+        if chosen && earlier[bank.id] != nil && (role == .savings) != (finances.accounts[i].kind == .cash) {
+          finances.accounts[i].kind = role == .savings ? .cash : .market
+        }
+        guard bank.updated >= finances.accounts[i].bankUpdated ?? .distantPast else { continue }
+        if finances.accounts[i].balance != bank.balance {
+          finances.accounts[i].balance = bank.balance
+          sources[finances.accounts[i].id] = .bank
+        }
+        finances.accounts[i].bankUpdated = bank.updated
+      } else if let offer = finances.bankOffers(feed).first(where: { $0.id == bank.id }),
+        offer.matches.isEmpty
+      {
+        finances.track(bank, as: role)
+      }
+    }
+  }
+
+  private mutating func moveTransfers(
+    after before: BudgetBook?, _ sources: inout [UUID: BalancePoint.Source]
+  ) {
+    let feed = plan.feed
+    var settledNow: [SettledCash]?
+    func settled() -> [SettledCash] {
+      if let settledNow { return settledNow }
+      let rows = feed.checkingLinked ? AutomaticBudget.settled(for: plan) : []
+      settledNow = rows
+      return rows
+    }
+    func add(_ cents: Int, to id: UUID) {
+      guard cents != 0, let i = finances.accounts.firstIndex(where: { $0.id == id }) else { return }
+      finances.accounts[i].balance += cents
+      sources[id] = .transfer
+    }
+    var transfers = finances.transfers ?? []
+
+    // Take back anything that is no longer cleared.
+    transfers.removeAll { row in
+      guard let account = finances.accounts.first(where: { $0.id == row.account }) else {
+        return true
+      }
+      // The bank balance has it now, so there is nothing left for us to undo.
+      if feed.supplies(account) { return true }
+      if plan.cleared.contains(row.id) { return false }
+      if let entry = row.transaction, feed.records[entry] != nil {
+        if row.automatic == true { return false }
+        if settled().contains(where: { $0.key == row.id && $0.transaction == entry }) {
+          return false
+        }
+      }
+      add(-row.amount, to: row.account)
+      return true
+    }
+
+    // Credit a payment when it clears. An account chosen later doesn't get old ones,
+    // because its balance already includes them.
+    if let before {
+      let earlier = Dictionary(
+        before.plan.schedules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      var targets = [UUID: (schedule: CashSchedule, account: Account)]()
+      for schedule in plan.schedules where schedule.rule.amount < 0 {
+        guard let id = schedule.saveTo, earlier[schedule.id]?.saveTo == id,
+          let account = finances.accounts.first(where: { $0.id == id }), !feed.supplies(account)
+        else { continue }
+        targets[schedule.id] = (schedule, account)
+      }
+      if !targets.isEmpty {
+        for key in plan.cleared.subtracting(before.plan.cleared).sorted() {
+          guard let id = UUID(uuidString: String(key.prefix(36))), let target = targets[id],
+            !transfers.contains(where: { $0.id == key })
+          else { continue }
+          let entry = feed.checkingMatches.first { $0.value.key == key }.flatMap {
+            feed.records[$0.key]?.transaction
+          }
+          if let entry, transfers.contains(where: { $0.transaction == entry.id }) { continue }
+          let amount =
+            entry?.amount ?? plan.cashHistory.last { $0.id == key }?.amount
+            ?? target.schedule.rule.amount
+          guard amount < 0 else { continue }
+          transfers.append(
+            SavingsTransfer(
+              id: key, account: target.account.id, amount: -amount, transaction: entry?.id))
+          add(-amount, to: target.account.id)
+        }
+
+        func posted(_ p: Plan) -> Int { p.feed.records.values.filter { !$0.transaction.pending }.count }
+        let old = before.plan
+        // Correcting a date or amount can match an entry that already posted.
+        let revised = targets.values.contains { target in
+          guard let was = earlier[target.schedule.id]?.rule else { return false }
+          let now = target.schedule.rule
+          return was.start != now.start || was.amount != now.amount || was.name != now.name
+            || was.frequency != now.frequency || was.until != now.until || was.active != now.active
+        }
+        if feed.checkingLinked
+          && (revised || old.today != plan.today || old.feed.lastSync != feed.lastSync
+            || old.cleared != plan.cleared || !old.feed.checkingLinked || posted(old) != posted(plan))
+        {
+          let known = Set(
+            old.feed.checkingLinked
+              ? AutomaticBudget.settled(for: old).map(\.transaction) : [])
+          for row in settled() where row.amount < 0 {
+            if let i = transfers.firstIndex(where: { $0.id == row.key }) {
+              // The posted amount replaces the scheduled one.
+              if transfers[i].transaction == nil {
+                add(-row.amount - transfers[i].amount, to: transfers[i].account)
+                transfers[i].amount = -row.amount
+                transfers[i].transaction = row.transaction
+              }
+              continue
+            }
+            guard let target = targets[row.schedule], !known.contains(row.transaction),
+              !transfers.contains(where: { $0.transaction == row.transaction }),
+              row.date >= finances.lastEntered(target.account.id)
+            else { continue }
+            transfers.append(
+              SavingsTransfer(
+                id: row.key, account: target.account.id, amount: -row.amount,
+                transaction: row.transaction,
+                automatic: plan.cleared.contains(row.key) ? nil : true))
+            add(-row.amount, to: target.account.id)
+          }
+        }
+      }
+    }
+    if transfers != finances.transfers ?? [] { finances.transfers = Array(transfers.suffix(5000)) }
+  }
+}
+
+extension Finances {
+  // A payment that left checking before someone typed the balance is already in it.
+  fileprivate func lastEntered(_ id: UUID) -> Date {
+    points(for: id).last { $0.source == .start || $0.source == .edit }?.day ?? .distantPast
+  }
+}
+
+extension Account {
+  fileprivate func isSame(as other: Account) -> Bool {
+    id == other.id && balance == other.balance && kind == other.kind && name == other.name
+      && bankAccount == other.bankAccount && bankUpdated == other.bankUpdated
+  }
+}
+
+// MARK: - Sample
+
+extension Finances {
+  // The sample household with eighteen months behind it, so its chart has a past.
+  static var sample: Finances {
+    var f = Finances()
+    func edit(_ name: String, _ owner: Int, _ change: (inout Account) -> Void) {
+      if let i = f.accounts.firstIndex(where: { $0.name == name && $0.owner == owner }) {
+        change(&f.accounts[i])
+      }
+    }
+    edit("Chase Savings", 0) {
+      $0.contribution = 5000
+      $0.targetDate = day(9, 30)
+    }
+    edit("Cash Reserve", 0) {
+      $0.contribution = 15000
+      $0.yearlyReturn = 400
+      $0.targetDate = day(12, 31).plus(365)
+    }
+    edit("Chase Savings", 1) { $0.contribution = 7500 }
+    edit("Cash Reserve", 1) {
+      $0.contribution = 12000
+      $0.yearlyReturn = 400
+    }
+    edit("IRA", 0) { $0.contribution = 40000 }
+    edit("IRA", 1) { $0.contribution = 50000 }
+
+    // Thousandths above or below a steady climb. Fixed, so the sample never changes.
+    let sway = [0, 6, -7, 12, 3, -10, 8, 15, -6, 2, 13, -12, 5, 9, -4, 7, 1, -9, 4]
+    var rows = [BalancePoint]()
+    for account in f.accounts {
+      for back in (0...18).reversed() {
+        let now = account.value
+        let past: Int
+        if account.kind.invested {
+          past = now * (1000 - 13 * back + (back == 0 ? 0 : sway[back])) / 1000
+        } else if account.kind == .cash {
+          past = max(now / 5, now - (account.contribution ?? 0) * back)
+        } else {
+          past = now * (1000 + 9 * back) / 1000
+        }
+        let date = cal.date(byAdding: .month, value: -back, to: snapshot)!
+        if rows.last?.account == account.id, rows.last?.cents == past { continue }
+        rows.append(
+          BalancePoint(
+            account: account.id, day: date, cents: past, source: back == 18 ? .start : .edit))
+      }
+    }
+    f.history = rows
+    return f
+  }
+}

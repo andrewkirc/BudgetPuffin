@@ -18,9 +18,22 @@ struct AutomaticBudget: Equatable {
   let lowestBalance: Int
 }
 
+// A posted bank entry that paid a scheduled bill or transfer.
+struct SettledCash {
+  let schedule: UUID
+  let key: String
+  let transaction: String
+  let date: Date
+  let amount: Int
+}
+
 extension AutomaticBudget {
   init(plan: Plan) {
     self = Self.project(plan).budget
+  }
+
+  static func settled(for plan: Plan) -> [SettledCash] {
+    project(plan).settled
   }
 
   static func overdueCash(for plan: Plan) -> [Booking] {
@@ -128,6 +141,7 @@ extension AutomaticBudget {
     let events: [CashEvent]
     let allocations: [DailyStep]
     let overdue: [Booking]
+    let settled: [SettledCash]
   }
 
   private struct PassResult {
@@ -231,6 +245,14 @@ extension AutomaticBudget {
     var consumedTxIDs = Set<String>()
     var handledOccKeys = Set<String>()
     var handledCashHistoryIDs = Set<String>()
+    var settled = [SettledCash]()
+    func settle(_ schedule: UUID, _ key: String, _ entry: CheckingEntry) {
+      guard !entry.tx.pending else { return }
+      settled.append(
+        SettledCash(
+          schedule: schedule, key: key, transaction: entry.tx.id, date: entry.day,
+          amount: entry.tx.amount))
+    }
 
     func recordBudgetCash(_ signedAmount: Int, scheduleSign: Int) {
       if scheduleSign > 0 {
@@ -259,6 +281,7 @@ extension AutomaticBudget {
       consumedTxIDs.insert(txID)
       handledOccKeys.insert(key)
       handledCashHistoryIDs.insert(key)
+      settle(match.scheduleID, key, entry)
       if let occ = occByKey[key] {
         if occ.inPeriod {
           recordBudgetCash(entry.tx.amount, scheduleSign: entry.tx.amount)
@@ -305,6 +328,7 @@ extension AutomaticBudget {
         in: entries(for: occ.schedule), excluding: consumedTxIDs)
       {
         consumedTxIDs.insert(match.tx.id)
+        settle(occ.schedule.id, occ.key, match)
         if occ.inPeriod {
           recordBudgetCash(match.tx.amount, scheduleSign: occ.amount)
         }
@@ -370,6 +394,7 @@ extension AutomaticBudget {
       else { continue }
       consumedTxIDs.insert(candidate.entry.tx.id)
       handledOccKeys.insert(candidate.occ.key)
+      settle(candidate.occ.schedule.id, candidate.occ.key, candidate.entry)
       if candidate.occ.inPeriod {
         recordBudgetCash(candidate.entry.tx.amount, scheduleSign: candidate.occ.amount)
       }
@@ -405,6 +430,7 @@ extension AutomaticBudget {
       {
         consumedTxIDs.insert(postedMatch.tx.id)
         handledOccKeys.insert(occ.key)
+        settle(occ.schedule.id, occ.key, postedMatch)
         if occ.inPeriod {
           recordBudgetCash(postedMatch.tx.amount, scheduleSign: occ.amount)
         }
@@ -850,7 +876,8 @@ extension AutomaticBudget {
       startingChecking: startingChecking,
       events: events,
       allocations: finalPass.allocations,
-      overdue: overdue.sorted { $0.date < $1.date })
+      overdue: overdue.sorted { $0.date < $1.date },
+      settled: settled)
   }
 
   private static func buildBaseBalances(

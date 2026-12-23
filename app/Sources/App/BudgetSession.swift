@@ -21,8 +21,18 @@ import SwiftUI
     let revision: Int
   }
   @Published private var undoPoint: UndoPoint?
+  private var settling = false
   @Published var book = BudgetBook.demo {
     didSet {
+      // Every edit, bank refresh and undo passes through here, so savings balances
+      // and their history can't miss one. Setting the book runs this again.
+      var next = book
+      if !settling, next.settleSavings(after: screen == .book ? oldValue : nil) {
+        settling = true
+        book = next
+        settling = false
+        return
+      }
       revision += 1
       if screen == .book && !book.plan.isDemo { save() }
     }
@@ -81,12 +91,16 @@ import SwiftUI
     canRecover = false
     do {
       var next = try recover ? store.recover() : store.open()
+      let saved = next
       next.plan.advance(to: .now)
       next.finances.reconcile(next.plan.members.map(\.id))
+      next.settleSavings(after: saved)
       book = next
       if next.plan.feed.linked { try? pendingSetup.clear() }
       failure = nil
       screen = .book
+      // Balance history starts the first time an older budget opens.
+      if saved.finances.history == nil && next.finances.history != nil { save() }
     } catch StoreError.cannotUnlock {
       failure = "Unlock this device and allow Keychain access to open your budget."
     } catch StoreError.newerVersion {

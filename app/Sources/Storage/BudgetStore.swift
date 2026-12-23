@@ -9,7 +9,7 @@ struct BudgetBook: Codable {
   var finances: Finances
   var ledgers: [Ledger]
 
-  static var demo: Self { Self(plan: .demo, finances: Finances(), ledgers: Ledger.samples()) }
+  static var demo: Self { Self(plan: .demo, finances: .sample, ledgers: Ledger.samples()) }
 
   static func personal(on date: Date = .now) -> Self {
     var f = Finances()

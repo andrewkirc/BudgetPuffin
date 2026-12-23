@@ -81,6 +81,9 @@ struct BudgetBackup {
     book.plan.feed.id = UUID()
     book.plan.feed.attempts = []
     book.plan.feed.disconnect()
+    // Savings accounts keep their bank IDs too, so reconnecting updates them and
+    // never adds a second copy. This also drops references to deleted accounts.
+    book.settleSavings(after: nil)
   }
 }
 
@@ -140,7 +143,11 @@ extension BudgetBackup {
       p.rules.count + p.schedules.count <= 1024,
       (p.rules + p.schedules.map(\.rule)).allSatisfy({
         date($0.start) && date($0.until) && (-999_999_999...999_999_999).contains($0.amount)
-      }), p.schedules.allSatisfy({ $0.exceptions.allSatisfy(date) })
+      }),
+      p.schedules.allSatisfy({ schedule in
+        schedule.exceptions.allSatisfy(date) && (schedule.saveToBank?.utf8.count ?? 0) <= 2048
+          && schedule.saveTo.map({ id in book.finances.accounts.contains { $0.id == id } }) != false
+      })
     else { throw Problem.invalid }
 
     let charges = Dictionary(uniqueKeysWithValues: p.charges.map { ($0.id, $0) })
@@ -245,11 +252,38 @@ extension BudgetBackup {
       }
       && distinct(f.accounts) && f.accounts.reduce(0, { $0 + $1.holdings.count }) <= 10_000
       && f.accounts.allSatisfy {
-        ids.contains($0.owner) && [$0.balance, $0.target, $0.locked].allSatisfy(input.contains)
+        ids.contains($0.owner) && [$0.target, $0.locked].allSatisfy(input.contains)
+          // A bank can report an overdrawn balance, and undoing a transfer can leave one.
+          && amount.contains($0.balance) && $0.contribution.map(input.contains) != false
+          && $0.yearlyReturn.map(rates.contains) != false && $0.targetDate.map(date) != false
+          && $0.bankUpdated.map(date) != false
+          && $0.bankAccount.map { (1...2048).contains($0.utf8.count) } != false
           && distinct($0.holdings)
           && $0.holdings.allSatisfy {
             (1...999_999_999_999).contains($0.units) && (0...99_999_999).contains($0.price)
           }
       }
+      && validSavings(f)
+  }
+
+  private static func validSavings(_ f: Finances) -> Bool {
+    let accounts = Set(f.accounts.map(\.id))
+    let banks = f.accounts.compactMap(\.bankAccount)
+    let history = f.history ?? []
+    let transfers = f.transfers ?? []
+    let days = Dictionary(grouping: history, by: \.account)
+    return Set(banks).count == banks.count
+      && days.allSatisfy { id, rows in
+        accounts.contains(id) && rows.count <= Finances.historyLimit
+          && Set(rows.map(\.day)).count == rows.count
+          && rows.allSatisfy { date($0.day) && amount.contains($0.cents) }
+      }
+      && transfers.count <= 5000 && distinct(transfers)
+      && transfers.allSatisfy {
+        accounts.contains($0.account) && amount.contains($0.amount) && $0.id.utf8.count <= 256
+          && ($0.transaction?.utf8.count ?? 0) <= 2048
+      }
+      && (f.leftOut ?? []).count <= 10_000
+      && (f.leftOut ?? []).allSatisfy { (1...2048).contains($0.utf8.count) }
   }
 }

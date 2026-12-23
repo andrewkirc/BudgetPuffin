@@ -10,6 +10,7 @@ stage=$(mktemp -d "$CACHE/feed.XXXXXXXX")
 trap 'rm -f "$stage/FeedChecks"; rmdir "$stage"' EXIT
 swiftc -module-cache-path "$CACHE" -swift-version 5 \
   "$APP_DIR/Sources/Budget/BudgetSeed.swift" \
+  "$APP_DIR/Sources/Budget/Money.swift" \
   "$APP_DIR/Sources/Budget/Plan.swift" \
   "$APP_DIR/Sources/Budget/AutomaticBudget.swift" \
   "$APP_DIR/Sources/Budget/Cards.swift" \
@@ -25,8 +26,11 @@ swiftc -module-cache-path "$CACHE" -swift-version 5 \
   "$APP_DIR/Sources/Household/Household.swift" \
   "$APP_DIR/Sources/Receipts/ReceiptScan.swift" \
   "$APP_DIR/Sources/Planning/Planning.swift" \
+  "$APP_DIR/Sources/Planning/SavingsForecast.swift" \
+  "$APP_DIR/Sources/Planning/SavingsModel.swift" \
   "$APP_DIR/Sources/Ledger/Ledger.swift" \
   "$APP_DIR/Tests/RolePreferenceChecks.swift" \
+  "$APP_DIR/Tests/SavingsLinkChecks.swift" \
   "$APP_DIR/Tests/SimpleFINDiscovery.swift" \
   "$APP_DIR/Tests/RecognitionChecks.swift" \
   "$APP_DIR/Tests/FeedChecks.swift" \

@@ -16,6 +16,16 @@ enum AssetKind: String, CaseIterable, Codable {
   case vehicle = "Vehicles"
   case other = "Other assets"
   var invested: Bool { self == .market || self == .retirement }
+  // Money you put away. Vehicles and property count toward net worth only.
+  var saved: Bool { self == .cash || invested }
+  // Stored names stay as they are, so older budgets open. These are the words people read.
+  var title: String {
+    switch self {
+    case .cash: "Savings"
+    case .market: "Investments"
+    default: rawValue
+    }
+  }
 }
 struct Account: Identifiable, Codable {
   var id = UUID()
@@ -26,7 +36,17 @@ struct Account: Identifiable, Codable {
   var target: Int = 0
   var locked: Int = 0
   var holdings: [Holding] = []
-  var value: Int { balance + holdings.reduce(0) { $0 + $1.value } }
+  // Optional, because budgets saved before 0.6.0 don't have these.
+  var contribution: Int?  // Cents a month, when no schedule saves into this account.
+  var yearlyReturn: Int?  // Basis points a year. Nil follows the type's default.
+  var targetDate: Date?
+  // The bank account that supplies this balance. Kept after a disconnect so that
+  // connecting again updates this account and doesn't add a second one.
+  var bankAccount: String?
+  var bankUpdated: Date?
+  var holdingsValue: Int { holdings.reduce(0) { $0 + $1.value } }
+  // A bank balance already includes the holdings.
+  var value: Int { bankAccount == nil ? balance + holdingsValue : balance }
   var available: Int { kind == .cash ? max(0, value - locked) : 0 }
   var gap: Int { max(0, target - value) }
   func pace(_ months: Int) -> Int { (gap + months - 1) / months }
@@ -94,6 +114,9 @@ struct Profile: Codable {
   var bills = 0, weekly = 0, weeks = 0, prepaid = 0, prepaidMonths = 0
   var homeCredit = 0, homeMonths = 0
   var age = 35, stop = 62, monthly = 0, raise = 0
+  var ageConfirmed: Bool?
+  // 35 and 62 are placeholders until someone enters an age or a deposit.
+  var hasAge: Bool { ageConfirmed == true || age != 35 || stop != 62 || monthly > 0 }
   // Smooth weekly benefits across months, without ever exceeding the week cap.
   func benefit(through month: Int) -> Int {
     weekly * min(weeks * 12, month * 52) / 12
@@ -166,6 +189,11 @@ struct Finances: Codable {
   var alternative = 550
   var ownership = 50
   var coOwner: Int? = 1
+  // Optional, because budgets saved before 0.6.0 don't have these.
+  var history: [BalancePoint]?
+  var transfers: [SavingsTransfer]?
+  // Bank accounts someone removed from Savings. A refresh must not add them back.
+  var leftOut: Set<String>?
   mutating func reconcile(_ ids: [Int]) {
     accounts.removeAll { !ids.contains($0.owner) }
     debts.removeAll { !ids.contains($0.owner) }
@@ -200,45 +228,20 @@ struct Finances: Codable {
     }
     return Safety(cash: s.available - (holdCards ? s.cards + s.pending : 0), people: people)
   }
-  func projection(owner: Int?, rate: Int) -> [FuturePoint] {
+  // Yearly view of the same forecast the Savings page draws, plus the home. A rate
+  // answers "what if every investment returned this?" Nil uses each account's own.
+  func projection(_ p: Plan? = nil, owner: Int?, rate: Int? = nil) -> [FuturePoint] {
     let rows = home.schedule
-    let participants = profiles.filter { owner == nil || $0.key == owner }
-    let weights = profiles.mapValues { _ in 1 }
-    let event = apportion(windfall - cost, weights: weights)
-    var balance = Double(
-      accounts.filter { $0.kind.invested && (owner == nil || $0.owner == owner) }.reduce(0) {
-        $0 + $1.value
-      })
-    var points = [FuturePoint]()
-    var overflow = false
-    for year in 0...years {
-      if year > 0 {
-        let deposit = participants.values.reduce(0.0) { sum, p in
-          guard p.age + year - 1 < p.stop else { return sum }
-          return sum + Double(p.monthly) * pow(1 + Double(p.raise) / 10000, Double(year - 1))
-        }
-        if year == eventYear {
-          balance += Double(participants.keys.reduce(0) { $0 + event[$1, default: 0] })
-        }
-        for _ in 1...12 {
-          balance += deposit
-          if balance > 0 { balance *= 1 + Double(rate) / 120000 }
-        }
-      }
-      // Cap extreme scenarios before converting compounded doubles back to cents.
-      if balance > 1e18 {
-        overflow = true
-        balance = 1e18
-      }
-      points.append(
-        FuturePoint(
-          id: year, portfolio: Int(balance.rounded()),
-          equity: part(home.projectedValue(year), owner)
-            - part(home.projectedValue(year) - home.equity(at: year, schedule: rows), owner),
-          real: Int((balance / pow(1 + Double(inflation) / 10000, Double(year))).rounded()),
-          overflow: overflow))
+    let outlook = outlook(p, owner: owner, scope: .investments, months: years * 12, rate: rate)
+    return (0...years).map { year in
+      let balance = outlook.balances[year * 12]
+      let worth = home.projectedValue(year)
+      return FuturePoint(
+        id: year, portfolio: balance,
+        equity: part(worth, owner) - part(worth - home.equity(at: year, schedule: rows), owner),
+        real: Int((Double(balance) / pow(1 + Double(inflation) / 10000, Double(year))).rounded()),
+        overflow: outlook.overflow.map { year * 12 >= $0 } ?? false)
     }
-    return points
   }
 }
 
@@ -259,4 +262,6 @@ struct Statement {
   var cash: Int { accounts.filter { $0.kind == .cash }.reduce(checking) { $0 + $1.value } }
   var available: Int { accounts.reduce(checking) { $0 + $1.available } }
   var invested: Int { accounts.filter { $0.kind.invested }.reduce(0) { $0 + $1.value } }
+  // Savings and investments without checking, which is money to spend.
+  var saved: Int { accounts.filter { $0.kind.saved }.reduce(0) { $0 + $1.value } }
 }

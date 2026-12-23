@@ -321,6 +321,10 @@ struct CashSchedule: Identifiable, Codable {
   var exceptions: Set<Date> = []
   // Bank-detected income can share a name, amount and payday across checking accounts.
   var incomeAccount: String? = nil
+  // The savings account this payment goes into. Bank setup only knows the bank's
+  // ID, which becomes an account once that bank account is on the Savings page.
+  var saveTo: UUID? = nil
+  var saveToBank: String? = nil
   var id: UUID { rule.id }
   static func key(scheduleID: UUID, date: Date) -> String {
     scheduleID.uuidString + String(Int(date.timeIntervalSince1970))
