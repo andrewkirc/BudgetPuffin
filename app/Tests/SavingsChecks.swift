@@ -3,7 +3,20 @@ import CryptoKit
 import Foundation
 
 @main struct SavingsChecks {
+  // A bill with "save" in its name isn't always money you put aside.
+  static func savingWords() {
+    func saves(_ name: String) -> Bool {
+      CashSchedule(rule: Rule(name: name, amount: -2_500, start: Date(), frequency: .monthly))
+        .soundsLikeSaving
+    }
+    for name in ["Save for a trip", "Auto save", "Save 50", "Transfer to savings", "Roth IRA"] {
+      precondition(saves(name), name)
+    }
+    for name in ["Save the Bay", "Save Mart", "Rent"] { precondition(!saves(name), name) }
+  }
+
   static func main() throws {
+    savingWords()
     growth()
     contributions()
     editedDuringRefresh()

@@ -78,6 +78,8 @@ extension FeedChecks {
       precondition(account.cardLabel == card ?? label, "\(name): \(account.cardLabel)")
       precondition(account.accountName == name)
     }
+    // Everyone writes these plans with a small letter.
+    check("Vanguard", "ACME CORP 401(K) PLAN", "Acme Corp 401(k) Plan")
     // The bank isn't repeated, and the digits show once.
     check("Harbor Bank", "HARBOR BANK REWARDS CARD ...1234 (1234)", "Rewards Card ·1234",
       card: "Harbor Bank Rewards Card ·1234")

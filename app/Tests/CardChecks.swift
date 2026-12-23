@@ -126,6 +126,16 @@ import Foundation
       guard case .add = question.main.decision else { fatalError("Money back comes first") }
       precondition(question.safe && !question.why.isEmpty)
     }
+    // A store's refund isn't called a reward, even when no purchase here has its price.
+    var store = linked()
+    refresh(
+      &store,
+      [
+        row("o", "trv", day(12, 14), "HARBOR OUTFITTERS REFUND", 3_100),
+        row("k", "trv", day(12, 14), "Statement credit", 2_500),
+      ])
+    func why(_ id: String) -> String { store.question(for: store.feed.records[id]!).why }
+    precondition(why("o").contains("gave some money back") && why("k").contains("reward"))
 
     // The bank says nothing useful, but this checking account paid that bank the same amount.
     var vague = linked()
