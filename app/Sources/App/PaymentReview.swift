@@ -120,7 +120,7 @@ struct PaymentReview: View {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
           TextField("Amount to keep in checking", text: text, prompt: Text("0"))
-            .labelsHidden().textFieldStyle(.roundedBorder).monospacedDigit().frame(width: 110)
+            .labelsHidden().textFieldStyle(.paper).monospacedDigit().frame(width: 110)
             #if os(iOS)
               .keyboardType(.decimalPad)
             #endif
@@ -375,7 +375,7 @@ private struct PaymentEditor: View {
 
   var body: some View {
     VStack(spacing: 0) {
-      Form {
+      PaperForm {
         Section {
           if draft.linkedPayoff {
             LabeledContent(draft.name, value: draft.amount.usd).monospacedDigit()
@@ -429,7 +429,7 @@ private struct PaymentEditor: View {
           Section { saveButton }
           Section { cancelButton }
         }
-      }.formStyle(.grouped).scrollDismissesKeyboard(.interactively)
+      }.scrollDismissesKeyboard(.interactively)
       if !type.isAccessibilitySize {
         HStack {
           cancelButton

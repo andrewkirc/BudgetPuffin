@@ -119,7 +119,7 @@ struct BudgetSetup: View {
         Text("How much is in checking today?").font(.headline)
           .fixedSize(horizontal: false, vertical: true)
         TextField("How much is in checking today?", text: $checking, prompt: Text("0.00"))
-          .labelsHidden().textFieldStyle(.roundedBorder).controlSize(.large).font(.title2)
+          .labelsHidden().textFieldStyle(.paper).controlSize(.large).font(.title2)
           .focused($balanceFocused).onAppear { balanceFocused = true }
           #if os(iOS)
             .keyboardType(.numbersAndPunctuation).submitLabel(.next)
