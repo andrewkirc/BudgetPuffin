@@ -289,12 +289,6 @@ extension Workspace {
 
   // Open what a coming payment is made from.
   func open(_ flow: Flow) {
-    if case .pending = flow.origin,
-      let id = p.pendingEntry(named: flow.name, amount: flow.amount)
-    {
-      edit = .bankEntry(id)
-      return
-    }
     switch flow.origin {
     case .schedule(let id, let date), .overdue(let id, let date): edit = .occurrence(id, date)
     case .purchase(let id): openCharge(id)
@@ -305,7 +299,7 @@ extension Workspace {
     case .card(let card), .paying(let card, nil): edit = p.isDemo ? .budget : .cardPayments(card)
     case .cards: edit = p.isDemo ? .budget : .cardPayments()
     case .paying(_, let id?): edit = .paying(id)
-    case .bank(let id): edit = .bankEntry(id)
+    case .bank(let id), .pending(let id): edit = .bankEntry(id)
     default:
       cashMode = 0
       page = .cash

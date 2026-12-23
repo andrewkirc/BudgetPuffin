@@ -104,8 +104,10 @@ struct Flow: Identifiable {
 }
 // Where a row comes from, so the ledger can explain it and open the right place.
 enum FlowOrigin: Equatable {
-  case other, opening, savings, transfer, pending, cards
+  case other, opening, savings, transfer, cards
   case bank(String)
+  // An entry checking shows that isn't final, by its bank ID.
+  case pending(String)
   // Dates here are the ones on the schedule. A late bill is counted today.
   case schedule(UUID, Date)
   case overdue(UUID, Date)
@@ -659,9 +661,9 @@ extension Plan {
     var month = cal.dateInterval(of: .month, for: today)!
     let day = min(31, max(1, paymentDay[card, default: 21]))
     func due() -> Date { min(month.start.plus(day - 1), month.end.plus(-1)) }
-    if due() < today || isPaid(card, due: due()) {
-      month = cal.dateInterval(of: .month, for: month.end)!
-    }
+    func skip() { month = cal.dateInterval(of: .month, for: month.end)! }
+    if due() < today { skip() }
+    if isPaid(card, due: due()) { skip() }
     return due()
   }
 
@@ -677,8 +679,10 @@ extension Plan {
       last = (date, amount)
     }
     for payment in payments where payment.card == card { add(payment.date, payment.amount) }
+    // One still waiting for an answer probably is the payment. Once answered, it's in `payments`
+    // or it was something else.
     for record in feed.records.values
-    where record.transaction.amount > 0 && !record.transaction.pending
+    where record.status == .review && record.transaction.amount > 0 && !record.transaction.pending
       && record.transaction.date >= first && record.destination == .card(card)
       && isCardAccountPayment(record.transaction)
     {

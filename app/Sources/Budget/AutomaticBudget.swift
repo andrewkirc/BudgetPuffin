@@ -463,7 +463,7 @@ extension AutomaticBudget {
       events.append(
         CashEvent(
           date: today, name: "Pending · " + pair.out.title, amount: pair.out.amount, schedule: nil,
-          origin: .pending))
+          origin: .pending(pair.out.id)))
     }
     var overdue = [Booking]()
     var consumedTxIDs = Set<String>()
@@ -567,7 +567,7 @@ extension AutomaticBudget {
         events.append(
           CashEvent(
             date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
-            schedule: nil, origin: .pending))
+            schedule: nil, origin: .pending(entry.tx.id)))
       }
       if let occ = occByKey[key] {
         if occ.inPeriod {
@@ -680,7 +680,7 @@ extension AutomaticBudget {
         events.append(
           CashEvent(
             date: today, name: "Pending · " + hold.tx.title, amount: hold.tx.amount,
-            schedule: nil, origin: .pending))
+            schedule: nil, origin: .pending(hold.tx.id)))
       }
       return false
     }
@@ -750,7 +750,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + pendingMatch.tx.title,
-              amount: pendingMatch.tx.amount, schedule: nil, origin: .pending))
+              amount: pendingMatch.tx.amount, schedule: nil, origin: .pending(pendingMatch.tx.id)))
         }
         continue
       }
@@ -891,7 +891,7 @@ extension AutomaticBudget {
       events.append(
         CashEvent(
           date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
-          schedule: nil, origin: .pending))
+          schedule: nil, origin: .pending(entry.tx.id)))
     }
     for entry in checkingEntries where cards.moved.contains(entry.tx.id) {
       consumedTxIDs.insert(entry.tx.id)
@@ -919,7 +919,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
-              schedule: nil, origin: .pending))
+              schedule: nil, origin: .pending(entry.tx.id)))
         }
       }
     }
