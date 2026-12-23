@@ -16,6 +16,7 @@ import Foundation
     checkCheckingFirst()
     checkScheduledPayoff()
     checkForecast()
+    checkReviewAmounts()
     checkInstallments()
     try checkChosenPayoff()
     checkPeriodLines()
@@ -492,6 +493,32 @@ import Foundation
   }
 
   // The balance on the last statement is due. What you bought since waits a month.
+  // Setup's review and the forecast name the same amount and day for every due day.
+  static func checkReviewAmounts() {
+    let rows = [
+      row("o", "rew", now.plus(-40), "Fern Grocer", -50_000),
+      row("n", "rew", day(12, 10), "Harbor Outfitters", -20_000),
+    ]
+    var partial = 0
+    for dueDay in 1...31 {
+      var plan = linked(owed: 70_000)
+      plan.manualSchedules = [travel]
+      refresh(&plan, rows, on: now, since: now.plus(-95))
+      let shown = plan.likelyDues(on: [rewards: dueDay])[rewards]!
+      precondition(plan.paymentDay[rewards] == nil)
+      plan.applyReviewedPayments([
+        PaymentSuggestion(
+          kind: .payoff, name: "Rewards payoff", amount: 70_000,
+          date: day(1, dueDay), frequency: .once, card: rewards)
+      ])
+      let first = Register(plan).ahead.first { $0.source == .cards }!
+      precondition(plan.paymentDay[rewards] == dueDay)
+      precondition(first.amount == -shown.amount && first.date == shown.date)
+      if shown.amount < 70_000 { partial += 1 }
+    }
+    precondition(partial > 10)
+  }
+
   static func checkForecast() {
     func ago(_ days: Int) -> Date { now.plus(-days) }
     // Due on the 28th, so the statement closed on Dec 3.
