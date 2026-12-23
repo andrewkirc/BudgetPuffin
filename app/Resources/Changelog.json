@@ -1,5 +1,23 @@
 [
   {
+    "version": "0.7.0",
+    "changes": [
+      "See the names of stores and people in place of bank codes. Your bank’s own words are one tap away.",
+      "Connect a bank with far fewer taps. BudgetPuffin works out most account types from recent activity and asks only about the rest.",
+      "Regular pay, bills and savings transfers are found much more reliably, even when the amount or the bank’s wording changes a little.",
+      "In setup, anything we’re unsure about waits at the top and doesn’t count until you include it. If your pay lands in an account you skipped, you’ll see that too.",
+      "Loans and mortgages from your bank count in Debt payoff, Mortgage and net worth. What you owe stays up to date.",
+      "Open an investment account to see what it holds, when your bank lists it.",
+      "Tap a bank entry to see its details. Make it a bill, match it to one or add it to someone’s tab.",
+      "Search Activity and Ledger by name, amount, date or your bank’s own words. Activity finds checking entries too.",
+      "Pull down on iPhone or iPad to check your bank for anything new.",
+      "Split an expense by picking a recent bank purchase, without typing it again.",
+      "Change account types, refresh or disconnect in one place under Manage accounts. If the bank can’t be reached, you can still save your changes.",
+      "Interest rates, loan terms and ages say Not set until you add them, instead of 0% or a guess.",
+      "In a new budget, cards you pay in full stay off Debt payoff, and Retirement counts only your retirement accounts."
+    ]
+  },
+  {
     "version": "0.6.0",
     "changes": [
       "Record purchases you paid for from checking or with cash, not just by card.",
