@@ -68,7 +68,7 @@ struct WhatIfSheet: View {
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
           .buttonStyle(.borderedProminent)
       }.controlSize(.large).padding(20)
-      Form {
+      PaperForm {
         Section {
           MoneyField("From savings today", text: $amount)
             .onChange(of: amount) { _, text in
@@ -100,7 +100,7 @@ struct WhatIfSheet: View {
           ).foregroundStyle(register.low.balance < 0 ? Color.coral : Color.primary)
           LabeledContent("On \(register.name(register.end))", value: register.ending.usd)
         }.monospacedDigit()
-      }.formStyle(.grouped).toggleStyle(.row).scrollDismissesKeyboard(.interactively)
+      }.toggleStyle(.row).scrollDismissesKeyboard(.interactively)
     }.onAppear {
       amount = raw(plan.buffer)
       ready = true

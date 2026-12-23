@@ -173,7 +173,7 @@ struct BridgeSettings: View {
         Spacer()
         Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
       }.padding(20)
-      Form {
+      PaperForm {
         if connection.busy {
           Section { ProgressView("Contacting SimpleFIN…") }
         } else if let issue = feed.issue {
@@ -192,7 +192,7 @@ struct BridgeSettings: View {
             "To revoke access, sign in to Bridge and disable the token for this app. Disconnect removes the local key and keeps saved activity and balances."
           )
         }
-      }.formStyle(.grouped).disabled(connection.busy)
+      }.disabled(connection.busy)
       if feed.linked && !feed.needsToken && !feed.accounts.isEmpty {
         Divider()
         HStack {
