@@ -208,7 +208,7 @@ extension Workspace {
       Spacer()
       if !p.isSolo {
         Picker("View", selection: $owner) {
-          Text("Household").tag(nil as Int?)
+          Text("Everyone").tag(nil as Int?)
           ForEach(p.members) { Text($0.name).tag(Optional($0.id)) }
         }.pickerStyle(.menu).labelsHidden()
           .frame(maxWidth: compact ? 155 : 220, alignment: .trailing)

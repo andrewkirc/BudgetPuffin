@@ -71,11 +71,7 @@ struct AccountEditor: View {
       remove: { f.accounts.removeAll { $0.id == a.id } },
       save: {
         guard let draft else { return }
-        if let i = f.accounts.firstIndex(where: { $0.id == draft.id }) {
-          f.accounts[i] = draft
-        } else {
-          f.accounts.append(draft)
-        }
+        f.save(draft, opened: a)
       },
       question: "Delete \(a.name.isEmpty ? "this account" : a.name)?",
       explanation: removal)
@@ -194,9 +190,11 @@ struct AccountEditor: View {
           HStack {
             TextField("Symbol", text: $h.symbol)
             Text(h.value.usd).monospacedDigit()
-            Button("Remove holding", systemImage: "minus.circle", role: .destructive) {
+            Button(role: .destructive) {
               a.holdings.removeAll { $0.id == id }
-            }.labelStyle(.iconOnly)
+            } label: {
+              Label("Remove holding", systemImage: "minus.circle").labelStyle(.iconOnly).tappable()
+            }
           }
           Input("Units", $h.units, 6, 0...999_999_999_999)
           Input("Price ($)", $h.price, 2, 0...99_999_999)
@@ -255,11 +253,7 @@ struct GoalEditor: View {
       },
       save: {
         guard let draft else { return }
-        if let i = f.accounts.firstIndex(where: { $0.id == draft.id }) {
-          f.accounts[i] = draft
-        } else {
-          f.accounts.append(draft)
-        }
+        f.save(draft, opened: a)
       },
       action: "Remove goal", question: "Remove the goal for \(a.name)?",
       explanation: "The account and its \(a.value.usd) stay on your Savings page.")

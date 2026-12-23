@@ -150,7 +150,9 @@ import SwiftUI
     try pendingSetup.clear()
     HouseholdSharing.resetDevice()
     BankConnection.clearRequests()
-    for key in ["appearance", "hideBankRow"] { UserDefaults.standard.removeObject(forKey: key) }
+    for key in [
+      "appearance", "hideBankRow", "savings.years", "savings.scope", "savings.compare",
+    ] { UserDefaults.standard.removeObject(forKey: key) }
     screen = .start
     editor = nil
     undoPoint = nil

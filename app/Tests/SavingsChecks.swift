@@ -6,6 +6,7 @@ import Foundation
   static func main() throws {
     growth()
     contributions()
+    editedDuringRefresh()
     endedPayments()
     shortSeries()
     oneTimeCosts()
@@ -93,6 +94,25 @@ import Foundation
     f.accounts[0].balance = 90_000_000_000
     let huge = f.outlook(nil, owner: nil, months: 1200)
     precondition(huge.overflow != nil && huge.balances[1200] <= 1_000_000_000_000_000_000)
+  }
+
+  // A bank refresh that lands while an account is open for editing isn't lost.
+  static func editedDuringRefresh() {
+    var f = Finances()
+    let opened = fund(.cash, 100_000)
+    f.accounts = [opened]
+    f.accounts[0].balance = 120_000
+    f.accounts[0].bankUpdated = day(1, 6)
+    var draft = opened
+    draft.target = 500_000
+    f.save(draft, opened: opened)
+    precondition(f.accounts[0].balance == 120_000 && f.accounts[0].target == 500_000)
+    precondition(f.accounts[0].bankUpdated == day(1, 6))
+    draft.balance = 90_000
+    f.save(draft, opened: opened)
+    precondition(f.accounts.count == 1 && f.accounts[0].balance == 90_000)
+    f.save(fund(.cash, 1), opened: opened)
+    precondition(f.accounts.count == 2)
   }
 
   static func contributions() {
@@ -603,6 +623,11 @@ import Foundation
     precondition(book.finances.transfers?.first?.transaction == "t")
     after(&book) { precondition($0.plan.matchChecking("t", occurrence: nil)) }
     precondition(book.finances.accounts[0].balance == 100_000)
+    // An entry from before you typed the balance is already in it.
+    after(&book) { $0.plan.advance(to: day(1, 11)) }
+    after(&book) { $0.finances.accounts[0].balance = 150_000 }
+    after(&book) { precondition($0.plan.matchChecking("t", occurrence: option)) }
+    precondition(book.finances.accounts[0].balance == 150_000)
   }
 
   // Linked checking settles the schedule without anyone clearing it.

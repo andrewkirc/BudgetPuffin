@@ -202,6 +202,20 @@ extension Finances {
   // Add a bank account, or let it update one that's here. An account follows one bank
   // account at a time, so a second one is refused and nothing changes.
   @discardableResult
+  // Save an edited account. A bank refresh or a cleared transfer can change the balance
+  // while the editor is open, so the newer one stays unless you typed a different amount.
+  mutating func save(_ draft: Account, opened: Account) {
+    guard let i = accounts.firstIndex(where: { $0.id == draft.id }) else {
+      accounts.append(draft)
+      return
+    }
+    var next = draft
+    if draft.balance == opened.balance { next.balance = accounts[i].balance }
+    next.bankAccount = accounts[i].bankAccount
+    next.bankUpdated = accounts[i].bankUpdated
+    accounts[i] = next
+  }
+
   mutating func track(
     _ bank: BankAccount, as role: BankPreference, linking id: UUID? = nil, _ feed: BankFeed
   ) -> Bool {
@@ -517,6 +531,8 @@ extension BudgetBook {
               feed.records[$0.key]?.transaction
             }
           if let entry, known().contains(entry.id) { continue }
+          // The bank only holds this one so far. Savings get it when it posts.
+          if entry?.pending == true { continue }
           let proof =
             entry?.id ?? old.flatMap { transfers[$0].transaction }
             ?? (transfers.isEmpty ? nil : settled().first { $0.key == key }?.transaction)
@@ -530,9 +546,12 @@ extension BudgetBook {
           guard amount < 0 else { continue }
           if let old { transfers.remove(at: old) }
           // Made before either balance was entered, so nothing moves now.
-          if entry == nil, let made = plan.cashHistory.last(where: { $0.id == key })?.date,
+          let made =
+            entry.map { cal.startOfDay(for: $0.date) }
+            ?? plan.cashHistory.last { $0.id == key }?.date
+          if entry == nil || old == nil, let made,
             made < finances.lastEntered(target.account.id)
-              || (!feed.checkingLinked && made < plan.checkingDate)
+              || (entry == nil && !feed.checkingLinked && made < plan.checkingDate)
           {
             transfers.append(SavingsTransfer(id: key, account: target.account.id, amount: 0))
             continue
