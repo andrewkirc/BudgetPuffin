@@ -6,6 +6,9 @@ import Foundation
 // `title` is what people read. `merchant` decides which entries are from the same place.
 extension BankTransaction {
   var title: String { BankName.title(name, payee: payee, memo: memo) }
+  // A purchase can appear on a statement shared with the household. The bank's note can be
+  // private, so it never becomes part of a purchase's name.
+  var purchaseName: String { BankName.title(name, payee: payee) }
   var merchant: String { BankName.key(name, payee: payee) }
 
   // Saved bills can carry the bank's text from an earlier version, or today's shorter name.

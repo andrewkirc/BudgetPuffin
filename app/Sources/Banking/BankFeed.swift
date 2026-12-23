@@ -477,7 +477,7 @@ extension Plan {
   {
     let row = record.transaction
     var charge = newCharge(
-      on: card, name: row.title, amount: -row.amount, pending: row.pending, match: reserve)
+      on: card, name: row.purchaseName, amount: -row.amount, pending: row.pending, match: reserve)
     charge.cardShare = record.splitAtArrival
     charge.purchaseDate = row.date
     charge.source = row.source
@@ -622,7 +622,7 @@ extension Plan {
         guard charge.pending, !unresolved.contains(id), charge.items.isEmpty,
           charge.amount == -record.transaction.amount,
           charge.overrideShare == nil,
-          [record.transaction.name, record.transaction.title].contains(charge.name)
+          [record.transaction.name, record.transaction.purchaseName].contains(charge.name)
         else { continue }
         removeActivity(id)
       }

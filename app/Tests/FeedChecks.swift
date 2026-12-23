@@ -126,6 +126,14 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(rows[0].name == "SQ *CORNER BAKERY 0417" && rows[0].memo == nil)
     precondition(rows[2].payee == nil && rows[2].memo == nil)
     precondition(batch.accounts.allSatisfy { $0.issue == nil })
+    // A private note never reaches a purchase, which can be shared with the household.
+    let noted = BankTransaction(
+      id: "n", account: BankTransaction.statement, date: snapshot, name: "ACH PURCHASE", amount: -500, pending: false,
+      payee: "Purchase", memo: "for the surprise party")
+    precondition(noted.title == "for the surprise party" && noted.purchaseName == "ACH Purchase")
+    var plan = Plan.personal(on: now)
+    plan.receiveTransactions([noted], for: .card(.primary))
+    precondition(plan.charges.map(\.name) == ["ACH Purchase"])
     precondition(batch.accounts[0].holdings == [] && batch.accounts[2].holdings == nil)
     precondition(
       batch.accounts[1].holdings == [
