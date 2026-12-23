@@ -187,7 +187,6 @@ struct StartBudget: View {
   @ObservedObject var session: BudgetSession
   @State private var start: BudgetSetup.Path?
   @State private var recover = false
-  @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
     if let start, session.screen == .start {
@@ -200,29 +199,20 @@ struct StartBudget: View {
         session.justSetUp = plan.feed.linked
       }
     } else {
-      GeometryReader { geo in
-        let wide = geo.size.width > 810 && type <= .xxLarge
-        let layout =
-          wide ? AnyLayout(HStackLayout(spacing: 44)) : AnyLayout(VStackLayout(spacing: 24))
-        ScrollView {
-          layout {
-            VStack(alignment: .leading, spacing: 18) {
-              Coast().frame(height: wide ? 218 : 142).background(Color.tide)
-                .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
-              Text(session.screen == .locked ? "BudgetPuffin" : "What can I\nspend today?")
-                .font(.editorial(wide ? 51 : 39)).tracking(-1).accessibilityAddTraits(.isHeader)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 16) {
-              if session.screen == .locked {
-                locked
-              } else {
-                welcome
-              }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-          }.frame(maxWidth: wide ? 870 : 440).padding(24).frame(maxWidth: .infinity)
-        }.defaultScrollAnchor(.center, for: .alignment)
-          .background(Color.paper.ignoresSafeArea())
-      }
+      SetupPage(gutter: 24, spacing: 24, wide: 810) { room in
+        Coast().frame(height: room.roomy ? 218 : 142).background(Color.tide)
+          .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
+        Text(session.screen == .locked ? "BudgetPuffin" : "What can I\nspend today?")
+          .font(.editorial(room.roomy ? 51 : 39)).tracking(-1).accessibilityAddTraits(.isHeader)
+      } steps: {
+        VStack(alignment: .leading, spacing: 16) {
+          if session.screen == .locked {
+            locked
+          } else {
+            welcome
+          }
+        }
+      }.background(Color.paper.ignoresSafeArea())
     }
   }
 
