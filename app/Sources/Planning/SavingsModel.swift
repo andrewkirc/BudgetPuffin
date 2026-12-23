@@ -396,7 +396,7 @@ extension BudgetBook {
         before.plan.schedules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
       var targets = [UUID: (schedule: CashSchedule, account: Account)]()
       for schedule in plan.schedules where schedule.rule.amount < 0 {
-        guard let id = schedule.saveTo, earlier[schedule.id]?.saveTo == id,
+        guard let id = schedule.saveTo, earlier[schedule.id].map({ $0.saveTo == id }) != false,
           let account = finances.accounts.first(where: { $0.id == id }), !feed.supplies(account)
         else { continue }
         targets[schedule.id] = (schedule, account)
@@ -419,6 +419,13 @@ extension BudgetBook {
             entry?.amount ?? plan.cashHistory.last { $0.id == key }?.amount
             ?? target.schedule.rule.amount
           guard amount < 0 else { continue }
+          // Made before this balance was entered, so it's in there already.
+          if entry == nil, let made = plan.cashHistory.last(where: { $0.id == key })?.date,
+            made < finances.lastEntered(target.account.id)
+          {
+            transfers.append(SavingsTransfer(id: key, account: target.account.id, amount: 0))
+            continue
+          }
           transfers.append(
             SavingsTransfer(
               id: key, account: target.account.id, amount: -amount, transaction: entry?.id))
@@ -450,7 +457,8 @@ extension BudgetBook {
               }
               continue
             }
-            guard let target = targets[row.schedule], !known.contains(row.transaction),
+            guard let target = targets[row.schedule], earlier[row.schedule] != nil,
+              !known.contains(row.transaction),
               !transfers.contains(where: { $0.transaction == row.transaction }),
               row.date >= finances.lastEntered(target.account.id)
             else { continue }

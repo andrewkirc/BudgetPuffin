@@ -85,6 +85,8 @@ struct ScheduleEditor: View {
   @State private var ends: Bool
   @State private var last: Date
   @State private var paid: Bool?
+  // New bills and income can already have come around this period.
+  @State private var countsEarlier = true
   @State private var changing: Occurrence?
   // Carries the savings account this pays into.
   @State private var saving: CashSchedule?
@@ -255,6 +257,9 @@ struct ScheduleEditor: View {
       details
       timing(draft)
       if let preview, !preview.past.isEmpty { alreadyPaid(preview.past) }
+      if !existing && !model.earlierDates(draft.rule).isEmpty {
+        Section { EarlierPayments(p: model, rule: draft.rule, income: income, counts: $countsEarlier) }
+      }
       if existing {
         if let preview, frequency != .once, next != nil { upcoming(preview) }
         removal
@@ -481,7 +486,14 @@ struct ScheduleEditor: View {
 
   private func save(_ saved: CashSchedule) {
     var plan = model
-    guard let id = plan.saveSchedule(saved) else { return }
+    let id: UUID?
+    if !existing && countsEarlier && !plan.earlierDates(saved.rule).isEmpty {
+      plan.addSchedule(saved, countingEarlier: true)
+      id = saved.id
+    } else {
+      id = plan.saveSchedule(saved)
+    }
+    guard let id else { return }
     if paid == true { plan.settlePast(id, since: saved.rule.start) }
     model = plan
     let upcoming = plan.schedules.first { $0.id == id }.flatMap {

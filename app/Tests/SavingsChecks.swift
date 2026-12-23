@@ -9,6 +9,7 @@ import Foundation
     addsUp()
     history()
     transfers()
+    earlierTransfers()
     matchedTransfers()
     postedTransfers()
     linkedDestination()
@@ -214,6 +215,43 @@ import Foundation
     precondition(rows.count <= Finances.historyLimit && rows.last?.cents == 300_000)
     precondition(rows[0].day < day(3, 1) && rows == rows.sorted { $0.day < $1.day })
     precondition(Date().timeIntervalSince(clock) < 20)
+  }
+
+  // A transfer made before you entered your balances is in them already.
+  static func earlierTransfers() {
+    var book = start(day(1, 20))
+    after(&book) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    let cash = book.finances.accounts[0].id
+    func add(_ book: inout BudgetBook) -> String {
+      let next = schedule(40_000, from: day(2, 10), into: cash)
+      after(&book) { $0.plan.addSchedule(next, countingEarlier: true) }
+      let made = book.plan.schedules[0]
+      after(&book) { $0.plan.settlePast(made.id) }
+      return made.key(day(1, 10))
+    }
+    var early = book
+    let key = add(&early)
+    precondition(early.plan.cleared == [key] && early.plan.automaticBudget!.bills == 40_000)
+    precondition(early.plan.currentChecking == 200_000)
+    precondition(early.finances.accounts[0].balance == 100_000)
+    after(&early) { $0.plan.undoCash(key) }
+    precondition(early.finances.accounts[0].balance == 100_000)
+    // Each balance goes by its own day. Only checking is older than this payment.
+    book.plan.checkingDate = day(1, 5)
+    _ = add(&book)
+    precondition(book.plan.currentChecking == 160_000)
+    precondition(book.finances.accounts[0].balance == 100_000)
+    // Both are older here, so the money moves from one to the other and back.
+    var older = start(day(1, 5))
+    after(&older) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    after(&older) { $0.finances.accounts[0].id = cash }
+    after(&older) { $0.plan.advance(to: day(1, 20)) }
+    let moved = add(&older)
+    precondition(older.plan.currentChecking == 160_000)
+    precondition(older.finances.accounts[0].balance == 140_000)
+    after(&older) { $0.plan.undoCash(moved) }
+    precondition(older.plan.currentChecking == 200_000)
+    precondition(older.finances.accounts[0].balance == 100_000)
   }
 
   // Clearing a transfer moves the money instead of losing it.
