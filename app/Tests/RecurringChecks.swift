@@ -401,7 +401,7 @@ import Foundation
       gym.kind == .reserve && gym.amount == 4_400 && gym.frequency == .monthly
         && gym.date == juneDay(26) && gym.card == coast && gym.included)
 
-    let payoff = item("Coast rewards payoff")!
+    let payoff = item("Coast rewards payment")!
     precondition(
       payoff.kind == .payoff && payoff.amount == 68_000 && payoff.frequency == .once
         && payoff.date == juneDay(12) && payoff.card == coast && payoff.included
@@ -456,7 +456,7 @@ import Foundation
     let lonePay = shortFound.first { $0.kind == .income }!
     precondition(
       lonePay.name == "Harbor Studio payroll" && lonePay.amount == 250_000
-        && lonePay.frequency == .once && !lonePay.included && lonePay.uncertain
+        && lonePay.frequency == .biweekly && lonePay.needsDates && !lonePay.included && lonePay.uncertain
         && lonePay.history.count == 1 && lonePay.date >= plan.today)
     var unconfirmed = plan
     unconfirmed.applyReviewedPayments(shortFound)
@@ -958,7 +958,7 @@ import Foundation
     var reviewed = shown.suggestions
     edit(&reviewed, "Cedar Hill rent") { $0.amount = 165_000 }
     edit(&reviewed, "City Electric") { $0.included = false }
-    edit(&reviewed, "Coast rewards payoff") { $0.date = juneDay(25) }
+    edit(&reviewed, "Coast rewards payment") { $0.date = juneDay(25) }
     reviewed.append(added(.bill, "Piano lessons", 12_000, juneDay(14)))
     reviewed.append(added(.reserve, "Birthday gift", 10_000, juneDay(18), .once))
     let carry = first.reviewCarryover(shown, reviewed: reviewed)
@@ -1006,7 +1006,7 @@ import Foundation
     var reviewed = shown.suggestions
     edit(&reviewed, "Harbor Gym") { $0.amount = 5_000 }
     edit(&reviewed, "Auto loan") { $0.amount = 36_000 }
-    edit(&reviewed, "Coast rewards payoff") { $0.date = juneDay(25) }
+    edit(&reviewed, "Coast rewards payment") { $0.date = juneDay(25) }
     reviewed.append(added(.reserve, "Soundwave Music", 1_500, juneDay(20)))
     let carry = first.reviewCarryover(shown, reviewed: reviewed)
 
