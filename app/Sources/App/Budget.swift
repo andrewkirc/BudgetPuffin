@@ -35,20 +35,20 @@ struct Root: View {
   @ObservedObject var session: BudgetSession
   @AppStorage("appearance") private var appearance = Appearance.system
   @Environment(\.dynamicTypeSize) var type
+  @Environment(\.barsAtSide) private var barsAtSide
   var body: some View {
     GeometryReader { geo in
-      let width = geo.size.width
-      let phone = width < 730 || type.isAccessibilitySize
-      let rail: CGFloat = phone ? 0 : (width < 1050 ? 82 : 224)
-      let gutter: CGFloat = phone ? 16 : (width < 1100 ? 22 : 34)
-      let content = width - rail - gutter * 2
+      let layout = PageLayout(
+        width: geo.size.width, largeText: type.isAccessibilitySize, barsAtSide: barsAtSide,
+        fold: geo.fold)
       if session.screen == .book {
         Workspace(
           p: $session.book.plan, finances: $session.book.finances, ledgers: $session.book.ledgers,
           session: session, connection: session.connection, edit: $session.editor,
-          rail: rail, gutter: gutter, width: content
+          rail: layout.rail, gutter: layout.gutter, width: layout.width
         )
-        .environment(\.compactCanvas, content < 660 || type.isAccessibilitySize)
+        .environment(\.compactCanvas, layout.compact)
+        .environment(\.foldSplit, layout.split).environment(\.windowFold, geo.windowFold)
         .id(session.book.plan.isDemo)
       } else {
         StartBudget(session: session)
@@ -182,6 +182,8 @@ struct Workspace: View {
   @State var planMode = 0
   @State var showMore = false
   @Environment(\.compactCanvas) var compact
+  @Environment(\.foldSplit) var split
+  @Environment(\.barsAtSide) private var barsAtSide
   @Environment(\.dynamicTypeSize) var type
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   let rail: CGFloat
@@ -296,8 +298,10 @@ struct Workspace: View {
             Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).padding(6).tappable()
           }.buttonStyle(.plain)
         }.padding(.horizontal, 13).padding(.vertical, toastInset).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
-          .foregroundStyle(Color.paper).frame(maxWidth: 560).padding(.horizontal)
-          .padding(.bottom, phone ? 62 : 18)
+          .foregroundStyle(Color.paper).frame(maxWidth: split?.side ?? 560).padding(.horizontal)
+          // Clear a tab bar at the bottom, and stay on one side of a fold.
+          .padding(.bottom, phone && !barsAtSide ? 62 : 18)
+          .frame(maxWidth: .infinity, alignment: split == nil ? .center : .trailing)
           .shadow(color: .black.opacity(0.14), radius: 10, y: 7)
           .transition(.move(edge: .bottom).combined(with: .opacity))
           // A sheet can cover the message. Start the clock when it closes.
@@ -347,7 +351,7 @@ struct Workspace: View {
         }
         Tab("More", systemImage: "ellipsis", value: 4) {
           if showMore || tabs.contains(current) {
-            ScrollView { directory.padding(20) }.background(Color.paper)
+            FoldStack(gutter: max(20, gutter)) { directory }.background(Color.paper)
           } else {
             detail(current)
           }
@@ -468,35 +472,53 @@ struct Workspace: View {
   }
 
   var directory: some View {
-    VStack(alignment: .leading, spacing: 18) {
-      HStack {
-        Text("More").font(.editorial(35))
-        Spacer()
-        settingsButton.frame(minHeight: 44)
-      }
-      ForEach(Page.allCases.filter { !tabs.contains($0) }) { item in
-        Button {
-          page = item
-          showMore = false
-        } label: {
-          HStack {
-            Label(item.rawValue, systemImage: item.icon)
-            Spacer()
-            Image(systemName: "chevron.right").foregroundStyle(Color.subtle)
-          }.frame(minHeight: 44).contentShape(Rectangle())
+    let more = Page.allCases.filter { !tabs.contains($0) }
+    let everyday = more.prefix(4)
+    let planning = more.dropFirst(4)
+    return VStack(alignment: .leading, spacing: 18) {
+      Group {
+        HStack {
+          Text("More").font(.editorial(35))
+          Spacer()
+          settingsButton.frame(minHeight: 44)
         }
-      }
-      Divider()
-      if p.isDemo {
-        Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
-      }
-      Text(
-        p.isDemo
-          ? "BudgetPuffin\nLocal sample. Demo edits reset on quit."
-          : "BudgetPuffin\nPersonal budget · Saved on this device"
-      ).font(.callout)
-        .foregroundStyle(Color.subtle)
+        if split != nil {
+          ForEach(everyday, content: directoryRow)
+        } else {
+          PageColumns(aside: compact ? nil : (width - 30) / 2) {
+            ForEach(everyday, content: directoryRow)
+          } side: {
+            ForEach(planning, content: directoryRow)
+          }.environment(\.pagePart, nil)
+        }
+      }.part(.first)
+      Group {
+        if split != nil { ForEach(planning, content: directoryRow) }
+        Divider()
+        if p.isDemo {
+          Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
+        }
+        Text(
+          p.isDemo
+            ? "BudgetPuffin\nLocal sample. Demo edits reset on quit."
+            : "BudgetPuffin\nPersonal budget · Saved on this device"
+        ).font(.callout)
+          .foregroundStyle(Color.subtle)
+      }.part(.rest)
     }.buttonStyle(.plain)
+  }
+
+  private func directoryRow(_ item: Page) -> some View {
+    Button {
+      page = item
+      showMore = false
+    } label: {
+      HStack {
+        Label(item.rawValue, systemImage: item.icon)
+        Spacer()
+        Image(systemName: "chevron.right").foregroundStyle(Color.subtle)
+      }.frame(minHeight: 44).contentShape(Rectangle())
+    }
   }
 
   // The ledger pins its own figures and scrolls to any date.
@@ -505,9 +527,9 @@ struct Workspace: View {
   }
 
   func scrolling(_ item: Page) -> some View {
-    ScrollView {
+    FoldStack(gutter: gutter) {
       VStack(alignment: .leading, spacing: compact ? 16 : 22) {
-        if type.isAccessibilitySize { topBar(item) }
+        if type.isAccessibilitySize { topBar(item).part(.first) }
         switch item {
         case .today: today
         case .plan: plans
@@ -521,10 +543,8 @@ struct Workspace: View {
         case .mortgage: mortgagePage
         case .retire: retirementPage
         }
-      }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }.scrollDismissesKeyboard(.interactively)
-      .modifier(PullToRefresh(connection: connection, on: canPull, refresh: sync))
+      }
+    }.modifier(PullToRefresh(connection: connection, on: canPull, refresh: sync))
       // Keep the title and Add within reach on a long page. Very large text
       // needs the whole screen, so the bar scrolls away there.
       .safeAreaInset(edge: .top, spacing: 0) {

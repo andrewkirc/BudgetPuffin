@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: MPL-2.0
+import SwiftUI
+
+// The system says where a screen folds and which side it puts bars on. Both need the
+// iOS 27.1 SDK to compile and iOS 27.1 to run. Without them, pages lay out as before.
+
+extension GeometryProxy {
+  // In this view's own space.
+  var fold: Fold? {
+    #if os(iOS) && compiler(>=6.4)
+      if #available(iOS 27.1, *) {
+        return reservedRegions(kind: .division, options: .includeInactive).first
+          .map { Fold(frame: $0.frame, bent: $0.isActive) }
+      }
+    #endif
+    return nil
+  }
+
+  // In the space of the whole window, for views that start further down.
+  var windowFold: Fold? {
+    let origin = frame(in: .global).origin
+    return fold.map { Fold(frame: $0.frame.offsetBy(dx: origin.x, dy: origin.y), bent: $0.bent) }
+  }
+}
+
+extension EnvironmentValues {
+  var barsAtSide: Bool {
+    #if os(iOS) && compiler(>=6.4)
+      if #available(iOS 27.1, *) { return toolbarVerticalEdge != nil }
+    #endif
+    return false
+  }
+  @Entry var foldSplit: FoldSplit?
+  @Entry var windowFold: Fold?
+  @Entry var pagePart: PagePart?
+  @Entry fileprivate var pagePlace = PagePlace()
+}
+
+// On a folding screen a page can show in two panes that meet at the fold, each with its own
+// scrolling: the summary in one, the rest in the other. Mark every piece of a page with its
+// part. An unmarked piece would show in both.
+enum PagePart { case first, rest }
+
+extension View {
+  func part(_ part: PagePart) -> some View { modifier(OnlyInPart(part: part)) }
+
+  // Shown only while a page is in two panes, or only while it isn't.
+  func whenApart(_ apart: Bool) -> some View { modifier(WhenApart(apart: apart)) }
+}
+
+private struct OnlyInPart: ViewModifier {
+  let part: PagePart
+  @Environment(\.pagePart) private var shown
+  @Environment(\.pagePlace) private var place
+  @State private var id = UUID()
+  func body(content: Content) -> some View {
+    if shown == nil || shown == part {
+      content.onGeometryChange(for: CGFloat.self) {
+        $0.frame(in: .named(PagePlace.space)).minY
+      } action: {
+        // One page in one piece also says where its second part begins.
+        if shown == nil && part == .rest { place.rest[id] = $0 }
+      }.onDisappear { place.rest[id] = nil }
+    }
+  }
+}
+
+private struct WhenApart: ViewModifier {
+  let apart: Bool
+  @Environment(\.pagePart) private var shown
+  func body(content: Content) -> some View {
+    if (shown != nil) == apart { content }
+  }
+}
+
+// Two columns when `aside` gives the second a width. Otherwise they stack. The same views
+// stay on screen either way, so nothing open in them closes.
+struct PageColumns<Main: View, Aside: View>: View {
+  var aside: CGFloat?
+  var spacing: CGFloat?
+  var first = PagePart.first
+  @ViewBuilder let main: () -> Main
+  @ViewBuilder let side: () -> Aside
+  @Environment(\.compactCanvas) private var compact
+
+  var body: some View {
+    let spacing = spacing ?? (compact ? 16 : 22)
+    let layout =
+      aside == nil
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+      : AnyLayout(HStackLayout(alignment: .top, spacing: 22))
+    layout {
+      // Each column takes the height it needs. Offered the other's, it can cut off a line.
+      VStack(alignment: .leading, spacing: spacing) { main() }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading).part(first)
+      VStack(alignment: .leading, spacing: spacing) { side() }
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: aside ?? .infinity, alignment: .leading).part(.rest)
+    }
+  }
+}
+
+// One scrolling page, or two panes that keep clear of the fold: side by side on a wide
+// screen, one above the other when a tall one is bent.
+struct FoldStack<Page: View>: View {
+  let gutter: CGFloat
+  @ViewBuilder let page: () -> Page
+  @Environment(\.foldSplit) private var split
+  @Environment(\.windowFold) private var fold
+  @State private var place = PagePlace()
+  @State private var span: ClosedRange<CGFloat> = 0...0
+
+  var body: some View {
+    let panes = FoldPanes(from: span.lowerBound, to: span.upperBound, fold: fold)
+    let apart = split != nil || panes != nil
+    let layout =
+      split == nil ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+    layout {
+      // Panes side by side have the fold between them in place of a margin.
+      scroll(trailing: split == nil ? gutter : 0).environment(\.pagePart, apart ? .first : nil)
+        .frame(width: split.map { gutter + $0.main }, height: panes?.top)
+      if apart {
+        Color.clear.frame(width: split?.gap, height: panes?.gap)
+        scroll(leading: split == nil ? gutter : 0).environment(\.pagePart, .rest)
+      }
+    }
+    .environment(\.pagePlace, place)
+    .onGeometryChange(for: ClosedRange<CGFloat>.self) {
+      let frame = $0.frame(in: .global)
+      return frame.minY...max(frame.minY, frame.maxY)
+    } action: { span = $0 }
+  }
+
+  private func scroll(leading: CGFloat? = nil, trailing: CGFloat? = nil) -> some View {
+    ScrollView {
+      page().padding(.leading, leading ?? gutter).padding(.trailing, trailing ?? gutter)
+        .padding(.top, 8).padding(.bottom, 32)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .coordinateSpace(.named(PagePlace.space))
+    }.scrollDismissesKeyboard(.interactively).modifier(KeepsPlace(place: place))
+  }
+}
+
+// How far down each part of a page you were, so opening, closing or turning a phone brings
+// you back however often it happens. These are notes, not view state. Scrolling from inside
+// a layout pass could go round forever, since a lazy list guesses its length again each time.
+private final class PagePlace {
+  static let space = "page"
+  // Where the second part starts while the page is in one piece, by view.
+  var rest: [UUID: CGFloat] = [:]
+  var share: [PagePart: CGFloat] = [:]
+  // The part you scrolled last.
+  var latest = PagePart.first
+
+  func note(_ offset: CGFloat, of length: CGFloat, in part: PagePart?) {
+    guard length > 0 else { return }
+    if let part {
+      latest = part
+      share[part] = offset / length
+    } else {
+      let start = rest.values.min() ?? length
+      latest = offset < start ? .first : .rest
+      // Past the summary, a pane of its own shows it from the top.
+      share[.first] = latest == .first && start > 0 ? offset / start : 0
+      share[.rest] = length > start ? max(0, offset - start) / (length - start) : 0
+    }
+  }
+
+  func offset(in part: PagePart?, of length: CGFloat) -> CGFloat {
+    if let part { return (share[part] ?? 0) * length }
+    let start = rest.values.min() ?? length
+    return latest == .first
+      ? (share[.first] ?? 0) * start : start + (share[.rest] ?? 0) * (length - start)
+  }
+}
+
+private struct KeepsPlace: ViewModifier {
+  private struct Room: Equatable {
+    let offset: CGFloat
+    let length: CGFloat
+    let size: CGSize
+    let inset: CGFloat
+  }
+  private final class Notes {
+    var room: Room?
+    var settling: Task<Void, Never>?
+  }
+  let place: PagePlace
+  @Environment(\.pagePart) private var part
+  @State private var position = ScrollPosition()
+  @State private var notes = Notes()
+
+  @ViewBuilder func body(content: Content) -> some View {
+    #if os(iOS)
+      keeping(content)
+    #else
+      // A Mac window keeps its own place as it's resized.
+      content
+    #endif
+  }
+
+  private func keeping(_ content: Content) -> some View {
+    content.scrollPosition($position)
+      .onScrollGeometryChange(for: Room.self) {
+        Room(
+          offset: max(0, $0.contentOffset.y + $0.contentInsets.top), length: $0.contentSize.height,
+          size: $0.containerSize, inset: $0.contentInsets.bottom)
+      } action: { old, new in
+        notes.room = new
+        if old.size.width != new.size.width {
+          settle()
+        } else if notes.settling == nil && old.length == new.length && old.offset != new.offset {
+          // Only a scroll moves your place. A page that changed length didn't.
+          place.note(new.offset, of: new.length, in: part)
+        }
+      }
+      .onScrollPhaseChange { _, phase in
+        if phase == .interacting {
+          notes.settling?.cancel()
+          notes.settling = nil
+        }
+      }
+      .onChange(of: part, initial: true) { old, new in if old != new || new == .rest { settle() } }
+  }
+
+  // The new layout takes a moment to arrive, so look more than once.
+  private func settle() {
+    notes.settling?.cancel()
+    notes.settling = Task { @MainActor in
+      for wait in [0.02, 0.2, 0.4] {
+        try? await Task.sleep(for: .seconds(wait))
+        guard !Task.isCancelled else { return }
+        guard let room = notes.room else { continue }
+        let most = max(0, room.length + room.inset - room.size.height)
+        let offset = min(most, place.offset(in: part, of: room.length))
+        if abs(offset - room.offset) > 1 { position.scrollTo(y: offset) }
+      }
+      try? await Task.sleep(for: .seconds(0.1))
+      if !Task.isCancelled { notes.settling = nil }
+    }
+  }
+}
