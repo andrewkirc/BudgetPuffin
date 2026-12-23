@@ -116,7 +116,7 @@ struct PrimaryButton: PrimitiveButtonStyle {
         } else {
           configuration.label
         }
-      }.buttonStyle(.borderedProminent)
+      }.buttonStyle(.primary)
     }
   }
 }

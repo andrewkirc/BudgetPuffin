@@ -268,7 +268,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         "Add what’s in checking, then your next paycheck and bills. Your ledger fills in day by day."
     ) {
       VStack(spacing: 10) {
-        Button("Add your checking balance") { edit = .budget }.buttonStyle(.borderedProminent)
+        Button("Add your checking balance") { edit = .budget }.buttonStyle(.primary)
         Button("Add income or a bill") {
           edit = .schedule(
             CashSchedule(

@@ -37,14 +37,14 @@ struct BankPanel: View {
         } else if feed.linked && !feed.mapping.isEmpty && !feed.needsToken {
           Button("Refresh", systemImage: "arrow.clockwise") {
             connection.refresh(plan: $plan, notice: $notice)
-          }.buttonStyle(.borderedProminent)
+          }.buttonStyle(.primary)
           Button("Manage") { open(.bridge) }.buttonStyle(.bordered)
         } else {
           Button(
             feed.needsToken ? "Manage access" : feed.linked ? "Choose accounts" : "Connect accounts"
           ) {
             open(feed.linked ? .bridge : .bankSetup)
-          }.buttonStyle(.borderedProminent)
+          }.buttonStyle(.primary)
         }
       }
       if feed.linked && !feed.needsToken {
@@ -74,7 +74,7 @@ struct BankPanel: View {
       }
     }
     .sheet(item: $statement) { file in
-      BankStatementPreview(plan: $plan, notice: $notice, file: file)
+      BankStatementPreview(plan: $plan, file: file)
     }
     .alert(
       "Apple Card import",
@@ -266,7 +266,7 @@ struct BridgeSettings: View {
           Spacer()
           Button(saveTitle) {
             save()
-          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+          }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
             .disabled(
               connection.busy || duplicates || clash
                 || (feed.mapping.isEmpty && edits.isEmpty && picks.isEmpty))
@@ -382,10 +382,10 @@ struct BridgeSettings: View {
 
 private struct BankStatementPreview: View {
   @Binding var plan: Plan
-  @Binding var notice: String
   let file: AppleStatement
   @State private var card: Card?
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.change) private var change
 
   var body: some View {
     let rows = file.newRows(in: plan, for: card)
@@ -435,9 +435,11 @@ private struct BankStatementPreview: View {
         Spacer()
         Button("Import \(rows.count)") {
           guard let card else { return }
-          notice = file.apply(to: &plan, card: card)
+          var next = plan
+          let message = file.apply(to: &next, card: card)
+          change(message) { plan = next }
           dismiss()
-        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(
+        }.buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(
           rows.isEmpty || card == nil)
       }.controlSize(.large)
     }.padding(20)
@@ -453,10 +455,10 @@ private struct BankStatementPreview: View {
 
 struct BankReview: View {
   @Binding var plan: Plan
-  @Binding var notice: String
   let record: BankRecord
   @State private var reserve: String?
   @State private var reason: String?
+  @Environment(\.change) private var change
 
   var body: some View {
     let row = record.transaction
@@ -537,7 +539,7 @@ struct BankReview: View {
       if !row.payment && (row.amount < 0 || !row.pending) {
         let title =
           row.amount < 0 ? (matches.isEmpty ? "Add purchase" : "Add separately") : "Record credit"
-        Button(title) { resolve(.add) }.buttonStyle(.borderedProminent)
+        Button(title) { resolve(.add) }.buttonStyle(.primary)
       }
       Button("Skip this entry") { resolve(.ignore) }.buttonStyle(.borderless)
       if let reason { Text(reason).foregroundStyle(Color.coral) }
@@ -552,16 +554,18 @@ struct BankReview: View {
   }
 
   private func resolve(_ decision: Plan.BankDecision) {
-    if plan.resolveBank(record.id, as: decision, reserve: reserve) {
-      notice = "Review saved."
-    } else {
+    var next = plan
+    guard next.resolveBank(record.id, as: decision, reserve: reserve) else {
       reason = "This entry changed. Check the selection and try again."
+      return
     }
+    change("Review saved.") { plan = next }
   }
 }
 
 struct CheckingActivity: View {
   @Binding var plan: Plan
+  @Environment(\.change) private var change
   @State private var expanded = false
 
   var body: some View {
@@ -581,14 +585,18 @@ struct CheckingActivity: View {
             )
             .font(.callout).foregroundStyle(Color.subtle)
             if plan.feed.checkingMatches[row.id] != nil {
-              Button("Undo schedule match") { plan.matchChecking(row.id, occurrence: nil) }
+              Button("Undo schedule match") {
+                change("Match removed.") { plan.matchChecking(row.id, occurrence: nil) }
+              }
             } else if !row.pending {
               let options = plan.bankOccurrences(for: row)
               if !options.isEmpty {
                 Menu("Match to schedule") {
                   ForEach(options, id: \.key) { item in
                     Button("\(item.name) · \(item.date.brief) · \(item.amount.usd)") {
-                      plan.matchChecking(row.id, occurrence: item)
+                      change("Matched to \(item.name).") {
+                        plan.matchChecking(row.id, occurrence: item)
+                      }
                     }
                   }
                 }.fixedSize()

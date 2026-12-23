@@ -16,7 +16,7 @@ extension Workspace {
           "Add a savings or investment account. You’ll see how it changes and what it could grow to."
       ) {
         VStack(spacing: 10) {
-          Button("Add account") { newAccount() }.buttonStyle(.borderedProminent)
+          Button("Add account") { newAccount() }.buttonStyle(.primary)
           if !p.isDemo {
             Button(p.feed.linked ? "Choose bank accounts" : "Connect a bank") { manageBank() }
           }
@@ -62,7 +62,7 @@ extension Workspace {
           let actions = Group {
             if let match = offer.likely {
               Button("It’s my \(match.name)") { link(offer, to: match) }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.primary)
             }
             let others = offer.matches.filter { $0.id != offer.likely?.id }
             if !others.isEmpty {
@@ -407,7 +407,7 @@ extension Workspace {
         title: "What are you saving for?",
         message: "Set an amount, and a date if you have one. You’ll see when you’ll get there."
       ) {
-        Button("Add goal") { newGoal() }.buttonStyle(.borderedProminent)
+        Button("Add goal") { newGoal() }.buttonStyle(.primary)
       }
     } else {
       let target = s.goals.reduce(0) { $0 + $1.target }

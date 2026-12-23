@@ -126,7 +126,7 @@ struct EditFooter: View {
       Button("Save") {
         save()
         dismiss()
-      }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid)
+      }.buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(!valid)
     }
   }
 }
@@ -235,7 +235,7 @@ extension Workspace {
           "Add a loan or card balance to see when it will be paid off and what a little extra each month saves."
       ) {
         VStack(spacing: 10) {
-          Button("Add debt") { newDebt() }.buttonStyle(.borderedProminent)
+          Button("Add debt") { newDebt() }.buttonStyle(.primary)
           if mine && s.cards > 0 {
             Button("Use my card balances · \(s.cards.usd)") { finances.modelCards = true }
           }
@@ -379,7 +379,7 @@ extension Workspace {
         ) {
           if owner ?? 0 == 0 && p.monthlyBills > 0 {
             Button("Use my recurring bills · \(p.monthlyBills.wholeUSD) a month") { useBills() }
-              .buttonStyle(.borderedProminent)
+              .buttonStyle(.primary)
           }
         }
       } else {
@@ -619,7 +619,7 @@ extension Workspace {
         ) {
           Button("Add investment account") {
             edit = .account(Account(name: "", owner: owner ?? 0, kind: .retirement))
-          }.buttonStyle(.borderedProminent)
+          }.buttonStyle(.primary)
         }
       } else {
         retirementOutlook(base, other, yearly[finances.years])
