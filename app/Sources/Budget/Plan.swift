@@ -324,8 +324,11 @@ struct CashSchedule: Identifiable, Codable {
   var overrides: [String: OccurrenceEdit]? = nil
   // Weekend dates move back to Friday.
   var beforeWeekend: Bool? = nil
-  // The earlier part of this series, kept as it was when a later edit took over.
+  // The earlier part of this series, kept as it was when a later edit took over. That part
+  // can be gone by now.
   var continues: UUID? = nil
+  // A payment kept by itself after its series changed or went. Lists leave it out.
+  var alone: Bool? = nil
   var id: UUID { rule.id }
   static func key(scheduleID: UUID, date: Date) -> String {
     scheduleID.uuidString + String(Int(date.timeIntervalSince1970))
@@ -543,7 +546,7 @@ extension Plan {
     let item = schedule.occurrence(on: date)
     guard !cleared.contains(item.key) && !skipped.contains(item.key) else { return }
     cleared.insert(item.key)
-    if !isDemo {
+    if !isDemo && !cashHistory.contains(where: { $0.id == item.key }) {
       cashHistory.append(
         ClearedCash(id: item.key, date: today, name: item.name, amount: item.amount))
     }

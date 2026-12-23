@@ -28,13 +28,7 @@ extension AutomaticBudget {
   }
 
   // Payments already accounted for, by a person or by the bank, and those still late.
-  static func status(for plan: Plan) -> (settled: Set<String>, overdue: Set<String>) {
-    let result = project(plan)
-    return (
-      result.settled,
-      Set(result.overdue.map { CashSchedule.key(scheduleID: $0.id, date: $0.due) })
-    )
-  }
+  static func status(for plan: Plan) -> PaymentStatus { project(plan).status }
 
   static func flows(for plan: Plan) -> [Flow] {
     let result = project(plan)
@@ -138,7 +132,7 @@ extension AutomaticBudget {
     let events: [CashEvent]
     let allocations: [DailyStep]
     let overdue: [Booking]
-    let settled: Set<String>
+    let status: PaymentStatus
   }
 
   private struct PassResult {
@@ -239,6 +233,8 @@ extension AutomaticBudget {
     var consumedTxIDs = Set<String>()
     var handledOccKeys = Set<String>()
     var handledCashHistoryIDs = Set<String>()
+    // Payments that a bank entry settles without anyone confirming it.
+    var bankMatches = [PaymentStatus.Match]()
 
     // A purchase paid from checking stands in for the bank's entry, so bills and
     // other matches can't claim it. Hold the amount until the bank reports it.
@@ -271,6 +267,14 @@ extension AutomaticBudget {
       }
     }
 
+    func settle(_ occ: ScheduleOccurrence, with entry: CheckingEntry) {
+      consumedTxIDs.insert(entry.tx.id)
+      handledOccKeys.insert(occ.key)
+      if occ.inPeriod { recordBudgetCash(entry.tx.amount, scheduleSign: occ.amount) }
+      bankMatches.append(
+        PaymentStatus.Match(row: entry.tx.id, schedule: occ.schedule.id, date: occ.original))
+    }
+
     func editedMatchMaxGap(for frequency: Frequency) -> Int {
       switch frequency {
       case .weekly: 3
@@ -290,6 +294,12 @@ extension AutomaticBudget {
       consumedTxIDs.insert(txID)
       handledOccKeys.insert(key)
       handledCashHistoryIDs.insert(key)
+      if entry.tx.pending && !useAvailableBalance {
+        events.append(
+          CashEvent(
+            date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+            schedule: nil))
+      }
       if let occ = occByKey[key] {
         if occ.inPeriod {
           recordBudgetCash(entry.tx.amount, scheduleSign: entry.tx.amount)
@@ -335,10 +345,7 @@ extension AutomaticBudget {
         maxGapDays: 14, requireNameMatch: false, pending: false,
         in: entries(for: occ.schedule), excluding: consumedTxIDs)
       {
-        consumedTxIDs.insert(match.tx.id)
-        if occ.inPeriod {
-          recordBudgetCash(match.tx.amount, scheduleSign: occ.amount)
-        }
+        settle(occ, with: match)
       } else {
         let actual = cashHistoryByID[occ.key]?.amount ?? occ.amount
         if occ.inPeriod {
@@ -399,11 +406,7 @@ extension AutomaticBudget {
       guard !handledOccKeys.contains(candidate.occ.key),
         !consumedTxIDs.contains(candidate.entry.tx.id)
       else { continue }
-      consumedTxIDs.insert(candidate.entry.tx.id)
-      handledOccKeys.insert(candidate.occ.key)
-      if candidate.occ.inPeriod {
-        recordBudgetCash(candidate.entry.tx.amount, scheduleSign: candidate.occ.amount)
-      }
+      settle(candidate.occ, with: candidate.entry)
     }
 
     // Pass 4b: Upcoming uncleared occurrences matched to pending debits or early posted actuals.
@@ -415,11 +418,7 @@ extension AutomaticBudget {
           maxGapDays: max(3, tolerance), requireNameMatch: true, allowSameDayAmount: true,
           pending: true, in: checkingEntries, excluding: consumedTxIDs)
       {
-        consumedTxIDs.insert(pendingMatch.tx.id)
-        handledOccKeys.insert(occ.key)
-        if occ.inPeriod {
-          recordBudgetCash(pendingMatch.tx.amount, scheduleSign: occ.amount)
-        }
+        settle(occ, with: pendingMatch)
         if !useAvailableBalance {
           events.append(
             CashEvent(
@@ -434,21 +433,16 @@ extension AutomaticBudget {
         maxGapDays: tolerance, requireNameMatch: true, allowSameDayAmount: true,
         pending: false, in: entries(for: occ.schedule), excluding: consumedTxIDs)
       {
-        consumedTxIDs.insert(postedMatch.tx.id)
-        handledOccKeys.insert(occ.key)
-        if occ.inPeriod {
-          recordBudgetCash(postedMatch.tx.amount, scheduleSign: occ.amount)
-        }
+        settle(occ, with: postedMatch)
       }
     }
 
     // Pass 4c: Current-period actuals for repeating schedules whose start advanced past an
     // already-posted occurrence (e.g. midmonth onboarding where start is next cycle).
-    // A series that took over from an earlier one leaves these to it.
-    let scheduleIDs = Set(plan.schedules.map(\.id))
+    // A series that took over from an earlier one never claims them, even once that is gone.
     for schedule in plan.schedules
     where schedule.rule.active && schedule.rule.frequency != .once
-      && schedule.continues.map(scheduleIDs.contains) != true
+      && schedule.continues == nil
     {
       let amount = schedule.rule.amount
       guard amount != 0, amount != Int.min else { continue }
@@ -467,6 +461,9 @@ extension AutomaticBudget {
         {
           consumedTxIDs.insert(match.tx.id)
           recordBudgetCash(match.tx.amount, scheduleSign: amount)
+          bankMatches.append(
+            PaymentStatus.Match(
+              row: match.tx.id, schedule: schedule.id, date: slot, beforeStart: true))
         }
       }
     }
@@ -857,7 +854,10 @@ extension AutomaticBudget {
       events: events,
       allocations: finalPass.allocations,
       overdue: overdue.sorted { $0.date < $1.date },
-      settled: settled)
+      status: PaymentStatus(
+        settled: settled,
+        overdue: Set(overdue.map { CashSchedule.key(scheduleID: $0.id, date: $0.due) }),
+        matches: bankMatches))
   }
 
   private static func buildBaseBalances(

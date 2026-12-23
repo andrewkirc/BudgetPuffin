@@ -16,29 +16,15 @@ extension Plan {
     if note, let text = item.note { parts.append(text) }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
+}
 
-  // Skipped or changed payments that still matter: this period's and later ones. Includes
-  // earlier parts of the series, unless they have a row of their own in `listed`.
-  func changes(in schedule: CashSchedule, listed: Set<UUID>) -> [(
-    schedule: CashSchedule, item: Occurrence
-  )] {
-    var result = [(schedule: CashSchedule, item: Occurrence)]()
-    for part in lineage(of: schedule) where part.id == schedule.id || !listed.contains(part.id) {
-      let skips = skipped.contains { $0.hasPrefix(part.id.uuidString) }
-      guard part.overrides != nil || !part.exceptions.isEmpty || skips else { continue }
-      var whole = part.rule
-      whole.active = true
-      for original in whole.dates(through: limit) {
-        let item = part.occurrence(on: original)
-        let left = skipped.contains(item.key) || part.exceptions.contains(original)
-        guard item.date >= periodStart, !cleared.contains(item.key),
-          left || part.edit(on: original) != nil
-        else { continue }
-        result.append((part, item))
-      }
-    }
-    return result.sorted { $0.item.date < $1.item.date }
-  }
+// One line of the list, worked out once for the whole page.
+private struct ScheduleRow {
+  let schedule: CashSchedule
+  let next: Occurrence?
+  let changes: [(schedule: CashSchedule, item: Occurrence, skipped: Bool)]
+  var skip: Occurrence? { changes.first { $0.skipped }?.item }
+  var date: Date { next?.date ?? skip?.date ?? .distantFuture }
 }
 
 extension Workspace {
@@ -46,13 +32,20 @@ extension Workspace {
     let status = p.paymentStatus
     // Once the earlier part of a series is over, it shows with the part that took over.
     let earlier = Set(p.schedules.compactMap(\.continues))
-    let rows = p.schedules.map {
+    let shown = p.schedules.map {
       (schedule: $0, next: p.open($0, status).min { $0.date < $1.date })
-    }.filter { $0.next != nil || !earlier.contains($0.schedule.id) }
-      .sorted { ($0.next?.date ?? .distantFuture) < ($1.next?.date ?? .distantFuture) }
-    let listed = Set(rows.map(\.schedule.id))
-    let current = rows.filter { $0.next != nil }
-    let finished = rows.filter { $0.next == nil }
+    }.filter {
+      $0.next != nil || (!earlier.contains($0.schedule.id) && $0.schedule.alone != true)
+    }
+    let listed = Set(shown.map(\.schedule.id))
+    let rows = shown.map {
+      ScheduleRow(
+        schedule: $0.schedule, next: $0.next,
+        changes: p.changes(in: $0.schedule, listed: listed, status))
+    }.sorted { $0.date < $1.date }
+    // A skipped payment keeps its row here, so there's always a way to bring it back.
+    let current = rows.filter { $0.next != nil || $0.skip != nil }
+    let finished = rows.filter { $0.next == nil && $0.skip == nil }
     scheduleGroup(true, current.filter { $0.schedule.rule.amount > 0 }, listed)
     scheduleGroup(false, current.filter { $0.schedule.rule.amount <= 0 }, listed)
     if !finished.isEmpty || !p.cashHistory.isEmpty {
@@ -63,7 +56,7 @@ extension Workspace {
             VStack(alignment: .leading, spacing: 12) {
               ForEach(finished, id: \.schedule.id) { row in
                 Divider()
-                scheduleLink(row.schedule, nil)
+                scheduleLink(row)
               }
             }.padding(.top, 10)
           }
@@ -72,14 +65,11 @@ extension Workspace {
     }
   }
 
-  private func scheduleGroup(
-    _ income: Bool, _ rows: [(schedule: CashSchedule, next: Occurrence?)], _ listed: Set<UUID>
-  ) -> some View {
-    // A raise or a new rent replaces the old amount. Count only the one in effect now.
-    let counted = rows.map(\.schedule).filter { row in
-      row.rule.active && !(row.continues.map(listed.contains) ?? false)
-    }
-    let total = counted.reduce(0) { $0 + $1.rule.frequency.perMonth(abs($1.rule.amount)) }
+  private func scheduleGroup(_ income: Bool, _ rows: [ScheduleRow], _ listed: Set<UUID>)
+    -> some View
+  {
+    let total = p.averageMonth(
+      income: income, of: rows.filter { $0.next != nil }.map(\.schedule))
     let paused = rows.contains { !$0.schedule.rule.active }
     return VStack(alignment: .leading, spacing: 12) {
       heading(income ? "Income" : "Bills", income ? "Add income" : "Add bill") {
@@ -101,14 +91,13 @@ extension Workspace {
       }
       ForEach(rows, id: \.schedule.id) { row in
         Divider()
-        scheduleRow(row.schedule, row.next, listed)
+        scheduleRow(row, listed)
       }
     }.folio()
   }
 
-  private func scheduleRow(
-    _ schedule: CashSchedule, _ next: Occurrence?, _ listed: Set<UUID>
-  ) -> some View {
+  private func scheduleRow(_ row: ScheduleRow, _ listed: Set<UUID>) -> some View {
+    let schedule = row.schedule
     let name = schedule.rule.name
     let stack =
       type.isAccessibilitySize
@@ -121,21 +110,16 @@ extension Workspace {
             get: { schedule.rule.active },
             set: { on in
               change("\(name) \(on ? "is back in your forecast" : "paused").") {
-                if let i = p.schedules.firstIndex(where: { $0.id == schedule.id }) {
-                  p.schedules[i].rule.active = on
-                }
+                p.setActive(schedule.id, on)
               }
             })
         ).labelsHidden().toggleStyle(.switch)
-        scheduleLink(
-          schedule, next, starting: schedule.continues.map(listed.contains) ?? false)
+        scheduleLink(row, starting: schedule.continues.map(listed.contains) ?? false)
       }
-      ForEach(p.changes(in: schedule, listed: listed), id: \.item.key) { part, item in
+      ForEach(row.changes, id: \.item.key) { part, item, skipped in
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-          Image(
-            systemName: p.changeDetail(part, item)?.hasPrefix("Skipped") == true
-              ? "forward.end" : "pencil"
-          ).font(.caption).accessibilityHidden(true)
+          Image(systemName: skipped ? "forward.end" : "pencil").font(.caption)
+            .accessibilityHidden(true)
           Text("\(item.date.brief) · \(p.changeDetail(part, item) ?? "")")
             .fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 6)
@@ -153,20 +137,22 @@ extension Workspace {
   }
 
   // `starting` means the earlier part of this series still has payments to come.
-  private func scheduleLink(
-    _ schedule: CashSchedule, _ next: Occurrence?, starting: Bool = false
-  ) -> some View {
+  private func scheduleLink(_ row: ScheduleRow, starting: Bool = false) -> some View {
+    let (schedule, next) = (row.schedule, row.next)
     let rule = schedule.rule
     let last = rule.lastDate(today: p.today, limit: p.limit)
     let lead =
       starting ? "Starts "
       : rule.amount > 0 ? "Next " : rule.frequency == .once ? "Due " : "Next due "
     let when = !rule.active && next != nil ? "Paused" : next.map { lead + $0.date.brief }
+    let once = rule.frequency == .once
+    let left = once && p.skipped.contains(schedule.key(rule.start))
     let over = next == nil
-      ? (rule.frequency == .once ? rule.start : last).map { "Ended \($0.brief)" } : nil
+      ? left || row.skip != nil
+        ? "Skipped" : (once ? rule.start : last).map { "Ended \($0.brief)" } : nil
     let ending = next != nil && rule.frequency != .once ? last.map { "Until \($0.brief)" } : nil
     let detail = [
-      rule.frequency == .once ? "One time" : schedule.summary, when ?? over ?? "Finished", ending,
+      once ? "One time" : schedule.summary, when ?? over ?? "Finished", ending,
     ].compactMap { $0 }.joined(separator: " · ")
     return Button {
       edit = .schedule(schedule)

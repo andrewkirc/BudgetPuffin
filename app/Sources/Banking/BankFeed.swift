@@ -599,6 +599,7 @@ extension Plan {
       }
       record.status = .expired
       feed.records[record.id] = record
+      unmatch(record.id)
     }
   }
 
@@ -618,12 +619,20 @@ extension Plan {
     }.sorted { abs($0.amount - row.amount) < abs($1.amount - row.amount) }
   }
 
+  // A payment stays paid when someone marked it, or when another entry also pays it.
+  private mutating func unmatch(_ id: String) {
+    guard let key = feed.checkingMatches.removeValue(forKey: id)?.key,
+      !cashHistory.contains(where: { $0.id == key }),
+      !feed.checkingMatches.values.contains(where: { $0.key == key })
+    else { return }
+    cleared.remove(key)
+  }
+
   @discardableResult
   mutating func matchChecking(_ id: String, occurrence: Booking?) -> Bool {
-    guard !isDemo, let row = feed.records[id], row.status == .checking, !row.transaction.pending
-    else { return false }
+    guard !isDemo, let row = feed.records[id], row.status == .checking else { return false }
     if let occurrence {
-      guard feed.checkingMatches[id] == nil,
+      guard feed.checkingMatches[id] == nil, !row.transaction.pending,
         bankOccurrences(for: row.transaction).contains(where: { $0.key == occurrence.key }),
         let schedule = schedules.first(where: { $0.id == occurrence.id })
       else { return false }
@@ -631,8 +640,8 @@ extension Plan {
       let match = CheckingMatch(scheduleID: schedule.id, date: occurrence.due)
       cleared.insert(match.key)
       feed.checkingMatches[id] = match
-    } else if let match = feed.checkingMatches.removeValue(forKey: id) {
-      cleared.remove(match.key)
+    } else {
+      unmatch(id)
     }
     matchCheckingPurchases()
     return true
