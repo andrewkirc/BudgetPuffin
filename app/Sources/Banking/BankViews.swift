@@ -148,10 +148,12 @@ private struct ActivityJournal: View {
       Text("Import purchases from your bank").font(.callout)
         .frame(maxWidth: .infinity, alignment: .leading)
       HStack {
-        Button("Connect") { open(.bankSetup) }.buttonStyle(.bordered)
-        Button("Hide", systemImage: "xmark") { hidBankRow = true }
-          .labelStyle(.iconOnly).buttonStyle(.plain).frame(minWidth: 44, minHeight: 44)
-          .contentShape(Rectangle()).accessibilityLabel("Hide the bank offer")
+        Button("Connect") { open(.bankSetup) }.buttonStyle(.bordered).fixedSize()
+        Button {
+          hidBankRow = true
+        } label: {
+          Label("Hide the bank offer", systemImage: "xmark").labelStyle(.iconOnly).tappable()
+        }.buttonStyle(.plain)
       }
     }.padding(.horizontal, 14).padding(.vertical, 8)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
