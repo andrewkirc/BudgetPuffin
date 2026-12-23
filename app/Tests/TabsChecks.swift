@@ -460,7 +460,14 @@ import Foundation
     }
 
     // Changing or removing it gives the same totals before and after disconnecting.
-    for edit in [larger, cash, { $0.date = day(12, 1) }, { $0.note = "Thanks" }] {
+    let elsewhere: (inout Settlement) -> Void = {
+      $0.method = .bank
+      $0.toChecking = false
+    }
+    for edit in [
+      larger, cash, elsewhere, { $0.date = day(12, 1) }, { $0.date = day(1, 3) },
+      { $0.note = "Thanks" },
+    ] {
       var before = change(matched, edit)
       before.unlinkBank()
       var after = matched
@@ -469,6 +476,37 @@ import Foundation
       precondition(before.currentChecking == after.currentChecking)
       precondition(before.automaticBudget == after.automaticBudget)
     }
+    // The other way around: it left checking all along, so saying so changes nothing.
+    for start in [elsewhere, { $0.date = day(1, 3) }] {
+      var p = change(matched, start)
+      p.unlinkBank()
+      let left = p.currentChecking
+      p = change(p) {
+        $0.method = .checking
+        $0.toChecking = true
+        $0.date = day(1, 4)
+      }
+      precondition(left == 198_000 && p.currentChecking == left)
+      precondition(p.settlements[0].bankEntry == "z")
+    }
+
+    // A hold from before you recorded it posts under a new ID on its own day.
+    var late = plan()
+    late.expenses = [bill("Dinner", 4_000, by: 1, [0: 2_000, 1: 2_000], on: day(1, 2))]
+    link(&late, balance: 200_000)
+    post(&late, "h1", -2_000, day(1, 2), pending: true)
+    late.settle(Settlement(date: day(1, 4), member: 1, amount: -2_000, method: .checking))
+    precondition(late.settlements[0].bankEntry == "h1")
+    var same = late
+    late.feed.records["h1"]?.missingSince = late.today
+    post(&late, "p1", -2_000, day(1, 2))
+    precondition(late.settlements[0].bankEntry == "p1" && late.automaticBudget!.spending == 2_000)
+    precondition(!late.flows.contains { $0.name.hasPrefix("Pending") })
+    // Or under the same ID for more. That isn't what you paid Priya.
+    post(&same, "h1", -2_500, day(1, 2))
+    precondition(same.settlements[0].bankEntry == nil && same.unreportedSettlements.count == 1)
+    precondition(same.automaticBudget!.spending == 4_500)
+
     var before = matched
     before.removeSettlement(matched.settlements[0].id)
     before.unlinkBank()
@@ -1123,6 +1161,15 @@ import Foundation
     let book = TabBook(p, [trip])
     precondition(book.person(named: " noor ")?.id == noor && book.person(named: "Noor")?.member == nil)
     precondition(book.person(named: "PRIYA")?.member == 1 && book.person(named: "Lee") == nil)
+    // A stray space doesn't make a new name, in an event or at home.
+    var spaced = trip
+    spaced.people[0].name = "Noor "
+    precondition(spaced.valid && TabBook(p, [spaced]).person(named: "Noor")?.id == noor)
+    spaced.join(Member(id: 0, name: "noor", sharingID: UUID()))
+    precondition(spaced.people.last!.name == "noor 2" && spaced.valid)
+    var home = p
+    home.members[1].name = "Priya "
+    precondition(home.uniqueName("priya") == "priya 2")
     let known = book.person(named: "Noor")!
     p.join(known.id, name: known.name)
     let after = TabBook(p, [trip])

@@ -971,6 +971,12 @@ extension Plan {
   // the closest day. Neither can take an entry that fits the other better.
   mutating func matchBankEntries() {
     guard !isDemo, feed.checkingLinked else { return }
+    // A hold can post for another amount. Then it was never this payment.
+    for i in settlements.indices {
+      if let row = bankEntry(for: settlements[i]), row.amount != settlements[i].amount {
+        settlements[i].bankEntry = nil
+      }
+    }
     var waiting = [Waiting]()
     let refunded = Set(charges.compactMap(\.reversalOf))
     for (i, charge) in charges.enumerated()
@@ -1013,7 +1019,7 @@ extension Plan {
         // The bank's own name for the hold is the best clue. A tip can change the total.
         for row in names[normalizedRecurringName(hold.name)] ?? []
         where row.amount == hold.amount || (!item.isPayment && row.amount < 0) {
-          let gap = days(from: item.date, to: row)
+          let gap = days(from: hold.date, to: row)
           guard (-1...10).contains(gap) else { continue }
           pairs.append((i, row, row.amount == hold.amount ? 0 : 1, abs(gap)))
         }

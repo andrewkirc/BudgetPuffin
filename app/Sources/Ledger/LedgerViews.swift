@@ -49,6 +49,9 @@ struct LedgerEditor: View {
     let footer = EditFooter(
       exists: false, valid: l.valid && linked, remove: {},
       save: {
+        for i in l.people.indices {
+          l.people[i].name = l.people[i].name.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         if let i = events.firstIndex(where: { $0.id == l.id }) {
           events[i] = l
         } else {
@@ -138,6 +141,7 @@ struct LedgerEditor: View {
             ForEach(others, id: \.sharingID) { other in
               Button(other.id == Member.owner ? "This is me" : "Same as \(other.name)") {
                 person.wrappedValue.sharingID = other.sharingID
+                person.wrappedValue.name = other.name
               }
             }
           }.fixedSize()
@@ -226,7 +230,7 @@ struct EntryEditor: View {
   }
 
   var body: some View {
-    let valid = e.valid(l.ids)
+    let valid = e.valid(l.ids) && Limits.entry.contains(abs(e.total))
     let exists = l.entries.contains { $0.id == e.id }
     let footer = EditFooter(
       exists: exists, valid: valid, remove: { l.entries.removeAll { $0.id == e.id } },
@@ -282,6 +286,9 @@ struct EntryEditor: View {
     }
     if e.exchange <= 0 || e.total == 0 {
       return "Check the exchange rate. The amount must convert to at least one US cent."
+    }
+    if !Limits.entry.contains(abs(e.total)) {
+      return "That converts to more than $10,000,000. Check the exchange rate."
     }
     if e.kind == .transfer { return "Choose different people for the payer and recipient." }
     if e.kind != .refund && e.treat > e.amount { return "The treat cannot exceed the bill." }

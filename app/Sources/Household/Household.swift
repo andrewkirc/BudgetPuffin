@@ -7,6 +7,11 @@ struct Member: Identifiable, Equatable, Codable {
   var sharingID = UUID()
   static let owner = 0
   static let sample = [Member(id: 0, name: "You"), Member(id: 1, name: "Member 2")]
+  // Two names that differ only by case or outer spaces are the same name.
+  static func plain(_ name: String) -> String {
+    name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+  }
+  var plainName: String { Self.plain(name) }
 }
 
 typealias Amounts = [Int: Int]
@@ -226,7 +231,7 @@ extension Plan {
   }
   // Names stay unique so a statement or a split never points at the wrong person.
   func uniqueName(_ name: String) -> String {
-    let taken = Set(members.map { $0.name.lowercased() })
+    let taken = Set(members.map(\.plainName))
     let base = name.trimmingCharacters(in: .whitespacesAndNewlines)
     guard taken.contains(base.lowercased()) else { return base }
     return (2...).lazy.map { "\(base) \($0)" }.first { !taken.contains($0.lowercased()) }!
@@ -303,6 +308,11 @@ extension Plan {
     return record.transaction
   }
 
+  // After disconnecting, recorded payments move the balance themselves.
+  private func movesBalance(_ payment: Settlement) -> Bool {
+    !feed.checkingLinked && payment.toChecking && payment.leaves >= checkingDate
+  }
+
   mutating func settle(_ payment: Settlement) {
     guard payment.valid(Set(members.map(\.id))) else { return }
     var payment = payment
@@ -315,6 +325,10 @@ extension Plan {
     if !keepsBankEntry(payment) {
       if let old { releaseBankEntry(of: settlements[old]) }
       payment.bankEntry = nil
+    } else if !feed.checkingLinked, let old, let row = bankEntry(for: settlements[old]) {
+      // The bank took it once. Another day or another way of paying can't change that.
+      let was = movesBalance(settlements[old])
+      if was != movesBalance(payment) { checking += was ? row.amount : -row.amount }
     }
     if let old { settlements[old] = payment } else { settlements.append(payment) }
     matchBankEntries()
@@ -334,9 +348,7 @@ extension Plan {
   // The bank's entry really left checking, whatever it was for. After disconnecting,
   // only the payment was taking it out of the balance.
   private mutating func releaseBankEntry(of payment: Settlement) {
-    guard !feed.checkingLinked, payment.toChecking, payment.leaves >= checkingDate,
-      let row = bankEntry(for: payment)
-    else { return }
+    guard movesBalance(payment), let row = bankEntry(for: payment) else { return }
     checking += row.amount
   }
 

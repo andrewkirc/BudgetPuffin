@@ -83,7 +83,7 @@ struct Ledger: Identifiable, Codable {
   var entries: [Entry] = []
   var ids: Set<Int> { Set(people.map(\.id)) }
   var valid: Bool {
-    let names = people.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    let names = people.map(\.plainName)
     return !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && people.count >= 2
       && !names.contains("") && Set(names).count == people.count
       && entries.allSatisfy { $0.valid(ids) }
