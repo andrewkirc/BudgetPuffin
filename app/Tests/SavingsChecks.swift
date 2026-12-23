@@ -8,6 +8,7 @@ import Foundation
     contributions()
     editedDuringRefresh()
     endedPayments()
+    changedPayments()
     shortSeries()
     oneTimeCosts()
     addsUp()
@@ -257,6 +258,89 @@ import Foundation
     precondition(added(12) == 120_000)
     book.plan.cleared = [book.plan.schedules[0].key(day(1, 10))]
     precondition(added(12) == 80_000)
+    // One skipped or paid early changes only its own month, in any series.
+    for ends in [day(1, 10).plus(1826), day(5, 31)] {
+      book.plan.today = day(1, 8)
+      book.plan.cleared = []
+      book.plan.schedules = [schedule(40_000, into: id)]
+      book.plan.schedules[0].rule.until = ends
+      let all = added(12)
+      let key = book.plan.schedules[0].key(day(2, 10))
+      precondition(all == (ends > day(5, 31) ? 480_000 : 200_000) && added(2) == 80_000)
+      book.plan.skipped = [key]
+      precondition(added(1) == 40_000 && added(2) == 40_000 && added(12) == all - 40_000)
+      precondition(now().monthly == 40_000)
+      book.plan.skipped = [CashSchedule.key(scheduleID: book.plan.schedules[0].id, date: day(2, 11))]
+      precondition(added(12) == all, "Not one of its payments")
+      book.plan.skipped = []
+      // Undone, so it's still to come.
+      var row = SavingsTransfer(id: key, account: id, amount: 0)
+      book.finances.transfers = [row]
+      precondition(added(12) == all)
+      row.amount = 40_000
+      book.finances.transfers = [row]
+      precondition(added(12) == all - 40_000)
+      row.returned = true
+      book.finances.transfers = [row]
+      precondition(added(12) == all)
+      book.finances.transfers = nil
+    }
+  }
+
+  // A payment changed once counts on its new day for its new amount, as in the Ledger.
+  static func changedPayments() {
+    var book = start(day(1, 15))
+    book.finances.accounts = [fund(.cash, 0)]
+    let id = book.finances.accounts[0].id
+    func added(_ months: Int...) -> [Int] {
+      let all = book.finances.outlook(book.plan, owner: nil, months: 24).added
+      return months.map { all[$0] }
+    }
+    func edit(_ original: Date, to date: Date? = nil, _ cents: Int? = nil) {
+      book.plan.schedules[0].setEdit(OccurrenceEdit(date: date, amount: cents), on: original)
+    }
+    // One time. Its first day can pass while the payment waits.
+    book.plan.schedules = [schedule(40_000, .once, from: day(1, 20), into: id)]
+    precondition(added(1, 3) == [40_000, 40_000])
+    edit(day(1, 20), to: day(3, 20), -55_000)
+    precondition(added(1, 2, 3, 24) == [0, 0, 55_000, 55_000])
+    book.plan.today = day(2, 15)
+    precondition(added(1, 2, 24) == [0, 55_000, 55_000])
+    book.plan.skipped = [book.plan.schedules[0].key(day(1, 20))]
+    precondition(added(24) == [0])
+    book.plan.skipped = []
+    book.plan.today = day(1, 15)
+
+    for ends in [day(1, 10).plus(1826), day(6, 30)] {
+      let rest = ends > day(6, 30) ? 19 : 0
+      var whole = schedule(40_000, into: id)
+      whole.rule.until = ends
+      book.plan.schedules = [whole]
+      precondition(added(1, 2, 5, 24) == [40_000, 80_000, 200_000, 200_000 + rest * 40_000])
+      edit(day(3, 10), -100_000)
+      precondition(added(1, 2, 5, 24) == [40_000, 140_000, 260_000, 260_000 + rest * 40_000])
+      edit(day(3, 10), to: day(4, 20))
+      precondition(added(1, 2, 3, 4) == [40_000, 40_000, 80_000, 160_000])
+      precondition(added(24) == [200_000 + rest * 40_000])
+      // Put off from before today, moved past the end, or already paid.
+      edit(day(3, 10), to: nil)
+      edit(day(1, 10), to: day(1, 25))
+      precondition(added(1, 2) == [80_000, 120_000])
+      book.plan.cleared = [book.plan.schedules[0].key(day(1, 10))]
+      precondition(added(1, 2) == [40_000, 80_000])
+      book.plan.cleared = []
+      edit(day(1, 10), to: nil)
+      if rest == 0 {
+        edit(day(6, 10), to: day(8, 20))
+        precondition(added(4, 5, 7, 8, 24) == [160_000, 160_000, 160_000, 200_000, 200_000])
+      }
+    }
+    // The goal and the forecast agree on when it's reached.
+    book.plan.schedules = [schedule(40_000, into: id)]
+    edit(day(2, 10), -140_000)
+    book.finances.accounts[0].target = 200_000
+    precondition(book.finances.goal(book.finances.accounts[0], book.plan).arrival == 3)
+    precondition(added(2, 3) == [180_000, 220_000])
   }
 
   // A cost comes out of the investments, so the rest grows at its own return.
