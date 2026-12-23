@@ -248,7 +248,7 @@ struct AccountEditor: View {
               a.holdings.removeAll { $0.id == id }
             } label: {
               Label("Remove holding", systemImage: "minus.circle").labelStyle(.iconOnly).tappable()
-            }
+            }.help("Remove holding")
           }
           Input("Units", $h.units, 6, 0...999_999_999_999)
           Input("Price ($)", $h.price, 2, 0...99_999_999)

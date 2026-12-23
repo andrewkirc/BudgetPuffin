@@ -210,6 +210,7 @@ struct ReceiptEditor: View {
               large ? "Zoom out" : "Zoom in",
               systemImage: large ? "minus.magnifyingglass" : "plus.magnifyingglass"
             ) { large.toggle() }.labelStyle(.iconOnly).frame(minHeight: 40)
+              .help(large ? "Zoom out" : "Zoom in")
           }
         }
         if showText {
@@ -218,6 +219,7 @@ struct ReceiptEditor: View {
         } else {
           ScrollView([.vertical, .horizontal]) {
             image.resizable().scaledToFit().frame(width: large ? 540 : 245)
+              .accessibilityLabel("Receipt image")
           }.frame(height: large ? 350 : 252)
         }
       } else {
@@ -315,7 +317,7 @@ struct ReceiptEditor: View {
               Button("Remove \(row.name)", systemImage: "minus.circle", role: .destructive) {
                 let id = row.id
                 rows.removeAll { $0.id == id }
-              }.labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40)
+              }.labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40).help("Remove \(row.name)")
             }.frame(width: wide ? 190 : nil)
           }
         }

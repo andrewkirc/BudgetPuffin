@@ -390,7 +390,7 @@ struct Workspace: View {
             note = ""
           } label: {
             Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).padding(6).tappable()
-          }.buttonStyle(.plain)
+          }.buttonStyle(.plain).help("Dismiss")
         }.padding(.horizontal, 13).padding(.vertical, toastInset).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
           .foregroundStyle(Color.paper).frame(maxWidth: split?.side ?? 560).padding(.horizontal)
           // Clear a tab bar at the bottom, and stay on one side of a fold.

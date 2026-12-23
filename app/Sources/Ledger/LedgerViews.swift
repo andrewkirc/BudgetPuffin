@@ -82,7 +82,7 @@ struct LedgerEditor: View {
       ForEach($l.people) { $m in
         row($m, others, staying: staying.contains(m.id))
       }
-      Menu("Add person", systemImage: "person.badge.plus") {
+      MenuButton("Add person", systemImage: "person.badge.plus") {
         ForEach(others, id: \.sharingID) { person in
           Button(person.name) { l.join(person) }
         }
@@ -154,6 +154,7 @@ struct LedgerEditor: View {
           for i in l.entries.indices { l.entries[i].weights[m.id] = nil }
           l.people.removeAll { $0.id == m.id }
         }.labelStyle(.iconOnly).disabled(staying).frame(minWidth: 44, minHeight: 44)
+          .help("Remove \(match?.name ?? m.name)")
       }
     }
   }

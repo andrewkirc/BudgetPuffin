@@ -154,7 +154,7 @@ private struct ActivityJournal: View {
           hidBankRow = true
         } label: {
           Label("Hide the bank offer", systemImage: "xmark").labelStyle(.iconOnly).tappable()
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).help("Hide")
       }.fixedSize()
     }.padding(.horizontal, 14).padding(.vertical, 8)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
@@ -245,7 +245,7 @@ private struct ActivityJournal: View {
           if !query.isEmpty {
             Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
               .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
-              .frame(minWidth: 44, minHeight: 44)
+              .frame(minWidth: 44, minHeight: 44).help("Clear search")
           }
         }.padding(.horizontal, 12).frame(minHeight: 44)
           .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
@@ -390,6 +390,7 @@ private struct ActivityJournal: View {
           Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
         }.menuStyle(.button).buttonStyle(.plain).foregroundStyle(Color.inkAccent)
           .menuIndicator(.hidden).fixedSize().accessibilityLabel("Actions for \(charge.name)")
+          .help("Actions")
       }
     }.background(Color.panel).contextMenu { actions(charge) }
     #if os(iOS)

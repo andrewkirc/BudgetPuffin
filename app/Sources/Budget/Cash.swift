@@ -363,6 +363,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
           .frame(minWidth: phone ? 44 : 24, minHeight: phone ? 44 : 24).contentShape(Rectangle())
+          .help("Clear search")
       }
     }.padding(.horizontal, 12).frame(minHeight: phone ? 44 : 34)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 11))
@@ -470,10 +471,11 @@ private struct DayReadout: View {
         caption(day, balance)
         Spacer(minLength: 0)
         Button("Show in list", systemImage: "arrow.down.to.line") { show(day) }
-          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.secondary)
+          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.secondary).help("Show in list")
         Button("Clear", systemImage: "xmark.circle.fill") { pick.kept = nil }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
           .frame(minWidth: phone ? 44 : 28, minHeight: phone ? 44 : 28).contentShape(Rectangle())
+          .help("Clear")
       } else if let day = pick.preview, let balance = register.balance(on: day) {
         caption(day, balance)
         Spacer(minLength: 0)

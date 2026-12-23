@@ -14,8 +14,12 @@ struct PaperForm<Content: View>: View {
         content()
       #endif
     }.formStyle(.grouped).scrollContentBackground(.hidden).background(Color.paper)
-      .presentationBackground(Color.paper)
+      .presentationBackground(Color.paper).environment(\.inForm, true)
   }
+}
+extension EnvironmentValues {
+  // A field in a form has no box of its own on Mac.
+  @Entry fileprivate var inForm = false
 }
 
 // Outside a form, the Mac puts a value right beside its label. This lines values up at the
@@ -63,6 +67,7 @@ struct MoneyField: View {
   var allowsNegative = false
   var allowsZero = true
   @FocusState private var focused: Bool
+  @Environment(\.inForm) private var inForm
 
   init(
     _ title: String, text: Binding<String>, note: String? = nil, allowsNegative: Bool = false,
@@ -101,12 +106,13 @@ struct MoneyField: View {
           TextField("", text: $text, prompt: Text("0.00"))
             .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
             .focused($focused).accessibilityLabel(title)
+            // Without a box around it, it grows with the amount, so the $ stays beside it.
             #if os(iOS)
               .keyboardType(allowsNegative ? .numbersAndPunctuation : .decimalPad)
-              // Grow with the amount, so the $ stays beside it.
               .fixedSize()
             #else
-              .frame(minWidth: 90, maxWidth: 150)
+              .fixedSize(horizontal: inForm, vertical: false)
+              .frame(minWidth: inForm ? nil : 90, maxWidth: inForm ? nil : 150)
             #endif
         }
       } label: {
@@ -116,10 +122,8 @@ struct MoneyField: View {
       // An amount filled in for you gets commas. One being typed is left alone.
       .onChange(of: text, initial: true) { addCommas() }
       .onChange(of: focused) { addCommas() }
-      #if os(iOS)
-        // The whole row starts typing, since the amount itself can be small.
-        .contentShape(Rectangle()).onTapGesture { focused = true }
-      #endif
+      // The whole row starts typing, since the amount itself can be small.
+      .contentShape(Rectangle()).onTapGesture { focused = true }
       if let problem {
         Label(problem, systemImage: "exclamationmark.circle").font(.callout)
           .foregroundStyle(Color.coral)
