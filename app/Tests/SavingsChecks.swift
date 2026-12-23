@@ -252,6 +252,33 @@ import Foundation
     precondition(added(12) == 120_000)
     book.plan.cleared = [book.plan.schedules[0].key(day(1, 10))]
     precondition(added(12) == 80_000)
+    // One skipped or paid early changes only its own month, in any series.
+    for ends in [day(1, 10).plus(1826), day(5, 31)] {
+      book.plan.today = day(1, 8)
+      book.plan.cleared = []
+      book.plan.schedules = [schedule(40_000, into: id)]
+      book.plan.schedules[0].rule.until = ends
+      let all = added(12)
+      let key = book.plan.schedules[0].key(day(2, 10))
+      precondition(all == (ends > day(5, 31) ? 480_000 : 200_000) && added(2) == 80_000)
+      book.plan.skipped = [key]
+      precondition(added(1) == 40_000 && added(2) == 40_000 && added(12) == all - 40_000)
+      precondition(now().monthly == 40_000)
+      book.plan.skipped = [CashSchedule.key(scheduleID: book.plan.schedules[0].id, date: day(2, 11))]
+      precondition(added(12) == all, "Not one of its payments")
+      book.plan.skipped = []
+      // Undone, so it's still to come.
+      var row = SavingsTransfer(id: key, account: id, amount: 0)
+      book.finances.transfers = [row]
+      precondition(added(12) == all)
+      row.amount = 40_000
+      book.finances.transfers = [row]
+      precondition(added(12) == all - 40_000)
+      row.returned = true
+      book.finances.transfers = [row]
+      precondition(added(12) == all)
+      book.finances.transfers = nil
+    }
   }
 
   // A cost comes out of the investments, so the rest grows at its own return.
