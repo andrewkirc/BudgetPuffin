@@ -65,7 +65,7 @@ struct BankPanel: View {
         } catch {
           problem =
             (error as? BankFailure)?.localizedDescription
-            ?? "Couldn't read the file. Choose a CSV from Apple Card."
+            ?? "Couldn’t read the file. Choose a CSV from Apple Card."
         }
       }
     }
@@ -97,14 +97,14 @@ private struct BankStatementPreview: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("Apple Card statement").font(.editorial(26)).accessibilityAddTraits(.isHeader)
       Text(
-        "\(rows.count - payments - credits) purchases · \(credits) credits · \(payments) payments"
+        "\(plural(rows.count - payments - credits, "purchase")) · \(plural(credits, "credit")) · \(plural(payments, "payment"))"
       ).font(.headline)
       if rows.count != file.rows.count {
         Text("\(file.rows.count - rows.count) already imported or after today.").foregroundStyle(
           Color.subtle)
       }
       Text(
-        "All dates shown will be saved. Only this period's spending counts against your budget. Payments lower card debt. Checking stays unchanged."
+        "All dates shown will be saved. Only this period’s spending counts against your budget. Payments lower card debt. Checking stays unchanged."
       )
       .font(.callout)
       HStack {
@@ -131,7 +131,7 @@ private struct BankStatementPreview: View {
             )
             .font(.caption).foregroundStyle(Color.subtle)
           }
-        }
+        }.valuesAtEdge()
       }
       ButtonRow(.edges) {
         Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)

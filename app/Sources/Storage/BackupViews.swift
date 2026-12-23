@@ -197,7 +197,7 @@ private struct BackupImportView: View {
           if busy { ProgressView() }
         }
         if let problem { Text(problem).foregroundStyle(Color.coral) }
-      }.padding(24).frame(maxWidth: 520)
+      }.valuesAtEdge().padding(24).frame(maxWidth: 520)
     }
     #if os(macOS)
       .frame(width: 480, height: 380)
