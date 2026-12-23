@@ -104,8 +104,10 @@ private struct ActivityJournal: View {
         filter = nil
         query = ""
       }
-      // Deleting the last one paid this way takes the choice off the list.
-      if let source = filter, !plan.usedSources.contains(source) { filter = nil }
+    }
+    .onChange(of: plan.usedSources) { _, sources in
+      // Changing or deleting the last one paid this way takes the choice off the list.
+      if let source = filter, !sources.contains(source) { filter = nil }
     }
     .confirmationDialog(
       "Record a full refund?",

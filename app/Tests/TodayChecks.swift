@@ -112,6 +112,14 @@ import Foundation
     precondition(p.currentChecking == 400_000, "The balance already includes them")
     precondition(p.upcoming(2).map(\.date) == [day(1, 1), day(1, 1)] && p.overdueCash.isEmpty)
 
+    // Nothing is recorded that would outlive a change, so totals follow the schedule.
+    precondition(p.cashHistory.isEmpty && p.cleared.isEmpty)
+    var smaller = p
+    smaller.schedules[0].rule.amount = 200_000
+    precondition(smaller.automaticBudget!.income == 400_000)
+    smaller.schedules[0].rule.active = false
+    precondition(smaller.automaticBudget!.income == 0)
+
     // The full setup screens reach the same answer.
     var setup = budget()
     setup.applyReviewedPayments([pay, rent].map {

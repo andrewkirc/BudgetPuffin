@@ -293,23 +293,12 @@ extension Plan {
   // A new budget starts partway through a month. Pay and bills already behind it still belong
   // to this period, or a month's income would look like zero until the next payday.
   func earlierDates(_ rule: Rule) -> [Date] {
-    guard !isDemo, !feed.checkingLinked, rule.frequency != .once else { return [] }
-    let first = cal.startOfDay(for: periodStart)
     let current = cal.startOfDay(for: today)
-    guard rule.start >= current else { return [] }
-    var date = first
-    while date < current {
-      var earlier = rule
-      earlier.start = date
-      let dates = earlier.dates(through: rule.start)
-      if dates.last == rule.start {
-        // Skipping a payment between today and the next date means the pattern doesn't fit.
-        let before = dates.dropLast()
-        return before.allSatisfy { $0 < current } ? Array(before) : []
-      }
-      date = date.plus(1)
-    }
-    return []
+    guard !isDemo, !feed.checkingLinked, rule.start >= current else { return [] }
+    let earlier = rule.slots(
+      from: cal.startOfDay(for: periodStart), through: rule.start.plus(-1))
+    // Skipping a payment between today and the next date means the pattern doesn't fit.
+    return earlier.allSatisfy { $0 < current } ? earlier : []
   }
 
   mutating func applyReviewedPayments(_ suggestions: [PaymentSuggestion]) {

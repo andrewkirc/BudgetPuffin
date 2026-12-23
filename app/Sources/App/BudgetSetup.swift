@@ -142,7 +142,7 @@ struct BudgetSetup: View {
 
   private func prepareManualReview() {
     guard let balance = parse(checking) else { return }
-    draft.checking = balance
+    draft.setChecking(balance, on: draft.today)
     draft.balanceEntered = true
     // Keeping back $500 of a small balance would leave nothing to spend on the first day.
     if !keepSuggested && balance < 100_000 { keep = "0" }

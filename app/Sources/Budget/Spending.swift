@@ -307,8 +307,7 @@ struct BudgetForm: View {
     }
     copy.minimumChecking = floor
     if !model.feed.checkingLinked {
-      copy.checking = balance
-      copy.checkingDate = opening
+      copy.setChecking(balance, on: opening)
       if !model.isDemo { copy.balanceEntered = true }
     }
     copy.periodStart = period
@@ -463,6 +462,9 @@ struct RuleForm: View {
           DatePicker(
             "Last date", selection: $rule.until,
             in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)
+        }
+        if cash && !existing {
+          EarlierPayments(p: model, rule: rule, income: income, counts: $countsEarlier)
         }
         Toggle("Include", isOn: $rule.active)
       } footer: {

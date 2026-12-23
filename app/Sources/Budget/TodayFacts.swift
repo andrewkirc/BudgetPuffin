@@ -20,13 +20,13 @@ extension Plan {
     }.min { $0.amount < $1.amount }
   }
 
-  // Start at the first payment this period and record the earlier ones as made on their own
-  // dates. A balance entered after them already includes them.
+  // Start at the first payment this period. A balance entered after the earlier ones already
+  // includes them, so they only count in the totals. Later ones are recorded as made.
   mutating func addSchedule(_ schedule: CashSchedule, countingEarlier: Bool) {
     var schedule = schedule
     let earlier = countingEarlier ? earlierDates(schedule.rule) : []
     if let first = earlier.first { schedule.rule = schedule.rule.starting(on: first) }
-    for date in earlier {
+    for date in earlier where date >= checkingDate {
       let key = schedule.key(date)
       cleared.insert(key)
       cashHistory.append(

@@ -158,6 +158,7 @@ extension BudgetBackup {
     let charges = Dictionary(uniqueKeysWithValues: p.charges.map { ($0.id, $0) })
     for c in p.charges {
       guard amount.contains(c.amount), c.amount != 0, date(c.purchaseDate), date(c.dueDate),
+        c.leftChecking.map(date) != false,
         [c.cardShare, c.overrideShare].compactMap({ $0 }).allSatisfy(valid),
         distinct(c.items),
         c.items.allSatisfy({ item in

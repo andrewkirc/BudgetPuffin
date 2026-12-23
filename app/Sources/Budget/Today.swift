@@ -81,8 +81,8 @@ extension Workspace {
       saveBalance: { cents in
         change("Checking balance saved.") {
           var plan = p
-          plan.checking = cents
-          plan.checkingDate = plan.today
+          guard !plan.feed.checkingLinked else { return }
+          plan.setChecking(cents, on: plan.today)
           plan.balanceEntered = true
           p = plan
         }
