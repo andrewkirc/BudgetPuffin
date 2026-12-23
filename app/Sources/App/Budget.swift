@@ -66,15 +66,12 @@ enum Page: String, CaseIterable, Identifiable {
   case bank = "Activity"
   case plan = "Spending plan"
   case shared = "Tabs"
-  case groups = "Group ledgers"
   case worth = "Savings"
   case goals = "Goals"
   case reserves = "Emergency fund"
   case debt = "Debt payoff"
   case mortgage = "Mortgage"
   case retire = "Retirement"
-  // Group ledgers live in Tabs. Anything that still points here opens Tabs.
-  static let destinations = allCases.filter { $0 != .groups }
   var everyday: Bool { [.today, .bank, .plan, .shared, .cash].contains(self) }
   var id: String { rawValue }
   var icon: String {
@@ -85,7 +82,6 @@ enum Page: String, CaseIterable, Identifiable {
     case .reserves: "umbrella"
     case .mortgage: "house"
     case .retire: "sun.horizon"
-    case .groups: "airplane"
     case .today: "sun.max"
     case .bank: "creditcard"
     case .plan: "calendar"
@@ -178,7 +174,7 @@ struct Workspace: View {
   let rail: CGFloat
   let gutter: CGFloat
   let width: CGFloat
-  var current: Page { page == .groups ? .shared : page ?? .today }
+  var current: Page { page ?? .today }
   var phone: Bool { rail == 0 }
   let tabs: [Page] = [.today, .cash, .shared, .worth]
   // The buttons already add height for a fingertip.
@@ -359,7 +355,7 @@ struct Workspace: View {
       }.padding(.horizontal, 6).padding(.top, 22).padding(.bottom, 26)
       ScrollView {
         VStack(alignment: .leading, spacing: 4) {
-          ForEach(Page.destinations) { item in
+          ForEach(Page.allCases) { item in
             if item == .worth || item == .shared {
               if full {
                 Text(item == .worth ? "Planning" : "Together")
@@ -395,7 +391,7 @@ struct Workspace: View {
             }.buttonStyle(.plain).help(item.rawValue).accessibilityLabel(item.rawValue)
               .accessibilityAddTraits(current == item ? .isSelected : [])
               .keyboardShortcut(
-                KeyEquivalent(Character(String((Page.destinations.firstIndex(of: item)! + 1) % 10))),
+                KeyEquivalent(Character(String((Page.allCases.firstIndex(of: item)! + 1) % 10))),
                 modifiers: item == .retire ? [.shift, .command] : .command)
           }
         }
@@ -463,7 +459,7 @@ struct Workspace: View {
         Spacer()
         settingsButton.frame(minHeight: 44)
       }
-      ForEach(Page.destinations.filter { !tabs.contains($0) }) { item in
+      ForEach(Page.allCases.filter { !tabs.contains($0) }) { item in
         Button {
           page = item
           showMore = false
@@ -495,7 +491,7 @@ struct Workspace: View {
         switch item {
         case .today: today
         case .plan: plans
-        case .shared, .groups: tabsPage
+        case .shared: tabsPage
         case .bank: activity
         case .cash: cash
         case .worth: worthPage
@@ -586,7 +582,7 @@ struct Workspace: View {
     let before = session.book
     let start = session.revision
     work()
-    session.offerUndo(to: before, from: start)
+    session.offerUndo(to: before, from: start, inOneStep: true)
     note = message
     undoNote = message
   }
