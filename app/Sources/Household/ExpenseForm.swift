@@ -122,7 +122,12 @@ struct ExpenseForm: View {
         }
       }
       if draft.payerIsYou {
-        LabeledContent("From") {
+        let row =
+          type.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+        row {
+          Text("From")
+          if !type.isAccessibilitySize { Spacer() }
           Picker("Paid from", selection: $draft.card) {
             Text("Checking").tag(Card.checking)
             Text("Cash").tag(Card.cash)
