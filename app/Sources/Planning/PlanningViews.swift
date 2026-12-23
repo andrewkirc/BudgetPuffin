@@ -153,12 +153,14 @@ struct EditFooter: View {
 
 struct DebtEditor: View {
   @Binding var f: Finances
+  @Binding var notice: String
   let plan: Plan
   @State private var d: Debt
   private let opened: Debt
 
-  init(f: Binding<Finances>, plan: Plan, d: Debt) {
+  init(f: Binding<Finances>, notice: Binding<String>, plan: Plan, d: Debt) {
     _f = f
+    _notice = notice
     self.plan = plan
     _d = State(initialValue: d)
     opened = d
@@ -171,22 +173,7 @@ struct DebtEditor: View {
     !f.modelCards && d.card.map { f.carriedCards?.contains($0) == true } == true
   }
 
-  private func save() {
-    if let card = d.card {
-      f.cardPlans[card] = d
-    } else if let i = f.debts.firstIndex(where: { $0.id == d.id }) {
-      var next = d
-      // The bank can send a newer balance while this is open.
-      if d.bankAccount == opened.bankAccount {
-        if d.amount == opened.amount { next.amount = f.debts[i].amount }
-        next.bankAccount = f.debts[i].bankAccount
-        next.bankUpdated = f.debts[i].bankUpdated
-      }
-      f.debts[i] = next
-    } else {
-      f.debts.append(d)
-    }
-  }
+  private func save() { f.save(d, opened: opened) }
 
   var body: some View {
     let exists = d.card == nil && f.debts.contains { $0.id == d.id }
@@ -196,6 +183,7 @@ struct DebtEditor: View {
       remove: {
         if let card = d.card {
           f.carriedCards?.remove(card)
+          notice = "\(d.name) left out."
         } else {
           f.debts.removeAll { $0.id == d.id }
         }
@@ -245,6 +233,7 @@ struct DebtEditor: View {
         Button("This is my home’s mortgage") {
           save()
           f.makeHomeLoan(d.id)
+          notice = "Moved to Mortgage."
           dismiss()
         }.buttonStyle(.borderless)
       }
@@ -404,10 +393,7 @@ extension Workspace {
       Menu("Include a card that carries a balance") {
         ForEach(cards) { card in
           Button("\(p.cardName(card)) · \(p.posted(card).usd)") {
-            finances.carriedCards = (finances.carriedCards ?? []).union([card])
-            if let debt = finances.payoffDebts(p, owner: owner).first(where: { $0.card == card }) {
-              edit = .loan(debt)
-            }
+            edit = .loan(finances.cardDebt(card, p))
           }
         }
         if cards.count > 1 {

@@ -21,6 +21,7 @@ import Foundation
     escrow()
     try olderBudgets()
     cards()
+    carriedCard()
     unknownTerms()
     try holdings()
     names()
@@ -692,6 +693,35 @@ import Foundation
     precondition((try? BudgetBackup(book: book)) != nil)
     book.finances.carriedCards = [Card()]
     precondition((try? BudgetBackup(book: book)) == nil)
+  }
+
+  // Adding a card that carries a balance happens when its terms are saved, not before.
+  static func carriedCard() {
+    var book = BudgetBook.personal(on: day(1, 4))
+    let travel = book.plan.saveCard(name: "Travel")!
+    let store = book.plan.saveCard(name: "Store")!
+    book.plan.manualOpening = [travel: 60_000, store: 20_000]
+    book.settleSavings(after: nil)
+    func shown() -> [String] { book.finances.payoffDebts(book.plan, owner: nil).map(\.name) }
+    let before = book
+    // What the editor opens with. Cancel stops here and leaves nothing behind.
+    let opened = book.finances.cardDebt(travel, book.plan)
+    precondition(opened.name == "Travel" && opened.amount == 60_000 && opened.rate == nil)
+    precondition(shown().isEmpty && book.finances.carriedCards == nil)
+    var draft = opened
+    draft.rate = 2_400
+    draft.payment = 5_000
+    after(&book) { $0.finances.save(draft, opened: opened) }
+    precondition(shown() == ["Travel"] && book.finances.carriedCards == [travel])
+    precondition(book.finances.payoffDebts(book.plan, owner: nil)[0].rate == 2_400)
+    // Undo puts back the copy from before the editor opened, and the card goes with it.
+    book = before
+    precondition(!book.settleSavings(after: before) && shown().isEmpty)
+    precondition(book.finances.carriedCards == nil && book.finances.cardPlans.isEmpty)
+    // With every card included, saving terms doesn't also pick this one.
+    book.finances.modelCards = true
+    book.finances.save(draft, opened: opened)
+    precondition(shown().count == 2 && book.finances.carriedCards == nil)
   }
 
   static func unknownTerms() {

@@ -209,15 +209,20 @@ struct Finances: Codable {
     guard owner == nil || owner == 0 else { return standalone }
     return standalone
       + p.cards.compactMap { card -> Debt? in
-        let balance = p.posted(card)
-        guard balance > 0, modelCards || carriedCards?.contains(card) == true else { return nil }
-        var terms = cardPlans[card] ?? Debt(
-          id: card.id, name: "", owner: 0, amount: 0, apr: 0,
-          payment: p.isDemo ? 20000 : 0, card: card, rateUnknown: p.isDemo ? nil : true)
-        terms.name = p.cardName(card)
-        terms.amount = balance
-        return terms
+        guard p.posted(card) > 0, modelCards || carriedCards?.contains(card) == true else {
+          return nil
+        }
+        return cardDebt(card, p)
       }
+  }
+  // A card as a debt, with the terms someone entered. Asking for one doesn't add it.
+  func cardDebt(_ card: Card, _ p: Plan) -> Debt {
+    var terms = cardPlans[card] ?? Debt(
+      id: card.id, name: "", owner: 0, amount: 0, apr: 0,
+      payment: p.isDemo ? 20000 : 0, card: card, rateUnknown: p.isDemo ? nil : true)
+    terms.name = p.cardName(card)
+    terms.amount = p.posted(card)
+    return terms
   }
   var home = Home()
   var second = Home(

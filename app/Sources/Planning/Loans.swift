@@ -164,6 +164,25 @@ extension Finances {
     return true
   }
 
+  // Save an edited debt. The bank can send a newer balance while the editor is open.
+  mutating func save(_ draft: Debt, opened: Debt) {
+    if let card = draft.card {
+      cardPlans[card] = draft
+      // A card joins the page here and not when the editor opens, so Cancel changes nothing.
+      if !modelCards { carriedCards = (carriedCards ?? []).union([card]) }
+    } else if let i = debts.firstIndex(where: { $0.id == draft.id }) {
+      var next = draft
+      if draft.bankAccount == opened.bankAccount {
+        if draft.amount == opened.amount { next.amount = debts[i].amount }
+        next.bankAccount = debts[i].bankAccount
+        next.bankUpdated = debts[i].bankUpdated
+      }
+      debts[i] = next
+    } else {
+      debts.append(draft)
+    }
+  }
+
   // A loan's name doesn't always say what it's for, so it can move.
   mutating func moveHomeLoan(named name: String) {
     var debt = home.loan

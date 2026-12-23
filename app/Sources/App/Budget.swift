@@ -634,7 +634,7 @@ struct Workspace: View {
     switch e {
     case .account(let a): AccountEditor(f: $finances, plan: p, a: a)
     case .goal(let a): GoalEditor(f: $finances, plan: p, a: a)
-    case .loan(let d): DebtEditor(f: $finances, plan: p, d: d)
+    case .loan(let d): DebtEditor(f: $finances, notice: $note, plan: p, d: d)
     case .ledger(let l): LedgerEditor(plan: $p, events: $ledgers, focus: $tabFocus, l: l)
     case .entry(let id, let e):
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
