@@ -29,6 +29,10 @@ struct LedgerEntry: Identifiable, Equatable {
   var kind = Kind.spending
   var source = Source.none
   var note: String?
+  // The card a payment row pays, so opening it shows that card.
+  var card: Card?
+  // The bank's own words and the bill's name, so search finds either.
+  var words = [String]()
   // False for a row that stays visible without moving the balance.
   var counts = true
   // Everyday spending folds into one row. `from` is its first day.
@@ -82,6 +86,7 @@ struct Register {
     var rows = Self.upcoming(
       plan, flows: view?.flows ?? flows, current: current, today: today)
     rows += Self.unreceived(plan, overdue: view?.overdue ?? [], today: today)
+    rows += Self.pendingDeposits(plan, besides: rows, today: today)
     let skipped = Self.skipped(plan, from: history.start, through: end)
     rows += skipped.filter { $0.date >= today }
     let days = Self.balanced(rows, from: current)
@@ -193,12 +198,13 @@ extension Register {
     for flow in flows {
       func add(
         _ id: String, _ state: LedgerEntry.State, _ kind: LedgerEntry.Kind,
-        _ source: LedgerEntry.Source, as name: String? = nil, note: String? = nil
+        _ source: LedgerEntry.Source, as name: String? = nil, note: String? = nil,
+        card: Card? = nil
       ) {
         rows.append(
           LedgerEntry(
             id: id, date: max(today, flow.date), name: name ?? flow.name, amount: flow.amount,
-            state: state, kind: kind, source: source, note: note))
+            state: state, kind: kind, source: source, note: note, card: card))
       }
       let index = "row-\(flow.id)"
       let direction = flow.amount > 0 ? LedgerEntry.Kind.income : .bill
@@ -225,8 +231,9 @@ extension Register {
           note: "What-if. No money moves.")
       case .pending:
         add(
-          index, .expected, flow.amount > 0 ? .income : .spending, .none, as: after("Pending · "),
-          note: "Pending at your bank")
+          index, .expected, flow.amount > 0 ? .income : .spending,
+          plan.pendingEntry(named: flow.name, amount: flow.amount).map { .bank($0) } ?? .none,
+          as: after("Pending · "), note: "Pending at your bank")
       case .schedule(let id, let date):
         add(
           CashSchedule.key(scheduleID: id, date: date), flow.cleared ? .cleared : .expected,
@@ -249,7 +256,8 @@ extension Register {
       case .card(let card):
         add(
           "card-" + card.id.uuidString, .estimated, .bill, .cards,
-          as: plan.cardName(card) + " payment", note: "Estimate from today’s card balance")
+          as: plan.shortCardName(card) + " payment", note: "Estimate from today’s card balance",
+          card: card)
       case .cards:
         add(index, .estimated, .bill, .cards, note: "Estimate")
       case .share(let member):
@@ -286,6 +294,29 @@ extension Register {
         id: CashSchedule.key(scheduleID: $0.id, date: $0.due), date: today, name: $0.name,
         amount: $0.amount, state: .overdue, kind: .income, source: .schedule($0.id, $0.due),
         note: "Expected \($0.date.brief). Not counted until it arrives.", counts: false)
+    }
+  }
+
+  // Money the bank says is on its way. It's listed, and counted once it posts.
+  private static func pendingDeposits(_ plan: Plan, besides rows: [LedgerEntry], today: Date)
+    -> [LedgerEntry]
+  {
+    guard !plan.isDemo, plan.feed.checkingLinked else { return [] }
+    let checking = plan.feed.records.values.filter { $0.status == .checking }.map(\.transaction)
+    let pool = plan.feed.checkingPool
+    let transfers = checkingTransferIDs(in: checking, pool: pool)
+    let included = plan.useAvailable && plan.feed.checkingAvailable != nil
+    return checking.filter { row in
+      row.pending && row.amount > 0 && pool.contains(row.account) && !transfers.contains(row.id)
+        && !rows.contains { $0.amount == row.amount && $0.note == "Pending at your bank" }
+    }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }.map {
+      LedgerEntry(
+        id: "pending-" + $0.id, date: today, name: $0.title, amount: $0.amount, state: .expected,
+        kind: .income, source: .bank($0.id),
+        note: included
+          ? "Pending. Your bank’s available balance has it."
+          : "Pending. Counted once your bank posts it.",
+        words: $0.words, counts: false)
     }
   }
 
@@ -524,7 +555,10 @@ private struct CheckingHistory {
           amount: row.amount, state: .posted,
           kind: row.amount > 0 ? .income : bill ? .bill : .spending,
           source: purchase.map { .charge($0.id) } ?? payback.map { .payback($0.id) }
-            ?? match.map { .schedule($0.scheduleID, $0.date) } ?? .bank(row.id))
+            ?? match.map { .schedule($0.scheduleID, $0.date) } ?? .bank(row.id),
+          words: row.words
+            + (match.flatMap { found in plan.schedules.first { $0.id == found.scheduleID } }
+              .map { [$0.rule.name] } ?? []))
       )
     }
   }
@@ -558,7 +592,7 @@ private struct CheckingHistory {
     var rows = [Manual]()
     func add(
       _ prefix: String, _ id: UUID, _ date: Date, _ name: String, _ amount: Int,
-      _ kind: LedgerEntry.Kind, _ source: LedgerEntry.Source, _ note: String
+      _ kind: LedgerEntry.Kind, _ source: LedgerEntry.Source, _ note: String, card: Card? = nil
     ) {
       guard date >= plan.checkingDate, amount != 0 else { return }
       rows.append(
@@ -566,12 +600,12 @@ private struct CheckingHistory {
           key: id.uuidString,
           entry: LedgerEntry(
             id: prefix + id.uuidString, date: min(today, cal.startOfDay(for: date)), name: name,
-            amount: amount, state: .cleared, kind: kind, source: source, note: note)))
+            amount: amount, state: .cleared, kind: kind, source: source, note: note, card: card)))
     }
     for payment in plan.payments where payment.fromChecking {
       add(
-        "paid-", payment.id, payment.date, plan.cardName(payment.card) + " payment",
-        -payment.amount, .bill, .cards, "Card payment")
+        "paid-", payment.id, payment.date, plan.shortCardName(payment.card) + " payment",
+        -payment.amount, .bill, .cards, "Card payment", card: payment.card)
     }
     for settlement in plan.settlements where settlement.toChecking {
       let person = plan.memberName(settlement.member)
@@ -632,16 +666,9 @@ extension Register {
     }
   }
 
-  // Match a name, or an amount typed with or without the cents.
+  // Match a name, the bank's own words, an amount or a date.
   static func matches(_ row: LedgerEntry, _ search: String) -> Bool {
-    let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
-    if text.isEmpty || row.name.localizedStandardContains(text) { return true }
-    let digits = text.filter { !"$,+-\u{2212} ".contains($0) }
-    guard digits.contains(where: \.isNumber), digits.allSatisfy({ $0.isNumber || $0 == "." })
-    else { return false }
-    let cents = abs(row.amount)
-    let amount = "\(cents / 100)." + (cents % 100 < 10 ? "0" : "") + "\(cents % 100)"
-    return amount.hasPrefix(digits)
+    found(search, in: [row.name] + row.words, amount: row.amount, date: row.date)
   }
 
   static let recent = 3

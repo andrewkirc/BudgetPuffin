@@ -86,11 +86,22 @@ extension Workspace {
         pair(27)
         pair(21)
       }.frame(maxWidth: .infinity, alignment: .leading)
-      FlowLayout(spacing: 10) {
-        Button("Split an expense", systemImage: "plus") { splitExpense() }
-          .buttonStyle(.primary)
-        Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
-          .buttonStyle(.bordered)
+      // Stacked on a phone, the two buttons share one width.
+      let buttons =
+        compact
+        ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
+      buttons {
+        Button {
+          splitExpense()
+        } label: {
+          Label("Split an expense", systemImage: "plus").frame(maxWidth: compact ? .infinity : nil)
+        }.buttonStyle(.primary)
+        Button {
+          edit = .person
+        } label: {
+          Label("Add someone", systemImage: "person.badge.plus")
+            .frame(maxWidth: compact ? .infinity : nil)
+        }.buttonStyle(.bordered)
       }.controlSize(.large).fixedSize(horizontal: !compact, vertical: false)
     }.folio()
   }
@@ -122,9 +133,12 @@ extension Workspace {
             Text(person.name).font(.headline).lineLimit(2)
             Text(person.standing(balance)).fontWeight(.semibold).monospacedDigit()
               .foregroundStyle(balance.tabColor).fixedSize(horizontal: false, vertical: true)
+            // Side by side, an empty line keeps the cards one height.
             if let line = dueLine(person, book) {
               Text(line.text).font(.callout)
                 .foregroundStyle(line.late ? Color.coral : Color.subtle)
+            } else if twoColumns {
+              Text(" ").font(.callout).accessibilityHidden(true)
             }
           }
           Spacer(minLength: 0)
@@ -224,7 +238,7 @@ extension Workspace {
               ForEach(p.cards) { card in
                 Divider()
                 setupRow(
-                  p.cardName(card), p.cardSplits[card]?.title(p.members) ?? "Only yours",
+                  p.shortCardName(card), p.cardSplits[card]?.title(p.members) ?? "Only yours",
                   "creditcard"
                 ) { edit = .split(card) }
               }

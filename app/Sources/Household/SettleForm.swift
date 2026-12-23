@@ -9,6 +9,8 @@ struct SettleForm: View {
   let person: TabPerson
   var scope: TabScope?
   var existing: Settlement?
+  // The bank's entry for money they already sent you.
+  var bankRow: BankTransaction?
   @State private var amount = ""
   @State private var date = Date()
   @State private var note = ""
@@ -20,11 +22,13 @@ struct SettleForm: View {
   var body: some View {
     let terms = SettleTerms(plan, ledgers, with: person, in: scope, editing: existing)
     let owed = terms.owed
-    let paysYou = terms.paysYou
+    let paysYou = bankRow.map { $0.amount > 0 } ?? terms.paysYou
     let cents = parse(amount) ?? 0
     let signed = paysYou ? cents : -cents
     DraftSheet(
-      title: existing == nil ? "Settle up with \(person.name)" : "Edit payment",
+      title: existing != nil
+        ? "Edit payment"
+        : bankRow != nil ? "From \(person.name)" : "Settle up with \(person.name)",
       valid: cents > 0
     ) {
       save(signed, terms)
@@ -83,8 +87,9 @@ struct SettleForm: View {
       }
     }.onAppear {
       guard !ready else { return }
-      amount = raw(abs(existing?.amount ?? owed))
-      date = existing?.date ?? plan.today
+      amount = grouped(abs(existing?.amount ?? bankRow?.amount ?? owed))
+      date = existing?.date ?? bankRow.map { min(plan.today, cal.startOfDay(for: $0.date)) }
+        ?? plan.today
       note = existing?.note ?? ""
       method =
         existing.map { $0.method ?? ($0.toChecking ? .checking : .bank) } ?? .checking
@@ -93,8 +98,8 @@ struct SettleForm: View {
   }
 
   private func quick(_ title: String, _ value: Int, _ cents: Int) -> some View {
-    Button("\(title) · \(value.usd)") { amount = raw(value) }
-      .buttonStyle(.bordered).disabled(value == cents)
+    // The chosen one reads as chosen, not switched off.
+    Chip(title: "\(title) · \(value.usd)", selected: value == cents) { amount = grouped(value) }
   }
 
   private func effect(_ signed: Int, _ terms: SettleTerms) -> String {
@@ -129,6 +134,7 @@ struct SettleForm: View {
     payment.toChecking = method == .checking
     payment.method = method
     payment.note = Limits.note(note)
+    if let bankRow, method == .checking { payment.bankEntry = bankRow.id }
     return payment
   }
 

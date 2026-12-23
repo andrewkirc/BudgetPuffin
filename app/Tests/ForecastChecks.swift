@@ -43,7 +43,7 @@ import Foundation
     _ = p.sync()
     precondition(p.suggestions.isEmpty)
     _ = p.sync()
-    precondition(p.suggestions.first?.amount == 4800)
+    precondition(p.suggestions.isEmpty, "One dinner isn't a habit")
     p.charges[0].dueDate = day(2, 21)
     precondition(p.receivables.first { $0.name.contains("Dinner") }?.date == day(2, 21))
     precondition(p.flows.first { $0.name == "Shared card spending" }?.date == day(1, 21))
@@ -53,13 +53,15 @@ import Foundation
     precondition(p.tab == -4800 && p.receivables.first?.amount == -4800)
     precondition(p.flows.last!.balance == final && p.suggestions.isEmpty)
     p = .demo
+    p.end = snapshot.plus(60)
     var recurring = p.newCharge(name: "Dinner", amount: 8000)
+    recurring.purchaseDate = snapshot.plus(-30)
     p.charges = [recurring]
     recurring.id = UUID()
-    recurring.purchaseDate = snapshot.plus(7)
+    recurring.purchaseDate = snapshot
     p.charges.append(recurring)
     let suggestion = p.suggestions.first!
-    precondition(suggestion.frequency == .weekly && suggestion.start == snapshot.plus(14))
+    precondition(suggestion.frequency == .monthly && suggestion.start > snapshot.plus(27))
     p.rules.append(suggestion)
     precondition(p.suggestions.isEmpty)
     p.end = snapshot.plus(1)

@@ -22,6 +22,10 @@ import Foundation
   }
 
   static func typing() {
+    precondition(grouped(123_456_789, decimalComma: false) == "1,234,567.89")
+    precondition(grouped(-929_005, decimalComma: false) == "-9,290.05")
+    precondition(grouped(99_999, decimalComma: false) == "999.99" && grouped(0) == "")
+    precondition(parse(grouped(929_000, decimalComma: false), decimalComma: false) == 929_000)
     let accepted: [(String, Int)] = [
       ("1200", 120_000), ("$1,200", 120_000), ("1,200.50", 120_050), (" 19.95 ", 1_995),
       ("1,234,567.89", 123_456_789), ("-40", -4_000), ("\u{2212}40", -4_000), ("0", 0),

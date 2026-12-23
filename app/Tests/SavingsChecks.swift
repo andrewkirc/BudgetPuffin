@@ -161,7 +161,9 @@ import Foundation
     book.plan.cleared = [book.plan.schedules[0].key(day(3, 10))]
     precondition(now(0).once.isEmpty)
 
-    // The Retirement deposit is the total. A schedule into an account is part of it.
+    // The Retirement deposit is the total. A schedule into an account is part of it. New
+    // budgets count retirement accounts only, until someone includes other investments.
+    book.finances.otherInvestments = true
     book.plan.schedules = [schedule(40_000, into: market)]
     book.finances.rate = 0
     book.finances.profiles = [0: Profile(age: 40, stop: 60, monthly: 100_000)]
@@ -1677,7 +1679,7 @@ import Foundation
     precondition(text(.everything).contains("8.5%") && !text(.savings).contains("8.5%"))
     book.finances.accounts.append(fund(.market, 1))
     book.finances.accounts[1].yearlyReturn = 400
-    precondition(text(.everything).contains("the return you set for each investment, or 8.5%"))
+    precondition(text(.everything).contains("each investment’s own return, or 8.5%"))
   }
 
   static func goals() {
