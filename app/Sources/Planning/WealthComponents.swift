@@ -11,7 +11,7 @@ extension Workspace {
       HStack(alignment: .top, spacing: 22) {
         VStack(alignment: .leading, spacing: 22) { main() }
         aside().frame(width: sideWidth).environment(\.compactCanvas, true)
-      }
+      }.fixedSize(horizontal: false, vertical: true)
     } else {
       main()
       aside()
@@ -254,6 +254,9 @@ struct WealthSheet<Content: View>: View {
       .scrollDismissesKeyboard(.interactively)
       Divider()
       footer.padding(.horizontal, 22).padding(.vertical, 15)
+        #if os(iOS)
+          .controlSize(.large)
+        #endif
     }
     .background(Color.paper)
     .tint(Color.inkAccent)

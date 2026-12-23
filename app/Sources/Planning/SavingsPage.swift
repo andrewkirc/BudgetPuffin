@@ -548,7 +548,9 @@ extension Workspace {
           let ready = s.accounts.filter { $0.kind == .cash && $0.value >= 10_000 }
             .sorted { $0.value > $1.value }.prefix(3)
           ForEach(ready) { a in
-            Button("Make \(a.name) a goal · \(a.value.wholeUSD)") { edit = .goal(a) }
+            Button { edit = .goal(a) } label: {
+              Text("Make \(a.name) a goal · \(a.value.wholeUSD)").tappable()
+            }
           }
         }
       }

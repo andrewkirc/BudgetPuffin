@@ -53,7 +53,7 @@ struct AccountList: View {
           VStack(alignment: .leading, spacing: 20) {
             Button(action: back) {
               Label("Back", systemImage: "chevron.left").tappable()
-            }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
+            }.buttonStyle(.borderless).keyboardShortcut(.cancelAction).clearsWindowButtons()
             if feed.accounts.isEmpty {
               empty
             } else {
@@ -177,10 +177,9 @@ struct AccountList: View {
       }
       if left > 1 {
         Divider()
-        Button(left == questions.count ? "Skip all \(left)" : "Skip the other \(left)") {
-          model.skipRemaining()
-        }
-          .buttonStyle(.borderless).frame(minHeight: 44)
+        Button { model.skipRemaining() } label: {
+          Text(left == questions.count ? "Skip all \(left)" : "Skip the other \(left)").tappable()
+        }.buttonStyle(.borderless)
           .accessibilityHint("Leaves them out. You can change each one.")
       }
     }
@@ -198,6 +197,7 @@ struct AccountList: View {
         if let hint = model.hint(for: account) {
           Button("Use \(title(hint))") { model.choose(hint, for: account) }
             .buttonStyle(.bordered)
+            .accessibilityLabel("Use \(title(hint)) for \(account.label)")
         }
         Menu(model.hint(for: account) == nil ? "Choose a type" : "Something else") {
           types(account)
@@ -468,8 +468,8 @@ struct AccountList: View {
               .fontWeight(.semibold).frame(maxWidth: .infinity)
           }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
           if model.canSaveTypes {
-            Button("Save without checking", action: saveOnly).buttonStyle(.borderless)
-              .frame(minHeight: 44)
+            Button(action: saveOnly) { Text("Save without checking").tappable() }
+              .buttonStyle(.borderless)
           }
         }
       }

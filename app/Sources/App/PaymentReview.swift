@@ -20,6 +20,7 @@ struct PaymentReview: View {
   @Environment(\.dynamicTypeSize) private var type
   @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 34.0
   @ScaledMetric(relativeTo: .title2) private var sectionSize = 23.0
+  @ScaledMetric private var keepWidth = 110
 
   private var keepProblem: Bool {
     guard let text = keep?.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -65,7 +66,10 @@ struct PaymentReview: View {
           columns {
             VStack(alignment: .leading, spacing: 22) {
               group(.income, "Income", "Add income", "Enter each paycheck after taxes.")
-              if wide { otherPayments }
+              if wide {
+                otherPayments
+                if let keep, keepFillsColumn { keepQuestion(keep) }
+              }
             }
             VStack(alignment: .leading, spacing: 22) {
               group(
@@ -77,7 +81,7 @@ struct PaymentReview: View {
                 "Plan money for a purchase you haven’t made yet.")
             }
           }
-          if let keep { keepQuestion(keep) }
+          if let keep, !wide || !keepFillsColumn { keepQuestion(keep) }
           if !pin { confirmation(wide: false) }
         }
         .frame(maxWidth: wide ? 920 : 560).padding(wide ? 28 : 18)
@@ -176,6 +180,10 @@ struct PaymentReview: View {
   }
 
   private func settle(_ item: PaymentSuggestion, included: Bool) {
+    if included && item.needsDates {
+      editing = item
+      return
+    }
     guard let index = suggestions.firstIndex(where: { $0.id == item.id }) else { return }
     suggestions[index].included = included
     suggestions[index].uncertain = false
@@ -232,6 +240,12 @@ struct PaymentReview: View {
       .accessibilityHint("Shows each card.")
   }
 
+  // With two columns, bills and purchases often run on well past the other side.
+  private var keepFillsColumn: Bool {
+    func rows(_ kinds: PaymentKind...) -> Int { kinds.reduce(0) { $0 + settled($1).count } }
+    return rows(.bill, .reserve) >= rows(.income, .savings, .payoff) + 3
+  }
+
   private func settled(_ kind: PaymentKind) -> [PaymentSuggestion] {
     suggestions.filter { $0.kind == kind && ($0.included || !$0.uncertain) }
       .sorted { $0.date < $1.date }
@@ -252,7 +266,7 @@ struct PaymentReview: View {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
           TextField("Amount to keep in checking", text: text, prompt: Text("0"))
-            .labelsHidden().textFieldStyle(.paper).monospacedDigit().frame(width: 110)
+            .labelsHidden().textFieldStyle(.paper).monospacedDigit().frame(width: keepWidth)
             #if os(iOS)
               .keyboardType(.decimalPad)
             #endif
@@ -274,7 +288,7 @@ struct PaymentReview: View {
         }.buttonStyle(.plain).foregroundStyle(Color.inkAccent).keyboardShortcut(.cancelAction)
         Spacer()
         Coast(portrait: true).frame(width: 58, height: 48)
-      }
+      }.clearsWindowButtons()
       Text(
         updating ? "Review new payments" : manual ? "Plan your payments" : "Does this look right?"
       )
@@ -446,16 +460,29 @@ extension PaymentSuggestion {
 }
 
 extension Plan {
-  // A card with a set amount or left out of the plan keeps what the review says.
+  // A card left out of the plan keeps what the review says.
   fileprivate func likelyDues(for items: [PaymentSuggestion]) -> [UUID: CardForecast.Due] {
-    let open = items.filter { $0.linkedPayoff && $0.included && $0.balance == nil }
+    let open = items.filter { $0.linkedPayoff && $0.included }
     guard !open.isEmpty else { return [:] }
     var draft = self
-    for item in open { draft.manualSchedules.remove(item.card!) }
+    for item in open {
+      draft.manualSchedules.remove(item.card!)
+      if let choice = item.cardChoice {
+        draft.cardPayoffs = (draft.cardPayoffs ?? [:]).merging([item.card!: choice]) { $1 }
+      }
+    }
     // A day nobody picked isn't saved either.
     let days = open.filter { !$0.uncertain }.map { ($0.card!, cal.component(.day, from: $0.date)) }
     let dues = draft.likelyDues(on: Dictionary(days, uniquingKeysWith: { $1 }))
     return open.reduce(into: [:]) { $0[$1.id] = dues[$1.card!] }
+  }
+
+  // For the day being picked, even before it's included.
+  fileprivate func likelyDue(for item: PaymentSuggestion) -> CardForecast.Due? {
+    var item = item
+    item.included = true
+    item.uncertain = false
+    return likelyDues(for: [item])[item.id]
   }
 }
 
@@ -468,6 +495,10 @@ private struct PaymentEditor: View {
   @Environment(\.dynamicTypeSize) private var type
   @State private var draft: PaymentSuggestion
   @State private var amount: String
+  // A card is paid in full, or by the same amount each month.
+  @State private var paysSet: Bool
+  // Nobody chose, and the last statement asks for less than what's owed.
+  private let likely: Bool
   @FocusState private var focus: Field?
   private enum Field { case name, amount }
 
@@ -482,7 +513,14 @@ private struct PaymentEditor: View {
     var draft = original
     if isNew && !plan.feed.checkingLinked && original.kind != .reserve { draft.countsEarlier = true }
     _draft = State(initialValue: draft)
-    _amount = State(initialValue: raw(original.amount))
+    let paysSet = original.balance != nil
+    _paysSet = State(initialValue: paysSet)
+    likely = !paysSet && plan.likelyDue(for: original).map { $0.amount < original.amount } == true
+    // For a set amount, start from what was paid last time.
+    let start =
+      original.linkedPayoff && !paysSet
+      ? original.history.max { $0.date < $1.date }.map { abs($0.amount) } : original.amount
+    _amount = State(initialValue: start.map(raw) ?? "")
   }
 
   private var dateHelp: String {
@@ -499,7 +537,7 @@ private struct PaymentEditor: View {
     case .bill: isNew ? "Add a bill" : "Edit bill"
     case .savings: isNew ? "Add savings" : "Edit savings"
     case .reserve: isNew ? "Plan a purchase" : "Edit purchase"
-    case .payoff: "Review card payoff"
+    case .payoff: "Review card payment"
     }
   }
 
@@ -509,18 +547,19 @@ private struct PaymentEditor: View {
     return !draft.included || draft.uncertain ? "Include in plan" : "Save changes"
   }
 
-  // For the day being picked, even before it's included.
-  private var due: CardForecast.Due? {
-    guard draft.linkedPayoff else { return nil }
-    var item = draft
-    item.included = true
-    item.uncertain = false
-    return plan.likelyDues(for: [item])[item.id]
+  private var owed: Int { original.balance ?? original.amount }
+  // What saving would do to a card, so the next payment shown is the one the forecast uses.
+  private var chosen: PaymentSuggestion {
+    guard draft.linkedPayoff, let cents,
+      paysSet != (original.balance != nil) || (paysSet && cents != original.amount)
+    else { return draft }
+    return draft.paying(paysSet ? .fixed(cents) : .full)
   }
+  private var due: CardForecast.Due? { plan.likelyDue(for: chosen) }
 
   private var name: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var cents: Int? {
-    if draft.linkedPayoff { return original.amount }
+    if draft.linkedPayoff && !paysSet { return owed }
     let separator = Locale.current.decimalSeparator ?? "."
     return parse(amount.replacingOccurrences(of: separator, with: "."))
   }
@@ -530,7 +569,15 @@ private struct PaymentEditor: View {
       PaperForm {
         Section {
           if draft.linkedPayoff {
-            LabeledContent(draft.name, value: draft.amount.usd).monospacedDigit()
+            LabeledContent(
+              draft.card.map { plan.cardName($0) } ?? draft.name, value: "\(owed.usd) owed"
+            ).monospacedDigit()
+            Picker("Pay", selection: $paysSet) {
+              // The same words as in Card payments.
+              Text(likely ? "What’s likely due" : "Full balance").tag(false)
+              Text("Set amount").tag(true)
+            }.pickerStyle(.menu)
+            if paysSet { amountField("Each month ($)") }
             cardDay
             LabeledContent(
               "Next payment",
@@ -546,9 +593,9 @@ private struct PaymentEditor: View {
         } footer: {
           if draft.linkedPayoff {
             Text(
-              (draft.balance != nil
-                ? draft.note ?? ""
-                : due.map { $0.amount < draft.amount } == true
+              (paysSet
+                ? chosen.note ?? "This leaves checking until the card is paid off."
+                : due.map { $0.amount < owed } == true
                   ? "The next payment is about what your last statement asks for. Newer purchases wait a month."
                   : "Your card balance sets the amount.")
                 + " Choose the day it leaves checking. You don’t need to add a separate bill.")
@@ -619,20 +666,7 @@ private struct PaymentEditor: View {
       // The whole row starts typing, not only the words.
       .contentShape(Rectangle()).onTapGesture { focus = .name }
     #endif
-    let label = draft.kind == .income ? "Take-home pay ($)" : "Amount ($)"
-    LabeledContent(label) {
-      TextField(label, text: $amount, prompt: Text("0.00"))
-        .labelsHidden().multilineTextAlignment(.trailing)
-        .focused($focus, equals: .amount).monospacedDigit()
-        #if os(iOS)
-          .keyboardType(.decimalPad)
-        #endif
-        .submitLabel(.done).onSubmit { focus = nil }
-    }
-    if !amount.isEmpty && (cents ?? 0) <= 0 {
-      Text("Enter a positive amount with up to two decimal places.").font(.callout)
-        .foregroundStyle(Color.coral)
-    }
+    amountField(draft.kind == .income ? "Take-home pay ($)" : "Amount ($)")
     DatePicker(
       draft.kind == .income
         ? "Next payday" : draft.frequency == .once ? "Date" : "When is it next due?",
@@ -656,6 +690,22 @@ private struct PaymentEditor: View {
           rule: Rule(name: "", amount: 0, start: draft.date, frequency: .twice)
         ).summary + "."
       ).font(.callout).foregroundStyle(Color.subtle)
+    }
+  }
+
+  @ViewBuilder private func amountField(_ label: String) -> some View {
+    LabeledContent(label) {
+      TextField(label, text: $amount, prompt: Text("0.00"))
+        .labelsHidden().multilineTextAlignment(.trailing)
+        .focused($focus, equals: .amount).monospacedDigit()
+        #if os(iOS)
+          .keyboardType(.decimalPad)
+        #endif
+        .submitLabel(.done).onSubmit { focus = nil }
+    }
+    if !amount.isEmpty && (cents ?? 0) <= 0 {
+      Text("Enter a positive amount with up to two decimal places.").font(.callout)
+        .foregroundStyle(Color.coral)
     }
   }
 
@@ -695,15 +745,19 @@ private struct PaymentEditor: View {
   }
 
   private var cancelButton: some View {
-    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+    Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
   }
 
   private var saveButton: some View {
     Button(action) {
       guard let cents, cents > 0, !name.isEmpty else { return }
-      draft.name = name
-      if cents != original.amount { draft.variable = false }
-      draft.amount = cents
+      if draft.linkedPayoff {
+        draft = chosen
+      } else {
+        draft.name = name
+        if cents != original.amount { draft.variable = false }
+        draft.amount = cents
+      }
       draft.date = cal.startOfDay(for: draft.date)
       draft.included = true
       draft.uncertain = false

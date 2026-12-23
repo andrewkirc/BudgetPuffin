@@ -256,9 +256,11 @@ struct CardNameButton: View {
 
   var body: some View {
     let title = existing == nil ? "Add card" : "Rename card"
-    Button(title) {
+    Button {
       name = existing.map(plan.cardName) ?? ""
       editing = true
+    } label: {
+      Text(title).tappable()
     }
     .disabled(existing == nil && plan.cards.count >= Plan.cardLimit)
     .sheet(isPresented: $editing) {

@@ -120,6 +120,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           }
         }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, room)
           .frame(maxWidth: .infinity, alignment: .leading)
+          .environment(\.scroller, proxy)
       }.scrollDismissesKeyboard(.interactively)
         .modifier(pull)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -149,12 +150,6 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           // animation could stop short.
           if let goal { proxy.scrollTo(goal.row, anchor: .center) }
         }
-        #if os(iOS)
-          // The keyboard would cover everything found, so bring the search up to the title.
-          .onChange(of: searching) { _, searching in
-            if searching { withAnimation(animation) { proxy.scrollTo("search", anchor: .top) } }
-          }
-        #endif
     }.onChange(of: showLow, initial: true) { _, show in
       if show { pick.kept = register.low.date }
       showLow = false
@@ -321,7 +316,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
         : AnyLayout(HStackLayout(spacing: 16))
       layout {
-        searchField.id("search")
+        searchField
         ChoiceRow(
           choices: Register.Filter.allCases.map { ($0, $0.rawValue, "Show \($0.rawValue.lowercased())") },
           selection: $filter, fills: compact)
@@ -378,6 +373,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
     }.padding(.horizontal, 12).frame(minHeight: phone ? 44 : 34)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 11))
+      .staysInView(whileTyping: searching, anchor: .top)
   }
 
   private func show(_ date: Date) {

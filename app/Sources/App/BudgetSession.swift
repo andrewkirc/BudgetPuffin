@@ -250,7 +250,9 @@ struct StartBudget: View {
     .foregroundStyle(Color.subtle).font(.callout).fixedSize(horizontal: false, vertical: true)
     Divider()
     Group {
-      Button("Explore a sample household", systemImage: "play.circle") { session.demo() }
+      Button { session.demo() } label: {
+        Label("Explore a sample household", systemImage: "play.circle").tappable()
+      }
       BackupImportButton(session: session)
     }.buttonStyle(.borderless).font(.callout)
   }

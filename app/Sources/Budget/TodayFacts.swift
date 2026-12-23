@@ -68,28 +68,28 @@ extension Plan {
 
   // Match a name, the bank's own words, an amount or a date.
   func purchases(matching query: String, on card: Card? = nil) -> [Charge] {
-    let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let search = Search(query)
     var bankText = [UUID: [String]]()
-    if !text.isEmpty {
+    if !search.text.isEmpty {
       for record in feed.records.values {
         if let id = record.chargeID { bankText[id, default: []] += record.transaction.words }
       }
     }
     return charges.filter { charge in
       guard card == nil || charge.card == card else { return false }
-      return found(
-        text, in: [charge.name] + (bankText[charge.id] ?? []) + (bankEntry(for: charge)?.words ?? []),
+      return search.finds(
+        [charge.name] + (bankText[charge.id] ?? []) + (bankEntry(for: charge)?.words ?? []),
         amount: charge.amount, date: charge.purchaseDate)
     }
   }
 
   // Checking entries that aren't already listed as a purchase, newest first.
   func checkingRows(matching query: String) -> [BankTransaction] {
-    let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !text.isEmpty else { return [] }
+    let search = Search(query)
+    guard !search.text.isEmpty else { return [] }
     let listed = Set(charges.compactMap(\.bankEntry))
     return feed.checkingTransactions.filter {
-      !listed.contains($0.id) && found(text, in: $0.words, amount: $0.amount, date: $0.date)
+      !listed.contains($0.id) && search.finds($0.words, amount: $0.amount, date: $0.date)
     }
   }
 
@@ -130,15 +130,34 @@ extension BankTransaction {
 
 // "12" finds $12.00 and $12.75, not $120. "Jul" finds the month and "Jul 1" one day.
 func found(_ query: String, in names: [String], amount: Int, date: Date) -> Bool {
-  let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-  if text.isEmpty || names.contains(where: { $0.localizedStandardContains(text) }) { return true }
-  if foundDate(text, date) { return true }
-  let digits = text.filter { !"$,+-\u{2212} ".contains($0) }
-  guard digits.contains(where: \.isNumber), digits.allSatisfy({ $0.isNumber || $0 == "." })
-  else { return false }
-  let cents = amount.magnitude
-  let value = "\(cents / 100)." + (cents % 100 < 10 ? "0" : "") + "\(cents % 100)"
-  return value.hasPrefix(digits.contains(".") ? digits : digits + ".")
+  Search(query).finds(names, amount: amount, date: date)
+}
+
+// Reads what someone typed once, not again for every row.
+struct Search {
+  let text: String
+  private let amount: String?
+  private let dated: Bool
+
+  init(_ query: String) {
+    text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    let digits = text.filter { !"$,+-\u{2212} ".contains($0) }
+    let valid = digits.contains(where: \.isNumber) && digits.allSatisfy { $0.isNumber || $0 == "." }
+    amount = !valid ? nil : digits.contains(".") ? digits : digits + "."
+    // A date has a month's name, or numbers with something between them.
+    let word = text.lowercased()
+    dated = monthNames.contains { $0 == word || $0.prefix(3) == word }
+      || (text.contains(where: \.isNumber) && text.contains { " /-".contains($0) })
+  }
+
+  func finds(_ names: [String], amount cents: Int, date: Date) -> Bool {
+    if text.isEmpty || names.contains(where: { $0.localizedStandardContains(text) }) { return true }
+    if dated && foundDate(text, date) { return true }
+    guard let amount else { return false }
+    let cents = cents.magnitude
+    let value = "\(cents / 100)." + (cents % 100 < 10 ? "0" : "") + "\(cents % 100)"
+    return value.hasPrefix(amount)
+  }
 }
 
 private let monthNames = [

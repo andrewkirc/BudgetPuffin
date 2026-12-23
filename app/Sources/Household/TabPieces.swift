@@ -79,7 +79,7 @@ struct AddPersonForm: View {
       .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
       HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("Add", action: save).buttonStyle(.primary)
           .keyboardShortcut(.defaultAction).disabled(clean.isEmpty || taken)

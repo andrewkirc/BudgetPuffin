@@ -49,9 +49,10 @@ struct Root: View {
           rail: rail, gutter: gutter, width: content
         )
         .environment(\.compactCanvas, content < 660 || type.isAccessibilitySize)
+        .environment(\.windowButtons, geo.windowButtons)
         .id(session.book.plan.isDemo)
       } else {
-        StartBudget(session: session)
+        StartBudget(session: session).environment(\.windowButtons, geo.windowButtons)
       }
     }
     .background(Color.paper.ignoresSafeArea())
@@ -188,6 +189,7 @@ struct Workspace: View {
   @State var planMode = 0
   @State var showMore = false
   @Environment(\.compactCanvas) var compact
+  @Environment(\.windowButtons) var windowButtons
   @Environment(\.dynamicTypeSize) var type
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   let rail: CGFloat
@@ -202,6 +204,14 @@ struct Workspace: View {
       5
     #else
       13
+    #endif
+  }
+  // Smaller on iPad, so every page still fits when it's held sideways.
+  private var logoGap: CGFloat {
+    #if os(iOS)
+      16
+    #else
+      26
     #endif
   }
   var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
@@ -368,67 +378,40 @@ struct Workspace: View {
       HStack(spacing: 8) {
         Coast(portrait: true).frame(width: 39, height: 36).background(Color.tide)
           .clipShape(Circle())
+          // A resized iPad window puts its own buttons here.
+          .opacity(windowButtons == .zero ? 1 : 0)
         if full {
           Text("BudgetPuffin").font(.editorial(22)).tracking(-0.7).lineLimit(1).minimumScaleFactor(
             0.75)
         }
-      }.padding(.horizontal, 6).padding(.top, 22).padding(.bottom, 26)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 4) {
-          ForEach(Page.allCases) { item in
-            if item == .worth || item == .shared {
-              if full {
-                Text(item == .worth ? "Planning" : "Together")
-                  .font(.subheadline.weight(.medium)).foregroundStyle(Color.subtle)
-                  .padding(.leading, 14).padding(.top, 17).padding(.bottom, 6)
-              } else {
-                Divider().padding(.vertical, 6)
-              }
-            }
-            Button {
-              page = item
-            } label: {
-              HStack(spacing: 12) {
-                Image(systemName: item.icon).frame(width: 22)
-                  .font(.system(size: full ? 16 : 20, weight: .medium))
-                if full {
-                  Text(item.rawValue).lineLimit(1).minimumScaleFactor(0.8)
-                  Spacer(minLength: 0)
-                }
-              }
-              .font(.body.weight(current == item ? .semibold : .regular))
-              .foregroundStyle(current == item ? Color.paper : Color.primary)
-              .padding(.horizontal, full ? 12 : 0)
-              #if os(iOS)
-                .frame(maxWidth: .infinity, minHeight: 45)
-              #else
-                // Every page fits beside the shortest window.
-                .frame(maxWidth: .infinity, minHeight: full ? 37 : 32)
-              #endif
-              .background(
-                current == item ? Color.inkAccent : .clear, in: RoundedRectangle(cornerRadius: 11)
-              )
-              .contentShape(Rectangle())
-            }.buttonStyle(.plain).help(item.rawValue).accessibilityLabel(item.rawValue)
-              .accessibilityAddTraits(current == item ? .isSelected : [])
-              .keyboardShortcut(
-                KeyEquivalent(Character(String((Page.allCases.firstIndex(of: item)! + 1) % 10))),
-                modifiers: item == .retire ? [.shift, .command] : .command)
-          }
-        }
-      }.scrollIndicators(.hidden)
-      Divider().padding(.vertical, 14)
+      }.padding(.horizontal, 6).padding(.top, 22).padding(.bottom, logoGap)
+      #if os(iOS)
+        // Close the gaps before hiding any page. A shorter window than that scrolls, and
+        // the bar shows it.
+        ViewThatFits(in: .vertical) {
+          pageList(full: full)
+          pageList(full: full, tight: true)
+          ScrollView { pageList(full: full, tight: true) }.scrollIndicatorsFlash(onAppear: true)
+        }.frame(maxHeight: .infinity, alignment: .top)
+      #else
+        ScrollView { pageList(full: full) }.scrollIndicators(.hidden)
+      #endif
+      Divider().padding(.vertical, logoGap / 2 + 1)
       if full {
         Group {
           if p.isDemo {
-            Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
+            Button { session.leaveDemo() } label: {
+              Label(leaveSampleLabel, systemImage: "person.crop.circle").tappable()
+            }
           } else {
-            Button(
-              p.feed.linked ? "Manage accounts" : "Connect accounts",
-              systemImage: "building.columns"
-            ) { manageBank() }
+            Button { manageBank() } label: {
+              Label(
+                p.feed.linked ? "Manage accounts" : "Connect accounts",
+                systemImage: "building.columns"
+              ).tappable()
+            }
           }
-        }.buttonStyle(.plain).font(.headline).foregroundStyle(Color.inkAccent)
+        }.closeTargetGap(12).buttonStyle(.plain).font(.headline).foregroundStyle(Color.inkAccent)
           .padding(.horizontal, 8).padding(.bottom, 12)
         Text(
           p.isDemo
@@ -450,6 +433,53 @@ struct Workspace: View {
       .padding(.bottom, 14)
     }
     .padding(.horizontal, 14).frame(width: rail).background(Color.rail.ignoresSafeArea())
+    // The keyboard may cover the last pages. Squeezing the list would move them all.
+    .ignoresSafeArea(.keyboard)
+  }
+
+  private func pageList(full: Bool, tight: Bool = false) -> some View {
+    VStack(alignment: .leading, spacing: tight ? 0 : 4) {
+      ForEach(Page.allCases) { item in
+        if item == .worth || item == .shared {
+          if full {
+            Text(item == .worth ? "Planning" : "Together")
+              .font(.subheadline.weight(.medium)).foregroundStyle(Color.subtle)
+              .padding(.leading, 14).padding(.top, tight ? 8 : 17).padding(.bottom, tight ? 2 : 6)
+          } else {
+            Divider().padding(.vertical, 6)
+          }
+        }
+        Button {
+          page = item
+        } label: {
+          HStack(spacing: 12) {
+            Image(systemName: item.icon).frame(width: 22)
+              .font(.system(size: full ? 16 : 20, weight: .medium))
+            if full {
+              Text(item.rawValue).lineLimit(1).minimumScaleFactor(0.8)
+              Spacer(minLength: 0)
+            }
+          }
+          .font(.body.weight(current == item ? .semibold : .regular))
+          .foregroundStyle(current == item ? Color.paper : Color.primary)
+          .padding(.horizontal, full ? 12 : 0)
+          #if os(iOS)
+            .frame(maxWidth: .infinity, minHeight: tight ? 44 : 45)
+          #else
+            // Every page fits beside the shortest window.
+            .frame(maxWidth: .infinity, minHeight: full ? 37 : 32)
+          #endif
+          .background(
+            current == item ? Color.inkAccent : .clear, in: RoundedRectangle(cornerRadius: 11)
+          )
+          .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(item.rawValue).accessibilityLabel(item.rawValue)
+          .accessibilityAddTraits(current == item ? .isSelected : [])
+          .keyboardShortcut(
+            KeyEquivalent(Character(String((Page.allCases.firstIndex(of: item)! + 1) % 10))),
+            modifiers: item == .retire ? [.shift, .command] : .command)
+      }
+    }
   }
 
   var leaveSampleLabel: String {
@@ -478,8 +508,10 @@ struct Workspace: View {
       HStack {
         Text("More").font(.editorial(35))
         Spacer()
-        settingsButton.frame(minHeight: 44)
-      }
+        Button { showSettings = true } label: {
+          Label("Settings", systemImage: "gearshape").tappable()
+        }
+      }.clearsWindowButtons()
       ForEach(Page.allCases.filter { !tabs.contains($0) }) { item in
         Button {
           page = item
@@ -511,10 +543,10 @@ struct Workspace: View {
   }
 
   func scrolling(_ item: Page) -> some View {
-    ScrollViewReader { proxy in scroller(item, proxy) }
+    ScrollViewReader { proxy in pageScroll(item).environment(\.scroller, proxy) }
   }
 
-  private func scroller(_ item: Page, _ proxy: ScrollViewProxy) -> some View {
+  private func pageScroll(_ item: Page) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: compact ? 16 : 22) {
         if type.isAccessibilitySize { topBar(item) }
@@ -522,7 +554,7 @@ struct Workspace: View {
         case .today: today
         case .plan: plans
         case .shared: tabsPage
-        case .bank: activity(toSearch: { proxy.scrollTo("search", anchor: .top) })
+        case .bank: activity
         case .cash: EmptyView()
         case .worth: worthPage
         case .goals: goalsPage
@@ -566,12 +598,18 @@ struct Workspace: View {
   func topBar(_ item: Page) -> some View {
     HStack(spacing: 12) {
       if phone && !tabs.contains(item) {
-        Button("Back", systemImage: "chevron.left") { showMore = true }.labelStyle(.iconOnly)
+        Button { showMore = true } label: {
+          Label("Back", systemImage: "chevron.left")
+            #if os(iOS)
+              // With the button's own padding, this is 44 points across.
+              .frame(minWidth: 20, minHeight: 30)
+            #endif
+        }.labelStyle(.iconOnly)
       }
       VStack(alignment: .leading, spacing: 2) {
         Text(item.rawValue).font(.editorial(phone ? 34 : 38)).tracking(-0.9)
           // The back button leaves less room. A slightly smaller title beats a second line.
-          .lineLimit(phone && type <= .large ? 1 : 2).minimumScaleFactor(0.68)
+          .lineLimit(phone && type <= .large ? 1 : 2).minimumScaleFactor(phone ? 0.5 : 0.68)
           .accessibilityAddTraits(.isHeader)
         if item == .today {
           Text(
@@ -581,22 +619,24 @@ struct Workspace: View {
           )
           .font(.callout).foregroundStyle(Color.subtle)
         }
-      }
-      Spacer(minLength: 0)
+      }.frame(maxWidth: phone ? .infinity : nil, alignment: .leading)
+      if !phone { Spacer(minLength: 0) }
       if phone {
-        Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
-          .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent).frame(
-            minWidth: 44, minHeight: 44
-          ).font(.title2)
-        Menu("Add", systemImage: "plus.circle.fill") {
+        Button { edit = .receipt(nil) } label: {
+          Label("Receipt", systemImage: "doc.viewfinder")
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent).font(.title2)
+        Menu {
           addActions
           Divider()
           Button(updateTitle, systemImage: "arrow.clockwise") { sync() }
           Divider()
           settingsButton
-        }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent).font(
-          .largeTitle
-        ).frame(minWidth: 44, minHeight: 44)
+        } label: {
+          Label("Add", systemImage: "plus.circle.fill")
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+        }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent)
+          .font(.largeTitle)
       } else {
         if item.everyday {
           Button(updateTitle, systemImage: "arrow.triangle.2.circlepath") { sync() }
@@ -615,6 +655,7 @@ struct Workspace: View {
     }
     .labelStyle(AdaptiveLabels(iconOnly: width < 830 && !phone))
     .buttonStyle(.bordered).controlSize(phone ? .regular : .large)
+    .clearsWindowButtons()
   }
 
   @ViewBuilder var addActions: some View {

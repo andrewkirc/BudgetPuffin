@@ -6,10 +6,10 @@ extension Workspace {
     connection.refresh(plan: $p, notice: $note, automatic: automatic)
   }
 
-  func activity(toSearch: @escaping () -> Void) -> some View {
+  var activity: some View {
     ActivityJournal(
       plan: $p, bank: $bank, notice: $note, connection: connection, query: $activitySearch,
-      refresh: sync, add: newPurchase, delete: deletePurchase, toSearch: toSearch
+      refresh: sync, add: newPurchase, delete: deletePurchase
     ) {
       // A purchase opens in the same form from every page.
       if case .charge(let charge) = $0 { openCharge(charge.id) } else { edit = $0 }
@@ -34,7 +34,6 @@ private struct ActivityJournal: View {
   let refresh: () -> Void
   let add: () -> Void
   let delete: (Charge) -> Void
-  let toSearch: () -> Void
   let open: (Editor) -> Void
   @Environment(\.compactCanvas) private var compact
   @Environment(\.dynamicTypeSize) private var type
@@ -240,6 +239,7 @@ private struct ActivityJournal: View {
         if !type.isAccessibilitySize { Spacer() }
         Button("Add purchase", systemImage: "plus") { add() }.buttonStyle(.bordered)
       }
+      let entries = entries
       let checking = plan.checkingRows(matching: query)
       if !plan.charges.isEmpty || !plan.feed.checkingTransactions.isEmpty || !query.isEmpty {
         HStack(spacing: 8) {
@@ -254,11 +254,8 @@ private struct ActivityJournal: View {
               .frame(minWidth: 44, minHeight: 44)
           }
         }.padding(.horizontal, 12).frame(minHeight: 44)
-          .background(Color.panel, in: RoundedRectangle(cornerRadius: 12)).id("search")
-          #if os(iOS)
-            // The keyboard would cover everything found.
-            .onChange(of: searching) { _, searching in if searching { toSearch() } }
-          #endif
+          .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
+          .staysInView(whileTyping: searching, anchor: .top)
         Picker("Paid with", selection: $filter) {
           Text("All purchases").tag(Card?.none)
           ForEach(plan.usedSources) { Text(plan.shortCardName($0)).tag(Optional($0)) }
@@ -606,7 +603,7 @@ private struct ConnectionSheet: View {
       }
       Divider()
       HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Spacer()
         if bank.connection != .linked || bank.expired != nil {
           Button(bank.connection == .preview ? "Connect demo" : "Reconnect") {
@@ -788,7 +785,7 @@ struct ChargeForm: View {
             .fixedSize(horizontal: false, vertical: true)
         }
         HStack {
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
           Spacer()
           Button(hold && !charge.pending ? "Save as final" : "Save") {
             if duplicate != nil { saveDuplicate = true } else { save() }
@@ -902,12 +899,11 @@ struct ChargeForm: View {
           Chip(title: model.shortCardName(card), selected: charge.card == card) { charge.card = card }
         }
         if !allCards && model.cards.count > cards.count {
-          Button("More (\(model.cards.count - cards.count))", systemImage: "ellipsis") {
-            allCards = true
-          }.buttonStyle(.borderless).frame(minHeight: 44)
+          Button { allCards = true } label: {
+            Label("More (\(model.cards.count - cards.count))", systemImage: "ellipsis").tappable()
+          }.buttonStyle(.borderless)
         } else if !model.isDemo {
           CardNameButton(plan: $model) { charge.card = $0 }.buttonStyle(.borderless)
-            .frame(minHeight: 44)
         }
       }
     }
@@ -1045,8 +1041,7 @@ struct ChargeForm: View {
     let name =
       charge.amount < 0
       ? (charge.reversalOf == nil ? "Remove credit" : "Undo refund") : "Delete purchase"
-    return Button(name, role: .destructive) { removing = true }
-      .frame(minHeight: 44)
+    return Button(role: .destructive) { removing = true } label: { Text(name).tappable() }
       .confirmationDialog("\(name)?", isPresented: $removing, titleVisibility: .visible) {
         Button(name, role: .destructive) {
           guard current == original else { return }

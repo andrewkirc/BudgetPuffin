@@ -101,7 +101,7 @@ struct LedgerEditor: View {
       }
       if exists {
         Divider()
-        Button("Delete event…", role: .destructive) { deleting = true }.frame(minHeight: 44)
+        Button(role: .destructive) { deleting = true } label: { Text("Delete event…").tappable() }
           .confirmationDialog(
             "Delete \(l.name)?", isPresented: $deleting, titleVisibility: .visible
           ) {

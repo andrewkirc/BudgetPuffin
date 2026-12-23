@@ -355,11 +355,13 @@ struct ChoiceRow<Value: Hashable>: View {
   @Binding var selection: Value
   var fills = false
   @Environment(\.dynamicTypeSize) private var type
+  // Room for a choice such as Day by day, which grows with the text.
+  @ScaledMetric(relativeTo: .callout) private var words = 84
 
   var body: some View {
     if type.isAccessibilitySize {
       // Wrap instead of shortening the words. The look-ahead choices are short.
-      let least: CGFloat = choices.allSatisfy { $0.title.count < 4 } ? 88 : 136
+      let least = choices.allSatisfy { $0.title.count < 4 } ? 88 : max(136, words)
       LazyVGrid(columns: [GridItem(.adaptive(minimum: least), spacing: 8)], spacing: 8) {
         choice(wide: true, padding: 8)
       }
