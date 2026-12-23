@@ -144,6 +144,19 @@ import Foundation
     p.feed.mapping = ["a": .checking]
     precondition(p.earlierDates(pay).isEmpty)
 
+    // The last day of a shorter month still counts, and later ones stay on the 31st.
+    var custom = Plan.personal(on: day(3, 10))
+    custom.monthly = false
+    custom.periodStart = day(2, 15)
+    custom.end = day(3, 14)
+    let monthEnd = Rule(
+      name: "Pay", amount: 100_000, start: day(3, 31), frequency: .monthly, until: custom.limit)
+    precondition(custom.earlierDates(monthEnd) == [day(2, 28)])
+    custom.addSchedule(CashSchedule(rule: monthEnd), countingEarlier: true)
+    precondition(
+      custom.schedules[0].dates(through: day(5, 31))
+        == [day(2, 28), day(3, 31), day(4, 30), day(5, 31)])
+
     // Pay that arrived after the balance was entered does move it.
     var stale = budget()
     stale.checkingDate = day(12, 10)

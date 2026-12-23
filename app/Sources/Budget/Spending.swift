@@ -463,9 +463,6 @@ struct RuleForm: View {
             "Last date", selection: $rule.until,
             in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)
         }
-        if cash && !existing {
-          EarlierPayments(p: model, rule: rule, income: income, counts: $countsEarlier)
-        }
         Toggle("Include", isOn: $rule.active)
       } footer: {
         Text(
