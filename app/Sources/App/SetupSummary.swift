@@ -53,7 +53,7 @@ struct SetupSummary: View {
       Button(step.title) {
         dismiss()
         go(step.page)
-      }.buttonStyle(.bordered).controlSize(.large)
+      }.buttonStyle(.secondary).controlSize(.large)
     }.folio()
   }
 }

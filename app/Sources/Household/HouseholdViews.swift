@@ -82,7 +82,7 @@ struct HouseholdEditor: View {
               Divider()
             }
             Button("Add someone", systemImage: "person.badge.plus") { addPerson() }.buttonStyle(
-              .bordered)
+              .secondary)
             if !valid {
               Text("Give each person a different name.").foregroundStyle(Color.coral)
             }
@@ -116,9 +116,8 @@ struct HouseholdEditor: View {
         }.padding(.horizontal, 20).padding(.bottom, 20)
       }
       Divider()
-      HStack {
+      ButtonRow(.edges) {
         Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
-        Spacer()
         Button("Save") {
           if !model.isDemo {
             for member in model.members where !trimmed.contains(member) {
@@ -183,10 +182,10 @@ struct SplitChoice: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(split.title(members)).font(.headline).foregroundStyle(Color.inkAccent)
-      HStack {
+      ToolRow {
         Button("Mine") { split = .personal }
         Button("Everyone") { split = Split(people: Set(members.map(\.id))) }
-        Menu("People") {
+        MenuButton("People") {
           Section("Assign to one person") {
             ForEach(members) { person in
               Button(person.name) { split = Split(people: [person.id]) }
@@ -204,8 +203,8 @@ struct SplitChoice: View {
               }.disabled(split.people == [person.id])
             }
           }
-        }.fixedSize()
-      }.buttonStyle(.bordered)
+        }
+      }.buttonStyle(.secondary)
       if split.people.contains(0) && split.people.count > 1 {
         Toggle(
           "Set each person’s percentage",
@@ -274,14 +273,13 @@ struct SplitForm: View {
             Button("Stop splitting this card", role: .destructive) {
               model.cardSplits[card] = nil
               dismiss()
-            }.buttonStyle(.bordered)
+            }.buttonStyle(.secondary)
           }
         }.padding(20)
       }
       Divider()
-      HStack {
+      ButtonRow(.edges) {
         Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
-        Spacer()
         Button("Save split") {
           model.cardSplits[card] = split
           dismiss()

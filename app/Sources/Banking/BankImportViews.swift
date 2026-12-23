@@ -30,7 +30,7 @@ struct BankPanel: View {
         Text("Last refresh \(date.formatted(date: .abbreviated, time: .shortened))")
           .font(.callout).foregroundStyle(Color.subtle)
       }
-      HStack {
+      ButtonRow {
         if connection.busy {
           ProgressView().controlSize(.small)
           Text("Updating…")
@@ -38,7 +38,7 @@ struct BankPanel: View {
           Button("Refresh", systemImage: "arrow.clockwise") {
             connection.refresh(plan: $plan, notice: $notice)
           }.buttonStyle(.primary)
-          Button("Manage accounts") { open(.bridge) }.buttonStyle(.bordered)
+          Button("Manage accounts") { open(.bridge) }.buttonStyle(.secondary)
         } else {
           Button(
             feed.needsToken ? "Manage access" : feed.linked ? "Choose accounts" : "Connect accounts"
@@ -49,9 +49,9 @@ struct BankPanel: View {
       }
       Button(reading ? "Reading file…" : "Import Apple Card CSV", systemImage: "doc.badge.plus") {
         filePicker = true
-      }.disabled(reading || connection.busy).font(.callout).buttonStyle(.borderless)
+      }.disabled(reading || connection.busy).font(.callout).buttonStyle(.quiet)
       Button("Card payments", systemImage: "creditcard") { open(.cardPayments()) }
-        .font(.callout).buttonStyle(.borderless)
+        .font(.callout).buttonStyle(.quiet)
     }
     .fileImporter(isPresented: $filePicker, allowedContentTypes: [.commaSeparatedText, .plainText])
     { result in
@@ -108,7 +108,7 @@ private struct BankStatementPreview: View {
       )
       .font(.callout)
       HStack {
-        Picker("Import to", selection: $card) {
+        NamePicker("Import to", selection: $card, shows: card.map(plan.cardName) ?? "Choose a card") {
           Text("Choose a card").tag(Card?.none)
           ForEach(plan.cards) { id in Text(plan.cardName(id)).tag(Optional(id)) }
         }
@@ -133,9 +133,8 @@ private struct BankStatementPreview: View {
           }
         }
       }
-      HStack {
+      ButtonRow(.edges) {
         Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
-        Spacer()
         Button("Import \(rows.count)") {
           guard let card else { return }
           var next = plan
@@ -186,7 +185,7 @@ struct BankReviewList: View {
         }
       }
       if reviews.count > Self.few && !showsAll {
-        Button("Show all \(reviews.count)") { showsAll = true }.buttonStyle(.borderless)
+        Button("Show all \(reviews.count)") { showsAll = true }.buttonStyle(.quiet)
       }
     }.folio()
   }
@@ -209,10 +208,8 @@ private struct BankReview: View {
           + (row.pending ? " · Not final yet" : "")
       ).font(.callout).foregroundStyle(Color.subtle)
       Text(question.why).fixedSize(horizontal: false, vertical: true)
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 10) { answers(question) }
-        VStack(alignment: .leading, spacing: 8) { answers(question) }
-      }
+      // Every answer in the list keeps the same shape, whatever its words.
+      ToolRow { answers(question) }
       if let reason { Text(reason).foregroundStyle(Color.coral) }
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -220,14 +217,14 @@ private struct BankReview: View {
   @ViewBuilder private func answers(_ question: BankQuestion) -> some View {
     let main = Button(question.main.button) { resolve(question.main) }
       .accessibilityLabel("\(question.main.button), \(record.transaction.title)")
-    if alone { main.buttonStyle(.primary) } else { main.buttonStyle(.bordered) }
+    if alone { main.buttonStyle(.primary) } else { main.buttonStyle(.secondary) }
     Menu {
       ForEach(question.others) { choice in Button(choice.title) { resolve(choice) } }
       Divider()
       Button("Skip this entry") { resolve(.init(id: -1, title: "", decision: .ignore)) }
     } label: {
-      Text("Something else").frame(minHeight: 30)
-    }.fixedSize().accessibilityLabel("Something else for \(record.transaction.title)")
+      Text("Something else").buttonWords().frame(minHeight: 30)
+    }.accessibilityLabel("Something else for \(record.transaction.title)")
   }
 
   private func resolve(_ choice: BankQuestion.Choice) {

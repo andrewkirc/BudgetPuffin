@@ -244,14 +244,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           .font(.callout).foregroundStyle(Color.subtle)
           .fixedSize(horizontal: false, vertical: true)
       }
-      if type.isAccessibilitySize {
-        VStack(alignment: .leading, spacing: 8) { adjustments }
-      } else if phone {
-        Wrap { adjustments }
-      } else {
-        ScrollView(.horizontal) { HStack(spacing: 8) { adjustments } }
-          .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-      }
+      adjustments
       if let available = plan.feed.checkingAvailable, !plan.isDemo {
         Toggle(
           "Start from your bank’s available balance, \(available.usd)", isOn: $plan.useAvailable
@@ -261,13 +254,16 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   }
 
   private var adjustments: some View {
-    Group {
+    ToolRow {
       if !plan.isDemo {
         Button(
           register.monthly == 0
-            ? "Add everyday spending" : "Everyday \(register.monthly.wholeUSD) a month",
+            ? "Add spending" : "Everyday \(register.monthly.wholeUSD)",
           systemImage: "cart"
         ) { sheet = .spending }
+          .accessibilityLabel(
+            register.monthly == 0
+              ? "Add everyday spending" : "Everyday spending, \(register.monthly.wholeUSD) a month")
         Button("Keep \(register.keep.wholeUSD)", systemImage: "umbrella") { edit = .budget }
           .accessibilityLabel("Always keep \(register.keep.wholeUSD) in checking")
       }
@@ -278,8 +274,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       } else {
         Button("Card payments", systemImage: "creditcard") { edit = .cardPayments() }
       }
-    }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color.inkAccent)
-      .controlSize(phone ? .large : .regular)
+    }.buttonStyle(.secondary).buttonBorderShape(.capsule).tint(Color.inkAccent)
   }
 
   private var start: some View {
@@ -288,15 +283,15 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       message:
         "Add what’s in checking, then your next paycheck and bills. Your ledger fills in day by day."
     ) {
-      VStack(spacing: 10) {
-        Button("Add your checking balance") { edit = .budget }.buttonStyle(.primary)
+      ButtonRow {
+        Button("Add checking balance") { edit = .budget }.buttonStyle(.primary)
         Button("Add income or a bill") {
           edit = .schedule(
             CashSchedule(
               rule: Rule(
                 name: "", amount: 0, start: plan.today.plus(1), frequency: .monthly,
                 until: plan.limit)))
-        }.buttonStyle(.bordered)
+        }.buttonStyle(.secondary)
       }
     }
   }
@@ -474,7 +469,7 @@ private struct DayReadout: View {
         caption(day, balance)
         Spacer(minLength: 0)
         Button("Show in list", systemImage: "arrow.down.to.line") { show(day) }
-          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.bordered)
+          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.secondary)
         Button("Clear", systemImage: "xmark.circle.fill") { pick.kept = nil }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
           .frame(minWidth: phone ? 44 : 28, minHeight: phone ? 44 : 28).contentShape(Rectangle())
@@ -556,13 +551,7 @@ struct CoverButtons: View {
         Text("See it with money from savings. Nothing really moves.")
           .font(.callout).foregroundStyle(Color.subtle)
           .fixedSize(horizontal: false, vertical: true)
-        ViewThatFits(in: .horizontal) {
-          HStack(spacing: 10) { buttons }
-          VStack(alignment: .leading, spacing: 8) { buttons }
-        }.buttonStyle(.bordered).tint(Color.inkAccent).monospacedDigit()
-          #if os(iOS)
-            .controlSize(.large)
-          #endif
+        ToolRow { buttons }.buttonStyle(.secondary).tint(Color.inkAccent).monospacedDigit()
       }
     }
   }
@@ -570,7 +559,7 @@ struct CoverButtons: View {
   @ViewBuilder private var buttons: some View {
     if let first = register.coverFirst {
       Button(
-        "Try \(first.amount.usd), through \(first.month.formatted(.dateTime.month(.wide)))",
+        "Try \(first.amount.usd) through \(first.month.formatted(.dateTime.month(.abbreviated)))",
         systemImage: "wand.and.stars"
       ) { cover(first.amount) }
     }
@@ -606,7 +595,7 @@ struct ForecastCard<Title: View>: View {
           Label("What-if: \(buffer.usd) from savings", systemImage: "wand.and.stars")
             .foregroundStyle(Color.sea)
           Spacer()
-          Button("Undo") { withAnimation(animation) { buffer = 0 } }.buttonStyle(.bordered)
+          Button("Undo") { withAnimation(animation) { buffer = 0 } }.buttonStyle(.secondary)
             .accessibilityLabel("Undo what-if")
         }.font(.callout.weight(.medium))
       }

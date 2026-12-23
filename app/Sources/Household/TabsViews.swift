@@ -38,11 +38,13 @@ extension Workspace {
           "Add a partner, family member or roommate. BudgetPuffin keeps track of who paid and who owes whom."
       ) {
         VStack(spacing: 12) {
-          Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
-            .buttonStyle(.primary)
-          Button("Split an expense") { splitExpense() }.buttonStyle(.bordered)
+          ButtonRow {
+            Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
+              .buttonStyle(.primary)
+            Button("Split an expense") { splitExpense() }.buttonStyle(.secondary)
+          }
           Button { newEvent() } label: { Text("Start a trip or event").tappable() }
-            .buttonStyle(.borderless)
+            .buttonStyle(.quiet)
         }
       }.part(.first)
       if !p.isDemo || !p.isSolo { tabSetup.part(.rest) }
@@ -54,7 +56,7 @@ extension Workspace {
         }
         if people.isEmpty {
           Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
-            .buttonStyle(.bordered).controlSize(.large)
+            .buttonStyle(.secondary).controlSize(.large)
         }
       } side: {
         eventCards(book)
@@ -93,22 +95,10 @@ extension Workspace {
         pair(27)
         pair(21)
       }.frame(maxWidth: .infinity, alignment: .leading)
-      // Stacked on a phone, the two buttons share one width.
-      let buttons =
-        compact
-        ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-      buttons {
-        Button {
-          splitExpense()
-        } label: {
-          Label("Split an expense", systemImage: "plus").frame(maxWidth: stacked ? .infinity : nil)
-        }.buttonStyle(.primary)
-        Button {
-          edit = .person
-        } label: {
-          Label("Add someone", systemImage: "person.badge.plus")
-            .frame(maxWidth: stacked ? .infinity : nil)
-        }.buttonStyle(.bordered)
+      ButtonRow {
+        Button("Split an expense", systemImage: "plus") { splitExpense() }.buttonStyle(.primary)
+        Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
+          .buttonStyle(.secondary)
       }.controlSize(.large).fixedSize(horizontal: !stacked, vertical: false)
     }.folio()
   }
@@ -126,11 +116,7 @@ extension Workspace {
   // The balance and Settle up fit side by side until the text gets large.
   private func personCard(_ person: TabPerson, _ book: TabBook) -> some View {
     let balance = book.balance(person)
-    let layout =
-      type.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
-    return layout {
+    return SideAction(leaving: 170) {
       Button {
         tabFocus = .person(person.id)
       } label: {
@@ -152,6 +138,7 @@ extension Workspace {
         }.frame(minHeight: 48).contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityElement(children: .combine)
         .accessibilityHint("Shows your history with \(person.name)")
+    } action: {
       if balance != 0 {
         Button("Settle up") { edit = .settlement(person, nil, nil) }
           .buttonStyle(.primary).controlSize(.large)
@@ -172,10 +159,11 @@ extension Workspace {
 
   @ViewBuilder private func eventCards(_ book: TabBook) -> some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack {
+      HeadingRow {
         Text("Events").font(.editorial(compact ? 22 : 25)).accessibilityAddTraits(.isHeader)
-        Spacer()
-        Button("New event", systemImage: "plus") { newEvent() }.buttonStyle(.bordered)
+      } action: {
+        Button("New event", systemImage: "plus") { newEvent() }.buttonStyle(.secondary)
+          .help("New event")
       }
       if ledgers.isEmpty {
         hint("Keep the costs of a trip, a wedding or a shared project in one place, with a budget.")

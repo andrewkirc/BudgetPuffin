@@ -172,7 +172,7 @@ struct ExpenseForm: View {
           .fixedSize(horizontal: false, vertical: true)
       } else {
         Text("Paid by").font(.headline)
-        FlowLayout {
+        Wrap {
           ForEach(roster) { person in
             Chip(title: person.name, person: person, selected: draft.payer == person.id) {
               draft.payer = person.id
@@ -187,13 +187,13 @@ struct ExpenseForm: View {
         row {
           Text("From")
           if !type.isAccessibilitySize { Spacer() }
-          Picker("Paid from", selection: $draft.card) {
+          NamePicker("Paid from", selection: $draft.card, shows: plan.shortCardName(draft.card)) {
             Text("Checking").tag(Card.checking)
             Text("Cash").tag(Card.cash)
             Section("Cards") {
               ForEach(plan.cards) { Text(plan.shortCardName($0)).tag($0) }
             }
-          }.labelsHidden().lineLimit(1)
+          }.labelsHidden()
         }
         .onChange(of: draft.card) { _, card in
           if !dueEdited { draft.due = ExpenseDraft.usualDue(plan, card: card, date: draft.date) }
@@ -213,7 +213,7 @@ struct ExpenseForm: View {
     let theirName = others.count == 1 ? others[0].name : "They"
     return VStack(alignment: .leading, spacing: 14) {
       Text("Split with").font(.headline)
-      FlowLayout {
+      Wrap {
         ForEach(roster) { person in
           Chip(
             title: person.name, person: person, selected: draft.people.contains(person.id)
@@ -230,7 +230,7 @@ struct ExpenseForm: View {
       }
       if naming || roster.count == 1 { newPerson(roster) }
       if roster.count > 1 {
-        FlowLayout {
+        Wrap {
           Chip(title: "Split equally", selected: draft.quick == .equal) {
             draft.splitEqually()
             if draft.people == [draft.you], let first = roster.dropFirst().first {
@@ -277,7 +277,7 @@ struct ExpenseForm: View {
           #if os(iOS)
             .textInputAutocapitalization(.words).submitLabel(.done)
           #endif
-        Button("Add") { addPerson(name, known) }.buttonStyle(.bordered).disabled(name.isEmpty)
+        Button("Add") { addPerson(name, known) }.buttonStyle(.secondary).disabled(name.isEmpty)
       }
       if let known {
         Text("You already know \(known.name), so this adds the same person.").font(.callout)
@@ -394,7 +394,10 @@ struct ExpenseForm: View {
         let events = ledgers.filter { book.you(in: $0) != nil }
         if !events.isEmpty {
           LabeledContent("Event") {
-            Picker("Event", selection: $draft.event) {
+            NamePicker(
+              "Event", selection: $draft.event,
+              shows: events.first { $0.id == draft.event }?.name ?? "None"
+            ) {
               Text("None").tag(UUID?.none)
               ForEach(events) { Text($0.name).tag(Optional($0.id)) }
             }.labelsHidden()
@@ -462,13 +465,12 @@ struct ExpenseForm: View {
             .fixedSize(horizontal: false, vertical: true)
           if let charge = twin.charge {
             Button("Split that one instead") { use(ExpenseDraft(plan, splitting: charge)) }
-              .buttonStyle(.bordered)
+              .buttonStyle(.secondary)
           }
         }
       }
-      HStack {
+      ButtonRow(.edges) {
         Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
-        Spacer()
         Button("Save", action: save).buttonStyle(.primary)
           .keyboardShortcut(.defaultAction).disabled(problem != nil)
       }.controlSize(.large)

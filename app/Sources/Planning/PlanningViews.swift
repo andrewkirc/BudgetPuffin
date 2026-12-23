@@ -131,7 +131,7 @@ struct EditFooter: View {
   @Environment(\.dismiss) var dismiss
   @State var confirm = false
   var body: some View {
-    HStack {
+    ButtonRow(exists ? .edges : .trailing) {
       if exists {
         // iPad shows the question and explanation only when both are asked for.
         Button(role: .destructive) { confirm = true } label: { Text("\(action)…").tappable() }
@@ -143,8 +143,9 @@ struct EditFooter: View {
           } message: {
             Text(explanation)
           }
+          // In a stack, Save and Cancel come before it.
+          .layoutPriority(-1)
       }
-      Spacer()
       Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
       Button("Save") {
         save()
@@ -210,8 +211,11 @@ struct DebtEditor: View {
         TextField("Account name", text: $d.name)
         if people.count > 1 {
           LabeledContent("Owner") {
-            Picker("Owner", selection: $d.owner) { ForEach(people) { Text($0.name).tag($0.id) } }
-              .labelsHidden().pickerStyle(.menu)
+            NamePicker(
+              "Owner", selection: $d.owner, shows: people.first { $0.id == d.owner }?.name ?? ""
+            ) {
+              ForEach(people) { Text($0.name).tag($0.id) }
+            }.labelsHidden()
           }
         }
         if fromBank {
@@ -219,7 +223,7 @@ struct DebtEditor: View {
           if let note = bankNote(d, plan.feed, from: plan.feed.origin(of: d.bankAccount)) {
             small(note)
           }
-          Button("Stop updating from the bank") { d.stopBankUpdates() }.buttonStyle(.borderless)
+          Button("Stop updating from the bank") { d.stopBankUpdates() }.buttonStyle(.quiet)
         } else {
           Input("Outstanding ($)", $d.amount)
           if let note = bankNote(d, plan.feed) { small(note) }
@@ -238,7 +242,7 @@ struct DebtEditor: View {
           f.makeHomeLoan(d.id)
           notice = "Moved to Mortgage."
           dismiss()
-        }.buttonStyle(.borderless)
+        }.buttonStyle(.quiet)
       }
     }
   }
@@ -260,12 +264,15 @@ struct LoanPayment: View {
     let bill = bills.first { $0.id == debt.bill }
     if !bills.isEmpty {
       LabeledContent("Paid by") {
-        Picker("Paid by", selection: Binding(get: { bill?.id }, set: choose)) {
+        NamePicker(
+          "Paid by", selection: Binding(get: { bill?.id }, set: choose),
+          shows: bill?.rule.name ?? "An amount I enter"
+        ) {
           Text("An amount I enter").tag(nil as UUID?)
           ForEach(bills) {
             Text("\($0.rule.name) · \((-$0.rule.monthlyAmount).usd)").tag(Optional($0.id))
           }
-        }.labelsHidden().pickerStyle(.menu)
+        }.labelsHidden()
       }
     }
     if bill != nil {
@@ -333,17 +340,20 @@ extension Workspace {
   // A picker with one person in it is only noise.
   // Without a title it is only the picker, for pages whose name already says it.
   func scope(_ title: String? = nil) -> some View {
-    HStack {
+    // Very large text puts the name on a line of its own, where it fits.
+    let large = type.isAccessibilitySize
+    let line = large ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+    return line {
       if let title {
         Text(title).font(compact ? .headline : .editorial(21)).accessibilityAddTraits(.isHeader)
       }
-      Spacer()
+      if !large { Spacer() }
       if !p.isSolo {
-        Picker("View", selection: $owner) {
+        NamePicker("View", selection: $owner, shows: owner.map(person) ?? "Everyone") {
           Text("Everyone").tag(nil as Int?)
           ForEach(p.members) { Text($0.name).tag(Optional($0.id)) }
-        }.pickerStyle(.menu).labelsHidden()
-          .frame(maxWidth: compact ? 155 : 220, alignment: .trailing)
+        }.labelsHidden()
+          .frame(maxWidth: large ? nil : compact ? 155 : 220, alignment: .trailing)
       }
     }
   }
@@ -406,7 +416,7 @@ extension Workspace {
           }
         }
       } label: {
-        Text("Include a card that carries a balance").tappable().multilineTextAlignment(.leading)
+        Text("Include a card balance").tappable().multilineTextAlignment(.leading)
       }
       // On one line, very large text would push the page past both edges of a phone.
       .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true).closeTargetGap()
@@ -564,8 +574,11 @@ extension Workspace {
             + " without income."
         ) {
           if owner ?? 0 == 0 && monthly > 0 {
-            Button("Use my recurring bills · \(monthly.wholeUSD) a month") { useBills(monthly) }
-              .buttonStyle(.primary)
+            Button {
+              useBills(monthly)
+            } label: {
+              ShortName("Use my bills · \(monthly.wholeUSD)")
+            }.buttonStyle(.primary)
           }
         }
       } else {
@@ -626,8 +639,11 @@ extension Workspace {
           Input("Monthly essentials ($)", b.bills)
           if m.id == 0 && monthly > 0 {
             if b.wrappedValue.bills != monthly && safety.bills > 0 {
-              Button("Use my recurring bills · \(monthly.wholeUSD)") { useBills(monthly) }
-                .buttonStyle(.borderless)
+              Button {
+                useBills(monthly)
+              } label: {
+                ShortName("Use my bills · \(monthly.wholeUSD)")
+              }.buttonStyle(.quiet)
             }
             mortgageChoice
             billList(bills)
@@ -808,11 +824,12 @@ extension Workspace {
           WealthPair {
             Input("Share for \(person(0)) (%)", $finances.ownership, 0, 0...100)
             LabeledContent("Other \(100 - finances.ownership)%") {
-              Picker(
-                "Co-owner", selection: Binding(get: { partner }, set: { finances.coOwner = $0 })
+              NamePicker(
+                "Co-owner", selection: Binding(get: { partner }, set: { finances.coOwner = $0 }),
+                shows: person(partner)
               ) {
                 ForEach(p.members.filter { $0.id != 0 }) { Text($0.name).tag($0.id) }
-              }.labelsHidden().pickerStyle(.menu)
+              }.labelsHidden()
             }
           }
         }
@@ -952,8 +969,10 @@ extension Workspace {
               edit = .account(Account(name: "", owner: owner ?? 0, kind: .retirement))
             }.buttonStyle(.primary)
             if scope == .retirement && otherInvestments > 0 {
-              Button("Use my other investments · \(otherInvestments.wholeUSD)") {
+              Button {
                 change("Other investments included.") { finances.otherInvestments = true }
+              } label: {
+                ShortName("Use my investments · \(otherInvestments.wholeUSD)")
               }
             }
           }

@@ -501,7 +501,7 @@ struct ScheduleEditor: View {
         : "The \(kept) already counted stay in your totals."
     let effect = [leaves, stays].compactMap { $0 }
     return Section {
-      Button("Remove \(schedule.rule.name)", role: .destructive) { confirming = true }
+      Button("Remove this \(income ? "income" : "bill")", role: .destructive) { confirming = true }
         .confirmationDialog(
           "Remove \(schedule.rule.name)?", isPresented: $confirming, titleVisibility: .visible
         ) {
@@ -644,11 +644,15 @@ struct OccurrenceEditor: View {
         finish("\(item.name) skipped on \(item.date.brief).")
       }
       if let edit = schedule.edit(on: original), edit.date != nil || edit.amount != nil {
-        Button("Put back to \(abs(schedule.rule.amount).usd) on \(schedule.usualDate(original).brief)",
-          systemImage: "arrow.uturn.backward"
-        ) {
+        Button {
           model.restoreOccurrence(id, on: original)
           finish("\(item.name) put back.")
+        } label: {
+          LabeledContent {
+            Text("\(abs(schedule.rule.amount).usd) on \(schedule.usualDate(original).brief)")
+          } label: {
+            Label("Put it back", systemImage: "arrow.uturn.backward")
+          }
         }
       }
     } footer: {
