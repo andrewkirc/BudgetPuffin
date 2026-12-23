@@ -529,9 +529,10 @@ extension BudgetBook {
             ?? target.schedule.rule.amount
           guard amount < 0 else { continue }
           if let old { transfers.remove(at: old) }
-          // Made before this balance was entered, so it's in there already.
+          // Made before either balance was entered, so nothing moves now.
           if entry == nil, let made = plan.cashHistory.last(where: { $0.id == key })?.date,
             made < finances.lastEntered(target.account.id)
+              || (!feed.checkingLinked && made < plan.checkingDate)
           {
             transfers.append(SavingsTransfer(id: key, account: target.account.id, amount: 0))
             continue

@@ -14,6 +14,7 @@ import Foundation
     chartLines()
     transfers()
     earlierTransfers()
+    endingASeries()
     matchedTransfers()
     postedTransfers()
     linkedDestination()
@@ -429,6 +430,27 @@ import Foundation
     after(&older) { $0.plan.undoCash(moved) }
     precondition(older.plan.currentChecking == 200_000)
     precondition(older.finances.accounts[0].balance == 100_000)
+  }
+
+  // Pausing or removing a series writes down what was already paid. That moves nothing.
+  static func endingASeries() {
+    for change in 0..<2 {
+      var book = start(day(1, 5))
+      after(&book) { $0.finances.accounts = [fund(.cash, 100_000)] }
+      after(&book) {
+        $0.plan.schedules = [
+          schedule(40_000, from: day(1, 8), into: $0.finances.accounts[0].id)
+        ]
+      }
+      after(&book) { $0.plan.advance(to: day(1, 12)) }
+      after(&book) { $0.plan.setChecking(160_000, on: day(1, 12)) }
+      let worth = book.finances.summary(book.plan, owner: nil).worth
+      let id = book.plan.schedules[0].id
+      after(&book) { change == 0 ? $0.plan.setActive(id, false) : $0.plan.removeSchedule(id) }
+      precondition(book.plan.currentChecking == 160_000, "\(change)")
+      precondition(book.finances.accounts[0].balance == 100_000, "\(change)")
+      precondition(book.finances.summary(book.plan, owner: nil).worth == worth, "\(change)")
+    }
   }
 
   // Clearing a transfer moves the money instead of losing it.
