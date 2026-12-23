@@ -84,23 +84,48 @@ extension AutomaticBudget {
       suggested: suggested, monthly: monthly, laterFrom: from)
   }
 
-  // This period's everyday spending plus what is still available, as a monthly
-  // amount. Planned purchases repeat on their own, and spending on a card whose
-  // payment you schedule yourself already leaves checking through that bill.
+  // What a normal month leaves for everyday spending. In an ordinary month that's
+  // what you've spent plus what's still available. A bonus, a skipped bill or a
+  // third paycheck shouldn't repeat every month, so work from what does repeat.
   private static func usualSpending(_ plan: Plan, _ budget: AutomaticBudget) -> Int {
+    let start = cal.startOfDay(for: plan.periodStart)
+    let last = cal.startOfDay(for: plan.end)
+    func monthly(_ rule: Rule) -> Int {
+      // Leave out what ends with this period or starts more than a month after it.
+      guard rule.active, rule.amount != Int.min, rule.until > last, rule.start <= last.plus(31)
+      else { return 0 }
+      let days: Int
+      switch rule.frequency {
+      case .once: return 0
+      case .monthly: return rule.amount
+      case .weekly: days = 7
+      case .biweekly: days = 14
+      case .five: days = 35
+      }
+      return rule.amount * 1461 / (48 * days)  // An average month has 1461 / 48 days.
+    }
+    let leftover =
+      plan.schedules.reduce(0) { $0 + monthly($1.rule) } - plan.rules.reduce(0) { $0 + monthly($1) }
+
+    // Planned purchases repeat on their own. Spending on a card whose payment you
+    // schedule yourself already leaves checking through that bill.
     let planned = Set(plan.charges.filter { $0.match != nil }.map(\.id))
     let elsewhere = plan.periodCharges.filter {
       planned.contains($0.id) || $0.reversalOf.map(planned.contains) == true
         || plan.manualSchedules.contains($0.card)
     }.reduce(0) { $0 + $1.mine }
-    let amount = max(0, budget.spending - elsewhere) + max(0, budget.available)
-    let start = cal.startOfDay(for: plan.periodStart)
-    let last = cal.startOfDay(for: plan.end)
-    let month = cal.dateInterval(of: .month, for: start)!
-    if start == month.start && last.plus(1) == month.end { return roundMulDiv(amount, 1, 100) * 100 }
-    // An average month has 1461 / 48 days.
-    let days = max(1, daysBetween(start, last) + 1)
-    return roundMulDiv(amount, 1461, 48 * days * 100) * 100
+    let spent = max(0, budget.spending - elsewhere)
+    func scaled(_ amount: Int) -> Int {
+      let month = cal.dateInterval(of: .month, for: start)!
+      if start == month.start && last.plus(1) == month.end { return amount }
+      return roundMulDiv(amount, 1461, 48 * max(1, daysBetween(start, last) + 1))
+    }
+    let normal = max(leftover, scaled(spent))
+    // Checking can't always support the full amount. Then go by what it can.
+    let current = last >= cal.startOfDay(for: plan.today)
+    let limited = current && budget.available < max(0, budget.remaining)
+    let amount = limited ? min(normal, scaled(spent + max(0, budget.available))) : normal
+    return roundMulDiv(max(0, amount), 1, 100) * 100
   }
 
   private static func rows(

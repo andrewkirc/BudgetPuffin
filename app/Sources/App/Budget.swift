@@ -158,7 +158,6 @@ struct Workspace: View {
   @State var bank = BankDemo()
   @State var cashMode = 0
   @State var planMode = 0
-  @State var activeDay: Date?
   @State var showMore = false
   @Environment(\.compactCanvas) var compact
   @Environment(\.dynamicTypeSize) var type
@@ -217,10 +216,7 @@ struct Workspace: View {
       finances.reconcile(ids)
       if let owner, !ids.contains(owner) { self.owner = nil }
     }
-    .onChange(of: page) { _, _ in
-      showMore = false
-      activeDay = nil
-    }
+    .onChange(of: page) { _, _ in showMore = false }
     .onChange(of: edit?.id) { _, id in
       if id != nil {
         if beforeEdit == nil, edit?.canUndo == true {
@@ -457,7 +453,12 @@ struct Workspace: View {
     }.buttonStyle(.plain)
   }
 
-  func detail(_ item: Page) -> some View {
+  // The ledger pins its own figures and scrolls to any date.
+  @ViewBuilder func detail(_ item: Page) -> some View {
+    if item == .cash { ledger.id(item) } else { scrolling(item) }
+  }
+
+  func scrolling(_ item: Page) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: compact ? 16 : 22) {
         if type.isAccessibilitySize { topBar(item) }
@@ -466,7 +467,7 @@ struct Workspace: View {
         case .plan: plans
         case .shared: shared
         case .bank: activity
-        case .cash: cash
+        case .cash: EmptyView()
         case .worth: worthPage
         case .goals: goalsPage
         case .debt: debtPage
@@ -621,7 +622,6 @@ struct Workspace: View {
             page = .today
             focusLow = false
             showMore = false
-            activeDay = nil
             planMode = 0
             cashMode = 0
             edit = nil

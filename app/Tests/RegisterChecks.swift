@@ -190,29 +190,63 @@ import Foundation
     p.laterSpending = 0
     precondition(!check(p, "later zero").ahead.contains { $0.source == .rate })
 
-    // A shorter period scales to a month. A finished one starts the estimate today.
-    var short = plan()
-    short.monthly = false
-    short.periodStart = day(1, 4)
-    short.end = day(1, 23)
-    let left = short.automaticBudget!.available
-    let scaled = Register(short).suggested
-    precondition(left > 0 && abs(scaled - left * 1461 / (48 * 20)) <= 100 && scaled % 100 == 0)
-    short.today = day(2, 3)
-    precondition(check(short, "period over").laterFrom == day(2, 3))
+    // A normal month decides, so nothing unusual repeats. Skip a bill, add a bonus or
+    // a one-off cost, buy something planned, or set up before the first paycheck.
+    var unusual = [plan(), plan(), plan(), plan(), plan()]
+    unusual[0].skipped = [unusual[0].schedules[1].key(day(1, 20))]
+    unusual[1].schedules.append(
+      CashSchedule(rule: Rule(name: "Bonus", amount: 200_000, start: day(1, 8))))
+    unusual[2].schedules.append(
+      CashSchedule(rule: Rule(name: "Tires", amount: -60_000, start: day(1, 8))))
+    unusual[3].rules = [Rule(name: "Haircut", amount: 4_000, start: day(1, 4), until: horizon)]
+    let key = unusual[3].bookings[0].key
+    unusual[3].record(
+      unusual[3].newCharge(on: .checking, name: "Haircut", amount: 4_000, match: key))
+    precondition(unusual[3].automaticBudget!.spending == 4_000)
+    for i in unusual[4].schedules.indices { unusual[4].schedules[i].rule.start = day(2, 3) }
+    precondition(unusual[4].automaticBudget!.available == 0)
+    for (index, p) in unusual.enumerated() {
+      precondition(check(p, "unusual \(index)").suggested == 150_000, "Unusual month \(index)")
+    }
+    // Biweekly pay lands three times in some months. Count the average.
+    var biweekly = plan()
+    biweekly.schedules[0].rule = Rule(
+      name: "Pay", amount: 140_000, start: day(1, 1), frequency: .biweekly, until: biweekly.limit)
+    precondition(biweekly.automaticBudget!.income == 420_000)
+    precondition(abs(Register(biweekly).suggested - (140_000 * 1461 / 672 - 150_000)) <= 100)
+    // A repeating planned purchase has its own rows.
+    var repeats = plan()
+    repeats.rules = [
+      Rule(name: "Gifts", amount: 5_000, start: day(1, 9), frequency: .monthly, until: repeats.limit)
+    ]
+    precondition(Register(repeats).suggested == 145_000)
 
-    // A planned purchase repeats by itself. A card you schedule yourself is paid
-    // through its own bill. Neither belongs in the everyday estimate.
-    var matched = plan()
-    matched.rules = [Rule(name: "Haircut", amount: 4_000, start: day(1, 4), until: matched.limit)]
-    let key = matched.bookings[0].key
-    matched.record(matched.newCharge(on: .checking, name: "Haircut", amount: 4_000, match: key))
-    precondition(matched.automaticBudget!.spending == 4_000)
-    precondition(Register(matched).suggested == matched.automaticBudget!.available)
+    // When checking can't support all of it, go by what it can.
+    var tight = plan()
+    tight.checking = 160_000
+    tight.schedules[1].rule.start = day(1, 12)
+    tight.schedules.append(
+      CashSchedule(rule: Rule(name: "Tax", amount: -149_000, start: day(2, 2))))
+    let limited = tight.automaticBudget!
+    precondition(limited.available < limited.remaining)
+    precondition(abs(Register(tight).suggested - limited.available) <= 50)
+
+    // Once a period is over, the estimate starts today.
+    var over = plan()
+    over.monthly = false
+    over.end = day(1, 30)
+    over.record(over.newCharge(on: .checking, name: "Market", amount: 60_000))
+    over.today = day(2, 3)
+    let finished = check(over, "period over")
+    precondition(finished.laterFrom == day(2, 3) && finished.suggested == 150_000)
+
+    // A card you schedule yourself is paid through its own bill.
     var own = plan()
     own.manualSchedules = [.primary]
-    own.record(own.newCharge(on: .primary, name: "Shoes", amount: 6_000))
-    precondition(Register(own).suggested == own.automaticBudget!.available)
+    own.record(own.newCharge(on: .primary, name: "Sofa", amount: 190_000))
+    precondition(Register(own).suggested == 150_000)
+    own.manualSchedules = []
+    precondition(Register(own).suggested == 190_000)
 
     // One estimated card payment. Later spending already leaves checking day by day.
     var card = plan()
@@ -544,8 +578,9 @@ import Foundation
     precondition(r.hiddenPast == 3 && r.months()[0].entries.first?.name == "Café 3")
     precondition(r.months(earlier: true)[0].rows.prefix(2).map(\.id) == ["opening", "cleared-0"])
     precondition(names(.all, "cafe").count == 6, "Search looks at all of the past")
-    precondition(names(.all, "$12.53") == ["Café 3"] && names(.all, "1,500").allSatisfy { $0 == "Rent" })
-    precondition(!names(.all, "1500").isEmpty && names(.all, "nothing").isEmpty)
+    precondition(names(.all, "$12.53") == ["Café 3"] && names(.all, "nothing").isEmpty)
+    precondition(Set(names(.all, "1,500")) == ["Rent", "Everyday spending"])
+    precondition(names(.all, "1500") == names(.all, "$1,500.00"))
     precondition(Set(names(.income)) == ["Pay"] && Set(names(.spending)) == ["Everyday spending"])
     precondition(names(.bills).contains("Rent") && !names(.bills).contains("Pay"))
   }

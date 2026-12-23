@@ -130,6 +130,12 @@ struct Register {
     return lower == 0 ? nil : closes[lower - 1].balance
   }
 
+  // A date a year away needs its year.
+  func name(_ date: Date) -> String {
+    let months = abs(cal.dateComponents([.month], from: today, to: date).month ?? 0)
+    return months < 11 ? date.brief : date.formatted(.dateTime.month(.abbreviated).day().year())
+  }
+
   // Money to add today so no day through `date` closes below what you keep.
   func cover(through date: Date) -> Int {
     let lowest = closes.filter { $0.date >= today && $0.date <= date }.map(\.balance).min()
@@ -196,6 +202,7 @@ extension Register {
           LedgerEntry(
             id: "holds", date: today, name: "Bank holds", amount: flow.amount - current,
             state: .expected, kind: .spending, note: "Your bank’s available balance leaves these out"))
+      case .savings: add("savings", .expected, .transfer, .transfer, note: "Included in the sample")
       case .transfer:
         add(
           "what-if", .simulated, .transfer, .transfer, as: "From savings",
@@ -560,8 +567,8 @@ extension Register {
     func shown(_ row: LedgerEntry) -> Bool { filter.includes(row) && Self.matches(row, text) }
     let whole = earlier || !everything
     var lines = [(date: Date, row: Row)]()
-    if everything && (earlier || past.count <= Self.recent) { lines.append((start, .opening)) }
-    lines += (whole ? past.filter(shown) : Array(past.suffix(Self.recent)))
+    if everything && (earlier || hiddenPast == 0) { lines.append((start, .opening)) }
+    lines += (whole ? past.filter(shown) : Array(past.suffix(past.count - hiddenPast)))
       .map { ($0.date, .entry($0)) }
     lines.append((today, .today))
     lines += ahead.filter(shown).map { ($0.date, .entry($0)) }
@@ -580,7 +587,8 @@ extension Register {
     }
     return months
   }
-  var hiddenPast: Int { max(0, past.count - Self.recent) }
+  // Not worth a button for one or two.
+  var hiddenPast: Int { past.count > Self.recent + 2 ? past.count - Self.recent : 0 }
 
   // The row to show for a day: its last entry, or the closest one before it.
   func row(for date: Date, in months: [Month]) -> String? {

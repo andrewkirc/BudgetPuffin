@@ -93,7 +93,7 @@ struct Flow: Identifiable {
 }
 // Where a row comes from, so the ledger can explain it and open the right place.
 enum FlowOrigin: Equatable {
-  case other, opening, transfer, pending, cards
+  case other, opening, savings, transfer, pending, cards
   // Dates here are the ones on the schedule. A late bill is counted today.
   case schedule(UUID, Date)
   case overdue(UUID, Date)
@@ -286,7 +286,7 @@ struct Plan: Codable {
       }
     }
     add(snapshot, "Opening checking", checking, done: true, .opening)
-    if transfer { add(snapshot, "From savings", BudgetSeed.savingsTransfer) }
+    if transfer { add(snapshot, "From savings", BudgetSeed.savingsTransfer, .savings) }
     if buffer > 0 { add(snapshot, "Extra transfer from savings", buffer, .transfer) }
     if received && includeOpening {
       add(snapshot, "Household · received", BudgetSeed.december, done: true, .share(1))
