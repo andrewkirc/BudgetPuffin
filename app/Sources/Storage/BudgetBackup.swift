@@ -275,6 +275,7 @@ extension BudgetBackup {
         && d.bankUpdated.map(date) != false
         && d.bankAccount.map { (1...2048).contains($0.utf8.count) } != false
         && (d.bankPayment ?? 0) >= 0 && amount.contains(d.bankPayment ?? 0)
+        && (d.otherBills ?? []).count <= 10_000
     }
     let rates = -2000...2000
     return (1...60).contains(f.years) && (1...60).contains(f.eventYear)

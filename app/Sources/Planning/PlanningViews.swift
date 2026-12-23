@@ -616,6 +616,7 @@ extension Workspace {
               Button("Use my recurring bills · \(monthly.wholeUSD)") { useBills(monthly) }
                 .buttonStyle(.borderless)
             }
+            mortgageChoice
             billList(bills)
           }
           WealthPair {
@@ -646,14 +647,43 @@ extension Workspace {
     }
   }
 
+  // The mortgage isn't counted while one of the bills could already be it.
+  @ViewBuilder private var mortgageChoice: some View {
+    let payment = finances.monthlyPayment(.home)
+    if case .unsure(let bills) = finances.mortgageBill(p), payment > 0,
+      finances.home.loan.amount > 0
+    {
+      hint(
+        "Your mortgage, \(payment.usd) a month, isn’t counted yet. One of your bills may already pay it."
+      )
+      Menu("Choose the bill") {
+        ForEach(bills) { bill in
+          Button("\(bill.rule.name) · \((-bill.rule.monthlyAmount).usd)") {
+            change("\(bill.rule.name) pays your mortgage.") { finances.home.loan.bill = bill.id }
+          }
+        }
+        Divider()
+        Button("None of these. Count it too") {
+          change("Your mortgage counts too.") {
+            finances.home.loan.otherBills = (finances.home.loan.otherBills ?? []).union(
+              bills.map(\.id))
+          }
+        }
+      }.fixedSize()
+    }
+  }
+
   // Exactly what the recurring bills figure counts, so a missing one is easy to spot.
-  private func billList(_ bills: [(name: String, cents: Int)]) -> some View {
+  private func billList(_ bills: [Essential]) -> some View {
     let missing = finances.loansWithoutPayment
     let home = missing.contains("your mortgage")
     let place = !home ? "Debt payoff" : missing.count == 1 ? "Mortgage" : "Mortgage or Debt payoff"
     return DisclosureGroup {
       VStack(alignment: .leading, spacing: 8) {
-        ForEach(bills.indices, id: \.self) { i in line(bills[i].name, bills[i].cents.usd) }
+        ForEach(bills.indices, id: \.self) { i in
+          line(bills[i].name, bills[i].cents.usd)
+          if let note = bills[i].note { hint(note) }
+        }
         if !missing.isEmpty {
           hint(
             "The payment on \(ListFormatter.localizedString(byJoining: missing)) isn’t known yet. If it isn’t listed, add it on \(place)."
@@ -827,32 +857,45 @@ extension Workspace {
     }.folio()
   }
 
-  // Where the balance comes from, and a way out if the bank's loan isn't for this home.
+  // Where the balance comes from, what pays it, and a way out if the bank's loan isn't for
+  // this home.
   @ViewBuilder private func homeBank(_ h: Home) -> some View {
     if let note = bankNote(h.loan, p.feed, from: p.feed.origin(of: h.loan.bankAccount)) {
       hint(note)
-      if h.loan.amount > 0 {
-        LoanPayment(debt: $finances.home.loan, bills: p.loanBills)
-        hint(
-          h.loan.payment == 0 && h.ready
-            ? "Until you add it, Emergency fund uses \(h.payment.usd), your principal and interest."
-            : "Emergency fund uses this. It can include taxes and insurance.")
-      }
-      if p.feed.supplies(h.loan) {
-        Menu("Change this loan") {
-          Button("Stop updating from the bank") {
-            change("Your mortgage stops updating from the bank.") {
-              finances.home.loan.stopBankUpdates()
-            }
+    }
+    if h.loan.amount > 0 {
+      LoanPayment(debt: $finances.home.loan, bills: p.loanBills)
+      hint(paymentNote(h))
+    }
+    if p.feed.supplies(h.loan) {
+      Menu("Change this loan") {
+        Button("Stop updating from the bank") {
+          change("Your mortgage stops updating from the bank.") {
+            finances.home.loan.stopBankUpdates()
           }
-          Button("Not for this home. Move it to Debt payoff") {
-            let bank = p.feed.accounts.first { $0.id == h.loan.bankAccount }
-            change("Moved to Debt payoff.") {
-              finances.moveHomeLoan(named: bank?.title ?? "Loan")
-            }
+        }
+        Button("Not for this home. Move it to Debt payoff") {
+          let bank = p.feed.accounts.first { $0.id == h.loan.bankAccount }
+          change("Moved to Debt payoff.") {
+            finances.moveHomeLoan(named: bank?.title ?? "Loan")
           }
-        }.fixedSize()
-      }
+        }
+      }.fixedSize()
+    }
+  }
+
+  // How Emergency fund counts the payment.
+  private func paymentNote(_ h: Home) -> String {
+    switch finances.mortgageBill(p) {
+    case .paid: "One of your bills pays this, so Emergency fund counts it once."
+    case .unsure where h.loan.payment > 0 || h.ready:
+      "One of your bills may already pay this. Choose it here or on Emergency fund."
+    default:
+      h.loan.payment > 0
+        ? "Emergency fund uses this. It can include taxes and insurance."
+        : h.ready
+          ? "Until you add it, Emergency fund uses \(h.payment.usd), your principal and interest."
+          : "Emergency fund uses this once you add it."
     }
   }
 
