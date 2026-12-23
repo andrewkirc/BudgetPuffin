@@ -434,6 +434,13 @@ extension BudgetBook {
         return row
       }
       guard row.amount != 0 else { return row }
+      // While the bank supplies checking, its amount is the one that left.
+      if feed.checkingLinked, let entry, entry.amount < 0,
+        row.amount != -entry.amount
+      {
+        add(-entry.amount - row.amount, to: row.account)
+        row.amount = -entry.amount
+      }
       if !undone.contains(row.id) {
         // Correcting a one-time payment that's already paid changes what left checking.
         if row.transaction == nil, let made = plan.cashHistory.last(where: { $0.id == row.id }) {
@@ -497,6 +504,12 @@ extension BudgetBook {
         }
         for key in cleared.sorted() {
           let old = transfers.firstIndex { $0.id == key }
+          // The bank already took this one, so marking it cleared can't take it again.
+          if !feed.checkingLinked, let old, transfers[old].returned != true,
+            transfers[old].amount != 0, transfers[old].transaction != nil
+          {
+            plan.cashHistory.removeAll { $0.id == key }
+          }
           guard let target = target(key), old.map({ transfers[$0].returned == true }) != false
           else { continue }
           let entry =
