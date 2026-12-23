@@ -255,10 +255,11 @@ extension AutomaticBudget {
     }
 
     // A purchase paid from checking stands in for the bank's entry, so bills and
-    // other matches can't claim it. Hold the amount until the bank reports it.
+    // other matches can't claim it. Hold the amount until the bank reports it. Once you
+    // disconnect, the hold has already left the balance.
     for purchase in plan.charges where purchase.card == .checking && purchase.amount > 0 {
       if let row = plan.bankEntry(for: purchase), consumedTxIDs.insert(row.id).inserted {
-        if row.pending && !useAvailableBalance {
+        if row.pending && !useAvailableBalance && plan.feed.checkingLinked {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + purchase.name, amount: row.amount, schedule: nil))

@@ -176,6 +176,34 @@ import Foundation
     precondition(p.currentChecking == 40_000 && waiting(p).isEmpty)
     precondition(p.automaticBudget == held, "Disconnecting never changes what you can spend")
 
+    // Only a hold so far: it leaves the balance once and never waits for a bank that's gone.
+    for bought in [day(1, 4), day(1, 2)] {
+      var h = plan()
+      link(&h, balance: 50_000)
+      var coffee = h.newCharge(on: .checking, name: "Coffee", amount: 1_200)
+      coffee.purchaseDate = bought
+      h.record(coffee)
+      debit(&h, "p", "SQ *COFFEE", 1_200, bought, pending: true)
+      precondition(h.charges[0].bankEntry == "p" && h.flows.contains { $0.amount == -1_200 })
+      let before = h.automaticBudget!
+      var linked = h
+      h.unlinkBank()
+      precondition(h.currentChecking == 48_800 && h.automaticBudget == before)
+      h.advance(to: h.today.plus(5))
+      precondition(h.currentChecking == 48_800 && !h.flows.contains { $0.amount == -1_200 })
+      // Connected again, the bank's balance and its hold are back.
+      h = linked
+      h.unlinkBank()
+      link(&h, balance: 50_000)
+      precondition(h.currentChecking == 50_000 && h.flows.contains { $0.amount == -1_200 })
+      debit(&h, "p", "SQ *COFFEE", 1_200, bought)
+      precondition(h.automaticBudget!.spending == 1_200)
+      // A refunded one is even already.
+      precondition(linked.refund(linked.charges[0].id))
+      linked.unlinkBank()
+      precondition(linked.currentChecking == 50_000)
+    }
+
     // Already at the bank: the balance holds, and later edits still count once.
     var q = plan()
     link(&q, balance: 200_000)
