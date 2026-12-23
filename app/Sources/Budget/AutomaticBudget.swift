@@ -92,7 +92,7 @@ extension AutomaticBudget {
             origin: .planned(rule.id, booking.key)))
       }
     }
-    let (suggested, fromPlan) = usualSpending(plan, result.budget)
+    let (suggested, fromPlan) = usualSpending(plan, result.budget, refunded: result.refunded)
     let monthly = max(0, plan.laterSpending ?? suggested)
     let from = max(result.today, cal.startOfDay(for: plan.end).plus(1))
     // Spread each month's amount by day. A whole month adds up to the exact cent.
@@ -131,9 +131,9 @@ extension AutomaticBudget {
   // When repeating income leaves money after bills and planned purchases, it's that
   // amount and never more. Otherwise it's the pace of this period's spending. A bonus,
   // a skipped bill or a third paycheck happens once, so it doesn't change every month.
-  private static func usualSpending(_ plan: Plan, _ budget: AutomaticBudget)
-    -> (amount: Int, fromPlan: Bool)
-  {
+  private static func usualSpending(
+    _ plan: Plan, _ budget: AutomaticBudget, refunded: Set<UUID>
+  ) -> (amount: Int, fromPlan: Bool) {
     let start = cal.startOfDay(for: plan.periodStart)
     let last = cal.startOfDay(for: plan.end)
     func monthly(_ rule: Rule) -> Int {
@@ -157,9 +157,11 @@ extension AutomaticBudget {
     // Planned purchases repeat on their own. Spending on a card whose payment you
     // schedule yourself already leaves checking through that bill, and cash never does.
     let planned = Set(plan.charges.filter { $0.match != nil }.map(\.id))
+    // What the bank refunded is already out of the total.
     let elsewhere = plan.periodCharges.filter {
-      planned.contains($0.id) || $0.reversalOf.map(planned.contains) == true
-        || plan.manualSchedules.contains($0.card) || $0.card == .cash
+      !refunded.contains($0.id)
+        && (planned.contains($0.id) || $0.reversalOf.map(planned.contains) == true
+          || plan.manualSchedules.contains($0.card) || $0.card == .cash)
     }.reduce(0) { $0 + $1.mine }
     var pace = max(0, budget.spending - elsewhere)
     let month = cal.dateInterval(of: .month, for: start)!
@@ -276,6 +278,7 @@ extension AutomaticBudget {
     let overdue: [Booking]
     let settledKeys: Set<String>  // Payments accounted for, by you or by the bank.
     let settled: [SettledCash]
+    let refunded: Set<UUID>  // Purchases the bank gave back.
     let paid: [UUID: String]  // The bank's entry for a payment you recorded.
     let moved: Set<String>  // Both sides of a finished transfer between checking accounts.
     let entries: [CheckingEntry]
@@ -895,15 +898,14 @@ extension AutomaticBudget {
       {
         consumedTxIDs.insert(debit.tx.id)
         consumedTxIDs.insert(credit.tx.id)
-      } else if let purchase = plan.charges.compactMap({ charge -> (id: UUID, day: Date)? in
+      } else if let purchase = plan.periodCharges.compactMap({ charge -> (id: UUID, day: Date)? in
         // The debit can already belong to a purchase entered here. The refund cancels
-        // that purchase, unless someone recorded the refund too.
+        // one that counts in this period, unless someone recorded the refund too.
         guard !refunded.contains(charge.id), let row = plan.bankEntry(for: charge),
           !row.pending, row.amount == -credit.tx.amount, !plan.hasRefund(charge)
         else { return nil }
         let day = cal.startOfDay(for: row.date)
-        guard day >= periodStart, day <= credit.day,
-          matchesRawName(credit.name, CheckingName(row.name))
+        guard day <= credit.day, matchesRawName(credit.name, CheckingName(row.name))
         else { return nil }
         return (charge.id, day)
       }).max(by: { $0.day < $1.day }) {
@@ -1123,6 +1125,7 @@ extension AutomaticBudget {
       overdue: overdue.sorted { $0.date < $1.date },
       settledKeys: settledKeys,
       settled: settled,
+      refunded: refunded,
       paid: paid,
       moved: Set(
         transferPairs.filter { !$0.out.pending && !$0.in.pending }

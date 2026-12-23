@@ -278,6 +278,21 @@ import Foundation
     own.schedules.removeFirst()
     let pace = check(own, "no income")
     precondition(pace.suggested == 190_000 && !pace.fromPlan && Register(plan()).fromPlan)
+    // A planned purchase the bank refunded was never part of that pace.
+    var back = plan(on: day(1, 10))
+    back.schedules.removeFirst()
+    bank(&back, [("a", 400_000)], since: day(1, 1))
+    back.receiveTransactions(
+      [row("p", day(1, 8), "Whole Foods", -20_000), row("m", day(1, 9), "Market", -30_000)],
+      for: .checking)
+    var food = back.newCharge(on: .checking, name: "Groceries", amount: 20_000)
+    food.purchaseDate = day(1, 8)
+    food.bankEntry = "p"
+    food.match = "planned"
+    back.charges = [food]
+    precondition(back.automaticBudget!.spending == 50_000 && Register(back).suggested == 30_000)
+    back.receiveTransactions([row("b", day(1, 10), "Whole Foods", 20_000)], for: .checking)
+    precondition(back.automaticBudget!.spending == 30_000 && Register(back).suggested == 30_000)
     own.manualSchedules = [.primary]
     precondition(Register(own).suggested == 0)
     // $500 in a week is $2,174 a month.
