@@ -16,6 +16,9 @@ struct AutomaticBudget: Equatable {
   let average: Int
   let limitingDate: Date?
   let lowestBalance: Int
+  // Today's amount before today's purchases, and what those purchases came to.
+  let todayLimit: Int
+  let spentToday: Int
 }
 
 extension AutomaticBudget {
@@ -759,6 +762,7 @@ extension AutomaticBudget {
     }
 
     let finalPass: PassResult
+    var todayBefore: Int?
     if spentToday > 0 && activeDays.first == today {
       // Compute what today's plan looked like before today's discretionary purchases.
       var beforeBase = base
@@ -781,6 +785,7 @@ extension AutomaticBudget {
         timeline: timeline, base: beforeBase, activeDays: activeDays,
         weightBasisDays: activeDays, remaining: remaining + spentToday,
         minimumChecking: floor, weekendPercent: weekendPercent, today: today)
+      todayBefore = beforePass.today
 
       if spentToday <= beforePass.today {
         var adjusted = beforePass.allocations
@@ -841,7 +846,9 @@ extension AutomaticBudget {
       weekend: finalPass.weekend,
       average: finalPass.average,
       limitingDate: finalPass.limitingDate,
-      lowestBalance: finalPass.lowestBalance)
+      lowestBalance: finalPass.lowestBalance,
+      todayLimit: todayBefore ?? finalPass.today,
+      spentToday: spentToday)
 
     return Projection(
       budget: budget,

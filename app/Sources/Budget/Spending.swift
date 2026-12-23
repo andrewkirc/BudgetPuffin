@@ -6,11 +6,11 @@ extension Workspace {
     let estimate = p.automaticBudget
     if twoColumns {
       HStack(alignment: .top, spacing: 22) {
-        allowance(estimate)
+        allowance(estimate, brief: true)
         planSummary(estimate).frame(width: sideWidth)
       }
     } else {
-      allowance(estimate)
+      allowance(estimate, brief: true)
       planSummary(estimate)
     }
     VStack(alignment: .leading, spacing: 10) {
@@ -20,7 +20,7 @@ extension Workspace {
       )
       .font(.callout).foregroundStyle(Color.subtle)
       line(
-        "Your card purchases today",
+        "Your purchases today",
         p.charges.filter { $0.purchaseDate == p.today }.reduce(0) { $0 + $1.mine }.usd)
     }
     let suggestions = p.suggestions
@@ -28,7 +28,9 @@ extension Workspace {
       VStack(alignment: .leading, spacing: 12) {
         Text("Repeat a recent purchase?").font(.editorial(23))
         Text(
-          "Based on your most recent share and purchase dates. A single purchase defaults to monthly."
+          p.isSolo
+            ? "Based on your recent purchases. A single purchase repeats monthly."
+            : "Based on your most recent share and purchase dates. A single purchase repeats monthly."
         ).foregroundStyle(Color.subtle)
         ForEach(suggestions) { r in
           HStack {
@@ -43,9 +45,9 @@ extension Workspace {
       }.folio()
     }
     VStack(alignment: .leading, spacing: 16) {
-      heading("Planned expenses", "Add expense") { newRule() }
+      heading("Planned purchases", "Add") { newRule() }
       Picker("Display", selection: $planMode) {
-        Text("Rules").tag(0)
+        Text("Repeats").tag(0)
         Text("By date").tag(1)
       }.pickerStyle(.segmented).labelsHidden()
       let bookings = p.bookings
@@ -85,10 +87,10 @@ extension Workspace {
             }
           }
         }
-        if bookings.isEmpty { Text("No expenses reserved for this period.") }
+        if bookings.isEmpty { Text("Nothing planned for this period.") }
       }
       Divider()
-      line("Reserved", p.planned.usd, true)
+      line("Planned", p.planned.usd, true)
     }.folio()
   }
 
@@ -307,6 +309,7 @@ struct BudgetForm: View {
     if !model.feed.checkingLinked {
       copy.checking = balance
       copy.checkingDate = opening
+      if !model.isDemo { copy.balanceEntered = true }
     }
     copy.periodStart = period
     copy.allowanceStart = max(first, period)
@@ -346,17 +349,17 @@ struct BudgetForm: View {
         if model.feed.checkingLinked {
           LabeledContent("SimpleFIN checking", value: model.checking.usd)
         } else {
-          MoneyField("Opening checking", text: $checking, allowsNegative: true)
+          MoneyField("Balance in checking", text: $checking, allowsNegative: true)
           if !model.isDemo {
             DatePicker(
-              "Opening date", selection: $opening, in: ...model.today, displayedComponents: .date)
+              "Balance as of", selection: $opening, in: ...model.today, displayedComponents: .date)
             Text(
-              "Enter the balance before that day’s activity. Cleared bills, payments and receipts from that date count once."
+              "Use the balance before that day’s activity. Bills, payments and purchases you record from that date count once."
             ).font(.callout)
           }
         }
       } header: {
-        Text("Opening balances")
+        Text("Checking")
       }
       if ready {
         Section {
@@ -381,7 +384,7 @@ struct BudgetForm: View {
           )
           .disabled(monthly)
           DatePicker(
-            "Share allowance from", selection: $first, in: model.today...max(model.today, end),
+            "Spread spending from", selection: $first, in: model.today...max(model.today, end),
             displayedComponents: .date)
           Toggle(
             "Include today",

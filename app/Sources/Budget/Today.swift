@@ -23,6 +23,16 @@ extension Workspace {
         }.foregroundStyle(Color.coral)
       }
     }
+    if p.isBlank {
+      setupCard.frame(maxWidth: 560)
+      if !p.charges.isEmpty { activityPreview.frame(maxWidth: 560) }
+    } else {
+      if !p.isDemo && !(p.hasBalance && p.hasPay) { setupCard }
+      estimateCards(estimate)
+    }
+  }
+
+  @ViewBuilder private func estimateCards(_ estimate: AutomaticBudget?) -> some View {
     if twoColumns {
       HStack(alignment: .top, spacing: 22) {
         VStack(alignment: .leading, spacing: 22) {
@@ -31,25 +41,30 @@ extension Workspace {
           activityPreview
         }
         VStack(alignment: .leading, spacing: 22) {
-          planSummary(estimate)
           nextBills
-          sharedPreview
+          planSummary(estimate)
+          if !p.isSolo { sharedPreview }
         }.frame(width: sideWidth)
       }
     } else {
       allowance(estimate)
-      if compact && !p.isDemo { planSummary(estimate) }
+      if compact && !p.isDemo {
+        nextBills
+        planSummary(estimate)
+      }
       forecast
       if compact {
         activityPreview
-        if p.isDemo { planSummary(estimate) }
-        nextBills
-        sharedPreview
+        if p.isDemo {
+          planSummary(estimate)
+          nextBills
+        }
+        if !p.isSolo { sharedPreview }
       } else {
         HStack(alignment: .top, spacing: 20) {
           VStack(spacing: 20) {
             planSummary(estimate)
-            sharedPreview
+            if !p.isSolo { sharedPreview }
           }
           VStack(spacing: 20) {
             nextBills
@@ -60,14 +75,46 @@ extension Workspace {
     }
   }
 
-  func allowance(_ estimate: AutomaticBudget?) -> some View {
-    Allowance(p: p, estimate: estimate, small: compact, open: { edit = .budget })
+  var setupCard: some View {
+    SetupCard(
+      p: p,
+      saveBalance: { cents in
+        change("Checking balance saved.") {
+          var plan = p
+          plan.checking = cents
+          plan.checkingDate = plan.today
+          plan.balanceEntered = true
+          p = plan
+        }
+      },
+      savePay: { pay in change("\(pay.rule.name) added.") { p.schedules.append(pay) } },
+      addBill: newSchedule)
+  }
+
+  func open(_ link: EstimateLink) {
+    switch link {
+    case .schedules:
+      cashMode = 1
+      page = .cash
+    case .forecast:
+      cashMode = 0
+      page = .cash
+    case .plan: page = .plan
+    case .activity: page = .bank
+    case .budget: edit = .budget
+    }
+  }
+
+  func allowance(_ estimate: AutomaticBudget?, brief: Bool = false) -> some View {
+    Allowance(
+      p: p, estimate: estimate, small: compact, brief: brief, open: { edit = .budget },
+      go: open)
   }
 
   @ViewBuilder func planSummary(_ estimate: AutomaticBudget?) -> some View {
     if let estimate {
       VStack(alignment: .leading, spacing: 12) {
-        heading("Your estimate", "Adjust") { edit = .budget }
+        heading("This period", "Adjust") { edit = .budget }
         Text("\(p.periodStart.brief) – \(p.end.brief)").font(.callout).foregroundStyle(Color.subtle)
         line("Take-home income", estimate.income.usd, true)
         line("Bills & savings", estimate.bills.usd)
@@ -76,7 +123,7 @@ extension Workspace {
         Divider()
         line("Income left", estimate.remaining.usd, true)
           .foregroundStyle(estimate.remaining < 0 ? Color.coral : Color.primary)
-        line("Checking cushion", p.minimumChecking.usd)
+        line("Always keep in checking", p.minimumChecking.usd)
         HStack(alignment: .firstTextBaseline) {
           Text(estimate.available.usd).font(.editorial(32)).lineLimit(1).minimumScaleFactor(0.6)
             .foregroundStyle(Color.inkAccent)
@@ -89,12 +136,12 @@ extension Workspace {
             )
             .foregroundStyle(Color.coral)
           } else if estimate.income == 0 {
-            Text("No income counts toward this period yet. Check your pay dates in Ledger.")
+            Text("No payday lands in this period yet. Check your pay dates in Ledger.")
           } else if estimate.remaining < 0 {
-            Text("Your spending and commitments exceed this period’s income.")
+            Text("Your bills and spending are more than this period’s income.")
               .foregroundStyle(Color.coral)
           } else if let date = estimate.limitingDate {
-            Text("We reduced the estimate to protect your checking cushion on \(date.brief).")
+            Text("Kept lower so checking doesn’t drop too far on \(date.brief).")
           } else {
             Text("The weekend amount covers Saturday and Sunday together.")
           }
@@ -125,23 +172,28 @@ extension Workspace {
     let available = p.cap - spent - holds - reserve
     let scale = CGFloat(max(1, max(0, spent) + holds + max(0, reserve) + max(0, available)))
     return VStack(alignment: .leading, spacing: twoColumns ? 10 : 13) {
-      jump("Spending plan", .plan)
+      if current == .plan {
+        Text("This period").font(.editorial(23)).accessibilityAddTraits(.isHeader)
+      } else {
+        jump("This period", .plan)
+      }
       HStack(alignment: .firstTextBaseline) {
         Text(available.usd).font(.editorial(32)).lineLimit(1).minimumScaleFactor(0.6)
           .foregroundStyle(available < 0 ? Color.coral : Color.inkAccent)
         Text(available < 0 ? "over budget" : "left").foregroundStyle(Color.subtle)
       }.accessibilityElement(children: .combine)
       GeometryReader { proxy in
-        HStack(spacing: 0) {
-          Color.inkAccent.frame(width: proxy.size.width * CGFloat(max(0, available)) / scale)
-          Color.amber.frame(width: proxy.size.width * CGFloat(max(0, reserve)) / scale)
-          Color.sea.frame(width: proxy.size.width * CGFloat(max(0, holds)) / scale)
+        HStack(spacing: 2) {
+          Color.inkAccent.frame(width: max(0, proxy.size.width - 6) * CGFloat(max(0, available)) / scale)
+          Color.amber.frame(width: max(0, proxy.size.width - 6) * CGFloat(max(0, reserve)) / scale)
+          Color.sea.frame(width: max(0, proxy.size.width - 6) * CGFloat(max(0, holds)) / scale)
           Color.secondary.opacity(0.46)
         }.clipShape(Capsule())
       }.frame(height: 11).accessibilityHidden(true)
-      summaryRow("Posted", spent, .secondary.opacity(0.46))
-      summaryRow("Pending", holds, .sea)
-      summaryRow("Reserved", reserve, .amber)
+      summaryRow("Left", max(0, available), .inkAccent)
+      summaryRow("Planned", reserve, .amber)
+      summaryRow("Not final yet", holds, .sea)
+      summaryRow("Spent", spent, .secondary.opacity(0.46))
       Divider()
       HStack {
         Button("Edit budget") { edit = .budget }.buttonStyle(.plain).foregroundStyle(
@@ -171,41 +223,54 @@ extension Workspace {
     }
   }
   var nextBills: some View {
-    let rows = p.flows.filter {
-      ($0.date > p.today || (!p.isDemo && $0.date == p.today)) && !$0.cleared && !$0.isAllowance
-    }.prefix(compact ? 4 : 5)
+    let rows = p.upcoming(compact ? 4 : 5)
+    let soon = p.billJustAfterPeriod
     return VStack(alignment: .leading, spacing: twoColumns ? 13 : 15) {
       jump("Up next", .cash)
+      if let soon {
+        Label(
+          "\(soon.name) (\((-soon.amount).usd)) is due \(soon.date.brief), just after this period ends. It isn’t in this period’s bills.",
+          systemImage: "calendar.badge.exclamationmark"
+        ).font(.callout).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+      }
       ForEach(rows) { r in
-        HStack(spacing: 12) {
+        let layout =
+          type.isAccessibilitySize
+          ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+          : AnyLayout(HStackLayout(spacing: 12))
+        layout {
           VStack(spacing: 0) {
             Text(r.date.formatted(.dateTime.month(.abbreviated))).font(.caption)
             Text(r.date.formatted(.dateTime.day())).font(.headline)
-          }.frame(width: 38, height: 42).background(
+          }.padding(.horizontal, 4).frame(minWidth: 38, minHeight: 42).background(
             Color.rail, in: RoundedRectangle(cornerRadius: 9))
           Text(r.name).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
-          Spacer(minLength: 0)
-          Text((r.amount > 0 ? "+" : "") + r.amount.usd).fontWeight(.medium).monospacedDigit()
+          if !type.isAccessibilitySize { Spacer(minLength: 0) }
+          Text(r.amount.signedUSD).fontWeight(.medium).monospacedDigit()
             .foregroundStyle(r.amount > 0 ? Color.inkAccent : Color.primary).fixedSize()
-        }.accessibilityElement(children: .combine)
+        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
       }
-      if rows.isEmpty { Text("No more payments in this window.").foregroundStyle(Color.subtle) }
+      if rows.isEmpty {
+        Text("No bills or pay coming up.").foregroundStyle(Color.subtle)
+        Button("Add a bill or income", systemImage: "plus") { newSchedule() }
+          .buttonStyle(.bordered)
+      }
     }.folio()
   }
   var sharedPreview: some View {
     VStack(alignment: .leading, spacing: 12) {
       jump("Tabs", .shared)
-      line("Outstanding", p.tab.usd, true)
+      line(p.tab < 0 ? "You owe" : "Owed to you", abs(p.tab).usd, true)
       if let due = p.receivables.first {
-        line(due.date.brief, due.amount.usd)
+        line("Next due \(due.date.brief)", due.amount.usd)
       }
-      Button(p.isSolo ? "Add a member" : "Manage sharing") { edit = .household }
+      Button("Manage sharing") { edit = .household }
     }.folio()
   }
 
   var activityPreview: some View {
     VStack(alignment: .leading, spacing: 14) {
-      jump("Card activity", .bank)
+      jump("Recent activity", .bank)
       if let c = p.charges.first {
         Button {
           edit = .charge(c)
@@ -213,7 +278,10 @@ extension Workspace {
           VStack(alignment: .leading, spacing: 6) {
             line(c.name, c.amount.usd, true)
             Text(
-              "\(c.pending ? "Pending" : "Posted") · Your share \(c.mine.usd) · Others \(c.owed.usd)"
+              [
+                c.purchaseDate.brief, p.cardName(c.card), c.pending ? "Not final yet" : nil,
+                p.isSolo ? nil : "Your share \(c.mine.usd)",
+              ].compactMap { $0 }.joined(separator: " · ")
             ).font(.callout).foregroundStyle(Color.subtle)
           }.contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -243,7 +311,7 @@ extension Workspace {
     } else {
       Label(
         [
-          "$80 dinner hold · 50/50 by default", "$96 dinner with tip", "$186.50 grocery match",
+          "$80 dinner, not final yet · split 50/50", "$96 dinner with tip", "$186.50 grocery match",
           "Check for duplicates",
         ][p.phase], systemImage: "creditcard"
       )
@@ -253,7 +321,7 @@ extension Workspace {
   @ViewBuilder var runUpdate: some View {
     if !p.isDemo {
       if !p.feed.linked && !phone {
-        Button("Add a charge") { edit = .charge(p.newCharge()) }.buttonStyle(.bordered)
+        Button("Add a purchase") { newPurchase() }.buttonStyle(.bordered)
       } else {
         Button(p.feed.reviewCount > 0 ? "Review entries" : updateTitle) {
           if p.feed.reviewCount > 0 { page = .bank } else { sync() }
@@ -296,8 +364,8 @@ extension Workspace {
               Text(["Shared dinner", "Grocery match", "Checking shortfall"][i]).font(.headline)
               Text(
                 [
-                  "Add an $80 hold. Simulate another update to post $96.",
-                  "Replace $200 reserved with $186.50. Replay to check for duplicates.",
+                  "Add an $80 dinner. Simulate another update to make it $96.",
+                  "Replace $200 planned with $186.50. Replay to check for duplicates.",
                   "Collect on actual due dates, then model a transfer.",
                 ][i]
               )
@@ -321,34 +389,67 @@ struct Allowance: View {
   let p: Plan
   let estimate: AutomaticBudget?
   let small: Bool
+  // The Spending plan page only needs the figure and rates.
+  var brief = false
   let open: () -> Void
+  let go: (EstimateLink) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
   @Environment(\.dynamicTypeSize) private var type
+  @ScaledMetric(relativeTo: .title3) private var rateScale = 1.0
   @State private var blink = false
+  @State private var explaining = false
+  @State private var destination: EstimateLink?
+
+  // Only a live figure for today can say what's left of it.
+  private var liveToday: AutomaticBudget? {
+    p.allowanceStart <= p.today && p.days.first == p.today ? estimate : nil
+  }
+
   var body: some View {
     VStack(alignment: .leading, spacing: small ? 13 : 15) {
       HStack(spacing: 0) {
         VStack(alignment: .leading, spacing: 3) {
-          Text(
-            p.days.isEmpty
-              ? "No days left"
-              : p.allowanceStart == p.today ? "To spend today" : "From \(p.allowanceStart.brief)"
-          )
-          .font(.headline)
-          let today = p.allowanceStart == p.today ? estimate?.today : nil
-          let rate = today ?? (p.allowanceStart.weekend ? (p.weekend + 1) / 2 : p.weekday)
-          Text(rate.usd).font(.editorial(small ? 55 : 74)).tracking(-1.75)
-            .lineLimit(1).minimumScaleFactor(0.32).frame(
-              maxWidth: small ? 175 : 280, alignment: .leading
-            ).contentTransition(.numericText(value: Double(rate)))
-            .animation(reduced ? nil : .easeOut(duration: 0.28), value: rate)
+          if p.days.isEmpty {
+            Text("No days left").font(.headline)
+          } else if liveToday == nil {
+            Text(p.allowanceStart == p.today ? "To spend today" : "From \(p.allowanceStart.brief)")
+              .font(.headline)
+          }
+          let rate =
+            liveToday?.today ?? (p.allowanceStart.weekend ? (p.weekend + 1) / 2 : p.weekday)
+          let size: CGFloat = brief ? (small ? 40 : 48) : (small ? 55 : 74)
+          Button {
+            explaining = true
+          } label: {
+            VStack(alignment: .leading, spacing: 3) {
+              Text(rate.usd).font(.editorial(size)).tracking(-1.75)
+                .lineLimit(1).minimumScaleFactor(0.32)
+                .contentTransition(.numericText(value: Double(rate)))
+                .animation(reduced ? nil : .easeOut(duration: 0.28), value: rate)
+              if let live = liveToday {
+                Text("left today").font(.headline)
+                if live.spentToday > 0 {
+                  Text("of \(live.todayLimit.usd), you’ve spent \(live.spentToday.usd)")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
+              }
+              Label("How we got this", systemImage: "info.circle")
+                .font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent)
+                .frame(minHeight: small ? 44 : 30)
+            }.multilineTextAlignment(.leading)
+              .frame(maxWidth: type.isAccessibilitySize ? .infinity : small ? 190 : 300, alignment: .leading)
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).accessibilityHint("Shows how this amount was worked out")
           Button(action: open) {
             HStack(spacing: 6) {
-              Text("\(p.allowanceStart.brief) – \(p.end.brief)").font(.callout).lineLimit(1)
-                .minimumScaleFactor(0.7)
+              Text("\(p.allowanceStart.brief) – \(p.end.brief)").font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
               Image(systemName: "slider.horizontal.3").font(.callout)
-            }.frame(maxWidth: small ? 157 : 260, minHeight: small ? 44 : 30, alignment: .leading)
-          }.buttonStyle(.plain).accessibilityLabel("Edit budget and dates")
+            }.frame(
+              maxWidth: type.isAccessibilitySize ? .infinity : small ? 190 : 280,
+              minHeight: small ? 44 : 30, alignment: .leading)
+          }.buttonStyle(.plain).accessibilityLabel(
+            "Edit budget and dates, \(p.allowanceStart.brief) to \(p.end.brief)")
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, small ? 18 : 24)
           .padding(.top, small ? 12 : 20)
         Spacer(minLength: 0)
@@ -358,7 +459,7 @@ struct Allowance: View {
         GeometryReader { geo in
           if !type.isAccessibilitySize {
             Coast(blink: blink)
-              .frame(width: geo.size.width * (small ? 0.55 : 0.58), height: geo.size.height)
+              .frame(width: geo.size.width * (small ? 0.5 : 0.58), height: geo.size.height)
               .mask(
                 LinearGradient(
                   stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.23)],
@@ -378,25 +479,73 @@ struct Allowance: View {
       }
       .clipped()
       .padding(.bottom, small ? -13 : -15)
-      VStack(spacing: 0) {
+      VStack(alignment: .leading, spacing: 0) {
         Divider()
-        HStack(spacing: small ? 9 : 20) {
-          rate("Weekday", estimate?.weekday ?? p.weekday)
+        rates.padding(.vertical, small ? 13 : 18).padding(.horizontal, small ? 18 : 24)
+        if !brief {
           Divider()
-          rate("Weekend", estimate?.weekend ?? p.weekend)
-          Divider()
-          rate("Daily avg.", estimate?.average ?? p.average)
-        }.fixedSize(horizontal: false, vertical: true).padding(.vertical, small ? 13 : 18)
-          .padding(.horizontal, small ? 18 : 24)
+          checking.padding(.vertical, 12).padding(.horizontal, small ? 18 : 24)
+        }
       }.background(Color.panel.opacity(0.32))
     }.foregroundStyle(Color.deep)
       .background(Color.tide).clipShape(RoundedRectangle(cornerRadius: 20))
+      .sheet(isPresented: $explaining, onDismiss: {
+        // Move on only after this sheet closes, so the next one can open.
+        if let destination { go(destination) }
+        destination = nil
+      }) {
+        HowWeGotThis(p: p, estimate: estimate) { destination = $0 }
+      }
   }
+
+  private var rates: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(spacing: small ? 9 : 20) {
+        rate("Weekday", estimate?.weekday ?? p.weekday)
+        Divider()
+        rate("Weekend", estimate?.weekend ?? p.weekend)
+        Divider()
+        rate("Daily avg.", estimate?.average ?? p.average)
+      }.fixedSize(horizontal: false, vertical: true)
+      VStack(alignment: .leading, spacing: 10) {
+        rate("Weekday", estimate?.weekday ?? p.weekday)
+        rate("Weekend", estimate?.weekend ?? p.weekend)
+        rate("Daily avg.", estimate?.average ?? p.average)
+      }
+    }
+  }
+
+  private var checking: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack(alignment: .firstTextBaseline) {
+        checkingLabel
+        Spacer(minLength: 8)
+        checkingAmount
+      }
+      VStack(alignment: .leading, spacing: 4) {
+        checkingLabel
+        checkingAmount
+      }.frame(maxWidth: .infinity, alignment: .leading)
+    }.accessibilityElement(children: .combine)
+  }
+
+  private var checkingLabel: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text("In checking now").font(.headline)
+      Text(p.checkingNote).font(.caption).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private var checkingAmount: some View {
+    Text(p.currentChecking.usd).font(.title3.weight(.semibold)).monospacedDigit()
+      .foregroundStyle(p.currentChecking < 0 ? Color.coral : Color.deep)
+  }
+
   func rate(_ label: String, _ amount: Int) -> some View {
     VStack(alignment: .leading, spacing: 3) {
-      Text(label).font(.callout).lineLimit(1).minimumScaleFactor(0.72)
-      Text(amount.usd).font(.system(size: small ? 20 : 26, weight: .medium)).monospacedDigit()
-        .lineLimit(1).minimumScaleFactor(0.55)
+      Text(label).font(.callout).lineLimit(1)
+      Text(amount.usd).font(.system(size: (small ? 20 : 26) * rateScale, weight: .medium))
+        .monospacedDigit().lineLimit(1)
     }.frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .combine)
       .accessibilityLabel("\(label == "Weekend" ? "Two-day weekend" : label) \(amount.usd)")

@@ -381,34 +381,49 @@ struct BankReview: View {
         if !matches.isEmpty {
           Text(
             row.pending
-              ? "Pending hold. Link an entry to keep its current split."
+              ? "Not final yet. Link a purchase to keep its current split."
               : "Link the original to keep its receipt and split. Posting uses the new amount.")
         }
         if !plan.bookings.isEmpty {
-          Picker("Planned expense", selection: $reserve) {
-            Text("Keep existing plan").tag(String?.none)
-            ForEach(plan.bookings, id: \.key) { item in
-              Text("\(item.name) · \(item.date.brief) · \(item.amount.usd)").tag(Optional(item.key))
+          // A menu label wraps at large text sizes, where a picker's value is cut off.
+          Menu {
+            Picker("Planned purchase", selection: $reserve) {
+              Text("Keep existing plan").tag(String?.none)
+              ForEach(plan.bookings, id: \.key) { item in
+                Text("\(item.name) · \(item.date.brief) · \(item.amount.usd)").tag(
+                  Optional(item.key))
+              }
             }
-          }
+          } label: {
+            let chosen = plan.bookings.first { $0.key == reserve }
+            Label(
+              chosen.map { "Planned: \($0.name), \($0.date.brief), \($0.amount.usd)" }
+                ?? "Keep existing plan", systemImage: "chevron.up.chevron.down"
+            ).multilineTextAlignment(.leading).frame(minHeight: 44)
+          }.menuIndicator(.hidden)
           if let item = plan.bookings.first(where: { $0.key == reserve }) {
             let share = apportion(
               -row.amount, weights: (record.splitAtArrival ?? .personal).weights)[
                 Member.owner, default: 0]
-            Text("Adding this purchase replaces \(item.amount.usd) with your \(share.usd) share.")
+            Text(
+              plan.isSolo
+                ? "Adding this purchase replaces the \(item.amount.usd) you planned."
+                : "Adding this purchase replaces \(item.amount.usd) with your \(share.usd) share.")
               .font(.callout).foregroundStyle(Color.subtle)
           } else {
-            Text("Choose a reserve to replace it with your share.").font(.callout).foregroundStyle(
+            Text(plan.isSolo ? "Choose a planned purchase to replace it." : "Choose a planned purchase to replace it with your share.").font(.callout).foregroundStyle(
               Color.subtle)
           }
         }
       } else if row.pending {
-        Text("Pending credit. Review when it posts. Your spending is unchanged.")
+        Text("This credit isn’t final yet. Review it later. Your spending is unchanged.")
       } else {
         Text(
           row.payment
             ? "Already entered this payment?"
-            : "Payments lower card debt. Credits also reduce spending. A full refund reverses the original split."
+            : plan.isSolo
+              ? "Payments lower card debt. Credits also reduce spending."
+              : "Payments lower card debt. Credits also reduce spending. A full refund reverses the original split."
         )
       }
       if !row.payment && (row.amount < 0 || !row.pending) {
@@ -470,7 +485,7 @@ struct CheckingActivity: View {
             Divider()
             LabeledContent(row.name, value: row.amount.usd).font(.headline).monospacedDigit()
             Text(
-              "\(row.date.formatted(date: .abbreviated, time: .omitted)) · \(row.pending ? "Pending" : "Posted")"
+              "\(row.date.formatted(date: .abbreviated, time: .omitted)) · \(row.pending ? "Not final yet" : "Final")"
             )
             .font(.callout).foregroundStyle(Color.subtle)
             if plan.feed.checkingMatches[row.id] != nil {
@@ -510,15 +525,15 @@ func bankSource(_ plan: Plan, target: BankDestination) -> String {
   guard let account = plan.feed.account(for: target) else {
     if let card = plan.feed.statementCard, target == .card(card), let last = plan.feed.statementDate
     {
-      return "CSV imported \(last.formatted(date: .abbreviated, time: .shortened)) · Manual holds"
+      return "CSV imported \(last.formatted(date: .abbreviated, time: .shortened)) · Other purchases entered by hand"
     }
     if target == .checking {
       return "Manual · \(plan.checkingDate.formatted(date: .abbreviated, time: .omitted))"
     }
-    return "Manual · Enter holds by hand"
+    return "Entered by hand"
   }
   let time = account.updated.formatted(date: .abbreviated, time: .shortened)
-  let pending = account.observedPending ? "Pending reported" : "Pending coverage unknown"
+  let pending = account.observedPending ? "Includes purchases that aren’t final" : "May not show purchases that aren’t final"
   let available = account.available.map { " · Available \($0.usd)" } ?? ""
   return "\(account.name) · \(time)\(available) · \(account.issue ?? pending)"
 }

@@ -112,3 +112,62 @@ struct PersonBadge: View {
       .accessibilityHidden(true)
   }
 }
+
+// A one-tap choice. The check mark, not only the color, shows which is picked.
+struct Chip: View {
+  let title: String
+  var selected = false
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 5) {
+        if selected { Image(systemName: "checkmark").font(.caption.bold()) }
+        Text(title).lineLimit(1)
+      }.padding(.horizontal, 14).frame(minHeight: 44)
+        .foregroundStyle(selected ? Color.paper : Color.primary)
+        .background(selected ? Color.inkAccent : Color.rail, in: Capsule())
+        .contentShape(Capsule())
+    }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
+// Places children in rows, moving to the next row when one doesn't fit.
+struct Wrap: Layout {
+  var spacing: CGFloat = 8
+
+  private func rows(_ width: CGFloat, _ subviews: Subviews) -> [(CGPoint, CGSize)] {
+    var point = CGPoint.zero
+    var height: CGFloat = 0
+    return subviews.map { view in
+      var size = view.sizeThatFits(.unspecified)
+      size.width = min(size.width, width)
+      if point.x > 0 && point.x + size.width > width {
+        point = CGPoint(x: 0, y: point.y + height + spacing)
+        height = 0
+      }
+      defer {
+        point.x += size.width + spacing
+        height = max(height, size.height)
+      }
+      return (point, size)
+    }
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let width = proposal.width ?? .infinity
+    let places = rows(width, subviews)
+    return CGSize(
+      width: proposal.width ?? places.map { $0.0.x + $0.1.width }.max() ?? 0,
+      height: places.map { $0.0.y + $0.1.height }.max() ?? 0)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    for (view, place) in zip(subviews, rows(bounds.width, subviews)) {
+      view.place(
+        at: CGPoint(x: bounds.minX + place.0.x, y: bounds.minY + place.0.y),
+        proposal: ProposedViewSize(place.1))
+    }
+  }
+}

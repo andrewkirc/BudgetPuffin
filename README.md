@@ -66,7 +66,7 @@ The launch helper installs on the specified simulator only. On Xcode 27, select 
 
 1. **Today** shows $13.29 for Friday and $198 for a two-day weekend. The budget has $7,392 left. Checking still falls to −$510 on June 21 before closing at $1,415. Select **Try $510.00 transfer** to bring the low to zero. Undo restores the warning.
 2. Select **Simulate update** twice. The $80 hold on the shared card becomes one $96 dinner, including tip. Each person’s share changes from $40 to $48. Open **Receipt → Try a sample receipt → Match Dinner → Update charge** to attach the six lines.
-3. Simulate one more update. Groceries replace a $200 reserve with $186.50, freeing $13.50. Replay to check for duplicates. After dinner and groceries the personal remainder is $7,357.50.
+3. Simulate one more update. Groceries replace $200 planned with $186.50, freeing $13.50. Replay to check for duplicates. After dinner and groceries the personal remainder is $7,357.50.
 
 On Mac, ⌘U opens or refreshes the bank connection in a personal budget and simulates an update in the sample, ⌘N adds a purchase, ⌘B adds a bill or income, ⌘R opens a receipt, ⌘P plans a purchase, ⌘Z takes back your last change while its message is showing and ⌘1–9 switches pages in sidebar order. On iPhone, use the bottom tabs, **More**, and the plus menu. Open **Settings** in the sample for **Try a scenario**, **Reset demo** and appearance options. A scenario restarts the spending and bank sample while keeping members, card rules, planning and group events. **Reset demo** discards sample edits and keeps your appearance and personal budget.
 
@@ -74,10 +74,10 @@ On Mac, ⌘U opens or refreshes the bank connection in a personal budget and sim
 
 | Where | Try it |
 | --- | --- |
-| Today → date range | Adjust the checking cushion, opening balance, allowance start, cutoff or weekend weight. Today is included by default. Turn it off to count from tomorrow. The daily average is a separate equal-weight alternative. |
+| Today → date range | Adjust the amount to always keep in checking, the checking balance, allowance start, cutoff or weekend weight. Today is included by default. Turn it off to count from tomorrow. The daily average is a separate equal-weight alternative. |
 | Ledger | Scrub the chart or hover on Mac. See daily closes, first shortfall, causes and running balances. Filter around the low, change transfers and settlement timing. **Schedules** edits repeating income or bills. The row menu marks an occurrence cleared or skipped. **Monthly** compares the 30/70 allocation. |
 | Activity | Link SimpleFIN, inspect source timestamps and pending coverage, match checking entries or import a Wallet CSV. Review possible duplicates, skipped entries and refunds. In the sample, expire access and reconnect or try the sample statement. |
-| Activity → transactions | Adjust, post or release a hold. Override shares, change a due date, apply a reserve or record a full refund. For uncertain matching, manually add a dinner on the shared card before the first feed update and review the suggested match. |
+| Activity → purchases | Tap a purchase to edit it, settle one that isn’t final yet, or change its split and due date. Use its menu to itemize or record a refund, and swipe to delete. For uncertain matching, manually add a dinner on the shared card before the first feed update and review the suggested match. |
 | Spending plan | Review suggestions from posted charges. Edit a repeat, pause a rule or record an occurrence from **By date**. A matched hold releases one reserve and dropping it restores that occurrence. |
 | Tabs → Set up | Choose solo, couple or family and edit names. Choose per-card splits, change due dates, carry overdue shares forward, record partial payments or pay back a credit. Use **Statements** to export a member’s share or invite one Apple Account in a provisioned CloudKit build. |
 | Receipt or Activity → Itemize | Take a photo on a camera-equipped phone or tablet, or choose an existing photo or email screenshot. On Mac, choose a file, drop it or paste with ⇧⌘V. Correct detected lines and assign individuals or groups. Tax, tips and discounts can follow each person’s subtotal. Saving requires balanced cents. |
@@ -88,7 +88,7 @@ On Mac, ⌘U opens or refreshes the bank connection in a personal budget and sim
 
 ## How the numbers work
 
-A personal budget starts with take-home income for this period, then deducts bills, savings, other spending and planned purchases. The estimate also accounts for when payments leave checking. If spending the full remainder would dip below your cushion before a deposit, the app reduces the allowance. The cushion starts at $500 with a bank connection or $0 for manual setup. **Today → Adjust** previews changes to the cushion and weekend share. Only the offline sample uses a fixed spending target.
+A personal budget starts with take-home income for this period, then deducts bills, savings, other spending and planned purchases. The estimate also accounts for when payments leave checking. If spending the full remainder would take checking below the amount you always keep there, the app reduces the allowance. Setup asks for that amount and suggests $500. **Today → Adjust** previews changes to it and the weekend share. Tap today’s amount to see how it was worked out. Only the offline sample uses a fixed spending target.
 
 - Purchases and credits in the selected period count once against personal spending. Unmatched planned expenses reserve money. A matched occurrence is fully replaced by the actual share. Releasing a hold restores the occurrence. A card payment reduces debt separately from spending. The weekend figure covers two days.
 - Monthly budgets renew on the first. Turn off automatic renewal in **Edit budget** to choose a custom purchase start and cutoff. A separate date controls which remaining days divide the allowance. The app refreshes the day when active and on return. A past custom cutoff requires a new period.

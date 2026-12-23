@@ -7,6 +7,8 @@ struct PaymentReview: View {
   let manual: Bool
   let updating: Bool
   var savingsReports: [SavingsTransferReport] = []
+  // Asked once, while setting up.
+  var keep: Binding<String>? = nil
   let onBack: () -> Void
   let onConfirm: () -> Void
 
@@ -14,6 +16,11 @@ struct PaymentReview: View {
   @Environment(\.dynamicTypeSize) private var type
   @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 34.0
   @ScaledMetric(relativeTo: .title2) private var sectionSize = 23.0
+
+  private var keepProblem: Bool {
+    guard let text = keep?.wrappedValue, !text.isEmpty else { return false }
+    return (parse(text) ?? -1) < 0
+  }
 
   private var ready: Bool {
     updating
@@ -23,7 +30,7 @@ struct PaymentReview: View {
   }
 
   private var introduction: String {
-    if manual { return "Add your take-home pay, then tell us what you need to set aside." }
+    if manual { return "Add your take-home pay, then your bills." }
     if suggestions.isEmpty {
       return "We didn’t find \(updating ? "new" : "recurring") payments. You can add any we missed."
     }
@@ -53,9 +60,10 @@ struct PaymentReview: View {
               if !wide { otherPayments }
               group(
                 .reserve, "Planned purchases", "Plan a purchase",
-                "Reserve money for a purchase you haven’t made yet.")
+                "Plan money for a purchase you haven’t made yet.")
             }
           }
+          if let keep { keepQuestion(keep) }
           if !pin { confirmation(wide: false) }
         }
         .frame(maxWidth: wide ? 920 : 560).padding(wide ? 28 : 18)
@@ -91,8 +99,36 @@ struct PaymentReview: View {
 
   @ViewBuilder private var otherPayments: some View {
     group(
-      .savings, "Savings", "Add savings", "Set aside money from checking.", notes: savingsReports.compactMap { $0.message(for: suggestions) })
-    group(.payoff, "Card payoffs")
+      .savings, "Savings", "Add savings", "Money you move from checking into savings.", notes: savingsReports.compactMap { $0.message(for: suggestions) })
+    group(.payoff, "Card payments")
+  }
+
+  private func keepQuestion(_ text: Binding<String>) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      Text("How much do you always want to keep in checking?").font(.headline)
+        .fixedSize(horizontal: false, vertical: true)
+      Text("Optional. Today’s amount stays low enough to leave this much after bills.")
+        .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+      Wrap {
+        ForEach([0, 10_000, 50_000], id: \.self) { cents in
+          Chip(title: cents.wholeUSD, selected: (parse(text.wrappedValue) ?? 0) == cents) {
+            text.wrappedValue = String(cents / 100)
+          }
+        }
+        HStack(spacing: 3) {
+          Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
+          TextField("Amount to keep in checking", text: text, prompt: Text("0"))
+            .labelsHidden().textFieldStyle(.roundedBorder).monospacedDigit().frame(width: 110)
+            #if os(iOS)
+              .keyboardType(.decimalPad)
+            #endif
+        }.frame(minHeight: 44)
+      }
+      if keepProblem {
+        Label("Enter zero or a positive amount.", systemImage: "exclamationmark.circle")
+          .font(.callout).foregroundStyle(Color.coral)
+      }
+    }.folio()
   }
 
   private var header: some View {
@@ -234,7 +270,7 @@ struct PaymentReview: View {
         Text(updating ? "Confirm changes" : "Confirm and see my plan")
           .fontWeight(.semibold).frame(maxWidth: wide ? nil : .infinity)
       }.buttonStyle(.borderedProminent).controlSize(.large)
-        .keyboardShortcut(.defaultAction).disabled(!ready)
+        .keyboardShortcut(.defaultAction).disabled(!ready || keepProblem)
     }
   }
 }
@@ -302,6 +338,14 @@ private struct PaymentEditor: View {
     _amount = State(initialValue: raw(original.amount))
   }
 
+  private var dateHelp: String {
+    let next =
+      draft.kind == .income
+      ? "Pick your next payday." : "Pick the next date it comes out, even if that’s next month."
+    return plan.feed.checkingLinked
+      ? next : next + " Today counts only if it isn’t in your checking balance yet."
+  }
+
   private var title: String {
     switch draft.kind {
     case .income: isNew ? "Add income" : draft.uncertain ? "Confirm pay dates" : "Edit income"
@@ -361,10 +405,8 @@ private struct PaymentEditor: View {
             Text(
               "The suggested amount is based on the average of your recent payments. Edit it if you expect a different amount."
             )
-          } else if !plan.feed.checkingLinked && draft.kind != .reserve {
-            Text(
-              "Use this month’s first date. Earlier payments are already part of your opening balance."
-            )
+          } else if draft.kind != .reserve {
+            Text(dateHelp)
           }
         }
         if !isNew && (original.included || original.uncertain) {
@@ -424,7 +466,8 @@ private struct PaymentEditor: View {
         .foregroundStyle(Color.coral)
     }
     DatePicker(
-      draft.kind == .income ? "First payday" : draft.frequency == .once ? "Date" : "First date",
+      draft.kind == .income
+        ? "Next payday" : draft.frequency == .once ? "Date" : "When is it next due?",
       selection: $draft.date, in: min(earliestDate, draft.date)...plan.limit,
       displayedComponents: .date)
     Picker("Repeat", selection: $draft.frequency) {
