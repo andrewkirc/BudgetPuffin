@@ -155,6 +155,10 @@ extension Workspace {
   }
   @MainActor func runReview() async {
     let args = ProcessInfo.processInfo.arguments
+    #if os(iOS)
+      if let prepare = ButtonCheck.prepare { return prepare(self) }
+      if args.contains("button-check") { return await ButtonCheck.run(args) }
+    #endif
     if args.contains("storage-check") {
       note = Self.checkStorage() ? "Encrypted storage and Keychain verified" : "Storage test failed"
       return
