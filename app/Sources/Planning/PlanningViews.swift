@@ -370,7 +370,11 @@ extension Workspace {
     let debts = finances.payoffDebts(p, owner: owner)
     let mine = owner == nil || owner == 0
     let shown = Set(debts.compactMap(\.card))
-    let paid = mine ? p.cards.filter { p.posted($0) > 0 && !shown.contains($0) } : []
+    let others = mine ? p.cards.filter { !shown.contains($0) } : []
+    let paid = others.filter { p.posted($0) > 0 }
+    // Activity counts purchases that aren't final. Say how much, so both totals add up.
+    let held = others.reduce(0) { $0 + p.pending($1) }
+    let carried = shown.reduce(0) { $0 + p.pending($1) }
     bankOffers(.debts)
     if debts.isEmpty {
       if !p.isSolo { scope().part(.first) }
@@ -381,9 +385,9 @@ extension Workspace {
       ) {
         Button("Add debt") { newDebt() }.buttonStyle(.primary)
       }.part(.first)
-      if !paid.isEmpty { paidCards(paid).folio().part(.rest) }
+      if !paid.isEmpty { paidCards(paid, held: held).folio().part(.rest) }
     } else {
-      debtPlan(debts, cards: mine ? s.cards : 0, paid: paid)
+      debtPlan(debts, cards: mine ? s.cards : 0, paid: paid, held: held, carried: carried)
     }
     let hidden = finances.hiddenLoans(p.feed)
     if !hidden.isEmpty {
@@ -398,10 +402,11 @@ extension Workspace {
   }
 
   // Cards planned to be paid in full aren't a debt to work off. One that carries a balance is.
-  private func paidCards(_ cards: [Card]) -> some View {
+  private func paidCards(_ cards: [Card], held: Int) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       hint(
-        "Cards you pay in full aren’t included. You have \(plural(cards.count, "card")) with \(cards.reduce(0) { $0 + p.posted($1) }.usd)."
+        "Cards you pay in full aren’t included. You have \(plural(cards.count, "card")) with \(cards.reduce(0) { $0 + p.posted($1) }.usd)"
+          + (held == 0 ? "." : ", \(held > 0 ? "plus" : "less") \(abs(held).usd) that isn’t final yet.")
       )
       Menu {
         ForEach(cards) { card in
@@ -423,7 +428,9 @@ extension Workspace {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  @ViewBuilder private func debtPlan(_ debts: [Debt], cards: Int, paid: [Card]) -> some View {
+  @ViewBuilder private func debtPlan(_ debts: [Debt], cards: Int, paid: [Card], held: Int, carried: Int)
+    -> some View
+  {
     let results = debts.map { debt -> (months: Int, interest: Int)? in
       switch debt.outlook {
       case .paidOff: (0, 0)
@@ -465,7 +472,10 @@ extension Workspace {
           Toggle("Include card balances (\(cards.usd))", isOn: $finances.modelCards)
             .toggleStyle(.row)
         } else if !paid.isEmpty {
-          paidCards(paid)
+          paidCards(paid, held: held)
+        }
+        if carried > 0 {
+          hint("Card balances here leave out \(carried.usd) in purchases that aren’t final yet.")
         }
         hint(
           "Assumes the rate stays the same and you borrow nothing new."
