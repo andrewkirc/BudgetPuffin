@@ -27,6 +27,7 @@ extension Plan {
     credit.items = []
     credit.match = nil
     credit.bankEntry = nil
+    credit.leftChecking = nil
     credit.purchaseDate = max(today, original.purchaseDate)
     charges.insert(credit, at: 0)
     return true

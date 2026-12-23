@@ -292,14 +292,7 @@ extension Plan {
     let name = memberName(payment.member)
     func rank(_ row: BankTransaction) -> Int? {
       if sameMerchant(row.name, name) { return 0 }
-      let bill = schedules.contains {
-        ($0.rule.amount < 0) == (row.amount < 0) && sameMerchant($0.rule.name, row.name)
-      }
-      let card = payments.contains {
-        $0.fromChecking && $0.amount == -row.amount
-          && abs($0.date.timeIntervalSince(row.date)) <= 7 * 86400
-      }
-      return bill || card ? nil : 1
+      return paysSchedule(row) || paysCard(row) ? nil : 1
     }
     return rows.compactMap { row -> (row: BankTransaction, rank: Int, gap: Int)? in
       let gap = abs(daysApart(row, payment))
@@ -331,6 +324,8 @@ extension Plan {
   mutating func settle(_ payment: Settlement) {
     var entry = payment
     let old = settlements.firstIndex { $0.id == entry.id }
+    // A form can hold an older copy from before the bank was disconnected.
+    if let old { entry.leftChecking = settlements[old].leftChecking }
     if entry.method == .cash {
       entry.bankEntry = nil
     } else if let row = bankEntry(for: entry), abs(daysApart(row, entry)) > 14 {

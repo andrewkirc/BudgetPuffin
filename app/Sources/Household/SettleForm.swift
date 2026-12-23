@@ -139,7 +139,7 @@ struct SettleForm: View {
       }
     }
     if method == .bank { return "Checking stays the same, so it isn’t counted twice. \(record)" }
-    if date < cal.startOfDay(for: plan.checkingDate) && !plan.isDemo {
+    if payment(signed).leaves < cal.startOfDay(for: plan.checkingDate) && !plan.isDemo {
       return
         "This is before your opening balance on \(plan.checkingDate.brief), so checking stays the same. \(record)"
     }

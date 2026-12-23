@@ -152,7 +152,7 @@ extension BudgetBackup {
         date($0.date) && ids.contains($0.member) && $0.member != Member.owner
           && amount.contains($0.amount) && label($0.note, nil)
           && ($0.amount != 0 || $0.entries?.isEmpty == false || $0.events?.isEmpty == false)
-          && covered($0.events) && covered($0.entries)
+          && covered($0.events) && covered($0.entries) && $0.leftChecking.map(date) != false
       }),
       distinct(p.expenses),
       p.expenses.allSatisfy({
@@ -174,6 +174,7 @@ extension BudgetBackup {
     let charges = Dictionary(uniqueKeysWithValues: p.charges.map { ($0.id, $0) })
     for c in p.charges {
       guard amount.contains(c.amount), c.amount != 0, date(c.purchaseDate), date(c.dueDate),
+        c.leftChecking.map(date) != false,
         [c.cardShare, c.overrideShare].compactMap({ $0 }).allSatisfy(valid),
         label(c.note, c.foreign),
         distinct(c.items),

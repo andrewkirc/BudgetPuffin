@@ -304,7 +304,17 @@ import Foundation
     var edited = d.settlements[0]
     edited.amount = -1_500
     d.settle(edited)
+    precondition(d.checkingDate == d.today && d.currentChecking == 198_500)
+    // Cash that came in earlier was already in the bank's balance.
+    var gift = paid(day(1, 3))
+    gift.amount = 700
+    d.settle(gift)
     precondition(d.currentChecking == 198_500)
+    d.removeSettlement(gift.id)
+    // Typing a balance says what is in checking now, so the wait is over.
+    var typed = d
+    typed.setChecking(150_000, on: typed.today)
+    precondition(typed.currentChecking == 150_000)
     d.removeSettlement(edited.id)
     precondition(d.currentChecking == 200_000 && d.balance(for: 1) == -2_000)
   }

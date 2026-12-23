@@ -80,6 +80,10 @@ struct Charge: Identifiable, Codable, Equatable {
   // The bank's own copy of a purchase paid from checking. Nil until one is found.
   // Empty means the person said that no listed entry is this purchase.
   var bankEntry: String?
+  // The day a purchase left a manual checking balance, when that's later than the day it
+  // was made. Set when a bank is disconnected before it reported the purchase.
+  var leftChecking: Date?
+  var leaves: Date { max(purchaseDate, leftChecking ?? purchaseDate) }
   var autoSplit: Bool { items.isEmpty && cardShare != nil && overrideShare == nil }
   var mine: Int { allocations[Member.owner] ?? 0 }
   var owed: Int { amount - mine }
@@ -383,6 +387,9 @@ struct Settlement: Identifiable, Codable {
   var entries: [UUID: Int]?
   // The bank's own copy of this payment, once one is found.
   var bankEntry: String?
+  // The day it left checking, when that is later than the day it was paid.
+  var leftChecking: Date?
+  var leaves: Date { max(date, leftChecking ?? date) }
   enum Method: String, Codable { case checking, cash, bank }
 
   // The part that pays for purchases in the plan.
@@ -609,21 +616,32 @@ extension Plan {
 
   // A manual opening balance precedes the day's activity. An imported posted
   // balance already includes cleared transactions, even when entered locally.
+  // A balance someone types includes everything before that day.
+  mutating func setChecking(_ cents: Int, on date: Date) {
+    guard cents != checking || date != checkingDate else { return }
+    checking = cents
+    checkingDate = date
+    for i in charges.indices where charges[i].leftChecking != nil { charges[i].leftChecking = nil }
+    for i in settlements.indices where settlements[i].leftChecking != nil {
+      settlements[i].leftChecking = nil
+    }
+  }
+
   var currentChecking: Int {
     if isDemo || feed.checkingLinked { return checking }
     var balance = checking
     for payment in payments where payment.fromChecking && payment.date >= checkingDate {
       balance -= payment.amount
     }
-    for settlement in settlements where settlement.toChecking && settlement.date >= checkingDate {
+    for settlement in settlements where settlement.toChecking && settlement.leaves >= checkingDate {
       balance += settlement.amount
     }
     for entry in cashHistory where entry.date >= checkingDate {
       balance += entry.amount
     }
     for purchase in charges
-    where purchase.card == .checking && purchase.purchaseDate >= checkingDate
-      && purchase.purchaseDate < today.plus(1)
+    where purchase.card == .checking && purchase.leaves >= checkingDate
+      && purchase.leaves < today.plus(1)
     {
       balance -= purchase.amount
     }
