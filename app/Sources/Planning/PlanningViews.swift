@@ -161,10 +161,10 @@ struct DebtEditor: View {
     WealthSheet(title: d.card != nil ? d.name : (exists ? "Edit debt" : "Add debt"), footer: footer)
     {
       if d.card != nil {
-        Text("Card activity shows \(d.amount.usd) posted. Enter your APR and monthly payment.")
+        Text("Activity shows \(d.amount.usd) posted. Enter your APR and monthly payment.")
       } else {
         Text(
-          "Use a loan or a separate revolving account. Card activity and the mortgage already count toward net worth."
+          "Use a loan or a separate revolving account. Activity and the mortgage already count toward net worth."
         )
         .foregroundStyle(Color.subtle)
         TextField("Account name", text: $d.name)

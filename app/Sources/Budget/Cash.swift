@@ -109,8 +109,12 @@ extension Workspace {
             HStack {
               line(row.date.brief + " · " + row.name, row.amount.usd)
               Menu("Resolve") {
-                Button("Mark cleared") { p.clearCash(schedule, date: row.date) }
-                Button("Skip") { p.skipped.insert(schedule.key(row.date)) }
+                Button("Mark cleared") {
+                  change("\(row.name) cleared.") { p.clearCash(schedule, date: row.date) }
+                }
+                Button("Skip") {
+                  change("\(row.name) skipped.") { p.skipped.insert(schedule.key(row.date)) }
+                }
               }
             }
           }
@@ -202,11 +206,15 @@ extension Workspace {
               Menu {
                 Button("Edit schedule") { edit = .schedule(schedule) }
                 Button(row.cleared ? "Mark expected" : "Mark cleared") {
-                  if row.cleared { p.undoCash(key) } else { p.clearCash(schedule, date: row.date) }
+                  change("\(row.name) \(row.cleared ? "is expected again" : "cleared").") {
+                    if row.cleared { p.undoCash(key) } else { p.clearCash(schedule, date: row.date) }
+                  }
                 }
                 Button("Skip this payment") {
-                  p.skipped.insert(key)
-                  p.cleared.remove(key)
+                  change("\(row.name) skipped on \(row.date.brief).") {
+                    p.skipped.insert(key)
+                    p.cleared.remove(key)
+                  }
                 }
               } label: {
                 Image(systemName: "ellipsis.circle").frame(minWidth: 28, minHeight: 36)

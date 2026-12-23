@@ -6,15 +6,15 @@ import Foundation
 func parse(_ text: String, decimalComma: Bool = Locale.current.decimalSeparator == ",") -> Int? {
   var str = text.trimmingCharacters(in: .whitespacesAndNewlines)
     .replacingOccurrences(of: "\u{2212}", with: "-")
-    .replacingOccurrences(of: "$", with: "")
-    .replacingOccurrences(of: " ", with: "")
-    .replacingOccurrences(of: "\u{00A0}", with: "")
+    .replacingOccurrences(of: "\u{00A0}", with: " ")
   func matches(_ pattern: String) -> Bool {
     str.range(of: pattern, options: .regularExpression) != nil
   }
-  if matches("^-?[0-9]{1,3}(,[0-9]{3})+([.][0-9]{1,2})?$") {
-    str = str.replacingOccurrences(of: ",", with: "")
-  } else if decimalComma && matches("^-?[0-9]{1,7},[0-9]{1,2}$") {
+  // One dollar sign may lead the number, before or after a minus sign.
+  str = str.replacingOccurrences(of: "^(-?) ?[$] ?(-?)", with: "$1$2", options: .regularExpression)
+  if matches("^-?[0-9]{1,3}([, ][0-9]{3})+([.][0-9]{0,2})?$") {
+    str = str.replacingOccurrences(of: "[, ]", with: "", options: .regularExpression)
+  } else if decimalComma && matches("^-?[0-9]{1,7},[0-9]{0,2}$") {
     str = str.replacingOccurrences(of: ",", with: ".")
   }
   guard matches("^-?[0-9]{1,7}([.][0-9]{0,2})?$"), let n = Double(str) else { return nil }

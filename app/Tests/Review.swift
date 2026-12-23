@@ -66,6 +66,66 @@ extension Workspace {
       guard reopened.plan.minimumChecking == 30_100, reopened.plan.spent == 1003 else {
         throw StoreError.invalidData
       }
+      // Undo restores one edit, and never reaches past newer work or a bank refresh.
+      var (before, start) = (test.book, test.revision)
+      test.book.plan.minimumChecking += 100
+      guard test.offerUndo(to: before, from: start), test.canUndo else { throw StoreError.invalidData }
+      test.undo()
+      guard test.book.plan.minimumChecking == 30_100, !test.canUndo else {
+        throw StoreError.invalidData
+      }
+      (before, start) = (test.book, test.revision)
+      test.book.plan.minimumChecking += 100
+      test.offerUndo(to: before, from: start)
+      test.book.plan.minimumChecking += 100
+      guard !test.canUndo else { throw StoreError.invalidData }
+      (before, start) = (test.book, test.revision)
+      test.book.plan.minimumChecking += 100
+      test.book.plan.feed.lastSync = .now
+      guard !test.offerUndo(to: before, from: start) else { throw StoreError.invalidData }
+      // Undo also puts savings back, and never acts on the older copy as a new edit.
+      let day = test.book.plan.today
+      let fund = Account(name: "Fund", owner: 0, kind: .cash, balance: 10_000)
+      test.book.finances.accounts = [fund]
+      test.book.plan.schedules = [
+        CashSchedule(
+          rule: Rule(
+            name: "Fund", amount: -5_000, start: day, frequency: .monthly, until: day.plus(90)),
+          saveTo: fund.id)
+      ]
+      func holds(_ cents: Int, _ accounts: Int = 1) -> Bool {
+        test.book.finances.accounts.count == accounts
+          && test.book.finances.accounts[0].balance == cents
+      }
+      test.book.plan.clearCash(test.book.plan.schedules[0], date: day)
+      guard holds(15_000) else { throw StoreError.invalidData }
+      (before, start) = (test.book, test.revision)
+      test.book.plan.undoCash(test.book.plan.schedules[0].key(day))
+      guard holds(10_000), test.offerUndo(to: before, from: start) else {
+        throw StoreError.invalidData
+      }
+      test.undo()
+      guard holds(15_000), test.book.finances.transfers?.count == 1 else {
+        throw StoreError.invalidData
+      }
+      let bank = BankAccount(
+        id: "bank", name: "Bank savings", currency: "USD", balance: 7_000, available: nil,
+        updated: .now)
+      var linked = test.book
+      linked.plan.feed.linked = true
+      linked.plan.feed.accounts = [bank]
+      linked.plan.feed.setPreferences(["bank": .savings])
+      test.book = linked
+      guard holds(15_000) else { throw StoreError.invalidData }
+      (before, start) = (test.book, test.revision)
+      test.book.finances.track(bank, as: .savings)
+      guard holds(15_000, 2), test.offerUndo(to: before, from: start) else {
+        throw StoreError.invalidData
+      }
+      test.undo()
+      guard holds(15_000), test.book.finances.leftOut?.isEmpty != false,
+        test.book.finances.bankOffers(test.book.plan.feed).count == 1
+      else { throw StoreError.invalidData }
       try store.erase {}
       guard !newStore().exists,
         (try? LocalKey.load(create: false, account: account)) == nil

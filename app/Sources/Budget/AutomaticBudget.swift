@@ -254,6 +254,29 @@ extension AutomaticBudget {
           amount: entry.tx.amount))
     }
 
+    // A purchase paid from checking stands in for the bank's entry, so bills and
+    // other matches can't claim it. Hold the amount until the bank reports it.
+    for purchase in plan.charges where purchase.card == .checking && purchase.amount > 0 {
+      if let row = plan.bankEntry(for: purchase), consumedTxIDs.insert(row.id).inserted {
+        if row.pending && !useAvailableBalance {
+          events.append(
+            CashEvent(
+              date: today, name: "Pending · " + purchase.name, amount: row.amount, schedule: nil))
+        }
+      } else if !plan.hasRefund(purchase), case let bought = cal.startOfDay(for: purchase.purchaseDate),
+        bought > today
+      {
+        events.append(
+          CashEvent(date: bought, name: purchase.name, amount: -purchase.amount, schedule: nil))
+      }
+    }
+    for purchase in plan.unreportedCheckingPurchases {
+      events.append(
+        CashEvent(
+          date: today, name: "Waiting for bank · " + purchase.name, amount: -purchase.amount,
+          schedule: nil))
+    }
+
     func recordBudgetCash(_ signedAmount: Int, scheduleSign: Int) {
       if scheduleSign > 0 {
         income += signedAmount
@@ -646,37 +669,7 @@ extension AutomaticBudget {
       }
     }
 
-    // 6f: A purchase entered as paid from checking and its bank entry are one purchase.
-    // Until the bank reports it, hold the amount so the balance isn't spent twice.
-    for purchase in plan.charges
-    where purchase.card == .checking && purchase.amount > 0 && purchase.debitsChecking != true {
-      let bought = cal.startOfDay(for: purchase.purchaseDate)
-      if let entry =
-        checkingEntries
-        .filter({
-          !consumedTxIDs.contains($0.tx.id) && $0.tx.amount == -purchase.amount
-            && abs(daysBetween(bought, $0.day)) <= 5
-        })
-        .min(by: { abs(daysBetween(bought, $0.day)) < abs(daysBetween(bought, $1.day)) })
-      {
-        consumedTxIDs.insert(entry.tx.id)
-        if entry.tx.pending && !useAvailableBalance {
-          events.append(
-            CashEvent(
-              date: today, name: "Pending · " + purchase.name, amount: entry.tx.amount,
-              schedule: nil))
-        }
-      } else if plan.feed.checkingLinked && bought <= today && daysBetween(bought, today) <= 5
-        && !plan.hasRefund(purchase)
-      {
-        events.append(
-          CashEvent(
-            date: today, name: "Waiting for bank · " + purchase.name, amount: -purchase.amount,
-            schedule: nil))
-      }
-    }
-
-    // 6g: Remaining unconsumed checking debits are other checking spending.
+    // 6f: Remaining unconsumed checking debits are other checking spending.
     var checkingSpending = 0
     var checkingSpentToday = 0
     var checkingSpentTodayAlreadyInStart = 0

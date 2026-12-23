@@ -20,7 +20,7 @@ extension Workspace {
       )
       .font(.callout).foregroundStyle(Color.subtle)
       line(
-        "Your card purchases today",
+        "Your purchases today",
         p.charges.filter { $0.purchaseDate == p.today }.reduce(0) { $0 + $1.mine }.usd)
     }
     let suggestions = p.suggestions
@@ -170,7 +170,7 @@ extension Workspace {
               {
                 plan.charges[i].dueDate = cal.date(byAdding: .month, value: 1, to: plan.today)!
               }
-              p = plan
+              change("Shares moved to next month.") { p = plan }
             }.help("Moves the entire shared charge, including other members’ shares.")
           }
         }

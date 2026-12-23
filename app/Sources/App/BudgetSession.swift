@@ -68,24 +68,22 @@ import SwiftUI
 
   // Offer one step back to the book as it was before an edit. A bank refresh in
   // between brings new transactions, and restoring the old copy would drop them.
-  func offerUndo(to before: BudgetBook, from start: Int) {
-    let changed = revision != start
-    let refreshed = before.plan.feed.lastSync != book.plan.feed.lastSync
-      || before.plan.feed.id != book.plan.feed.id
-      || before.plan.feed.records.count != book.plan.feed.records.count
-    undoPoint =
-      changed && !refreshed && before.plan.isDemo == book.plan.isDemo && !erasing
-      ? UndoPoint(book: before, revision: revision) : nil
+  @discardableResult
+  func offerUndo(to before: BudgetBook, from start: Int) -> Bool {
+    let safe =
+      revision != start && before.plan.feed.refreshStamp == book.plan.feed.refreshStamp
+      && before.plan.isDemo == book.plan.isDemo && before.plan.today == book.plan.today
+      && !erasing
+    undoPoint = safe ? UndoPoint(book: before, revision: revision) : nil
+    return safe
   }
 
   func undo() {
     guard canUndo, let point = undoPoint else { return }
     undoPoint = nil
-    var restored = point.book
-    restored.plan.advance(to: book.plan.isDemo ? restored.plan.today : book.plan.today)
     // An earlier copy already has its balances. It isn't a new edit to act on.
     restoring = true
-    book = restored
+    book = point.book
     restoring = false
   }
 
