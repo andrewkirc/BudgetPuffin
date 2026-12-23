@@ -516,16 +516,18 @@ import Foundation
     precondition(before.automaticBudget == after.automaticBudget)
 
     // Only a hold when you disconnected. Removing the payment leaves one hold behind.
-    var held = owing()
+    var held = plan()
+    held.expenses = [bill("Dinner", 4_000, by: 1, [0: 2_000, 1: 2_000], on: day(1, 2))]
     link(&held, balance: 100_000)
-    held.settle(paid(1))
+    held.settle(Settlement(date: held.today, member: 1, amount: -2_000, method: .checking))
     post(&held, "h", -2_000, pending: true)
     precondition(held.settlements[0].bankEntry == "h")
     held.unlinkBank()
     precondition(held.currentChecking == 98_000)
-    let low = held.flows.map(\.balance).min()
+    func low(_ p: Plan) -> Int { p.flows.map { $0.balance }.min()! }
+    let projected = low(held)
     held.removeSettlement(held.settlements[0].id)
-    precondition(held.currentChecking == 100_000 && held.flows.map(\.balance).min() == low)
+    precondition(held.currentChecking == 100_000 && low(held) == projected)
   }
 
   static func netting() {

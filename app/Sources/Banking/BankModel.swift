@@ -40,6 +40,7 @@ extension Plan {
         feed.records[record.id]?.status = .ignored
       }
     }
+    checking -= tookByBank(charge)
     charges.removeAll { $0.id == id }
     // Its bank entry can belong to another purchase, and a removed refund reopens one.
     if charge.card == .checking { matchBankEntries() }
