@@ -22,7 +22,7 @@ Payments you record under **Tabs → Settle up** are matched the same way, so pa
 2. Copy one setup token for this device, return to BudgetPuffin and choose **Paste & Connect** (**Paste** on iPhone and iPad), or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access, reads your balances and up to 89 days of history in three requests, and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
 3. Answer the accounts under **What are these?** Every other account already has a type. Select one to see why, or to change it. Choose at least one USD checking account. Accounts with no money and no recent activity fold into one line. They keep their types.
 4. **Find income and bills** looks for patterns in the history that was already read. The amount of history varies by institution. Only activity in the current budget period is imported during setup. The reported checking balance replaces the manual balance.
-5. Start with **Not included yet**. These items don’t count until you choose **Include**. Then check the income, bills, savings, card payments and planned purchases. Select a row for history and edits. Add income manually if it’s missing. If your pay lands in an account you skipped, the review says so and can use it as checking. Confirm to see your estimate. Later, use **Ledger → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
+5. Start with **Not included yet**. These items don’t count until you choose **Include**. Then check the income, bills, savings, card payments and planned purchases. Select a row for history and edits. Add income manually if it’s missing. If your pay lands in an account you skipped, the review says so and can use it as checking. Confirm to see your estimate. If you typed in your pay or bills before connecting, they aren’t counted twice. A clear match says **Already planned**. Your payment keeps its name and history, and follows the bank’s amount and dates. If it only might be the same one, it waits under **Not included yet**. Choose **Use bank version** or **Keep mine**. If it’s really a different payment, select it and turn off **Same as my …**. Later, use **Ledger → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
 
 ### Reviewing accounts
 
@@ -73,7 +73,7 @@ Limits:
 - **Emergency fund** counts your mortgage even if you typed it in or stopped its bank updates. Until its payment is known, it uses the principal and interest from the rate and months left. If one of your bills could already be the payment, it asks before counting both.
 - A loan’s payment follows the one your bank shows, even after you reconnect. A payment you type or clear stays as you left it.
 - If a loan is on the wrong page, open it and choose **This is my home’s mortgage**, or on **Mortgage** choose **Change this loan → Not for this home. Move it to Debt payoff**.
-- In a new budget, credit cards count as paid in full. To plan a payoff for one, choose **Include a card that carries a balance** on **Debt payoff**.
+- In a new budget, credit cards count as paid in full. To plan a payoff for one, choose **Include a card balance** on **Debt payoff**. That page uses final balances. It says how much isn’t final yet, which **Activity** already counts.
 
 ## Bank balances on the Savings page
 

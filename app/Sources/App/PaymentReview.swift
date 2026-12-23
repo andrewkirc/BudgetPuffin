@@ -164,10 +164,14 @@ struct PaymentReview: View {
           VStack(alignment: .leading, spacing: 10) {
             row(item)
             ButtonRow {
-              Button { settle(item, included: true) } label: { choice("Include") }
-                .accessibilityLabel("Include \(item.name)")
-              Button { settle(item, included: false) } label: { choice("Leave out") }
-                .accessibilityLabel("Leave out \(item.name)")
+              Button { settle(item, included: true) } label: {
+                choice(item.twin == nil ? "Include" : "Use bank version")
+              }.accessibilityLabel(
+                item.twin.map { "Use the bank version of \($0.name)" } ?? "Include \(item.name)")
+              Button { settle(item, included: false) } label: {
+                choice(item.twin == nil ? "Leave out" : "Keep mine")
+              }.accessibilityLabel(
+                item.twin.map { "Keep \($0.name) as I planned it" } ?? "Leave out \(item.name)")
             }.buttonStyle(.secondary).padding(.leading, type.isAccessibilitySize ? 0 : 44)
           }
         }
@@ -189,6 +193,7 @@ struct PaymentReview: View {
       return
     }
     guard let index = suggestions.firstIndex(where: { $0.id == item.id }) else { return }
+    suggestions[index] = item.following(included)
     suggestions[index].included = included
     suggestions[index].uncertain = false
     suggestions[index].reviewedTransfer = item.account != nil
@@ -348,7 +353,8 @@ struct PaymentReview: View {
         account: named ? account?.label : nil,
         // Say why it waits, what a bill was matched to, or why a card isn't paid in full.
         note: waiting
-          || (!excluded && (item.balance != nil || (item.kind == .bill && item.account == nil)))
+          || (!excluded
+            && (item.balance != nil || item.follows || (item.kind == .bill && item.account == nil)))
           ? item.note : due.flatMap { item.statementNote($0) },
         amount: due?.amount ?? item.amount, highlighted: income && item.included, excluded: excluded
       ) {
@@ -444,7 +450,9 @@ extension PaymentSuggestion {
   }
 
   fileprivate func reviewDetail(in plan: Plan, due: Date? = nil) -> String {
-    if !included && !uncertain { return "Left out" }
+    if !included && !uncertain {
+      return twin.map { "Kept your \($0.name)" } ?? "Left out"
+    }
     if linkedPayoff {
       if uncertain { return "Pick the day it’s due" }
       let date = (due ?? paymentDate(in: plan)).brief
@@ -519,6 +527,7 @@ struct PaymentEditor: View {
     self.save = save
     var draft = original
     if isNew && !plan.feed.checkingLinked && original.kind != .reserve { draft.countsEarlier = true }
+    if original.uncertain { draft = draft.following(true) }
     _draft = State(initialValue: draft)
     let paysSet = original.balance != nil
     _paysSet = State(initialValue: paysSet)
@@ -540,7 +549,8 @@ struct PaymentEditor: View {
 
   private var title: String {
     switch draft.kind {
-    case .income: isNew ? "Add income" : draft.uncertain ? "Confirm pay dates" : "Edit income"
+    case .income:
+      isNew ? "Add income" : draft.uncertain && draft.twin == nil ? "Confirm pay dates" : "Edit income"
     case .bill: isNew ? "Add a bill" : "Edit bill"
     case .savings: isNew ? "Add savings" : "Edit savings"
     case .reserve: isNew ? "Plan a purchase" : "Edit purchase"
@@ -550,6 +560,7 @@ struct PaymentEditor: View {
 
   private var action: String {
     if isNew { return "Add to plan" }
+    if draft.follows && original.uncertain { return "Use bank version" }
     if draft.uncertain && draft.kind == .income { return "Confirm income" }
     return !draft.included || draft.uncertain ? "Include in plan" : "Save changes"
   }
@@ -606,6 +617,11 @@ struct PaymentEditor: View {
                   ? "The next payment is about what your last statement asks for. Newer purchases wait a month."
                   : "Your card balance sets the amount.")
                 + " Choose the day it leaves checking. You don’t need to add a separate bill.")
+          } else if let twin = draft.twin {
+            Text(
+              draft.follows
+                ? "\(twin.name) in your plan gets this amount and these dates. It keeps its name and history."
+                : "This counts on top of the \(twin.name) you already planned.")
           } else if draft.uncertain {
             Text(
               draft.kind == .income
@@ -629,8 +645,11 @@ struct PaymentEditor: View {
         }
         if !isNew && (original.included || original.uncertain) {
           Section {
-            Button("Leave out of my plan", role: .destructive) {
-              var excluded = original
+            Button(
+              draft.twin == nil ? "Leave out of my plan" : "Keep mine as planned",
+              role: draft.twin == nil ? .destructive : nil
+            ) {
+              var excluded = original.following(false)
               excluded.included = false
               excluded.uncertain = false
               excluded.reviewedTransfer = excluded.account != nil
@@ -673,6 +692,11 @@ struct PaymentEditor: View {
       // The whole row starts typing, not only the words.
       .contentShape(Rectangle()).onTapGesture { focus = .name }
     #endif
+    if let twin = draft.twin {
+      Toggle(
+        "Same as my \(twin.name)",
+        isOn: Binding(get: { draft.follows }, set: { draft = draft.following($0) }))
+    }
     amountField(draft.kind == .income ? "Take-home pay ($)" : "Amount ($)")
     DatePicker(
       draft.kind == .income
