@@ -9,7 +9,8 @@ struct SettleForm: View {
   let person: TabPerson
   var scope: TabScope?
   var existing: Settlement?
-  // The bank's entry for money they already sent you.
+  // The bank's entry for money they already sent you. It settles how much, how and when, so
+  // the entry can't be left over to record again.
   var bankRow: BankTransaction?
   @State private var amount = ""
   @State private var date = Date()
@@ -41,8 +42,9 @@ struct SettleForm: View {
         }
         MoneyField(
           paysYou ? "\(person.name) pays you" : "You pay \(person.name)", text: $amount,
-          allowsZero: false)
-        if owed != 0 && (owed > 0) == paysYou {
+          allowsZero: false
+        ).disabled(bankRow != nil)
+        if bankRow == nil && owed != 0 && (owed > 0) == paysYou {
           Wrap(spacing: 10) {
             quick("Full", abs(owed), cents)
             quick("Half", (abs(owed) + 1) / 2, cents)
@@ -58,11 +60,11 @@ struct SettleForm: View {
           Text(paysYou ? "Already in my bank" : "Already out of my bank")
             .tag(Settlement.Method.bank)
           if existing?.method == .group { Text("No money moved").tag(Settlement.Method.group) }
-        }
+        }.disabled(bankRow != nil)
         if ready {
           DatePicker(
             "Date", selection: $date, in: Limits.earliest...plan.today, displayedComponents: .date
-          ).disabled(plan.isDemo)
+          ).disabled(plan.isDemo || bankRow != nil)
         }
         TextField("Note, only for you", text: $note)
       } footer: {

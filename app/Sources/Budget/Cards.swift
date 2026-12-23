@@ -113,6 +113,7 @@ extension Plan {
       }
       && ids.isSuperset(of: cardBalances.keys) && ids.isSuperset(of: manualOpening.keys)
       && ids.isSuperset(of: paymentDay.keys) && ids.isSuperset(of: manualSchedules)
+      && ids.isSuperset(of: (cardPayoffs ?? [:]).keys)
       && ids.isSuperset(of: cardSplits.keys) && ids.isSuperset(of: feed.linkedCards)
       && feed.statementCard.map(ids.contains) != false
       && charges.allSatisfy { ids.contains($0.card) || !$0.card.isCredit }

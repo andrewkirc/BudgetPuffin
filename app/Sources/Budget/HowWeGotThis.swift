@@ -2,7 +2,10 @@
 import SwiftUI
 
 // Where each line of the explanation leads.
-enum EstimateLink { case schedules, forecast, plan, activity, budget }
+enum EstimateLink {
+  case schedules, forecast, plan, activity, budget
+  case items(PeriodItem.Part)
+}
 
 // The arithmetic behind today's figure, one line at a time.
 struct HowWeGotThis: View {
@@ -35,10 +38,11 @@ struct HowWeGotThis: View {
 
   @ViewBuilder private func personal(_ estimate: AutomaticBudget) -> some View {
     group("This period, \(p.periodStart.brief) – \(p.end.brief)") {
-      row("Income this period", estimate.income.usd, .schedules)
-      row("Minus bills and savings", estimate.bills.usd, .schedules)
-      row("Minus planned purchases", estimate.planned.usd, .plan)
-      row("Minus already spent", estimate.spending.usd, .activity)
+      ForEach(estimate.parts, id: \.self) { part in
+        row(
+          part == .income ? part.title : (part == .otherIncome ? "Plus " : "Minus ") + part.title.lowercased(),
+          estimate.amount(part).usd, .items(part))
+      }
       total("Income left", estimate.remaining)
     }
     group("What limits it") {

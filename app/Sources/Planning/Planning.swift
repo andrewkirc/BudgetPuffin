@@ -71,6 +71,9 @@ struct Debt: Identifiable, Codable, Equatable {
   var bankAccount: String?
   var bankUpdated: Date?
   var bill: UUID?  // The repeating bill that pays it, which sets the payment.
+  // The payment the bank last showed. While `payment` still matches, nobody changed it.
+  var bankPayment: Int?
+  var otherBills: Set<UUID>?  // Bills someone said don't pay it.
   var rate: Int? {
     get { rateUnknown == true ? nil : apr }
     set {
@@ -157,6 +160,8 @@ struct Profile: Codable {
   // 35 and 62 are placeholders until someone enters an age. New budgets say so with false.
   // Older ones say nothing, and there a deposit counted as an answer too.
   var hasAge: Bool { ageConfirmed ?? (age != 35 || stop != 62 || monthly > 0) }
+  // Without an age, deposits go on. The page asks for one.
+  func deposits(in month: Int) -> Bool { !hasAge || age * 12 + month <= stop * 12 }
   // Smooth weekly benefits across months, without ever exceeding the week cap.
   func benefit(through month: Int) -> Int {
     weekly * min(weeks * 12, month * 52) / 12
@@ -209,15 +214,20 @@ struct Finances: Codable {
     guard owner == nil || owner == 0 else { return standalone }
     return standalone
       + p.cards.compactMap { card -> Debt? in
-        let balance = p.posted(card)
-        guard balance > 0, modelCards || carriedCards?.contains(card) == true else { return nil }
-        var terms = cardPlans[card] ?? Debt(
-          id: card.id, name: "", owner: 0, amount: 0, apr: 0,
-          payment: p.isDemo ? 20000 : 0, card: card, rateUnknown: p.isDemo ? nil : true)
-        terms.name = p.cardName(card)
-        terms.amount = balance
-        return terms
+        guard p.posted(card) > 0, modelCards || carriedCards?.contains(card) == true else {
+          return nil
+        }
+        return cardDebt(card, p)
       }
+  }
+  // A card as a debt, with the terms someone entered. Asking for one doesn't add it.
+  func cardDebt(_ card: Card, _ p: Plan) -> Debt {
+    var terms = cardPlans[card] ?? Debt(
+      id: card.id, name: "", owner: 0, amount: 0, apr: 0,
+      payment: p.isDemo ? 20000 : 0, card: card, rateUnknown: p.isDemo ? nil : true)
+    terms.name = p.cardName(card)
+    terms.amount = p.posted(card)
+    return terms
   }
   var home = Home()
   var second = Home(

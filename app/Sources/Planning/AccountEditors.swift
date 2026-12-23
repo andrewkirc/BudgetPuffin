@@ -184,8 +184,9 @@ struct AccountEditor: View {
           .font(.callout).foregroundStyle(Color.coral)
       }
     }
-    // The bank's own list takes the place of one typed by hand, which is kept.
-    if a.bankHoldings == nil && (a.kind.invested || !a.holdings.isEmpty) { holdings }
+    // The bank's own list takes the place of one typed by hand, which is kept. That one still
+    // has to go before the type can change, so then it shows either way.
+    if a.kind.invested ? a.bankHoldings == nil : !a.holdings.isEmpty { holdings }
   }
 
   private var bankHoldings: some View {
@@ -208,6 +209,10 @@ struct AccountEditor: View {
           small(
             "Prices as of \(date.formatted(date: .abbreviated, time: .omitted)). The balance is newer."
           )
+        }
+        if !fromBank {
+          small("This is the bank’s last list. A new balance removes it.")
+          Button("Remove this list") { a.bankHoldings = nil }.buttonStyle(.quiet)
         }
       }.padding(.top, 12)
     } label: {

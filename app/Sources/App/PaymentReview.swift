@@ -176,6 +176,10 @@ struct PaymentReview: View {
   }
 
   private func settle(_ item: PaymentSuggestion, included: Bool) {
+    if included && item.needsDates {
+      editing = item
+      return
+    }
     guard let index = suggestions.firstIndex(where: { $0.id == item.id }) else { return }
     suggestions[index].included = included
     suggestions[index].uncertain = false
@@ -445,6 +449,8 @@ private struct PaymentEditor: View {
   @Environment(\.dynamicTypeSize) private var type
   @State private var draft: PaymentSuggestion
   @State private var amount: String
+  // A card is paid in full, or by the same amount each month.
+  @State private var paysSet: Bool
   @FocusState private var focus: Field?
   private enum Field { case name, amount }
 
@@ -459,7 +465,13 @@ private struct PaymentEditor: View {
     var draft = original
     if isNew && !plan.feed.checkingLinked && original.kind != .reserve { draft.countsEarlier = true }
     _draft = State(initialValue: draft)
-    _amount = State(initialValue: raw(original.amount))
+    let paysSet = original.balance != nil
+    _paysSet = State(initialValue: paysSet)
+    // For a set amount, start from what was paid last time.
+    let start =
+      original.linkedPayoff && !paysSet
+      ? original.history.max { $0.date < $1.date }.map { abs($0.amount) } : original.amount
+    _amount = State(initialValue: start.map(raw) ?? "")
   }
 
   private var dateHelp: String {
@@ -476,7 +488,7 @@ private struct PaymentEditor: View {
     case .bill: isNew ? "Add a bill" : "Edit bill"
     case .savings: isNew ? "Add savings" : "Edit savings"
     case .reserve: isNew ? "Plan a purchase" : "Edit purchase"
-    case .payoff: "Review card payoff"
+    case .payoff: "Review card payment"
     }
   }
 
@@ -486,9 +498,10 @@ private struct PaymentEditor: View {
     return !draft.included || draft.uncertain ? "Include in plan" : "Save changes"
   }
 
+  private var owed: Int { original.balance ?? original.amount }
   private var name: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var cents: Int? {
-    if draft.linkedPayoff { return original.amount }
+    if draft.linkedPayoff && !paysSet { return owed }
     let separator = Locale.current.decimalSeparator ?? "."
     return parse(amount.replacingOccurrences(of: separator, with: "."))
   }
@@ -498,7 +511,14 @@ private struct PaymentEditor: View {
       PaperForm {
         Section {
           if draft.linkedPayoff {
-            LabeledContent(draft.name, value: draft.amount.usd).monospacedDigit()
+            LabeledContent(
+              draft.card.map { plan.cardName($0) } ?? draft.name, value: "\(owed.usd) owed"
+            ).monospacedDigit()
+            Picker("Pay", selection: $paysSet) {
+              Text("Full balance").tag(false)
+              Text("Set amount").tag(true)
+            }.pickerStyle(.menu)
+            if paysSet { amountField("Each month ($)") }
             cardDay
             LabeledContent("Next payment", value: draft.paymentDate(in: plan).brief)
           } else {
@@ -510,7 +530,8 @@ private struct PaymentEditor: View {
         } footer: {
           if draft.linkedPayoff {
             Text(
-              (draft.balance == nil ? "Your card balance sets the amount." : draft.note ?? "")
+              (paysSet ? draft.note ?? "This leaves checking until the card is paid off."
+                : "Your card balance sets the amount.")
                 + " Choose the day it leaves checking. You don’t need to add a separate bill.")
           } else if draft.uncertain {
             Text(
@@ -579,20 +600,7 @@ private struct PaymentEditor: View {
       // The whole row starts typing, not only the words.
       .contentShape(Rectangle()).onTapGesture { focus = .name }
     #endif
-    let label = draft.kind == .income ? "Take-home pay ($)" : "Amount ($)"
-    LabeledContent(label) {
-      TextField(label, text: $amount, prompt: Text("0.00"))
-        .labelsHidden().multilineTextAlignment(.trailing)
-        .focused($focus, equals: .amount).monospacedDigit()
-        #if os(iOS)
-          .keyboardType(.decimalPad)
-        #endif
-        .submitLabel(.done).onSubmit { focus = nil }
-    }
-    if !amount.isEmpty && (cents ?? 0) <= 0 {
-      Text("Enter a positive amount with up to two decimal places.").font(.callout)
-        .foregroundStyle(Color.coral)
-    }
+    amountField(draft.kind == .income ? "Take-home pay ($)" : "Amount ($)")
     DatePicker(
       draft.kind == .income
         ? "Next payday" : draft.frequency == .once ? "Date" : "When is it next due?",
@@ -616,6 +624,22 @@ private struct PaymentEditor: View {
           rule: Rule(name: "", amount: 0, start: draft.date, frequency: .twice)
         ).summary + "."
       ).font(.callout).foregroundStyle(Color.subtle)
+    }
+  }
+
+  @ViewBuilder private func amountField(_ label: String) -> some View {
+    LabeledContent(label) {
+      TextField(label, text: $amount, prompt: Text("0.00"))
+        .labelsHidden().multilineTextAlignment(.trailing)
+        .focused($focus, equals: .amount).monospacedDigit()
+        #if os(iOS)
+          .keyboardType(.decimalPad)
+        #endif
+        .submitLabel(.done).onSubmit { focus = nil }
+    }
+    if !amount.isEmpty && (cents ?? 0) <= 0 {
+      Text("Enter a positive amount with up to two decimal places.").font(.callout)
+        .foregroundStyle(Color.coral)
     }
   }
 
@@ -661,9 +685,15 @@ private struct PaymentEditor: View {
   private var saveButton: some View {
     Button(action) {
       guard let cents, cents > 0, !name.isEmpty else { return }
-      draft.name = name
-      if cents != original.amount { draft.variable = false }
-      draft.amount = cents
+      if draft.linkedPayoff {
+        if paysSet != (original.balance != nil) || (paysSet && cents != original.amount) {
+          draft = draft.paying(paysSet ? .fixed(cents) : .full)
+        }
+      } else {
+        draft.name = name
+        if cents != original.amount { draft.variable = false }
+        draft.amount = cents
+      }
       draft.date = cal.startOfDay(for: draft.date)
       draft.included = true
       draft.uncertain = false

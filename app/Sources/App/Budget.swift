@@ -105,6 +105,10 @@ enum Editor: Identifiable {
   case schedule(CashSchedule, income: Bool = false)
   // One payment, by its schedule and original date.
   case occurrence(UUID, Date)
+  // A card payment that checking doesn't show yet.
+  case paying(UUID)
+  // The entries behind one figure in This period.
+  case period(PeriodItem.Part)
   case receipt(UUID?)
   case account(Account)
   case goal(Account)
@@ -134,6 +138,8 @@ enum Editor: Identifiable {
     case .erase: 19
     case .occurrence: 20
     case .goal: 21
+    case .paying: 22
+    case .period: 23
     case .expense: 40
     case .person: 41
     case .message: 42
@@ -641,7 +647,7 @@ struct Workspace: View {
     switch e {
     case .account(let a): AccountEditor(f: $finances, plan: p, a: a)
     case .goal(let a): GoalEditor(f: $finances, plan: p, a: a)
-    case .loan(let d): DebtEditor(f: $finances, plan: p, d: d)
+    case .loan(let d): DebtEditor(f: $finances, notice: $note, plan: p, d: d)
     case .ledger(let l): LedgerEditor(plan: $p, events: $ledgers, focus: $tabFocus, l: l)
     case .entry(let id, let e):
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
@@ -684,6 +690,8 @@ struct Workspace: View {
       #endif
     case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
+    case .paying(let id): CardOnItsWay(plan: $p, id: id)
+    case .period(let part): PeriodItems(plan: p, part: part)
     case .cardPayments(let card): CardPaymentsEditor(model: $p, card: card)
     case .bankEntry(let id):
       BankEntrySheet(plan: $p, id: id, open: { edit = $0 }) { search in

@@ -57,7 +57,8 @@ struct BankActivity {
       account.balance <= 0 && rows.contains { $0.amount > 0 && Self.thanksForPayment($0.name) }
     // Loans charge interest and fees. Only a card has shops.
     let charges: Set<String> = ["interest", "principal", "escrow", "fee", "fees"]
-    let shops = Set(
+    // Reading a shop's name is slow, so only do it where the answer matters.
+    let shops = !payments ? 0 : Set(
       rows.filter { $0.amount < 0 && charges.isDisjoint(with: AccountName.words($0.name)) }
         .map(\.merchant)
     ).count
@@ -119,7 +120,7 @@ struct BankActivity {
       .compactMapValues { $0.count == 1 ? $0[0].id : nil }
     guard !masks.isEmpty else { return [:] }
     var found = [String: Set<BankUse>]()
-    for row in rows {
+    for row in rows where row.name.contains(where: \.isNumber) {
       let words = AccountName.words(row.name)
       for (index, word) in words.enumerated() {
         let digits = String(word.drop { $0 == "x" })

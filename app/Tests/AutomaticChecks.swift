@@ -164,7 +164,8 @@ import Foundation
     precondition(disconnected.automaticBudget!.spending == 5_000)
     var partial = moved
     precondition(partial.mapBank(["a": .checking]))
-    precondition(partial.automaticBudget!.spending == 35_000)
+    precondition(partial.automaticBudget!.spending == 5_000)
+    precondition(partial.automaticBudget!.transfers == 30_000)
 
     // Saved data needs no migration and reloads the same.
     let data = try JSONEncoder().encode(moved)
@@ -188,8 +189,17 @@ import Foundation
     precondition(
       b.available <= max(0, b.remaining), "[\(label)] available cannot exceed max(0, remaining)")
     precondition(
-      b.remaining == b.income - b.bills - b.planned - b.spending,
+      b.remaining == b.income + b.otherIncome - b.bills - b.planned - b.spending - b.transfers,
       "[\(label)] remaining identity violated")
+    // Every figure is the sum of the entries listed behind it.
+    let items = AutomaticBudget.items(for: plan)
+    for (part, sign) in [
+      (PeriodItem.Part.income, 1), (.otherIncome, 1), (.bills, -1), (.spending, -1),
+      (.transfers, -1), (.planned, -1),
+    ] {
+      let total = items.filter { $0.part == part }.reduce(0) { $0 + $1.amount }
+      precondition(total * sign == b.amount(part), "[\(label)] \(part) entries don’t add up")
+    }
     let flows = plan.flows
     let daily = plan.daily
     precondition(!daily.isEmpty, "[\(label)] daily flows must never be empty")
@@ -1101,13 +1111,13 @@ import Foundation
     }
 
     func check(
-      _ p: Plan, income: Int, bills: Int, spending: Int = 0, available: Int? = nil,
+      _ p: Plan, income: Int, other: Int = 0, bills: Int, spending: Int = 0, available: Int? = nil,
       overdue: Int = 0, _ label: String
     ) {
       let b = p.automaticBudget!
       precondition(
         b.income == income && b.bills == bills && b.spending == spending
-          && b.remaining == income - bills - spending,
+          && b.otherIncome == other && b.remaining == income + other - bills - spending,
         "[\(label)] got income=\(b.income) bills=\(b.bills) spending=\(b.spending) rem=\(b.remaining)")
       if let available {
         precondition(b.available == available, "[\(label)] available \(b.available) != \(available)")
@@ -1161,7 +1171,10 @@ import Foundation
     precondition(undone.matchChecking("rent", occurrence: nil))
     check(undone, income: 300_000, bills: 0, spending: 120_000, available: 180_000, "match-undo-bill")
     precondition(undone.matchChecking("pay", occurrence: nil))
-    check(undone, income: 0, bills: 0, spending: 120_000, available: 0, "match-undo-income")
+    // The deposit is still in checking, so it counts as money in without a schedule.
+    check(
+      undone, income: 0, other: 300_000, bills: 0, spending: 120_000, available: 180_000,
+      "match-undo-income")
 
     // 2. Same-schedule near-date edits (Jul 5->6 rent, Jul 3->11 pay), undo, distinct cycles & other schedules.
     let julPay = sched("Payroll", 300_000, date(2026, 7, 3), .monthly, until: date(2031, 7, 10))

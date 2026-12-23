@@ -162,6 +162,7 @@ struct SelectionIssue: Equatable {
   private var importing = false
   private var started = false
   private var importedAccounts: [BankAccount] = []
+  private var savedAccounts: [BankAccount] = []
   private var canRenamePrimary = false
   private var pendingAccess: String?
   private let pending: PendingBankSetup?
@@ -189,7 +190,8 @@ struct SelectionIssue: Equatable {
     started = true
     existing = plan.feed.linked
     importing = existing && !plan.feed.mapping.isEmpty
-    importedAccounts = plan.feed.accounts.filter { plan.feed.mapping[$0.id] != nil }
+    savedAccounts = plan.feed.accounts
+    importedAccounts = savedAccounts.filter { plan.feed.mapping[$0.id] != nil }
     canRenamePrimary =
       !updating && !existing && plan.cards == [.primary]
       && plan.cardName(.primary) == "Card 1" && plan.feed.mapping.isEmpty
@@ -760,9 +762,18 @@ struct SelectionIssue: Equatable {
       // Balance-only discovery can return a later timestamp than the first
       // transaction snapshot. Protect previously saved balances, not previews.
       plan.feed.accounts = importedAccounts.filter { plan.feed.mapping[$0.id] != nil }
+      // How each card was paid lately, and what was on its last statement.
+      plan.feed.keepEarlier(
+        rows, since: read.addingTimeInterval(Self.reach), period: plan.periodStart, today: plan.today)
       plan.receiveBank(live, window: DateInterval(start: start, end: end), now: read)
       rememberRoles(in: &plan)
       plan.feed.noteLoanPayments(rows)
+      // A reply can leave these out. That doesn't mean they're gone.
+      for old in savedAccounts {
+        guard let i = plan.feed.accounts.firstIndex(where: { $0.id == old.id }) else { continue }
+        plan.feed.accounts[i].holdings = plan.feed.accounts[i].holdings ?? old.holdings
+        plan.feed.accounts[i].loanPayment = plan.feed.accounts[i].loanPayment ?? old.loanPayment
+      }
       guard selected.isSubset(of: plan.feed.accounts.filter(\.selectable).map(\.id)) else {
         throw refuse(
           "A selected account is unavailable. Refresh your accounts or check access in SimpleFIN.")
