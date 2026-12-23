@@ -82,7 +82,7 @@ struct BankSetup: View {
         }.keyboardShortcut(.cancelAction)
         Spacer()
         Text("Connect").foregroundStyle(Color.subtle)
-      }.buttonStyle(.borderless).disabled(locked).clearsWindowButtons()
+      }.buttonStyle(.quiet).disabled(locked).clearsWindowButtons()
       if !model.restoreFailed {
         Coast().frame(height: 130).background(Color.tide)
           .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
@@ -113,7 +113,7 @@ struct BankSetup: View {
           connect
         }
         Button(updating || model.existing ? "Cancel" : "Set up manually", action: onManual)
-          .buttonStyle(.borderless).frame(maxWidth: .infinity).setupTarget()
+          .buttonStyle(.quiet).frame(maxWidth: .infinity).setupTarget()
       }.disabled(locked)
     }.controlSize(.large)
   }
@@ -192,10 +192,9 @@ struct BankSetup: View {
       bridge(SimpleFIN.create)
     } label: {
       Label("Continue with SimpleFIN", systemImage: "arrow.up.right.square")
-        .frame(maxWidth: .infinity)
-    }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
+    }.buttonStyle(.primary).fullWidth().keyboardShortcut(.defaultAction)
     Button("I already have a setup token") { enteringToken = true }
-      .buttonStyle(.borderless).frame(maxWidth: .infinity).setupTarget()
+      .buttonStyle(.quiet).frame(maxWidth: .infinity).setupTarget()
   }
 
   private func claim(_ entries: [String], from entry: TokenEntry) {
@@ -236,8 +235,8 @@ struct BankSetup: View {
       Button {
         claim([typedToken], from: .typed)
       } label: {
-        Label("Connect", systemImage: "link").frame(maxWidth: .infinity)
-      }.buttonStyle(.primary).disabled(!canConnectTyped)
+        Label("Connect", systemImage: "link")
+      }.buttonStyle(.primary).fullWidth().disabled(!canConnectTyped)
         #if os(macOS)
           .keyboardShortcut(.defaultAction)
         #endif

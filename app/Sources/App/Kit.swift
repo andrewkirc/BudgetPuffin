@@ -161,43 +161,10 @@ struct PuffinEmptyState<Actions: View>: View {
         .accessibilityAddTraits(.isHeader)
       Text(message).foregroundStyle(Color.subtle).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 430)
-      actions().controlSize(.large)
+      actions().controlSize(.large).oneLine().frame(maxWidth: 430)
     }.padding(.vertical, 18).frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil).folio()
   }
 }
-
-// The accent turns light in dark mode. iPhone and iPad still draw white text on it, which
-// is hard to read. The page color contrasts with the accent in both. Mac picks its own.
-#if os(iOS)
-  struct PrimaryButton: PrimitiveButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-      Styled(configuration: configuration)
-    }
-
-    private struct Styled: View {
-      let configuration: Configuration
-      @Environment(\.isEnabled) private var enabled
-
-      var body: some View {
-        Button(role: configuration.role, action: configuration.trigger) {
-          if enabled {
-            configuration.label.foregroundStyle(Color.paper)
-          } else {
-            configuration.label
-          }
-        }.buttonStyle(.borderedProminent)
-      }
-    }
-  }
-
-  extension PrimitiveButtonStyle where Self == PrimaryButton {
-    static var primary: PrimaryButton { PrimaryButton() }
-  }
-#else
-  extension PrimitiveButtonStyle where Self == BorderedProminentButtonStyle {
-    static var primary: BorderedProminentButtonStyle { BorderedProminentButtonStyle() }
-  }
-#endif
 
 extension View {
   // Put the cursor in a field as its page opens. Mac ignores this until the field is in the
@@ -274,7 +241,7 @@ struct Chip: View {
         if let person {
           PersonBadge(name: person.name, id: person.tint, size: 24)
         }
-        Text(title).font(.callout.weight(selected ? .semibold : .regular)).lineLimit(2)
+        ShortName(title).font(.callout.weight(selected ? .semibold : .regular))
         if selected { Image(systemName: "checkmark").font(.caption.bold()) }
       }
       .padding(.leading, person == nil ? 14 : 8).padding(.trailing, 14)
@@ -293,43 +260,143 @@ struct Chip: View {
   }
 }
 
-// Places children in rows, moving to the next row when one doesn't fit.
-struct Wrap: Layout {
-  var spacing: CGFloat = 8
+// One thing to pick from a few, such as a purchase from the bank. It's a row, so a long name
+// may wrap. The short word at the end says what picking it does.
+struct PickButton: View {
+  let verb: String
+  let name: String
+  let detail: String
+  let action: () -> Void
 
-  private func rows(_ width: CGFloat, _ subviews: Subviews) -> [(CGPoint, CGSize)] {
-    var point = CGPoint.zero
-    var height: CGFloat = 0
-    return subviews.map { view in
-      var size = view.sizeThatFits(.unspecified)
-      size.width = min(size.width, width)
-      if point.x > 0 && point.x + size.width > width {
-        point = CGPoint(x: 0, y: point.y + height + spacing)
-        height = 0
-      }
-      defer {
-        point.x += size.width + spacing
-        height = max(height, size.height)
-      }
-      return (point, size)
-    }
+  init(_ verb: String, _ name: String, detail: String, action: @escaping () -> Void) {
+    self.verb = verb
+    self.name = name
+    self.detail = detail
+    self.action = action
   }
 
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(name).fontWeight(.medium).foregroundStyle(Color.primary)
+          Text(detail).font(.callout).monospacedDigit().foregroundStyle(Color.subtle)
+        }.fixedSize(horizontal: false, vertical: true)
+        Spacer(minLength: 0)
+        Text(verb).fontWeight(.semibold).foregroundStyle(Color.inkAccent).lineLimit(1).fixedSize()
+      }.multilineTextAlignment(.leading).padding(.horizontal, 14).padding(.vertical, 9)
+        .frame(minHeight: 44).background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+    }.buttonStyle(.plain).accessibilityElement(children: .ignore)
+      .accessibilityAddTraits(.isButton).accessibilityLabel("\(verb) \(name), \(detail)")
+  }
+}
+
+// Puts a few choices across the whole width and shares out the spare room evenly, so a long
+// one isn't squeezed to match a short one.
+struct EvenRow: Layout {
+  var spacing: CGFloat = 0
+
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let width = proposal.width ?? .infinity
-    let places = rows(width, subviews)
-    return CGSize(
-      width: proposal.width ?? places.map { $0.0.x + $0.1.width }.max() ?? 0,
-      height: places.map { $0.0.y + $0.1.height }.max() ?? 0)
+    let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    let natural = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, sizes.count - 1))
+    let room = proposal.width.map { $0.isFinite ? $0 : natural } ?? natural
+    return CGSize(width: room, height: sizes.map(\.height).max() ?? 0)
   }
 
   func placeSubviews(
     in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
   ) {
-    for (view, place) in zip(subviews, rows(bounds.width, subviews)) {
+    let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+    let used = widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1))
+    let extra = (bounds.width - used) / CGFloat(max(1, widths.count))
+    var x = bounds.minX
+    for (view, width) in zip(subviews, widths) {
       view.place(
-        at: CGPoint(x: bounds.minX + place.0.x, y: bounds.minY + place.0.y),
-        proposal: ProposedViewSize(place.1))
+        at: CGPoint(x: x, y: bounds.minY),
+        proposal: ProposedViewSize(width: max(0, width + extra), height: bounds.height))
+      x += width + extra + spacing
+    }
+  }
+}
+
+// Small tools or links of equal weight, such as the ones under a chart. Each keeps its icon
+// and its own width, and flows onto the next line. Real actions go in a ButtonRow.
+struct ToolRow<Content: View>: View {
+  let content: Content
+  init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+  var body: some View {
+    Wrap { content }.labelStyle(Tight()).environment(\.yieldsIcons, true)
+  }
+
+  // Keeps the icon close, so two short tools share a line on the narrowest phone.
+  private struct Tight: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: 5) {
+        configuration.icon
+        configuration.title
+      }
+    }
+  }
+}
+
+// Lines up chips and moves to the next row when one doesn't fit.
+struct Wrap: Layout {
+  var spacing: CGFloat = 8
+
+  private struct Spot {
+    var point: CGPoint
+    var size: CGSize
+    var proposal: ProposedViewSize
+  }
+
+  private func spots(_ width: CGFloat, _ subviews: Subviews) -> [Spot] {
+    var point = CGPoint.zero
+    var height: CGFloat = 0
+    var line = 0
+    var spots = [Spot]()
+    // Words beside a taller button sit at its middle.
+    func center() {
+      for index in line..<spots.count { spots[index].point.y += (height - spots[index].size.height) / 2 }
+      line = spots.count
+    }
+    for view in subviews {
+      var size = view.sizeThatFits(.unspecified)
+      var proposal = ProposedViewSize.unspecified
+      // One that's wider than the whole row still gets a row of its own.
+      if size.width > width {
+        proposal = ProposedViewSize(width: width, height: nil)
+        size = view.sizeThatFits(proposal)
+        size.width = min(size.width, width)
+      }
+      if point.x > 0 && point.x + size.width > width {
+        center()
+        point = CGPoint(x: 0, y: point.y + height + spacing)
+        height = 0
+      }
+      spots.append(Spot(point: point, size: size, proposal: proposal))
+      point.x += size.width + spacing
+      height = max(height, size.height)
+    }
+    center()
+    return spots
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let spots = spots(proposal.width ?? .infinity, subviews)
+    return CGSize(
+      width: proposal.width ?? spots.map { $0.point.x + $0.size.width }.max() ?? 0,
+      height: spots.map { $0.point.y + $0.size.height }.max() ?? 0)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    for (view, spot) in zip(subviews, spots(bounds.width, subviews)) {
+      view.place(
+        at: CGPoint(x: bounds.minX + spot.point.x, y: bounds.minY + spot.point.y),
+        proposal: spot.proposal)
     }
   }
 }

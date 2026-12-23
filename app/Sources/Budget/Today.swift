@@ -9,8 +9,11 @@ extension Workspace {
     let estimate = register.budget
     if !p.isDemo {
       if p.end < p.today {
-        Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
-          .buttonStyle(.primary).part(.first)
+        SideAction {
+          Text("This budget ended on \(p.end.brief).").font(.headline)
+        } action: {
+          Button("Set a new period") { edit = .budget }.buttonStyle(.primary)
+        }.part(.first)
       } else if session.justSetUp && !p.isBlank && p.feed.issue == nil {
         // Right after setup this takes the place of the reminder below.
         SetupSummary(
@@ -23,12 +26,22 @@ extension Workspace {
         Button {
           page = .bank
         } label: {
-          Label(
-            p.feed.reviewCount > 0
-              ? "Review \(plural(p.feed.reviewCount, "bank entry", "bank entries")) before relying on this budget"
-              : "Check your bank connection in Activity", systemImage: "exclamationmark.circle"
-          ).foregroundStyle(Color.coral)
-        }.tint(Color.coral).part(.first)
+          HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+              if p.feed.reviewCount > 0 {
+                Text("Review \(plural(p.feed.reviewCount, "bank entry", "bank entries"))")
+                  .fontWeight(.semibold)
+                Text("Do this before relying on this budget.").font(.callout)
+              } else {
+                Text("Check your bank connection").fontWeight(.semibold)
+                Text("Open Activity to fix it.").font(.callout)
+              }
+            }.multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+          }.foregroundStyle(Color.coral).tappable()
+        }.buttonStyle(.plain).part(.first)
       }
     }
     if p.isBlank {
@@ -181,7 +194,7 @@ extension Workspace {
             }.disabled(connection.busy)
           }
         }.closeTargetGap(6)
-      }.buttonStyle(.borderless).folio()
+      }.buttonStyle(.quiet).folio()
     } else {
       sampleSummary
     }
@@ -282,7 +295,7 @@ extension Workspace {
       if rows.isEmpty {
         Text("No bills or pay coming up.").foregroundStyle(Color.subtle)
         Button("Add a bill or income", systemImage: "plus") { newSchedule() }
-          .buttonStyle(.bordered)
+          .buttonStyle(.secondary)
       }
     }.folio()
   }
@@ -344,17 +357,7 @@ extension Workspace {
         }.buttonStyle(.plain)
         Divider()
       }
-      ViewThatFits(in: .horizontal) {
-        HStack {
-          updateHint.fixedSize()
-          Spacer()
-          runUpdate.fixedSize()
-        }
-        VStack(alignment: .leading, spacing: 14) {
-          updateHint
-          runUpdate
-        }
-      }
+      SideAction { updateHint } action: { runUpdate }
     }.folio()
   }
   @ViewBuilder var updateHint: some View {
@@ -378,16 +381,16 @@ extension Workspace {
   @ViewBuilder var runUpdate: some View {
     if !p.isDemo {
       if !p.feed.linked && !phone {
-        Button("Add a purchase") { newPurchase() }.buttonStyle(.bordered)
+        Button("Add a purchase") { newPurchase() }.buttonStyle(.secondary)
       } else {
         Button(p.feed.reviewCount > 0 ? "Review entries" : updateTitle) {
           if p.feed.reviewCount > 0 { page = .bank } else { sync() }
-        }.buttonStyle(.bordered).disabled(connection.busy)
+        }.buttonStyle(.secondary).disabled(connection.busy)
       }
     } else {
       Button(bank.review == nil ? "Simulate update" : "Review match") {
         if bank.review != nil { page = .bank } else { sync() }
-      }.buttonStyle(.bordered)
+      }.buttonStyle(.secondary)
     }
   }
 

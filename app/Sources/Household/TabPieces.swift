@@ -1,44 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-// Lines up chips and wraps them, so names of any length fit at any text size.
-struct FlowLayout: Layout {
-  var spacing: CGFloat = 8
-
-  private func place(_ width: CGFloat, _ views: Subviews) -> (points: [CGPoint], size: CGSize) {
-    var points = [CGPoint]()
-    var x: CGFloat = 0
-    var y: CGFloat = 0
-    var line: CGFloat = 0
-    var widest: CGFloat = 0
-    for view in views {
-      let size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
-      if x > 0 && x + size.width > width {
-        x = 0
-        y += line + spacing
-        line = 0
-      }
-      points.append(CGPoint(x: x, y: y))
-      x += size.width + spacing
-      widest = max(widest, x - spacing)
-      line = max(line, size.height)
-    }
-    return (points, CGSize(width: widest, height: y + line))
-  }
-  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    place(proposal.width ?? .infinity, subviews).size
-  }
-  func placeSubviews(
-    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-  ) {
-    for (view, point) in zip(subviews, place(bounds.width, subviews).points) {
-      view.place(
-        at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
-        proposal: ProposedViewSize(width: bounds.width, height: nil))
-    }
-  }
-}
-
 extension Int {
   var tabColor: Color { self > 0 ? .inkAccent : self < 0 ? .amber : .subtle }
 }
@@ -78,9 +40,8 @@ struct AddPersonForm: View {
       .font(.callout).foregroundStyle(taken ? Color.coral : Color.subtle)
       .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
-      HStack {
+      ButtonRow(.edges) {
         Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
-        Spacer()
         Button("Add", action: save).buttonStyle(.primary)
           .keyboardShortcut(.defaultAction).disabled(clean.isEmpty || taken)
       }.controlSize(.large)

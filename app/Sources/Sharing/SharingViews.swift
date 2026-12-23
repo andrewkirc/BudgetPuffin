@@ -60,11 +60,11 @@ struct StatementCenter: View {
             if let member, let statement {
               VStack(alignment: .leading, spacing: 12) {
                 if targets.count > 1 {
-                  Picker(
+                  NamePicker(
                     "Statement for",
                     selection: Binding(
                       get: { member.id }, set: { selected = $0 }
-                    )
+                    ), shows: member.name
                   ) {
                     ForEach(targets) { Text($0.name).tag($0.id) }
                   }
@@ -110,7 +110,7 @@ struct StatementCenter: View {
       }
     }
     .background(Color.paper)
-    .buttonStyle(.bordered).controlSize(.large)
+    .buttonStyle(.secondary).controlSize(.large)
     #if os(macOS)
       .frame(width: 540, height: 590)
     #endif
@@ -210,7 +210,7 @@ struct StatementPreview: View {
         Text("Private iCloud sharing").font(.editorial(23)).accessibilityAddTraits(.isHeader)
         if let invitation = invitation ?? sharing.pending {
           Text("Accept a read-only statement from \(identity(invitation.ownerIdentity))?")
-          HStack {
+          ButtonRow {
             Button("Accept invitation") {
               run {
                 let entry = try await CloudStatement.accept(invitation)
@@ -259,7 +259,8 @@ struct StatementPreview: View {
           Text(warning).font(.callout).foregroundStyle(Color.coral)
         }
         if let member, sharing.automatic[member.sharingID] != nil, chosen?.authorization == nil {
-          Button("Pause updates for \(member.name)") { sharing.pause(member.sharingID) }
+          Button("Pause updates") { sharing.pause(member.sharingID) }
+            .accessibilityLabel("Pause updates for \(member.name)")
         }
         if outgoing != nil, let member, let statement {
           Divider()

@@ -45,10 +45,9 @@ struct SettleForm: View {
           allowsZero: false
         ).disabled(bankRow != nil)
         if bankRow == nil && owed != 0 && (owed > 0) == paysYou {
-          HStack(spacing: 10) {
+          Wrap(spacing: 10) {
             quick("Full", abs(owed), cents)
             quick("Half", (abs(owed) + 1) / 2, cents)
-            Spacer()
           }
         }
       } footer: {
@@ -58,7 +57,7 @@ struct SettleForm: View {
         Picker(paysYou ? "Where it went" : "How you paid", selection: $method) {
           Text(paysYou ? "Into checking" : "From checking").tag(Settlement.Method.checking)
           Text("Cash").tag(Settlement.Method.cash)
-          Text(paysYou ? "Already in my bank balance" : "Already out of my bank balance")
+          Text(paysYou ? "Already in my bank" : "Already out of my bank")
             .tag(Settlement.Method.bank)
           if existing?.method == .group { Text("No money moved").tag(Settlement.Method.group) }
         }.disabled(bankRow != nil)

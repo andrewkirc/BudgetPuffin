@@ -150,9 +150,8 @@ struct ReceiptEditor: View {
         }
       }.disabled(reading)
       Divider()
-      HStack {
+      ButtonRow(.edges) {
         Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
-        Spacer()
         if reading { ProgressView().controlSize(.small) }
         Button(existing == nil ? "Save purchase" : "Update purchase") { save() }
           .buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(!canSave)
@@ -228,32 +227,35 @@ struct ReceiptEditor: View {
         #endif
         Text("Use a photo or an email screenshot.").foregroundStyle(Color.subtle)
       }
-      #if os(macOS)
-        HStack {
+      ButtonRow {
+        #if os(macOS)
           Button("Choose image…") { choose() }.keyboardShortcut("o")
           Button("Paste") { paste() }.keyboardShortcut("v", modifiers: [.command, .shift]).help(
             "Paste image ⇧⌘V")
-        }
-      #else
-        if UIImagePickerController.isSourceTypeAvailable(.camera) {
-          Button("Take receipt photo", systemImage: "camera") {
-            Task {
-              if await AVCaptureDevice.requestAccess(for: .video) {
-                camera = true
-              } else {
-                message = "Allow camera access in Settings, or choose an existing photo."
+        #else
+          if UIImagePickerController.isSourceTypeAvailable(.camera) {
+            Button("Take receipt photo", systemImage: "camera") {
+              Task {
+                if await AVCaptureDevice.requestAccess(for: .video) {
+                  camera = true
+                } else {
+                  message = "Allow camera access in Settings, or choose an existing photo."
+                }
               }
             }
-          }.buttonStyle(.bordered).controlSize(.large)
+          }
+          PhotosPicker(selection: $photo, matching: .images) {
+            Label("Choose photo", systemImage: "photo")
+          }
+        #endif
+        if model.isDemo {
+          Button("Try a sample") { offer(ReceiptScan.sample(), sample: true) }
+            .accessibilityLabel("Try a sample receipt")
         }
-        PhotosPicker(selection: $photo, matching: .images) {
-          Label("Choose photo", systemImage: "photo")
-        }.buttonStyle(.bordered).controlSize(.large)
-      #endif
-      if model.isDemo {
-        Button("Try a sample receipt") { offer(ReceiptScan.sample(), sample: true) }.buttonStyle(
-          .bordered)
-      }
+      }.buttonStyle(.secondary)
+        #if os(iOS)
+          .controlSize(.large)
+        #endif
       if target != nil && (existing == nil || existing != original) {
         Text("This purchase changed. Reopen it before saving your items.").foregroundStyle(
           Color.coral)
@@ -319,7 +321,7 @@ struct ReceiptEditor: View {
         }
         Button("Add item", systemImage: "plus") {
           rows.append(DraftItem(ReceiptItem(name: "", cents: 0)))
-        }.buttonStyle(.bordered)
+        }.buttonStyle(.secondary)
       }.folio()
       summary.folio()
     }
@@ -327,7 +329,7 @@ struct ReceiptEditor: View {
 
   var destination: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Picker(
+      NamePicker(
         "Apply to",
         selection: Binding(
           get: { target },
@@ -345,7 +347,7 @@ struct ReceiptEditor: View {
               if let receiptTotal { amount = raw(receiptTotal) }
             }
             confirmedNew = false
-          })
+          }), shows: model.charges.first { $0.id == target }?.name ?? "New purchase"
       ) {
         Text("New purchase").tag(UUID?.none)
         ForEach(eligible) { c in
@@ -353,12 +355,11 @@ struct ReceiptEditor: View {
             .tag(Optional(c.id))
         }
       }
-      .pickerStyle(.menu)
       VStack(alignment: .leading) {
         TextField("Merchant", text: $draft.name).accessibilityLabel("Merchant")
-        Picker("Paid with", selection: $draft.card) {
+        NamePicker("Paid with", selection: $draft.card, shows: model.shortCardName(draft.card)) {
           ForEach(model.paymentSources) { card in Text(model.shortCardName(card)).tag(card) }
-        }.pickerStyle(.menu).disabled(target != nil)
+        }.disabled(target != nil)
           .onChange(of: draft.card) { _, card in
             if target == nil {
               if !card.isCredit { draft.pending = false }
@@ -385,8 +386,8 @@ struct ReceiptEditor: View {
       if !matches.isEmpty {
         VStack(alignment: .leading) {
           if matches.count == 1, let match = matches.first {
-            Button("Match \(match.name) · \(match.amount.usd)") { use(match) }
-              .lineLimit(1).help(model.cardName(match.card))
+            PickButton("Match", match.name, detail: match.amount.usd) { use(match) }
+              .help(model.cardName(match.card))
           } else {
             Menu("Match one of \(matches.count) purchases") {
               ForEach(matches) { c in
