@@ -11,6 +11,9 @@ import Foundation
     disconnecting()
     choosingTheBankEntry()
     pendingTotalChanges()
+    holdPostsUnderNewID()
+    entriesThatBelongElsewhere()
+    movingAndRemoving()
     try backups()
     try olderBudgetOpens()
     print("Money checks passed")
@@ -240,6 +243,155 @@ import Foundation
     precondition(p.flows.contains { $0.name == "Pending · Bistro" && $0.amount == -5_000 })
     debit(&p, "b", "BISTRO 22", 6_000, p.today)
     precondition(p.charges[0].amount == 6_000 && p.automaticBudget!.spending == 6_000)
+  }
+
+  static func sync(_ p: inout Plan, balance: Int, _ rows: [BankTransaction], at now: Date) {
+    let account = BankAccount(
+      id: "a", name: "Checking", currency: "USD", balance: balance, available: nil, updated: now)
+    p.receiveBank(
+      BankBatch(accounts: [account], transactions: rows),
+      window: DateInterval(start: day(1, 1), end: now), now: now)
+  }
+
+  // Many banks drop a hold and post it under another ID in the same update.
+  static func holdPostsUnderNewID() {
+    var p = plan()
+    link(&p, balance: 200_000)
+    p.record(p.newCharge(on: .checking, name: "Bistro", amount: 5_000))
+    func row(_ id: String, _ date: Date, pending: Bool) -> BankTransaction {
+      BankTransaction(
+        id: id, account: "a", date: date, name: "BISTRO 22", amount: -5_000, pending: pending)
+    }
+    sync(&p, balance: 200_000, [row("hold", day(1, 4), pending: true)], at: day(1, 4))
+    precondition(p.charges[0].bankEntry == "hold")
+    p.advance(to: day(1, 5))
+    sync(&p, balance: 195_000, [row("final", day(1, 5), pending: false)], at: day(1, 5))
+    precondition(p.charges[0].bankEntry == "final" && p.feed.records["hold"]?.status == .superseded)
+    precondition(p.automaticBudget!.spending == 5_000, "One dinner")
+    precondition(!p.flows.contains { $0.name.hasPrefix("Pending") } && waiting(p).isEmpty)
+  }
+
+  static func entriesThatBelongElsewhere() {
+    // Yesterday's entry under another name is a different purchase.
+    var p = plan()
+    link(&p, balance: 200_000)
+    debit(&p, "target", "TARGET #1234", 1_200, day(1, 3))
+    p.record(p.newCharge(on: .checking, name: "Coffee", amount: 1_200))
+    precondition(p.automaticBudget!.spending == 2_400 && waiting(p).count == 1)
+
+    // A bill, a card payment or a transfer never stands in for a purchase.
+    var q = plan()
+    q.schedules.append(
+      CashSchedule(rule: Rule(name: "Gym", amount: -5_000, start: q.today, until: q.limit)))
+    q.payments = [
+      CardPayment(card: .primary, amount: 7_000, date: q.today, fromChecking: true)
+    ]
+    link(&q, balance: 200_000)
+    q.record(q.newCharge(on: .checking, name: "Shoes", amount: 5_000))
+    q.record(q.newCharge(on: .checking, name: "Coat", amount: 7_000))
+    q.record(q.newCharge(on: .checking, name: "Lamp", amount: 9_000))
+    debit(&q, "gym", "GYM CLUB", 5_000, q.today)
+    debit(&q, "visa", "VISA EPAY", 7_000, q.today)
+    debit(&q, "save", "TRANSFER TO SAVINGS", 9_000, q.today)
+    precondition(q.charges.allSatisfy { $0.bankEntry == nil } && waiting(q).count == 3)
+    // Sharing the bill's name is enough to make it the purchase.
+    q.record(q.newCharge(on: .checking, name: "Gym", amount: 5_000))
+    precondition(q.charges[0].bankEntry == "gym")
+
+    // Taking an entry back for a bill leaves the purchase looking for its own.
+    var r = plan()
+    r.schedules.append(
+      CashSchedule(rule: Rule(name: "Club dues", amount: -5_000, start: r.today, until: r.limit)))
+    link(&r, balance: 200_000)
+    r.record(r.newCharge(on: .checking, name: "Shoes", amount: 5_000))
+    debit(&r, "dues", "NORTHSIDE LLC", 5_000, r.today)
+    precondition(r.charges[0].bankEntry == "dues")
+    let bill = r.bankOccurrences(for: r.feed.records["dues"]!.transaction).first!
+    precondition(r.matchChecking("dues", occurrence: bill))
+    precondition(r.charges[0].bankEntry == nil && waiting(r).count == 1)
+    debit(&r, "shoes", "SHOE STORE", 5_000, r.today)
+    precondition(r.charges[0].bankEntry == "shoes" && r.automaticBudget!.spending == 5_000)
+
+    // Without a bank, old entries never swallow a new purchase.
+    var s = plan()
+    link(&s, balance: 198_800)
+    debit(&s, "coffee", "COFFEE", 1_200, s.today)
+    s.unlinkBank()
+    s.record(s.newCharge(on: .checking, name: "Sandwich", amount: 1_200))
+    precondition(s.charges[0].bankEntry == nil && s.automaticBudget!.spending == 2_400)
+
+    // A transfer between two linked checking accounts isn't a purchase.
+    var t = plan()
+    t.feed.linked = true
+    t.feed.accounts = ["a", "b"].map {
+      BankAccount(
+        id: $0, name: $0, currency: "USD", balance: 100_000, available: nil, updated: t.today)
+    }
+    precondition(t.mapBank(["a": .checking, "b": .checking]))
+    t.record(t.newCharge(on: .checking, name: "Bike", amount: 50_000))
+    t.receiveTransactions(
+      [
+        BankTransaction(
+          id: "out", account: "a", date: t.today, name: "ONLINE MOVE", amount: -50_000,
+          pending: false),
+        BankTransaction(
+          id: "in", account: "b", date: t.today, name: "TRANSFER FROM CHECKING", amount: 50_000,
+          pending: false),
+      ], for: .checking)
+    precondition(t.charges[0].bankEntry == nil && waiting(t).count == 1)
+    precondition(!t.bankEntryChoices(for: t.charges[0]).contains { $0.id == "out" })
+  }
+
+  static func movingAndRemoving() {
+    // A match doesn't follow a purchase to a day it can't belong to.
+    var p = plan()
+    link(&p, balance: 198_800)
+    p.record(p.newCharge(on: .checking, name: "Coffee", amount: 1_200))
+    debit(&p, "t", "COFFEE", 1_200, p.today)
+    var later = p.charges[0]
+    later.purchaseDate = day(1, 20)
+    p.record(later)
+    precondition(p.charges[0].bankEntry == nil && p.automaticBudget!.spending >= 1_200)
+    precondition(p.flows.contains { $0.name == "Coffee" && $0.date == day(1, 20) })
+
+    // Removing one of two copies leaves the other with the bank entry.
+    var q = plan()
+    link(&q, balance: 198_800)
+    q.record(q.newCharge(on: .checking, name: "Coffee", amount: 1_200))
+    q.record(q.newCharge(on: .checking, name: "Coffee", amount: 1_200))
+    debit(&q, "t", "COFFEE", 1_200, q.today)
+    q.removeActivity(q.charges.first { $0.bankEntry == "t" }!.id)
+    precondition(q.charges.map(\.bankEntry) == ["t"] && waiting(q).isEmpty)
+    precondition(q.automaticBudget!.spending == 1_200)
+
+    // An earlier purchase the bank never reported can still change after disconnecting.
+    var r = plan()
+    link(&r, balance: 200_000)
+    var shoes = r.newCharge(on: .checking, name: "Shoes", amount: 10_000)
+    shoes.purchaseDate = day(1, 3)
+    r.record(shoes)
+    r.unlinkBank()
+    precondition(r.currentChecking == 190_000)
+    shoes.post(12_000)
+    r.record(shoes)
+    precondition(r.currentChecking == 188_000)
+    shoes.card = .primary
+    r.record(shoes)
+    precondition(r.currentChecking == 200_000 && r.posted(.primary) == 12_000)
+
+    // Only a card can hold a purchase.
+    var s = plan()
+    s.record(s.newCharge(on: .cash, name: "Market", amount: 1_500, pending: true))
+    precondition(!s.charges[0].pending && s.refund(s.charges[0].id))
+
+    // The current match stays in the list, however many closer amounts there are.
+    var t = plan()
+    link(&t, balance: 200_000)
+    for i in 0..<15 { debit(&t, "m\(i)", "SHOP \(i)", 1_000, t.today) }
+    debit(&t, "tip", "BISTRO", 1_200, t.today)
+    var dinner = t.newCharge(on: .checking, name: "Dinner", amount: 1_000)
+    dinner.bankEntry = "tip"
+    precondition(t.bankEntryChoices(for: dinner).first?.id == "tip")
   }
 
   static func backups() throws {
