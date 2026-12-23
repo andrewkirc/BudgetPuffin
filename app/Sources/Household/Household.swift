@@ -308,6 +308,9 @@ extension Plan {
     return record.transaction
   }
 
+  // Money going out that the bank hadn't taken when it was disconnected.
+  private func isHeld(_ row: BankTransaction) -> Bool { row.pending && row.amount < 0 }
+
   // After disconnecting, recorded payments move the balance themselves.
   private func movesBalance(_ payment: Settlement) -> Bool {
     !feed.checkingLinked && payment.toChecking && payment.leaves >= checkingDate
@@ -326,7 +329,7 @@ extension Plan {
       if let old { releaseBankEntry(of: settlements[old]) }
       payment.bankEntry = nil
     } else if !feed.checkingLinked, let old, let row = bankEntry(for: settlements[old]),
-      !row.pending
+      !isHeld(row)
     {
       // The bank took it once. Another day or another way of paying can't change that.
       let was = movesBalance(settlements[old])
@@ -350,7 +353,7 @@ extension Plan {
   // The bank's entry really left checking, whatever it was for. After disconnecting,
   // only the payment was taking it out of the balance.
   private mutating func releaseBankEntry(of payment: Settlement) {
-    guard movesBalance(payment), let row = bankEntry(for: payment), !row.pending else { return }
+    guard movesBalance(payment), let row = bankEntry(for: payment), !isHeld(row) else { return }
     checking += row.amount
   }
 
