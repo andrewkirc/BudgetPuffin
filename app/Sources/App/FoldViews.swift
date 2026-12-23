@@ -42,7 +42,14 @@ extension EnvironmentValues {
 enum PagePart { case first, rest }
 
 extension View {
+  // Put several views in a stack first. This lays them out as one.
   func part(_ part: PagePart) -> some View { modifier(OnlyInPart(part: part)) }
+
+  // A sheet as tall as the screen would cross a fold bent across it. Half that height fits
+  // below, and a keyboard moves it above. The background also shows beside a keyboard.
+  func foldSheet(_ heights: Set<PresentationDetent> = [.large]) -> some View {
+    modifier(FoldSheet(heights: heights))
+  }
 
   // Shown only while a page is in two panes, or only while it isn't.
   func whenApart(_ apart: Bool) -> some View { modifier(WhenApart(apart: apart)) }
@@ -62,6 +69,20 @@ private struct OnlyInPart: ViewModifier {
         if shown == nil && part == .rest { place.rest[id] = $0 }
       }.onDisappear { place.rest[id] = nil }
     }
+  }
+}
+
+private struct FoldSheet: ViewModifier {
+  let heights: Set<PresentationDetent>
+  @Environment(\.windowFold) private var fold
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      let across = fold.map { $0.bent && !$0.upright } ?? false
+      content.presentationDetents(across ? heights.union([.medium]) : heights)
+        .presentationBackground(Color.paper)
+    #else
+      content
+    #endif
   }
 }
 
@@ -110,26 +131,38 @@ struct FoldStack<Page: View>: View {
   @Environment(\.windowFold) private var fold
   @State private var place = PagePlace()
   @State private var span: ClosedRange<CGFloat> = 0...0
+  // Where the page would end without a keyboard.
+  @State private var end: CGFloat = 0
+  @FocusState private var typing: Bool
 
   var body: some View {
-    let panes = FoldPanes(from: span.lowerBound, to: span.upperBound, fold: fold)
+    // Leave the keyboard out of this. Joining the panes for it would close the field.
+    let panes = FoldPanes(from: span.lowerBound, to: end, fold: fold)
+    // The keyboard covers most of the lower pane, so while you type there it moves above.
+    let raised = typing && panes != nil && span.upperBound < end - 100
     let apart = split != nil || panes != nil
     let layout =
       split == nil ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
     layout {
       // Panes side by side have the fold between them in place of a margin.
       scroll(trailing: split == nil ? gutter : 0).environment(\.pagePart, apart ? .first : nil)
-        .frame(width: split.map { gutter + $0.main }, height: panes?.top)
+        .frame(width: split.map { gutter + $0.main }, height: raised ? 0 : panes?.top).clipped()
       if apart {
-        Color.clear.frame(width: split?.gap, height: panes?.gap)
+        Color.clear.frame(width: split?.gap, height: raised ? 0 : panes?.gap)
         scroll(leading: split == nil ? gutter : 0).environment(\.pagePart, .rest)
+          .focused($typing).frame(height: raised ? panes?.top : nil)
       }
     }
+    .frame(maxHeight: .infinity, alignment: .top)
     .environment(\.pagePlace, place)
     .onGeometryChange(for: ClosedRange<CGFloat>.self) {
       let frame = $0.frame(in: .global)
       return frame.minY...max(frame.minY, frame.maxY)
     } action: { span = $0 }
+    .background {
+      Color.clear.onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { end = $0 }
+        .ignoresSafeArea(.keyboard)
+    }
   }
 
   private func scroll(leading: CGFloat? = nil, trailing: CGFloat? = nil) -> some View {

@@ -87,7 +87,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           views.part(.first)
           if mode != 0 && !isEmpty { outlook.part(.first).whenApart(true) }
           switch mode {
-          case 1: Group { schedules() }.part(.rest)
+          case 1:
+            VStack(alignment: .leading, spacing: compact ? 16 : 20) { schedules() }.part(.rest)
           case 2:
             lookAhead.whenApart(false)
             RegisterMonths(register: register).part(.rest)

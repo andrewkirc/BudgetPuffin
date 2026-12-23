@@ -547,7 +547,7 @@ struct Allowance: View {
         if let destination { go(destination) }
         destination = nil
       }) {
-        HowWeGotThis(p: p, estimate: estimate, later: later) { destination = $0 }
+        HowWeGotThis(p: p, estimate: estimate, later: later) { destination = $0 }.foldSheet()
       }
   }
 

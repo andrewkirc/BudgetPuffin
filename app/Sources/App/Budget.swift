@@ -142,6 +142,14 @@ enum Editor: Identifiable {
     case .repaid: 45
     }
   }
+  // A form needs the whole height. A question or a single field doesn't.
+  var heights: Set<PresentationDetent> {
+    switch self {
+    case .reset: [.medium]
+    case .person: [.medium, .large]
+    default: [.large]
+    }
+  }
   // Bank access, backups and erasing have their own confirmations.
   var canUndo: Bool {
     switch self {
@@ -220,7 +228,7 @@ struct Workspace: View {
           self.pendingEditor = nil
         }
       }) {
-        BudgetSettings(session: session, connection: connection) { pendingEditor = $0 }
+        BudgetSettings(session: session, connection: connection) { pendingEditor = $0 }.foldSheet()
       }
     #endif
     .task(id: scenePhase) {
@@ -273,6 +281,7 @@ struct Workspace: View {
     }
     .sheet(item: $edit) { e in
       editor(e).tint(Color.inkAccent).environment(\.savingsAccounts, finances.accounts)
+        .foldSheet(e.heights)
     }
     .householdInvitations(plan: session.failure == nil ? p : nil)
     .overlay(alignment: .bottom) {
@@ -351,7 +360,15 @@ struct Workspace: View {
         }
         Tab("More", systemImage: "ellipsis", value: 4) {
           if showMore || tabs.contains(current) {
-            FoldStack(gutter: max(20, gutter)) { directory }.background(Color.paper)
+            FoldStack(gutter: 20) { directory }
+              .safeAreaInset(edge: .top, spacing: 0) {
+                HStack {
+                  Text("More").font(.editorial(34)).accessibilityAddTraits(.isHeader)
+                  Spacer()
+                  settingsButton.buttonStyle(.plain).frame(minHeight: 44)
+                }.padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 10)
+                  .background(Color.paper.ignoresSafeArea(edges: .top))
+              }.background(Color.paper.ignoresSafeArea())
           } else {
             detail(current)
           }
@@ -476,12 +493,7 @@ struct Workspace: View {
     let everyday = more.prefix(4)
     let planning = more.dropFirst(4)
     return VStack(alignment: .leading, spacing: 18) {
-      Group {
-        HStack {
-          Text("More").font(.editorial(35))
-          Spacer()
-          settingsButton.frame(minHeight: 44)
-        }
+      VStack(alignment: .leading, spacing: 18) {
         if split != nil {
           ForEach(everyday, content: directoryRow)
         } else {
@@ -492,7 +504,7 @@ struct Workspace: View {
           }.environment(\.pagePart, nil)
         }
       }.part(.first)
-      Group {
+      VStack(alignment: .leading, spacing: 18) {
         if split != nil { ForEach(planning, content: directoryRow) }
         Divider()
         if p.isDemo {
@@ -757,7 +769,7 @@ struct Workspace: View {
             edit = nil
           }.keyboardShortcut(.defaultAction)
         }
-      }.padding(28).presentationDetents([.medium])
+      }.padding(28)
     }
   }
 
