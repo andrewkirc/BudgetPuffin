@@ -487,6 +487,34 @@ import Foundation
     precondition(by.current == 240_000)
     precondition((by.past + by.ahead).filter { $0.name == "Shoes" }.count == 1)
 
+    // Disconnecting then starts the manual balance on that purchase's day. Older
+    // balances and everything the bank posted since stay as they were.
+    var early = plan(on: day(1, 10))
+    bank(&early, [("a", 250_000)], since: day(1, 1))
+    for (name, cents, date) in [("Shoes", 10_000, day(1, 7)), ("Coffee", 1_200, day(1, 9))] {
+      var purchase = early.newCharge(on: .checking, name: name, amount: cents)
+      purchase.purchaseDate = date
+      early.record(purchase)
+    }
+    early.receiveTransactions(
+      [
+        row("1", day(1, 2), "Payroll", 300_000), row("2", day(1, 8), "Gas", -4_000),
+        row("3", day(1, 9), "Coffee", -1_200),
+      ], for: .checking)
+    let linked = check(early, "before an early start")
+    early.unlinkBank()
+    precondition(early.checkingDate == day(1, 7))
+    by = check(early, "early start")
+    precondition(by.current == 240_000)
+    precondition(by.past.map(\.name) == ["Payroll", "Shoes", "Gas", "Coffee"], "Each row once")
+    precondition(by.balance(on: day(1, 6)) == linked.balance(on: day(1, 6)))
+    precondition(by.balance(on: day(1, 8)) == linked.balance(on: day(1, 8))! - 10_000)
+    // A date you choose yourself is a fresh start. Later bank entries aren't in it.
+    early.charges.removeAll { $0.name == "Shoes" }
+    early.checking = 100_000
+    by = check(early, "your own start")
+    precondition(by.balance(on: day(1, 7)) == 100_000 && !by.past.contains { $0.name == "Gas" })
+
     // A purchase dated ahead leaves checking on its own day.
     var later = plan(on: day(1, 10))
     var chair = later.newCharge(on: .checking, name: "Chair", amount: 50_000)

@@ -369,14 +369,15 @@ private struct CheckingHistory {
     // By hand, the same entries that `currentChecking` counts. A linked balance
     // that was disconnected keeps its bank history before that day.
     let day = min(today, cal.startOfDay(for: plan.checkingDate))
+    let through = Self.bankThrough(plan, bank.map(\.entry.date).max() ?? day, opening: day)
     var entries = Self.manual(plan, today: today)
-    var earlier = bank.filter { $0.entry.date <= day }
+    var earlier = bank.filter { $0.entry.date <= through }
     var balance = plan.checking
     // The disconnected balance already included anything the bank had posted that
-    // you also entered that day. Show it once, in the bank's place.
+    // you also entered. Show it once, in the bank's place.
     var used = Set<Int>()
     entries.removeAll { entry in
-      guard entry.date == day,
+      guard entry.date <= through,
         let twin = earlier.indices.first(where: { i in
           guard !used.contains(i) else { return false }
           switch entry.source {
@@ -398,6 +399,17 @@ private struct CheckingHistory {
     opening = balance - posted.reduce(0) { $0 + $1.amount }
     fromBank = !posted.isEmpty
     rows = posted + entries
+  }
+
+  // A manual balance includes the bank's entries up to its own day. Disconnecting can
+  // start it a few days early, on a purchase the bank hadn't reported yet. Then it
+  // includes everything the bank had posted.
+  private static func bankThrough(_ plan: Plan, _ last: Date, opening day: Date) -> Date {
+    let waited = plan.charges.contains {
+      $0.card == .checking && $0.amount > 0 && plan.bankEntry(for: $0) == nil
+        && cal.startOfDay(for: $0.purchaseDate) == day
+    }
+    return waited && last > day && last <= day.plus(5) ? last : day
   }
 
   // Money moved between your own checking accounts leaves the total alone, so a

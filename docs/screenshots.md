@@ -6,7 +6,7 @@ Explore every destination with the same fictional household across three native 
 | --- | --- | --- | --- |
 | Today | [Mac](../site/public/screens/mac/today.png) | [iPhone](../site/public/screens/iphone/today.png) | [iPad](../site/public/screens/ipad/today.png) |
 | Activity | [Mac](../site/public/screens/mac/activity.png) | [iPhone](../site/public/screens/iphone/activity.png) | [iPad](../site/public/screens/ipad/activity.png) |
-| Cash flow | [Mac](../site/public/screens/mac/cash-flow.png) | [iPhone](../site/public/screens/iphone/cash-flow.png) | [iPad](../site/public/screens/ipad/cash-flow.png) |
+| Ledger | [Mac](../site/public/screens/mac/cash-flow.png) | [iPhone](../site/public/screens/iphone/cash-flow.png) | [iPad](../site/public/screens/ipad/cash-flow.png) |
 | Spending plan | [Mac](../site/public/screens/mac/spending-plan.png) | [iPhone](../site/public/screens/iphone/spending-plan.png) | [iPad](../site/public/screens/ipad/spending-plan.png) |
 | Household | [Mac](../site/public/screens/mac/household.png) | [iPhone](../site/public/screens/iphone/household.png) | [iPad](../site/public/screens/ipad/household.png) |
 | Group ledgers | [Mac](../site/public/screens/mac/group-ledgers.png) | [iPhone](../site/public/screens/iphone/group-ledgers.png) | [iPad](../site/public/screens/ipad/group-ledgers.png) |
@@ -35,6 +35,6 @@ The sample dinner posts at $96 after a tip. An even split gives each person a $4
 
 All amounts and names are fictional. The Mac captures use the app’s SwiftUI root in a temporary AppKit window at 1310 × 845. The iPhone 17 and iPad Air 11-inch (M4) captures are from the iOS 27 simulator at 1206 × 2622 and 1640 × 2360. These are the initial views of scrollable pages. The collection also covers the welcome screen and dark Today on each platform, plus four detail views.
 
-The native [review harness](../app/Tests/Review.swift) opens the sample in isolation. Use `REVIEW=1` with the [build commands](../README.md#run) and pass a page name such as `"Cash flow"` on launch. Use `welcome`, `dark Today` or `post Activity` for the additional states. For receipt views, choose **Receipt → Try a sample receipt** and review the scanned items. Use `live-check bridge` to show the connection form with an empty token field. Always review the entire image before adding it to the public site.
+The native [review harness](../app/Tests/Review.swift) opens the sample in isolation. Use `REVIEW=1` with the [build commands](../README.md#run) and pass a page name such as `Ledger` on launch. Use `welcome`, `dark Today` or `post Activity` for the additional states. For receipt views, choose **Receipt → Try a sample receipt** and review the scanned items. Use `live-check bridge` to show the connection form with an empty token field. Always review the entire image before adding it to the public site.
 
 [Back to the project](../README.md) · [Website and publishing](website.md)
