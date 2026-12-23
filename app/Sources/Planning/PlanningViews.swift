@@ -352,8 +352,11 @@ extension Workspace {
         NamePicker("View", selection: $owner, shows: owner.map(person) ?? "Everyone") {
           Text("Everyone").tag(nil as Int?)
           ForEach(p.members) { Text($0.name).tag(Optional($0.id)) }
-        }.labelsHidden()
-          .frame(maxWidth: large ? nil : compact ? 155 : 220, alignment: .trailing)
+        }
+        #if os(macOS)
+          .labelsHidden()
+        #endif
+        .frame(maxWidth: large ? nil : compact ? 155 : 220, alignment: .trailing)
       }
     }
   }

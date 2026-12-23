@@ -467,10 +467,10 @@ private struct SavingsOverview: View {
       ) {
         Text("Everyone").tag(nil as Int?)
         ForEach(plan.members) { Text($0.name).tag(Optional($0.id)) }
-      }.labelsHidden()
-        #if os(macOS)
-          .fixedSize()
-        #endif
+      }
+      #if os(macOS)
+        .labelsHidden().fixedSize()
+      #endif
     }
   }
 

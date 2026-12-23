@@ -161,11 +161,14 @@ struct MenuButton<Items: View>: View {
 
 // Chooses between names, such as people, cards or accounts. The system's own picker breaks a
 // long name onto more lines. `shows` is the chosen name, without its amount or date.
+// `labelsHidden()` leaves the title to the LabeledContent around it, or VoiceOver says it
+// twice. Anywhere else, hide it on Mac only. iPhone never shows it.
 struct NamePicker<Value: Hashable, Choices: View>: View {
   let title: String
   @Binding var selection: Value
   let shows: String
   let choices: Choices
+  @Environment(\.labelsVisibility) private var labels
 
   init(
     _ title: String, selection: Binding<Value>, shows: String, @ViewBuilder choices: () -> Choices
@@ -181,14 +184,19 @@ struct NamePicker<Value: Hashable, Choices: View>: View {
     #if os(macOS)
       picker.pickerStyle(.menu)
     #else
-      Menu {
+      let menu = Menu {
         picker.pickerStyle(.inline).labelsHidden()
       } label: {
         HStack(spacing: 5) {
           ShortName(shows)
           Image(systemName: "chevron.up.chevron.down").font(.footnote)
         }.frame(minHeight: 34).contentShape(Rectangle().inset(by: -5))
-      }.accessibilityLabel(title).accessibilityValue(shows)
+      }
+      if labels == .hidden {
+        menu
+      } else {
+        menu.accessibilityLabel(title).accessibilityValue(shows)
+      }
     #endif
   }
 }
