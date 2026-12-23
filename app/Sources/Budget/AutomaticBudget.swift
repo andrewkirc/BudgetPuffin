@@ -157,11 +157,11 @@ extension AutomaticBudget {
     if left >= 100 { return (left / 100 * 100, true) }
 
     // Planned purchases repeat on their own. Spending on a card whose payment you
-    // schedule yourself already leaves checking through that bill.
+    // schedule yourself already leaves checking through that bill, and cash never does.
     let planned = Set(plan.charges.filter { $0.match != nil }.map(\.id))
     let elsewhere = plan.periodCharges.filter {
       planned.contains($0.id) || $0.reversalOf.map(planned.contains) == true
-        || plan.manualSchedules.contains($0.card)
+        || plan.manualSchedules.contains($0.card) || $0.card == .cash
     }.reduce(0) { $0 + $1.mine }
     var pace = max(0, budget.spending - elsewhere)
     let month = cal.dateInterval(of: .month, for: start)!
@@ -407,10 +407,11 @@ extension AutomaticBudget {
     }
 
     // A purchase paid from checking stands in for the bank's entry, so bills and
-    // other matches can't claim it. Hold the amount until the bank reports it.
+    // other matches can't claim it. Hold the amount until the bank reports it. Once you
+    // disconnect, the hold has already left the balance.
     for purchase in plan.charges where purchase.card == .checking && purchase.amount > 0 {
       if let row = plan.bankEntry(for: purchase), consumedTxIDs.insert(row.id).inserted {
-        if row.pending && !useAvailableBalance {
+        if row.pending && !useAvailableBalance && plan.feed.checkingLinked {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + purchase.name, amount: row.amount, schedule: nil,
@@ -526,27 +527,66 @@ extension AutomaticBudget {
       }
     }
 
-    // Pass 2: Manually cleared schedule occurrences not in checkingMatches. Look within
-    // half a cycle, so clearing one early never claims the previous one's entry.
-    var unreportedClears = [ScheduleOccurrence]()
-    func clear(_ occ: ScheduleOccurrence, within gap: Int, notBefore: Date? = nil) -> Bool {
-      guard
-        let match = bestCheckingMatch(
-          for: occ.name, signedAmount: occ.amount, near: occ.day,
-          maxGapDays: gap, requireNameMatch: false, pending: false, minDay: notBefore,
-          in: entries(for: occ.schedule), excluding: consumedTxIDs)
-      else { return false }
-      settle(occ, with: match)
-      return true
+    // Pass 2: Manually cleared schedule occurrences not in checkingMatches. The closest
+    // entry with the payment's own name comes first. An entry under another name needs the
+    // exact amount, and one that names another schedule or a card payment is left for that.
+    // Returns the payments that found nothing.
+    func claim(
+      _ cleared: [ScheduleOccurrence], named: Bool, late: Bool = false
+    ) -> [ScheduleOccurrence] {
+      var claims = [(occ: ScheduleOccurrence, entry: CheckingEntry, rank: Int, gap: Int)]()
+      for occ in cleared {
+        // Look within half a cycle, so clearing one early never claims the previous one's.
+        let limit = late ? 14 : editedMatchMaxGap(for: occ.schedule.rule.frequency)
+        for entry in entries(for: occ.schedule)
+        where !entry.tx.pending && !consumedTxIDs.contains(entry.tx.id)
+          && entry.tx.amount.signum() == occ.amount.signum() && !(late && entry.day < occ.day)
+        {
+          let gap = abs(daysBetween(entry.day, occ.day))
+          guard gap <= limit else { continue }
+          let exact = entry.tx.amount == occ.amount
+          if matchesScheduleName(entry.name, occ.name) {
+            claims.append((occ, entry, exact ? 0 : 1, gap))
+          } else if !named, exact, !entry.tx.payment,
+            !plan.schedules.contains(where: {
+              $0.id != occ.schedule.id && $0.rule.active
+                && $0.rule.amount.signum() == entry.tx.amount.signum()
+                && scheduleNames[$0.id].map { matchesScheduleName(entry.name, $0) } == true
+            }),
+            late
+              || !plan.payments.contains(where: {
+                $0.amount == -entry.tx.amount
+                  && abs(daysBetween(entry.day, cal.startOfDay(for: $0.date))) <= 7
+              })
+                && !plan.settlements.contains(where: {
+                  $0.amount == entry.tx.amount
+                    && abs(daysBetween(entry.day, cal.startOfDay(for: $0.date))) <= 7
+                })
+          {
+            claims.append((occ, entry, 2, gap))
+          }
+        }
+      }
+      claims.sort {
+        ($0.rank, $0.gap, $0.occ.day, $0.occ.key, $0.entry.tx.id)
+          < ($1.rank, $1.gap, $1.occ.day, $1.occ.key, $1.entry.tx.id)
+      }
+      var found = Set<String>()
+      for claim in claims
+      where !found.contains(claim.occ.key) && !consumedTxIDs.contains(claim.entry.tx.id) {
+        found.insert(claim.occ.key)
+        settle(claim.occ, with: claim.entry)
+      }
+      return cleared.filter { !found.contains($0.key) }
     }
-    for occ in occurrences where plan.cleared.contains(occ.key) && !handledOccKeys.contains(occ.key)
-    {
+    var unreportedClears = occurrences.filter {
+      plan.cleared.contains($0.key) && !handledOccKeys.contains($0.key)
+    }
+    for occ in unreportedClears {
       handledOccKeys.insert(occ.key)
       handledCashHistoryIDs.insert(occ.key)
-      if !clear(occ, within: editedMatchMaxGap(for: occ.schedule.rule.frequency)) {
-        unreportedClears.append(occ)
-      }
     }
+    unreportedClears = claim(claim(unreportedClears, named: true), named: false)
 
     // Pass 3: Orphaned ClearedCash entries (e.g. cleared before schedule removal or direct history).
     for entry in plan.cashHistory where !handledCashHistoryIDs.contains(entry.id) {
@@ -663,11 +703,8 @@ extension AutomaticBudget {
     }
 
     // Pass 4d: A payment you cleared can also post well after it was due. Every other
-    // payment has had its pick by now, so this can't take an entry that isn't its own.
-    for occ in unreportedClears where !clear(occ, within: 14, notBefore: occ.day) && occ.inPeriod {
-      recordBudgetCash(
-        cashHistoryByID[occ.key]?.amount ?? occ.amount, scheduleSign: occ.amount)
-    }
+    // payment has had its pick of the entries with this name by now.
+    unreportedClears = claim(unreportedClears, named: true, late: true)
     let accounted = handledOccKeys
 
     // Pass 5: Remaining unhandled CashSchedule occurrences.
@@ -807,6 +844,13 @@ extension AutomaticBudget {
               schedule: nil, origin: .pending))
         }
       }
+    }
+
+    // Now that recorded card payments and paybacks have theirs, an entry for the same
+    // amount can be a payment you cleared, posted late under another name.
+    for occ in claim(unreportedClears, named: false, late: true) where occ.inPeriod {
+      recordBudgetCash(
+        cashHistoryByID[occ.key]?.amount ?? occ.amount, scheduleSign: occ.amount)
     }
 
     // 6d: Explicitly flagged payment/transfer checking debits (tx.payment == true).
