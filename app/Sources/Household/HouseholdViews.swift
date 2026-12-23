@@ -66,7 +66,7 @@ struct HouseholdEditor: View {
               HStack {
                 Image(systemName: id == 0 ? "person.crop.circle.fill" : "person.crop.circle")
                   .font(.title2).foregroundStyle(Color.inkAccent)
-                TextField("Display name", text: $person.name).textFieldStyle(.roundedBorder)
+                TextField("Display name", text: $person.name).textFieldStyle(.paper)
                 if id == 0 {
                   Text("Cardholder").font(.callout).foregroundStyle(Color.subtle)
                 } else if inUse(id) {

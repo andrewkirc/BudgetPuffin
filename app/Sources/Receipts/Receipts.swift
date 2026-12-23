@@ -157,7 +157,7 @@ struct ReceiptEditor: View {
         Button(existing == nil ? "Save charge" : "Update charge") { save() }
           .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!canSave)
       }.controlSize(.large).padding(16)
-    }.background(Color.paper).textFieldStyle(.roundedBorder).interactiveDismissDisabled()
+    }.background(Color.paper).textFieldStyle(.paper).interactiveDismissDisabled()
       #if os(macOS)
         .frame(width: 900, height: 640)
         .onDrop(of: [UTType.fileURL, UTType.image], isTargeted: $overDrop, perform: drop)
