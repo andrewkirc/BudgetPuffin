@@ -54,7 +54,7 @@ struct HouseholdEditor: View {
               let id = person.id
               HStack(spacing: 10) {
                 PersonBadge(name: person.name, id: id)
-                TextField("Name", text: $person.name).textFieldStyle(.roundedBorder)
+                TextField("Name", text: $person.name).textFieldStyle(.paper)
                   .focused($naming, equals: id)
                   .accessibilityLabel(id == 0 ? "Your name" : "Name")
                 if id == 0 {

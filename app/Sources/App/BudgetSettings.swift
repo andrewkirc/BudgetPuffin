@@ -46,7 +46,7 @@ struct BudgetSettings: View {
   }
 
   private var form: some View {
-    Form {
+    PaperForm {
       Section {
         Picker("Appearance", selection: $appearance) {
           Text("System").tag(Appearance.system)
@@ -122,7 +122,7 @@ struct BudgetSettings: View {
           }
         }
       }
-    }.formStyle(.grouped)
+    }
   }
 
   private func action(_ title: String, _ icon: String, _ editor: Editor) -> some View {

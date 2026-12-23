@@ -169,7 +169,7 @@ private struct BackupImportView: View {
             .buttonStyle(.bordered).disabled(busy)
           if let file {
             Text(verbatim: name).font(.callout).lineLimit(2)
-            SecureField("Recovery code", text: $code).textFieldStyle(.roundedBorder)
+            SecureField("Recovery code", text: $code).textFieldStyle(.paper)
               .autocorrectionDisabled()
               #if os(iOS)
                 .textInputAutocapitalization(.never)

@@ -228,7 +228,7 @@ struct StatementPreview: View {
         } else {
           DisclosureGroup("Have an invitation link?") {
             TextField("Paste iCloud link", text: $address)
-              .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+              .textFieldStyle(.paper).autocorrectionDisabled()
               #if os(iOS)
                 .textInputAutocapitalization(.never).keyboardType(.URL)
               #endif
@@ -348,7 +348,7 @@ struct StatementPreview: View {
       return VStack(alignment: .leading, spacing: 10) {
         Text("\(member.name) · Private").font(.headline)
         TextField("Recipient’s Apple Account email", text: $email)
-          .textFieldStyle(.roundedBorder).autocorrectionDisabled()
+          .textFieldStyle(.paper).autocorrectionDisabled()
           #if os(iOS)
             .textInputAutocapitalization(.never).keyboardType(.emailAddress)
           #endif
