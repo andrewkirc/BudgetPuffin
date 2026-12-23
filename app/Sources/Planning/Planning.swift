@@ -71,6 +71,8 @@ struct Debt: Identifiable, Codable, Equatable {
   var bankAccount: String?
   var bankUpdated: Date?
   var bill: UUID?  // The repeating bill that pays it, which sets the payment.
+  // The payment the bank last showed. While `payment` still matches, nobody changed it.
+  var bankPayment: Int?
   var rate: Int? {
     get { rateUnknown == true ? nil : apr }
     set {

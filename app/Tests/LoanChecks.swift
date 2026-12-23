@@ -9,6 +9,7 @@ import Foundation
     refreshes()
     try keepsAfterDisconnect()
     newBankIDs()
+    try paymentAfterReconnect()
     removed()
     typedDebts()
     familiarLoans()
@@ -215,6 +216,49 @@ import Foundation
       $0.plan.feed.accounts[1] = bank("c9", "Truck Loan (0002)", -1_460_000, day(1, 9))
     }
     precondition(book.finances.debts[0].amount == 1_460_000)
+  }
+
+  // The bank's payment is still followed after a reconnect, under the same id or a new one.
+  // One someone typed or cleared is theirs, and stays.
+  static func paymentAfterReconnect() throws {
+    func loan(_ id: String, _ payment: Int?, _ date: Date) -> BankAccount {
+      var account = bank(id, "Truck Loan (0002)", -1_500_000, date)
+      account.loanPayment = payment
+      return account
+    }
+    for id in ["c", "c9"] {
+      for (mine, before, later) in [(nil, 42_500, 43_000), (50_000, 50_000, 50_000), (0, 0, 0)] {
+        var start = linked([loan("c", 41_000, day(1, 4))])
+        start.settleSavings(after: nil)
+        if let mine { after(&start) { $0.finances.debts[0].payment = mine } }
+        let backup = try BudgetBackup(book: start)
+        after(&start) { $0.plan.unlinkBank() }
+        for var book in [start, try BudgetBackup.open(backup.file, code: backup.code)] {
+          func receive(_ payment: Int?, _ date: Date) {
+            after(&book) {
+              $0.plan.feed.accounts = [loan(id, payment, date)]
+              $0.plan.feed.setLoans([id])
+            }
+          }
+          after(&book) {
+            $0.plan.feed.id = UUID()
+            $0.plan.feed.linked = true
+          }
+          receive(42_500, day(1, 8))
+          after(&book) {
+            for offer in $0.finances.loanOffers($0.plan.feed) {
+              $0.finances.trackLoan(offer.bank, linking: offer.likely, $0.plan.feed)
+            }
+          }
+          precondition(book.finances.debts.map(\.payment) == [before], "\(id) \(mine ?? -1)")
+          // One reply without a payment changes nothing, and the next one is followed again.
+          receive(nil, day(1, 9))
+          precondition(book.finances.debts[0].payment == before)
+          receive(43_000, day(1, 10))
+          precondition(book.finances.debts[0].payment == later)
+        }
+      }
+    }
   }
 
   static func removed() {
@@ -475,7 +519,7 @@ import Foundation
     precondition(note(every(31, 1, 41_000, until: earlier) + every(31, 2, 39_000)) == 39_000)
   }
 
-  // Clearing the payment is an answer too. Only a different one from the bank fills it again.
+  // Clearing the payment is an answer too, and it stays, whatever the bank shows next.
   static func clearedPayment() {
     var book = linked([car])
     book.plan.feed.accounts[1].loanPayment = 41_000
@@ -492,7 +536,19 @@ import Foundation
     refresh(41_000, day(1, 7))
     precondition(book.finances.debts[0].payment == 0 && book.finances.debts[0].amount == 1_460_000)
     refresh(42_000, day(1, 8))
-    precondition(book.finances.debts[0].payment == 42_000)
+    precondition(book.finances.debts[0].payment == 0)
+    // Typing what the bank shows follows it again.
+    after(&book) { $0.finances.debts[0].payment = 42_000 }
+    refresh(43_000, day(1, 9))
+    precondition(book.finances.debts[0].payment == 43_000)
+    // Budgets saved before the bank's payment was noted go by the one they last had.
+    book.finances.debts[0].bankPayment = nil
+    refresh(44_000, day(1, 10))
+    precondition(book.finances.debts[0].payment == 44_000)
+    after(&book) { $0.finances.debts[0].payment = 50_000 }
+    book.finances.debts[0].bankPayment = nil
+    refresh(45_000, day(1, 11))
+    precondition(book.finances.debts[0].payment == 50_000)
   }
 
   // A mortgage counts once in the emergency fund, whatever its bank says about the payment.
@@ -863,7 +919,7 @@ import Foundation
     let changes: [(inout Finances) -> Void] = [
       { $0.debts[0].bankAccount = "m" }, { $0.debts[0].bankAccount = "" },
       { $0.accounts[0].bankAccount = "c" }, { $0.debts[0].amount = -1 },
-      { $0.debts[0].payment = .max }, { $0.debts[0].bankUpdated = .distantFuture },
+      { $0.debts[0].payment = .max }, { $0.debts[0].bankPayment = .max }, { $0.debts[0].bankUpdated = .distantFuture },
       { $0.accounts[0].bankHoldings = [BankHolding(symbol: "A", name: "A", shares: 1, value: .max)] },
       { $0.accounts[0].bankHoldings = Array(repeating: list[0], count: 501) },
     ]

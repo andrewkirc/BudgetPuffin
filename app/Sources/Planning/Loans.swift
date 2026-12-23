@@ -175,8 +175,10 @@ extension Finances {
       var next = draft
       if draft.bankAccount == opened.bankAccount {
         if draft.amount == opened.amount { next.amount = debts[i].amount }
+        if draft.payment == opened.payment { next.payment = debts[i].payment }
         next.bankAccount = debts[i].bankAccount
         next.bankUpdated = debts[i].bankUpdated
+        next.bankPayment = debts[i].bankPayment
       }
       debts[i] = next
     } else {
@@ -247,7 +249,15 @@ extension Debt {
     bankAccount = bank.id
     bankUpdated = bank.updated
     amount = bank.owed
-    if payment == 0 { payment = bank.loanPayment ?? 0 }
+    follow(payment: bank.loanPayment, known: nil)
+  }
+
+  // A payment someone typed or cleared stays. One the bank showed follows the bank. Older
+  // budgets didn't note what the bank showed, so they say what was `known`.
+  fileprivate mutating func follow(payment sent: Int?, known: Int?) {
+    guard let sent else { return }
+    if payment == bankPayment ?? known ?? 0 { payment = sent }
+    bankPayment = sent
   }
 
   // Keep the loan and its balance, and stop taking new ones from the bank.
@@ -325,13 +335,9 @@ extension BudgetBook {
           guard bank.updated >= debt.bankUpdated ?? .distantPast else { continue }
           debt.amount = bank.owed
           debt.bankUpdated = bank.updated
-          // A payment someone typed or cleared stays. One the bank showed follows the bank.
-          let known = before?.plan.feed.accounts.first { $0.id == bank.id }?.loanPayment
-          if let sent = bank.loanPayment, sent != known,
-            debt.payment == 0 || debt.payment == known
-          {
-            debt.payment = sent
-          }
+          debt.follow(
+            payment: bank.loanPayment,
+            known: before?.plan.feed.accounts.first { $0.id == bank.id }?.loanPayment)
           if debt != finances[place] { finances[place] = debt }
         } else if before == nil || chosen || old?.leftOut?.contains(bank.id) == true,
           finances.loanOffers(feed).first(where: { $0.id == bank.id })?.matches.isEmpty == true
