@@ -138,11 +138,25 @@ struct BankOffer: Identifiable {
   var likely: Account? {
     matches.first.flatMap { bank.names.contains($0.name.lowercased()) ? $0 : nil }
   }
+  // Probably here already, by name or for nearly the same amount.
+  var familiar: Bool {
+    matches.contains { bank.sharesName(with: $0.name) || bank.isNear($0.value) }
+  }
 }
 
 extension BankAccount {
   fileprivate var names: [String] {
     [name.lowercased(), accountName.lowercased(), title.lowercased()]
+  }
+  // One name holds the other. Enough to ask about, but not to suggest.
+  func sharesName(with other: String) -> Bool {
+    let other = other.lowercased()
+    guard !other.isEmpty else { return false }
+    return names.contains { !$0.isEmpty && ($0.contains(other) || other.contains($0)) }
+  }
+  func isNear(_ cents: Int) -> Bool {
+    let size = abs(balance)
+    return abs(cents - size) <= max(cents, size) / 20
   }
 }
 
@@ -211,10 +225,18 @@ extension Finances {
     var next = draft
     // Turning off bank updates here is an edit too, and it stays.
     if draft.bankAccount == opened.bankAccount {
-      if draft.balance == opened.balance { next.balance = accounts[i].balance }
       next.bankAccount = accounts[i].bankAccount
       next.bankUpdated = accounts[i].bankUpdated
-      next.bankHoldings = accounts[i].bankHoldings
+      if draft.balance == opened.balance {
+        next.balance = accounts[i].balance
+        // The list is the bank's too. Nil here means someone removed it.
+        if draft.bankHoldings != nil || opened.bankHoldings == nil {
+          next.bankHoldings = accounts[i].bankHoldings
+        }
+      } else {
+        // The bank's list doesn't explain a balance someone typed.
+        next.bankHoldings = nil
+      }
     }
     accounts[i] = next
   }
@@ -367,7 +389,7 @@ extension BudgetBook {
       || finances.debts != start.0.debts || finances.home != start.0.home
       || !finances.accounts.elementsEqual(start.0.accounts, by: { $0.isSame(as: $1) })
       || !plan.schedules.elementsEqual(start.1) {
-        $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank
+        $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank && $0.paysLoan == $1.paysLoan
       } || !plan.cashHistory.elementsEqual(start.2) { $0.amount == $1.amount }
   }
 

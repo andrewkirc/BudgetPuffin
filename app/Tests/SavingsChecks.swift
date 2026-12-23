@@ -28,6 +28,7 @@ import Foundation
     randomTransfers()
     bankAccounts()
     oneBankEach()
+    familiarAccounts()
     goals()
     lateGoals()
     sentences()
@@ -1545,6 +1546,29 @@ import Foundation
     precondition(book.plan.schedules[0].saveToBank == nil)
     precondition(
       book.finances.contributions(to: book.finances.accounts[0], book.plan).monthly == 40_000)
+  }
+
+  // Adding everything at once leaves out accounts that are probably here already.
+  static func familiarAccounts() {
+    var book = linked(
+      [
+        bank("b1", "Harbor · Rainy Day Savings", 510_000), bank("b2", "Harbor · Travel", 80_000),
+        bank("b3", "Harbor · Tax", 30_000),
+      ], roles: ["b1": .savings, "b2": .savings, "b3": .savings])
+    book.finances.accounts = [fund(.cash, 500_000)]
+    book.finances.accounts[0].name = "Emergency"
+    book.settleSavings(after: nil)
+    func familiar() -> [Bool] { book.finances.bankOffers(book.plan.feed).map(\.familiar) }
+    // Another name for nearly the same amount. The page can't be sure, so it asks.
+    precondition(book.finances.bankOffers(book.plan.feed).allSatisfy { $0.likely == nil })
+    precondition(familiar() == [true, false, false])
+    // An old balance with part of the same name.
+    book.finances.accounts[0].name = "Travel fund"
+    book.finances.accounts[0].balance = 5_000
+    precondition(familiar() == [false, true, false])
+    // Investments aren't savings, whatever they hold.
+    book.finances.accounts[0].kind = .market
+    precondition(familiar() == [false, false, false])
   }
 
   // Bank accounts are linked, added or left out only when someone says so.

@@ -26,6 +26,8 @@ struct PaymentSuggestion: Identifiable {
 
   // The selected savings account this suggestion's bank evidence points to, if any.
   var account: String? = nil
+  // The linked loan this bill was seen paying.
+  var loan: String? = nil
   // Why the suggestion needs a closer look, shown in review.
   var note: String? = nil
   var reviewedTransfer = false
@@ -40,11 +42,6 @@ struct PaymentSuggestion: Identifiable {
   // This account's side of the payment. Savings also keep the matching deposits.
   fileprivate var ownRows: [BankTransaction] {
     history.filter { ($0.amount > 0) == (kind == .income) }
-  }
-
-  // How checking names this card's payments, so a set amount each month matches them.
-  fileprivate func cardPaymentMerchant(in checking: Set<String>) -> String? {
-    history.last { checking.contains($0.account) }?.merchant
   }
 
   // Who the bank says this is. It stays the same when someone gives it another name.
@@ -377,26 +374,19 @@ extension Plan {
       switch suggestion.kind {
       case .payoff:
         guard let card = suggestion.card, cards.contains(card) else { continue }
-        if suggestion.included, suggestion.frequency == .monthly, suggestion.amount > 0 {
-          // A set amount each month is a bill of its own. The rest stays on the card.
-          let start = cal.startOfDay(for: max(suggestion.date, currentDay))
-          let rule = Rule(
-            name: cleanDisplayName(suggestion.name), amount: -suggestion.amount, start: start,
-            frequency: .monthly, until: Rule.never, ends: false,
-            merchant: suggestion.cardPaymentMerchant(in: feed.checkingIDs))
-          paymentDay[card] = dayOfMonth(start)
-          manualSchedules.insert(card)
-          if !priorSchedules.contains(where: {
-            $0.rule.name == rule.name && $0.rule.amount == rule.amount
-          }) {
-            schedules.append(CashSchedule(rule: rule))
-          }
-        } else if suggestion.included {
+        if suggestion.included {
           // An unconfirmed guess still holds the money, but it isn't saved as the due date.
           if !suggestion.uncertain {
             paymentDay[card] = min(31, max(1, dayOfMonth(cal.startOfDay(for: suggestion.date))))
           }
           manualSchedules.remove(card)
+          // A set amount each month stays with the card, so it stops once the card is paid off
+          // and is never a bill on top of the purchases it pays for.
+          if suggestion.frequency == .monthly, suggestion.amount > 0 {
+            cardPayoffs = (cardPayoffs ?? [:]).merging([card: .fixed(suggestion.amount)]) { $1 }
+          } else if case .fixed = cardPayoffs?[card] {
+            cardPayoffs?[card] = nil
+          }
         } else {
           manualSchedules.insert(card)
         }
@@ -455,7 +445,8 @@ extension Plan {
           schedules.append(
             CashSchedule(
               rule: rule, incomeAccount: account,
-              saveToBank: suggestion.kind == .savings ? suggestion.account : nil))
+              saveToBank: suggestion.kind == .savings ? suggestion.account : nil,
+              paysLoan: suggestion.kind == .bill ? suggestion.loan : nil))
         } else {
           // Unlinked / manual checking: occurrences in periodStart..<today already landed in
           // today's opening checking balance. Record them once in cleared + cashHistory with
@@ -1581,6 +1572,7 @@ extension Plan {
     case .loan(let id):
       // Money confirmed to land in a chosen loan is a required bill from checking,
       // not a savings set-aside, an uncertain transfer or a card payment.
+      item.loan = id
       item.note = "Matched to payments into \(matchedAccountName(id))."
       if series.wanders { item.note! += " The day changes, so check the next date." }
       return item
@@ -2781,7 +2773,7 @@ private func isCheckingCardPayment(_ tx: BankTransaction) -> Bool {
   return phrases.contains { containsPhrase(text, $0) }
 }
 
-private func isSavingsDescription(_ name: String) -> Bool {
+func isSavingsDescription(_ name: String) -> Bool {
   let (text, tokens) = normalizedWords(name)
   let exactTokens: Set<String> = [
     "savings", "saving", "hysa", "ira", "roth",

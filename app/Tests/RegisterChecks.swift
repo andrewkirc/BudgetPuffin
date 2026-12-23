@@ -7,6 +7,7 @@ import Foundation
     sample()
     horizonLeavesTheBudgetAlone()
     laterSpending()
+    pendingTwins()
     plannedPurchasesContinue()
     byHand()
     linked()
@@ -134,9 +135,46 @@ import Foundation
     precondition(waiting?.counts == false && waiting?.source == .bank("in"))
     precondition(after.ending == before.ending && after.low == before.low)
     precondition(Register.matches(waiting!, "deposit 88") && Register.matches(waiting!, "Jan 4"))
+    // It's listed today. The bank's own day finds it too.
+    precondition(Register.matches(waiting!, "Jan 3") && !Register.matches(waiting!, "Jan 2"))
     // A row is found by the day it's listed under, which isn't always today.
     let posted = after.past.first { $0.id == "bank-old" }!
     precondition(Register.matches(posted, "Jan 2") && !Register.matches(posted, "Jan 4"))
+  }
+
+  // Two pending entries can look the same. Each keeps its own row, words and place to open.
+  static func pendingTwins() {
+    var p = plan()
+    bank(&p, [("a", 400_000)], since: day(1, 1))
+    let pay = CashSchedule(
+      rule: Rule(
+        name: "Fernway payroll", amount: 50_000, start: day(1, 5), frequency: .monthly,
+        until: p.limit))
+    p.schedules = [pay]
+    func add(_ entry: BankTransaction) {
+      p.feed.records[entry.id] = BankRecord(
+        transaction: entry, destination: .checking, status: .checking)
+    }
+    add(row("one", day(1, 4), "Fernway payroll", 50_000, pending: true))
+    p.feed.checkingMatches["one"] = CheckingMatch(scheduleID: pay.id, date: day(1, 5))
+    add(row("two", day(1, 4), "MOBILE DEPOSIT 88", 50_000, pending: true))
+    // The first is the planned pay. The second still shows, and isn't counted yet.
+    var r = Register(p)
+    var held = r.ahead.filter { if case .bank = $0.source { return true } else { return false } }
+    precondition(held.map(\.source) == [.bank("one"), .bank("two")], "\(held)")
+    precondition(held.map(\.counts) == [true, false])
+
+    // A row left behind by a replaced account looks the same as the new one.
+    for (id, account) in [("a-old", "gone"), ("b-new", "a")] {
+      var hold = row(id, day(1, 3), "Quarry Hardware", -7_300, account, pending: true)
+      hold.memo = "AISLE NINE"
+      add(hold)
+    }
+    r = Register(p)
+    held = r.ahead.filter { $0.amount == -7_300 }
+    precondition(held.map(\.source) == [.bank("b-new")] && held.map(\.id) == ["pending-b-new"])
+    precondition(Register.matches(held[0], "aisle") && Register.matches(held[0], "quarry"))
+    precondition(Register.matches(held[0], "Jan 3"))
   }
 
   static func sample() {

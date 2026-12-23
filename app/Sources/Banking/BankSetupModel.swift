@@ -760,6 +760,9 @@ struct SelectionIssue: Equatable {
       // Balance-only discovery can return a later timestamp than the first
       // transaction snapshot. Protect previously saved balances, not previews.
       plan.feed.accounts = importedAccounts.filter { plan.feed.mapping[$0.id] != nil }
+      // How each card was paid lately, and what was on its last statement.
+      plan.feed.keepEarlier(
+        rows, since: read.addingTimeInterval(Self.reach), period: plan.periodStart, today: plan.today)
       plan.receiveBank(live, window: DateInterval(start: start, end: end), now: read)
       rememberRoles(in: &plan)
       plan.feed.noteLoanPayments(rows)

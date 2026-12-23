@@ -69,7 +69,9 @@ Limits:
 - A loan appears on **Debt payoff**. The first mortgage fills in the **Mortgage** page. Both count once in net worth, and each refresh updates what you owe.
 - If a loan you typed in could be the same one, the page asks before adding it. Until you choose, the bank’s balance isn’t counted.
 - Banks don’t send the interest rate. Add it from your statement to see when the loan will be paid off. For a mortgage, add the months left and what your home is worth too.
-- If a repeating bill pays the loan, choose it under **Paid by**. The loan’s monthly payment then follows that bill.
+- If a repeating bill pays the loan, choose it under **Paid by**, in the loan or on **Mortgage**. The loan’s monthly payment then follows that bill, and **Emergency fund** counts it once.
+- **Emergency fund** counts your mortgage even if you typed it in or stopped its bank updates. Until its payment is known, it uses the principal and interest from the rate and months left. If one of your bills could already be the payment, it asks before counting both.
+- A loan’s payment follows the one your bank shows, even after you reconnect. A payment you type or clear stays as you left it.
 - If a loan is on the wrong page, open it and choose **This is my home’s mortgage**, or on **Mortgage** choose **Change this loan → Not for this home. Move it to Debt payoff**.
 - In a new budget, credit cards count as paid in full. To plan a payoff for one, choose **Include a card that carries a balance** on **Debt payoff**.
 
@@ -79,7 +81,7 @@ Limits:
 - If an account you typed in could be the same one, the page asks before adding it. Say it’s the same account to let the bank keep its balance, or choose **Add as new**. Until you choose, the bank’s balance isn’t counted.
 - Change the type later in **Activity → Manage accounts**. The Savings page then asks what an account updates if you already typed in one like it. An account follows one bank account at a time.
 - Open the account and choose **Stop updating from the bank** to keep the balance yourself. Deleting the account keeps it off the page, even after a refresh. You can add it again from the Savings page.
-- If you disconnect, the last balances stay. Reconnecting or restoring a backup updates the same accounts and adds no copies.
+- If you disconnect, the last balances and holdings stay. Entering a new balance removes the bank’s old list of holdings. Reconnecting or restoring a backup updates the same accounts and adds no copies.
 - A scheduled transfer into a bank-linked account doesn’t change its balance. The bank reports the new one.
 
 To link another institution, choose **Add another bank** in the account list and link it in Bridge. Return to BudgetPuffin, refresh if needed and review the new accounts. The same connection covers multiple banks. You can reopen this flow from **Activity → Manage accounts**. If you disconnect or revoke access, reconnect with a fresh token.
@@ -95,9 +97,20 @@ Search **Activity** or **Ledger** by name, amount, date or the bank’s own word
 ## Review activity
 
 - **Accounts** shows each issuer's balance timestamp, available balance if supplied and whether pending activity has ever been observed. Only known holds are included. Check how each issuer treats holds before relying on the totals. Missing data or an issuer error keeps the previous balance.
-- **Review** appears for possible duplicates, matching reserves, payments and credits. Link an earlier purchase to keep its receipt and split. A changed amount posts as an adjustment. A planned amount returns to the plan when a purchase that replaced it is removed. A full refund reverses the original allocations. Payments reduce debt without increasing the spending allowance.
-- If the bank changes a hold's ID, check possible matches manually. The [SimpleFIN protocol](https://www.simplefin.org/protocol.html) does not promise a link between the two IDs. After seven days of confirmed absence from a fresh feed, a simple unmatched hold expires. Check edited or itemized holds manually. Use **Skipped imports** to review a skipped or removed purchase again.
+- **To review** lists only what the bank’s entries leave open, with the reason and the likeliest answer first. When several have a clear answer, one button accepts those. Link an earlier purchase to keep its receipt and split. A changed amount posts as an adjustment. A planned amount returns to the plan when a purchase that replaced it is removed.
+- **Sorted for you** lists what the app settled by itself: payments to a card, refunds for the exact price, planned purchases that arrived and orders that were cancelled before they were final. Choose **Change** to decide one yourself. The app doesn’t settle that entry again.
+- If the bank changes a hold's ID, the app links the two when the shop and price agree and nothing else fits. Otherwise it asks. The [SimpleFIN protocol](https://www.simplefin.org/protocol.html) does not promise a link between the two IDs. After seven days of confirmed absence from a fresh feed, a simple unmatched hold expires. Check edited or itemized holds manually. Use **Skipped imports** to review a skipped or removed purchase again.
 - **Checking activity** lists every checking entry and lets you match a posted transaction to an uncleared bill or deposit with the same sign within two weeks. The posted amount replaces the estimate for that payment. If you pause or remove the schedule, the budget still counts the payment you matched. Choose **Undo schedule match** to correct a mistaken match.
+
+## Card payments
+
+Paying a card lowers what you owe. It isn’t spending, because the purchases already count.
+
+- A card often shows a payment before checking does. Until checking shows it too, the amount is held out of what you can spend as **On its way**. The hold ends when checking lists the payment, or after seven days. If the money came from an account outside this budget, select the row and choose **Paid from somewhere else**.
+- The next payment is an estimate. When there is enough card history, it’s the balance about 25 days before the due date, less what you paid since. Newer purchases wait for the month after. Two equal payments in a row are treated as a monthly installment. Without enough history, it’s the full balance. A card you already paid this month is next due the month after.
+- To choose the amount yourself, open **Activity → Card payments**, select the card and set **Plan to pay**.
+
+**This period** on Today shows loans and transfers, and money in that you didn’t schedule, on their own lines. Select a line to see what adds up to it.
 
 ## Import Apple Card
 

@@ -16,6 +16,8 @@ struct LedgerEntry: Identifiable, Equatable {
     case charge(UUID)
     case person(Int)
     case payback(UUID)
+    // A card payment that checking doesn't show yet.
+    case paying(UUID)
     case schedule(UUID, Date)
     case cleared(String)
     case planned(UUID, String)
@@ -33,6 +35,8 @@ struct LedgerEntry: Identifiable, Equatable {
   var card: Card?
   // The bank's own words and the bill's name, so search finds either.
   var words = [String]()
+  // The bank's day for an entry that's listed today because it isn't final.
+  var bankDate: Date?
   // False for a row that stays visible without moving the balance.
   var counts = true
   // Everyday spending folds into one row. `from` is its first day.
@@ -199,12 +203,13 @@ extension Register {
       func add(
         _ id: String, _ state: LedgerEntry.State, _ kind: LedgerEntry.Kind,
         _ source: LedgerEntry.Source, as name: String? = nil, note: String? = nil,
-        card: Card? = nil
+        card: Card? = nil, bank: BankTransaction? = nil
       ) {
         rows.append(
           LedgerEntry(
             id: id, date: max(today, flow.date), name: name ?? flow.name, amount: flow.amount,
-            state: state, kind: kind, source: source, note: note, card: card))
+            state: state, kind: kind, source: source, note: note, card: card,
+            words: bank?.words ?? [], bankDate: bank?.date))
       }
       let index = "row-\(flow.id)"
       let direction = flow.amount > 0 ? LedgerEntry.Kind.income : .bill
@@ -229,11 +234,11 @@ extension Register {
         add(
           "what-if", .simulated, .transfer, .transfer, as: "From savings",
           note: "What-if. No money moves.")
-      case .pending:
+      case .pending(let id):
         add(
-          index, .expected, flow.amount > 0 ? .income : .spending,
-          plan.pendingEntry(named: flow.name, amount: flow.amount).map { .bank($0) } ?? .none,
-          as: after("Pending · "), note: "Pending at your bank")
+          "pending-" + id, .expected, flow.amount > 0 ? .income : .spending, .bank(id),
+          as: after("Pending · "), note: "Pending at your bank",
+          bank: plan.feed.records[id]?.transaction)
       case .schedule(let id, let date):
         add(
           CashSchedule.key(scheduleID: id, date: date), flow.cleared ? .cleared : .expected,
@@ -254,9 +259,16 @@ extension Register {
             ? "Paid from checking"
             : flow.name.hasPrefix("Pending · ") ? "Pending at your bank" : "Waiting for your bank")
       case .card(let card):
+        // A card can be due twice in view. Each row needs its own id.
+        let id = "card-" + card.id.uuidString
         add(
-          "card-" + card.id.uuidString, .estimated, .bill, .cards,
-          as: plan.shortCardName(card) + " payment", note: "Estimate from today’s card balance",
+          rows.contains { $0.id == id } ? id + "-\(Int(flow.date.timeIntervalSince1970))" : id,
+          .estimated, .bill, .cards, as: plan.shortCardName(card) + " payment", note: flow.note,
+          card: card)
+      case .paying(let card, let id):
+        add(
+          id.map { "paying-" + $0.uuidString } ?? index, .expected, .bill, id.map { .paying($0) } ?? .cards,
+          as: plan.shortCardName(card) + " payment", note: "On its way. Waiting for checking",
           card: card)
       case .cards:
         add(index, .estimated, .bill, .cards, note: "Estimate")
@@ -279,7 +291,7 @@ extension Register {
           as: "Everyday spending")
       case .later:
         add("day-\(Int(flow.date.timeIntervalSince1970))", .estimated, .spending, .rate)
-      case .other:
+      case .other, .bank:
         add(
           index, flow.cleared ? .cleared : .expected, flow.amount > 0 ? .income : .spending, .none)
       }
@@ -308,7 +320,7 @@ extension Register {
     let included = plan.useAvailable && plan.feed.checkingAvailable != nil
     return checking.filter { row in
       row.pending && row.amount > 0 && pool.contains(row.account) && !transfers.contains(row.id)
-        && !rows.contains { $0.amount == row.amount && $0.note == "Pending at your bank" }
+        && !rows.contains { $0.source == .bank(row.id) }
     }.sorted { ($0.date, $0.id) < ($1.date, $1.id) }.map {
       LedgerEntry(
         id: "pending-" + $0.id, date: today, name: $0.title, amount: $0.amount, state: .expected,
@@ -316,7 +328,7 @@ extension Register {
         note: included
           ? "Pending. Your bank’s available balance has it."
           : "Pending. Counted once your bank posts it.",
-        words: $0.words, counts: false)
+        words: $0.words, bankDate: $0.date, counts: false)
     }
   }
 
@@ -673,6 +685,8 @@ extension Register {
   // Match a name, the bank's own words, an amount or a date.
   static func matches(_ row: LedgerEntry, _ search: String) -> Bool {
     found(search, in: [row.name] + row.words, amount: row.amount, date: row.date)
+      || row.bankDate.map { foundDate(search.trimmingCharacters(in: .whitespacesAndNewlines), $0) }
+        == true
   }
 
   static let recent = 3

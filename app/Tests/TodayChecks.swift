@@ -174,7 +174,8 @@ import Foundation
       precondition(estimate.today == max(0, estimate.todayLimit - estimate.spentToday))
       precondition(
         estimate.remaining
-          == estimate.income - estimate.bills - estimate.spending - estimate.planned)
+          == estimate.income + estimate.otherIncome - estimate.bills - estimate.spending
+          - estimate.transfers - estimate.planned)
     }
     for date in [day(12, 23), day(12, 26), day(12, 31), day(12, 1)] {
       for card in [Card.checking, .cash, .primary] {

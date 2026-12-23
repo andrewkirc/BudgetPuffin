@@ -100,16 +100,22 @@ struct Flow: Identifiable {
   // With `schedule`, identifies one payment even after its date moves.
   var due: Date?
   var origin = FlowOrigin.other
+  var note: String?  // How an estimate was made.
 }
 // Where a row comes from, so the ledger can explain it and open the right place.
 enum FlowOrigin: Equatable {
-  case other, opening, savings, transfer, pending, cards
+  case other, opening, savings, transfer, cards
+  case bank(String)
+  // An entry checking shows that isn't final, by its bank ID.
+  case pending(String)
   // Dates here are the ones on the schedule. A late bill is counted today.
   case schedule(UUID, Date)
   case overdue(UUID, Date)
   case planned(UUID, String)
   case purchase(UUID)
   case card(Card)
+  // A payment the card already has and checking doesn't show yet.
+  case paying(Card, UUID?)
   case share(Int)
   case payback(UUID)
   // Spending inside the budget period, and the estimate that continues after it.
@@ -129,6 +135,8 @@ struct CardPayment: Identifiable, Codable, Equatable {
   var date: Date
   var fromChecking = false
   var source: String?
+  // True once you say it came from an account that isn't in this budget.
+  var elsewhere: Bool?
 }
 
 struct Plan: Codable, Equatable {
@@ -142,6 +150,8 @@ struct Plan: Codable, Equatable {
   var payments = [CardPayment]()
   var paymentDay: [Card: Int] = [:]
   var manualSchedules = Set<Card>()
+  // Your own choice for each card's next payment. Without one the app estimates it.
+  var cardPayoffs: [Card: CardPayoff]?
   var useAvailable = false
   var cashHistory = [ClearedCash]()
   var limit: Date { isDemo ? horizon : cal.date(byAdding: .year, value: 5, to: today)! }
@@ -377,6 +387,8 @@ struct CashSchedule: Identifiable, Codable, Equatable {
   // ID, which becomes an account once that bank account is on the Savings page.
   var saveTo: UUID? = nil
   var saveToBank: String? = nil
+  // The linked loan this bill pays, when the bank showed the money landing there.
+  var paysLoan: String? = nil
   // A payment kept by itself after its series changed or went. Lists leave it out.
   var alone: Bool? = nil
   var id: UUID { rule.id }
@@ -649,9 +661,9 @@ extension Plan {
     var month = cal.dateInterval(of: .month, for: today)!
     let day = min(31, max(1, paymentDay[card, default: 21]))
     func due() -> Date { min(month.start.plus(day - 1), month.end.plus(-1)) }
-    if due() < today || isPaid(card, due: due()) {
-      month = cal.dateInterval(of: .month, for: month.end)!
-    }
+    func skip() { month = cal.dateInterval(of: .month, for: month.end)! }
+    if due() < today { skip() }
+    if isPaid(card, due: due()) { skip() }
     return due()
   }
 
@@ -667,8 +679,10 @@ extension Plan {
       last = (date, amount)
     }
     for payment in payments where payment.card == card { add(payment.date, payment.amount) }
+    // One still waiting for an answer probably is the payment. Once answered, it's in `payments`
+    // or it was something else.
     for record in feed.records.values
-    where record.transaction.amount > 0 && !record.transaction.pending
+    where record.status == .review && record.transaction.amount > 0 && !record.transaction.pending
       && record.transaction.date >= first && record.destination == .card(card)
       && isCardAccountPayment(record.transaction)
     {

@@ -101,14 +101,6 @@ extension Plan {
     return updated
   }
 
-  // The entry behind a "Pending · " row, so the row can open it.
-  func pendingEntry(named name: String, amount: Int) -> String? {
-    feed.records.values.filter {
-      $0.status == .checking && $0.transaction.pending && $0.transaction.amount == amount
-        && name == "Pending · " + $0.transaction.title
-    }.map(\.id).min()
-  }
-
   // The newest purchase by its date. Imports don't arrive in order.
   var newestPurchase: Charge? {
     charges.reduce(nil) { best, next in
