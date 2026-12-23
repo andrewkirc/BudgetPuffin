@@ -20,6 +20,17 @@ extension Workspace {
 }
 
 // Switch pairs of controls and figures to a vertical stack in a narrow detail pane.
+extension View {
+  // Bordered buttons add their own padding, which brings this to 44 points.
+  @ViewBuilder func tapHeight() -> some View {
+    #if os(iOS)
+      frame(minHeight: 32)
+    #else
+      self
+    #endif
+  }
+}
+
 struct WealthPair<Content: View>: View {
   var alignment = VerticalAlignment.center
   @Environment(\.compactCanvas) private var compact

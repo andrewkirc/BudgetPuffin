@@ -96,7 +96,7 @@ struct AccountEditor: View {
         LabeledContent("Balance", value: a.balance.usd).monospacedDigit().font(.headline)
         if let note = bankNote(a, plan.feed) { small(note) }
         Button("Stop updating from the bank") {
-          f.stopBankUpdates(a.id)
+          // Only the draft changes here. Saving it also stops the bank adding it again.
           a.stopBankUpdates()
           balance = raw(a.balance)
         }.buttonStyle(.borderless)
@@ -328,7 +328,11 @@ struct GoalEditor: View {
         !f.contributions(to: draft, plan).scheduled
       {
         let amount = (needed + 99) / 100 * 100
-        Button("Use \(amount.wholeUSD) a month") { monthly = raw(amount) }.buttonStyle(.bordered)
+        Button {
+          monthly = raw(amount)
+        } label: {
+          Text("Use \(amount.wholeUSD) a month").tapHeight()
+        }.buttonStyle(.bordered)
       }
       if draft.kind.invested && draft.gap > 0 {
         note("Assumes a \(rateText(f.yearlyReturn(draft))) yearly return.")

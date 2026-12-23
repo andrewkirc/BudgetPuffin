@@ -9,7 +9,7 @@ extension Workspace {
     let offers = finances.bankOffers(p.feed)
     if !offers.isEmpty { bankOffers(offers) }
     if saved.isEmpty {
-      if !p.isSolo { scope("Savings") }
+      if !p.isSolo { scope() }
       PuffinEmptyState(
         title: "See where your savings are heading",
         message:
@@ -39,10 +39,7 @@ extension Workspace {
       Button {
         page = item
       } label: {
-        Label(item.rawValue, systemImage: item.icon)
-          #if os(iOS)
-            .frame(minHeight: 32)
-          #endif
+        Label(item.rawValue, systemImage: item.icon).tapHeight()
       }.buttonStyle(.bordered)
     }
     return ViewThatFits(in: .horizontal) {
@@ -87,6 +84,9 @@ extension Workspace {
             HStack(spacing: 10) { actions }
             VStack(alignment: .leading, spacing: 10) { actions }
           }.buttonStyle(.bordered)
+            #if os(iOS)
+              .controlSize(.large)
+            #endif
         }
       }
     }.folio()
@@ -108,7 +108,11 @@ extension Workspace {
         hint(
           "It takes \((-first.rule.amount).usd) from checking, but no savings account receives it. Choose one under Save into."
         )
-        Button("Choose an account") { edit = .schedule(first) }.buttonStyle(.bordered)
+        Button {
+          edit = .schedule(first)
+        } label: {
+          Text("Choose an account").tapHeight()
+        }.buttonStyle(.bordered)
       }.folio()
     }
   }
@@ -236,8 +240,16 @@ extension Workspace {
   }
 
   @ViewBuilder private var debtLinks: some View {
-    Button("Home and mortgage", systemImage: "house") { page = .mortgage }.buttonStyle(.bordered)
-    Button("Debt payoff", systemImage: "percent") { page = .debt }.buttonStyle(.bordered)
+    Button {
+      page = .mortgage
+    } label: {
+      Label("Home and mortgage", systemImage: "house").tapHeight()
+    }.buttonStyle(.bordered)
+    Button {
+      page = .debt
+    } label: {
+      Label("Debt payoff", systemImage: "percent").tapHeight()
+    }.buttonStyle(.bordered)
   }
 }
 
@@ -413,7 +425,7 @@ extension Workspace {
     let s = statement
     let rows = s.goals.map { ($0, finances.goal($0, p)) }
     if rows.isEmpty {
-      if !p.isSolo { scope("Goals") }
+      if !p.isSolo { scope() }
       PuffinEmptyState(
         title: "What are you saving for?",
         message: "Set an amount, and a date if you have one. You’ll see when you’ll get there."

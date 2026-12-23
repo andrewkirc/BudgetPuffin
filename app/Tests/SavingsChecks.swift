@@ -597,9 +597,11 @@ import Foundation
     after(&book) { $0.plan.feed.setPreferences(["save": .savings, "roth": .investment]) }
     precondition(book.finances.accounts.count == 2 && book.finances.leftOut?.isEmpty == true)
     // Turning off updates keeps the total, and the account isn't added again.
-    after(&book) { $0.finances.stopBankUpdates(id) }
+    after(&book) { $0.finances.accounts[0].stopBankUpdates() }
+    after(&book) { $0.plan.feed.lastSync = day(1, 11) }
     precondition(book.finances.accounts.map(\.value) == [555_000, 900_000])
     precondition(book.finances.accounts[0].bankAccount == nil)
+    precondition(book.finances.leftOut == ["save"])
 
     // Moving a bank account to checking takes it out of savings, so it counts once.
     book = linked([savings], roles: ["save": .savings])
@@ -647,7 +649,7 @@ import Foundation
     let mine = fundBook.finances.accounts[0].id
     after(&fundBook) { $0.finances.track(roth, as: .investment, linking: mine) }
     precondition(fundBook.finances.accounts[0].value == 900_000)
-    after(&fundBook) { $0.finances.stopBankUpdates(mine) }
+    after(&fundBook) { $0.finances.accounts[0].stopBankUpdates() }
     precondition(fundBook.finances.accounts[0].value == 900_000)
 
     // Setup knows which bank account a transfer goes to. It becomes the destination.

@@ -202,16 +202,10 @@ extension Finances {
   }
 
   mutating func leaveOut(_ id: String) { leftOut = (leftOut ?? []).union([id]) }
-
-  // Keep the account and its total, and stop taking balances from the bank.
-  mutating func stopBankUpdates(_ id: UUID) {
-    guard let i = accounts.firstIndex(where: { $0.id == id }) else { return }
-    if let bank = accounts[i].bankAccount { leaveOut(bank) }
-    accounts[i].stopBankUpdates()
-  }
 }
 
 extension Account {
+  // Keep the account and its total, and stop taking balances from the bank.
   mutating func stopBankUpdates() {
     guard bankAccount != nil else { return }
     balance -= holdingsValue  // The bank balance included them. The total stays put.

@@ -204,9 +204,12 @@ extension Workspace {
   func person(_ id: Int) -> String { p.members.first { $0.id == id }?.name ?? "Member" }
 
   // A picker with one person in it is only noise.
-  func scope(_ title: String) -> some View {
+  // Without a title it is only the picker, for pages whose name already says it.
+  func scope(_ title: String? = nil) -> some View {
     HStack {
-      Text(title).font(compact ? .headline : .editorial(21)).accessibilityAddTraits(.isHeader)
+      if let title {
+        Text(title).font(compact ? .headline : .editorial(21)).accessibilityAddTraits(.isHeader)
+      }
       Spacer()
       if !p.isSolo {
         Picker("View", selection: $owner) {
@@ -230,7 +233,7 @@ extension Workspace {
     let debts = finances.payoffDebts(p, owner: owner)
     let mine = owner == nil || owner == 0
     if debts.isEmpty {
-      if !p.isSolo { scope("Debt payoff") }
+      if !p.isSolo { scope() }
       PuffinEmptyState(
         title: "No debts to pay off",
         message:
@@ -372,7 +375,7 @@ extension Workspace {
     let full = safety.runway(benefits: true)
     wealthColumns {
       if safety.bills == 0 {
-        if !p.isSolo { scope("If income stops") }
+        if !p.isSolo { scope() }
         PuffinEmptyState(
           title: "How long would your savings last?",
           message: "Enter what you have to pay each month. You’ll see how many months "
@@ -610,7 +613,7 @@ extension Workspace {
       && finances.outlook(p, owner: owner, scope: .investments, months: 12).added[12] == 0
     wealthColumns {
       if empty {
-        if !p.isSolo { scope("Retirement") }
+        if !p.isSolo { scope() }
         PuffinEmptyState(
           title: "What could retirement look like?",
           message:

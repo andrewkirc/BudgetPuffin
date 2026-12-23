@@ -12,6 +12,9 @@ struct SavingsChart: View {
   @State private var selected: Date?
   @Environment(\.compactCanvas) private var compact
 
+  // Room for the Today label under the readout.
+  @ScaledMetric(relativeTo: .caption) private var labelRoom = 14.0
+
   private struct Point: Identifiable {
     let id: Date
     let cents: Int
@@ -70,7 +73,7 @@ struct SavingsChart: View {
             x: .value("Date", row.day), yStart: .value("Zero", 0),
             yEnd: .value("Balance", Double(row.cents) / 100), series: .value("Line", "Recorded")
           )
-          .foregroundStyle(Color.inkAccent.opacity(0.16))
+          .foregroundStyle(Color.inkAccent.opacity(0.16)).accessibilityHidden(true)
           LineMark(
             x: .value("Date", row.day), y: .value("Balance", Double(row.cents) / 100),
             series: .value("Line", "Recorded")
@@ -83,7 +86,7 @@ struct SavingsChart: View {
             x: .value("Date", point.id), yStart: .value("Zero", 0),
             yEnd: .value("Balance", point.dollars), series: .value("Line", "Forecast")
           )
-          .foregroundStyle(Color.inkAccent.opacity(0.07))
+          .foregroundStyle(Color.inkAccent.opacity(0.07)).accessibilityHidden(true)
           LineMark(
             x: .value("Date", point.id), y: .value("Balance", point.dollars),
             series: .value("Line", "Forecast")
@@ -159,7 +162,7 @@ struct SavingsChart: View {
         }
       #endif
       .frame(height: compact ? 210 : 252)
-      .padding(.top, 14)  // Room for the Today label under the readout.
+      .padding(.top, labelRoom)
       .accessibilityLabel("Recorded balance and forecast")
       key(recorded: shown.count > 1)
     }
@@ -241,7 +244,7 @@ struct ChoiceStrip<Choice: Hashable>: View {
     if type.isAccessibilitySize {
       Picker(title, selection: $selection) {
         ForEach(choices, id: \.value) { Text($0.name).tag($0.value) }
-      }.pickerStyle(.menu)
+      }.pickerStyle(.menu).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
     } else {
       HStack(spacing: 2) {
         ForEach(choices, id: \.value) { choice in
