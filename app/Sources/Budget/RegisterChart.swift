@@ -163,11 +163,13 @@ struct RegisterChart: View {
           })
       }
     #else
-      // Dragging and tapping both pick a day.
+      // Dragging and tapping both pick a day. Tap the same day again to let go.
       .chartXSelection(value: $touching)
       .onChange(of: touching) { _, date in if let date { pick.kept = day(for: date) } }
       .simultaneousGesture(
-        SpatialTapGesture().onEnded { if let day = day(at: $0.location) { pick.kept = day } })
+        SpatialTapGesture().onEnded {
+          if let day = day(at: $0.location) { pick.kept = pick.kept == day ? nil : day }
+        })
     #endif
     .frame(height: height)
     .accessibilityHidden(true)

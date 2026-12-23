@@ -128,8 +128,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           // animation could stop short.
           if let goal { proxy.scrollTo(goal.row, anchor: .center) }
         }
-    }.onAppear {
-      if showLow { pick.kept = register.low.date }
+    }.onChange(of: showLow, initial: true) { _, show in
+      if show { pick.kept = register.low.date }
       showLow = false
     }
   }

@@ -325,9 +325,11 @@ extension AutomaticBudget {
       }.map(\.transaction),
       pool: plan.feed.checkingPool).pairs
     let transfers = Set(transferPairs.flatMap { [$0.out.id, $0.in.id] })
+    let replaced = replacedEntries(in: plan)
     let checkingEntries: [CheckingEntry] = plan.feed.records.values.compactMap { record in
       guard record.status == .checking, record.transaction.amount != 0,
-        record.transaction.amount != Int.min, !transfers.contains(record.id)
+        record.transaction.amount != Int.min, !transfers.contains(record.id),
+        !replaced.contains(record.id)
       else { return nil }
       let day = cal.startOfDay(for: record.transaction.date)
       guard day <= today else { return nil }
@@ -601,6 +603,24 @@ extension AutomaticBudget {
       handledCashHistoryIDs.insert(occ.key)
     }
     unreportedClears = claim(claim(unreportedClears, named: true), named: false)
+    // The bank can still be holding a payment you cleared. It's that bill, not spending.
+    unreportedClears = unreportedClears.filter { occ in
+      guard occ.amount < 0,
+        let hold = bestCheckingMatch(
+          for: occ.name, signedAmount: occ.amount, near: occ.day,
+          maxGapDays: editedMatchMaxGap(for: occ.schedule.rule.frequency), requireNameMatch: true,
+          allowSameDayAmount: true, pending: true, in: checkingEntries, excluding: consumedTxIDs)
+      else { return true }
+      consumedTxIDs.insert(hold.tx.id)
+      if occ.inPeriod { recordBudgetCash(hold.tx.amount, scheduleSign: occ.amount) }
+      if !useAvailableBalance {
+        events.append(
+          CashEvent(
+            date: today, name: "Pending · " + hold.tx.name, amount: hold.tx.amount,
+            schedule: nil, origin: .pending))
+      }
+      return false
+    }
 
     // Pass 3: Orphaned ClearedCash entries (e.g. cleared before schedule removal or direct history).
     for entry in plan.cashHistory where !handledCashHistoryIDs.contains(entry.id) {
@@ -1388,6 +1408,35 @@ extension AutomaticBudget {
     let text = " " + words.joined(separator: " ") + " "
     return [" from savings ", " from saving ", " from checking ", " internal transfer "]
       .contains { text.contains($0) }
+  }
+
+  // Entries from an account that no longer feeds checking. After you connect the same
+  // account again the bank can list its history a second time under a new number. A hold
+  // there will never settle.
+  private static func replacedEntries(in plan: Plan) -> Set<String> {
+    guard plan.feed.checkingLinked else { return [] }
+    let pool = plan.feed.checkingPool
+    func key(_ row: BankTransaction) -> String {
+      "\(row.amount)|\(cal.startOfDay(for: row.date).timeIntervalSinceReferenceDate)|\(row.name.lowercased())"
+    }
+    let rows = plan.feed.records.values.filter { $0.status == .checking }
+    let old = rows.filter { !pool.contains($0.transaction.account) }
+    guard !old.isEmpty else { return [] }
+    var current = [String: Int]()
+    for record in rows where pool.contains(record.transaction.account) {
+      current[key(record.transaction), default: 0] += 1
+    }
+    var replaced = Set<String>()
+    for record in old {
+      let row = record.transaction
+      if row.pending {
+        replaced.insert(record.id)
+      } else if let left = current[key(row)], left > 0 {
+        current[key(row)] = left - 1
+        replaced.insert(record.id)
+      }
+    }
+    return replaced
   }
 
   private static func bestCheckingMatch(
