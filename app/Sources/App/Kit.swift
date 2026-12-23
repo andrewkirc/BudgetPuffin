@@ -25,8 +25,12 @@ struct MoneyField: View {
   private var problem: String? {
     guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
     guard let cents = parse(text) else { return "Enter an amount such as 1,250.50." }
-    if cents < 0 && !allowsNegative { return "Enter zero or a positive amount." }
-    if cents == 0 && !allowsZero { return "Enter an amount above zero." }
+    if cents < 0 && !allowsNegative {
+      return allowsZero ? "Enter zero or a positive amount." : "Enter an amount above zero."
+    }
+    if cents == 0 && !allowsZero {
+      return allowsNegative ? "Enter an amount other than zero." : "Enter an amount above zero."
+    }
     return nil
   }
 

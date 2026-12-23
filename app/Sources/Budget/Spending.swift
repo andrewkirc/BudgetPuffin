@@ -172,7 +172,7 @@ extension Workspace {
               {
                 plan.charges[i].dueDate = cal.date(byAdding: .month, value: 1, to: plan.today)!
               }
-              p = plan
+              change("Shares moved to next month.") { p = plan }
             }.help("Moves the entire shared charge, including other members’ shares.")
           }
         }

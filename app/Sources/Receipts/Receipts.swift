@@ -157,7 +157,7 @@ struct ReceiptEditor: View {
         Button(existing == nil ? "Save charge" : "Update charge") { save() }
           .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!canSave)
       }.controlSize(.large).padding(16)
-    }.background(Color.paper).textFieldStyle(.roundedBorder)
+    }.background(Color.paper).textFieldStyle(.roundedBorder).interactiveDismissDisabled()
       #if os(macOS)
         .frame(width: 900, height: 640)
         .onDrop(of: [UTType.fileURL, UTType.image], isTargeted: $overDrop, perform: drop)
@@ -347,7 +347,7 @@ struct ReceiptEditor: View {
             confirmedNew = false
           })
       ) {
-        Text("New card charge").tag(UUID?.none)
+        Text("New purchase").tag(UUID?.none)
         ForEach(eligible) { c in
           Text("\(c.name) · \(c.amount.usd) · \(model.cardName(c.card))\(c.pending ? " · Pending":"")")
             .tag(Optional(c.id))
@@ -356,11 +356,12 @@ struct ReceiptEditor: View {
       .pickerStyle(.menu)
       VStack(alignment: .leading) {
         TextField("Merchant", text: $draft.name)
-        Picker("Card", selection: $draft.card) {
-          ForEach(model.cards) { card in Text(model.cardName(card)).tag(card) }
+        Picker("Paid with", selection: $draft.card) {
+          ForEach(model.paymentSources) { card in Text(model.cardName(card)).tag(card) }
         }.pickerStyle(.menu).disabled(target != nil)
           .onChange(of: draft.card) { _, card in
             if target == nil {
+              if !card.isCredit { draft.pending = false }
               draft.cardShare = model.cardSplits[card]
               draft.overrideShare = nil
               if !model.isDemo { draft.dueDate = model.nextPayment(for: card) }
@@ -564,11 +565,7 @@ struct ReceiptEditor: View {
   func save() {
     guard canSave else { return }
     let c = charge
-    if let index = model.charges.firstIndex(where: { $0.id == target }) {
-      model.charges[index] = c
-    } else {
-      model.charges.insert(c, at: 0)
-    }
+    model.record(c)
     notice = "\(c.name) · \(rows.count) items saved. Your share is \(c.mine.usd)."
     dismiss()
   }

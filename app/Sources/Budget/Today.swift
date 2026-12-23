@@ -270,7 +270,7 @@ extension Workspace {
 
   var activityPreview: some View {
     VStack(alignment: .leading, spacing: 14) {
-      jump("Recent activity", .bank)
+      jump("Activity", .bank)
       if let c = p.charges.first {
         Button {
           edit = .charge(c)

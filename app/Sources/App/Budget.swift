@@ -130,7 +130,8 @@ enum Editor: Identifiable {
   // Bank access, backups and erasing have their own confirmations.
   var canUndo: Bool {
     switch self {
-    case .bridge, .bankSetup, .backup, .erase, .reset, .examples: false
+    // Renaming or removing someone also pauses sharing, which Undo can't restart.
+    case .bridge, .bankSetup, .backup, .erase, .reset, .examples, .household: false
     default: true
     }
   }
@@ -152,7 +153,7 @@ struct Workspace: View {
     @State private var pendingEditor: Editor?
   #endif
   @State var note = ""
-  @State private var beforeEdit: (book: BudgetBook, revision: Int)?
+  @State private var beforeEdit: (book: BudgetBook, revision: Int, note: String)?
   @State var focusLow = false
   @State var bank = BankDemo()
   @State var cashMode = 0
@@ -195,7 +196,7 @@ struct Workspace: View {
       guard !p.isDemo, scenePhase == .active else { return }
       if session.failure != nil { session.save() }
       while !Task.isCancelled && session.screen == .book {
-        if !session.erasing && p.today != cal.startOfDay(for: Date()) { p.advance(to: .now) }
+        if !session.erasing && edit == nil && p.today != cal.startOfDay(for: Date()) { p.advance(to: .now) }
         if session.failure == nil && p.feed.linked && !connection.busy && edit == nil
           && !showSettings && !session.erasing
         {
@@ -222,12 +223,15 @@ struct Workspace: View {
     }
     .onChange(of: edit?.id) { _, id in
       if id != nil {
-        if beforeEdit == nil, edit?.canUndo == true { beforeEdit = (session.book, session.revision) }
+        if beforeEdit == nil, edit?.canUndo == true {
+          beforeEdit = (session.book, session.revision, note)
+        }
       } else if let start = beforeEdit {
         beforeEdit = nil
-        guard session.revision != start.revision else { return }
-        session.offerUndo(to: start.book, from: start.revision)
-        if note.isEmpty { note = "Saved." }
+        // Not every editor writes its own message. Never leave an older one up.
+        if session.offerUndo(to: start.book, from: start.revision), note == start.note {
+          note = "Saved."
+        }
       }
     }
     .sheet(item: $edit) { e in
@@ -249,14 +253,16 @@ struct Workspace: View {
               .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
               .keyboardShortcut("z").accessibilityHint("Puts your budget back as it was")
           }
-          Button("Dismiss", systemImage: "xmark") { note = "" }
-            .labelStyle(.iconOnly).buttonStyle(.plain).padding(6)
+          Button("Dismiss", systemImage: "xmark") {
+            session.clearUndo()
+            note = ""
+          }.labelStyle(.iconOnly).buttonStyle(.plain).padding(6)
         }.padding(13).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
           .foregroundStyle(Color.paper).frame(maxWidth: 560).padding(.horizontal)
           .padding(.bottom, phone ? 62 : 18)
           .shadow(color: .black.opacity(0.14), radius: 10, y: 7)
           .transition(.move(edge: .bottom).combined(with: .opacity))
-          .task(id: note) {
+          .task(id: "\(session.revision) \(note)") {
             // Leave time to read the message and change your mind.
             do {
               try await Task.sleep(for: .seconds(undo ? 9 : 5))
@@ -524,11 +530,11 @@ struct Workspace: View {
           Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
             .accessibilityLabel("Itemize receipt").keyboardShortcut("r")
           Button("Plan purchase", systemImage: "calendar.badge.plus") { newRule() }
-            .keyboardShortcut("p")
+            .keyboardShortcut("p").help("Plan purchase")
           Button("Bill or income", systemImage: "banknote") { newSchedule() }
-            .keyboardShortcut("b")
+            .keyboardShortcut("b").help("Bill or income")
           Button("Add purchase", systemImage: "plus") { newPurchase() }
-            .buttonStyle(.borderedProminent).keyboardShortcut("n")
+            .buttonStyle(.borderedProminent).keyboardShortcut("n").help("Add purchase")
         }
       }
     }
@@ -686,9 +692,14 @@ struct Workspace: View {
 struct AdaptiveLabels: LabelStyle {
   let iconOnly: Bool
   func makeBody(configuration: Configuration) -> some View {
-    HStack(spacing: 6) {
-      configuration.icon
-      if !iconOnly { configuration.title }
+    if iconOnly {
+      // Keeps the title for VoiceOver.
+      Label(configuration).labelStyle(.iconOnly)
+    } else {
+      HStack(spacing: 6) {
+        configuration.icon
+        configuration.title
+      }
     }
   }
 }

@@ -242,10 +242,8 @@ private struct ActivityJournal: View {
         }.padding(.horizontal, 12).frame(minHeight: 44)
           .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
         Picker("Paid with", selection: $filter) {
-          Text("Everything").tag(Card?.none)
-          ForEach(plan.paymentSources.filter { card in plan.charges.contains { $0.card == card } }) {
-            Text(plan.cardName($0)).tag(Optional($0))
-          }
+          Text("All purchases").tag(Card?.none)
+          ForEach(plan.usedSources) { Text(plan.cardName($0)).tag(Optional($0)) }
         }.fixedSize()
       }
       if entries.isEmpty {
@@ -638,8 +636,10 @@ struct ChargeForm: View {
     _charge = State(initialValue: charge)
     _notice = notice
     _amount = State(initialValue: raw(charge.amount))
-    // Open the extra fields only when this purchase already uses them.
-    _more = State(initialValue: charge.pending || charge.match != nil)
+    // Open the extra fields only when this purchase already uses them, or the
+    // bank hasn't reported it yet.
+    let waiting = model.wrappedValue.unreportedCheckingPurchases.contains { $0.id == charge.id }
+    _more = State(initialValue: charge.pending || charge.match != nil || waiting)
   }
 
   private var current: Charge? { model.charges.first { $0.id == charge.id } }
@@ -857,10 +857,17 @@ struct ChargeForm: View {
 
   private var showsStatus: Bool { charge.card.isCredit && (charge.source == nil || hold) }
   private var showsPlan: Bool { charge.match != nil || model.bookings.contains { $0.amount > 0 } }
-  private var hasMore: Bool { showsStatus || showsPlan || !model.isSolo }
+  // The same test BankEntryPicker uses to decide whether it has anything to ask.
+  private var showsBankEntry: Bool {
+    charge.card == .checking && charge.source == nil
+      && (model.feed.checkingLinked || charge.bankEntry != nil)
+      && !model.bankEntryChoices(for: charge).isEmpty
+  }
+  private var hasMore: Bool { showsStatus || showsPlan || showsBankEntry || !model.isSolo }
 
   private var details: some View {
     VStack(alignment: .leading, spacing: 14) {
+      BankEntryPicker(plan: model, charge: $charge, amount: $amount)
       if showsStatus {
         Toggle("Not final yet", isOn: $charge.pending).toggleStyle(.row)
         Text(
@@ -971,5 +978,39 @@ struct ChargeForm: View {
       ? "\(entry.name) · \(entry.amount.usd) saved."
       : "\(entry.name) · Your share \(entry.mine.usd), other shares \(entry.owed.usd)."
     dismiss()
+  }
+}
+
+// Shown only when a purchase could be one of the bank's own entries.
+struct BankEntryPicker: View {
+  let plan: Plan
+  @Binding var charge: Charge
+  @Binding var amount: String
+
+  var body: some View {
+    let choices = plan.feed.checkingLinked || charge.bankEntry != nil
+      ? Array(plan.bankEntryChoices(for: charge).prefix(12)) : []
+    if charge.card == .checking && charge.source == nil && !choices.isEmpty {
+      VStack(alignment: .leading, spacing: 6) {
+        LabeledContent("In your bank as") {
+          Picker(
+            "In your bank as",
+            selection: Binding(
+              get: { choices.contains { $0.id == charge.bankEntry } ? charge.bankEntry ?? "" : "" },
+              set: { id in
+                charge.bankEntry = id
+                if let row = choices.first(where: { $0.id == id }) { amount = raw(-row.amount) }
+              })
+          ) {
+            Text("Not there yet").tag("")
+            ForEach(choices) { row in
+              Text("\(row.name) · \((-row.amount).usd) · \(row.date.brief)").tag(row.id)
+            }
+          }.labelsHidden()
+        }
+        Text("Choose the matching bank entry so this purchase counts once.")
+          .font(.callout).foregroundStyle(Color.subtle)
+      }
+    }
   }
 }

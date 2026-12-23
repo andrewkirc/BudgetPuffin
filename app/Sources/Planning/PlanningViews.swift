@@ -172,7 +172,7 @@ struct AccountEditor: View {
         }
       }
       Input("Savings target ($)", $a.target)
-      Text("A target of zero keeps the account out of Savings goals.")
+      Text("A target of zero keeps the account out of Goals.")
         .font(.callout).foregroundStyle(Color.subtle)
       if a.kind.invested || !a.holdings.isEmpty { holdings }
       Divider()
@@ -236,10 +236,10 @@ struct DebtEditor: View {
     WealthSheet(title: d.card != nil ? d.name : (exists ? "Edit debt" : "Add debt"), footer: footer)
     {
       if d.card != nil {
-        Text("Card activity shows \(d.amount.usd) posted. Enter your APR and monthly payment.")
+        Text("Activity shows \(d.amount.usd) posted. Enter your APR and monthly payment.")
       } else {
         Text(
-          "Use a loan or a separate revolving account. Card activity and the mortgage already count toward net worth."
+          "Use a loan or a separate revolving account. Activity and the mortgage already count toward net worth."
         )
         .foregroundStyle(Color.subtle)
         TextField("Account name", text: $d.name)
@@ -310,7 +310,7 @@ extension Workspace {
             "Debt · \(String(format: "%.1f", Double(s.liabilities) * 100 / Double(s.assets)))% of assets",
             systemImage: "circle.fill"
           )
-          .foregroundStyle(Color.coral)
+          .foregroundStyle(Color.sea)
         }.font(.callout)
       }
       Divider()
@@ -415,7 +415,7 @@ extension Workspace {
       edit = .account(Account(name: "", owner: owner ?? 0, kind: .cash, target: 100000))
     }
     VStack(alignment: .leading, spacing: 13) {
-      if s.goals.isEmpty { hint("Add a goal or set a target on an account in Net worth.") }
+      if s.goals.isEmpty { hint("Add a goal or set a target on an account in Savings.") }
       ForEach(s.goals) { a in
         if a.id != s.goals.first?.id { Divider() }
         Button {
@@ -594,7 +594,7 @@ extension Workspace {
         }
         Divider()
         line("Checking and cash accounts", s.cash.usd)
-        line("Set aside in Net worth", (s.cash - s.available).usd)
+        line("Set aside in Savings", (s.cash - s.available).usd)
         Toggle(
           "Reserve posted cards and holds (\((s.cards + s.pending).usd))", isOn: $finances.holdCards
         )
@@ -689,8 +689,8 @@ extension Workspace {
         }
         hint(
           secondHome
-            ? "This purchase scenario stays out of Net worth and Retirement."
-            : "This home counts toward Net worth and Retirement. Payments use current principal and remaining term, excluding taxes and insurance."
+            ? "This purchase scenario stays out of Savings and Retirement."
+            : "This home counts toward Savings and Retirement. Payments use current principal and remaining term, excluding taxes and insurance."
         )
       }.folio()
     } aside: {
