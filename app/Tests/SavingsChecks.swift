@@ -7,6 +7,7 @@ import Foundation
     growth()
     contributions()
     endedPayments()
+    shortSeries()
     oneTimeCosts()
     addsUp()
     history()
@@ -223,6 +224,46 @@ import Foundation
   }
 
   // A cost comes out of the investments, so the rest grows at its own return.
+  // Payments that stop count exactly as many times as they happen.
+  static func shortSeries() {
+    func added(
+      _ frequency: Frequency, _ start: Date, _ until: Date, _ cents: Int, cleared: [Date] = []
+    ) -> Int {
+      var book = self.start(day(1, 15))
+      book.finances.accounts = [fund(.cash, 0)]
+      var item = schedule(cents, into: book.finances.accounts[0].id)
+      item.rule.frequency = frequency
+      item.rule.start = start
+      item.rule.until = until
+      book.plan.schedules = [item]
+      for date in cleared { book.plan.clearCash(item, date: date) }
+      return book.finances.outlook(book.plan, owner: nil, months: 12).added[12]
+    }
+    precondition(added(.monthly, day(2, 15), day(3, 15), 20_000) == 40_000)
+    precondition(added(.monthly, day(2, 15), day(2, 15), 20_000) == 20_000)
+    precondition(added(.monthly, day(1, 15), day(3, 15), 20_000) == 60_000)
+    precondition(added(.monthly, day(1, 15), day(3, 15), 20_000, cleared: [day(1, 15)]) == 40_000)
+    precondition(added(.monthly, day(1, 17), day(3, 17), 10_000, cleared: [day(1, 17)]) == 20_000)
+    precondition(added(.monthly, day(1, 10), day(3, 10), 10_000) == 20_000)
+    precondition(added(.weekly, day(1, 15), day(1, 29), 10_000) == 30_000)
+    precondition(added(.biweekly, day(1, 15), day(1, 29), 20_000) == 40_000)
+
+    // Two parts of one series leave no month out between them.
+    var book = self.start(day(1, 15))
+    var account = fund(.cash, 0)
+    account.contribution = 10_000
+    book.finances.accounts = [account]
+    var one = schedule(20_000, into: account.id)
+    one.rule.start = day(2, 15)
+    one.rule.until = day(3, 15)
+    var two = schedule(30_000, into: account.id)
+    two.rule.start = day(4, 15)
+    two.rule.until = day(4, 15).plus(1825)
+    book.plan.schedules = [one, two]
+    let all = book.finances.contributions(to: account, book.plan)
+    precondition((1...5).map { all.regular(in: $0) } == [10_000, 20_000, 20_000, 30_000, 30_000])
+  }
+
   static func oneTimeCosts() {
     var f = start().finances
     f.accounts = [fund(.market, 200_000)]
@@ -269,6 +310,9 @@ import Foundation
       precondition(plotted.first == 0 && plotted.last == months && plotted.count <= 121)
       precondition(plotted == Array(Set(plotted)).sorted())
       if months <= 120 { precondition(plotted.count == months + 1) }
+      // One-time money arrives after full years, so the line has to pass through them.
+      let years = stride(from: 0, through: months, by: 12)
+      precondition(Set(plotted).isSuperset(of: years), "\(months)")
     }
   }
 
@@ -684,7 +728,9 @@ import Foundation
     func clear(_ book: inout BudgetBook) {
       after(&book) { $0.plan.clearCash($0.plan.schedules[0], date: day(1, 10)) }
     }
-    func undo(_ book: inout BudgetBook) { after(&book) { $0.plan.undoCash(key) } }
+    func undo(_ book: inout BudgetBook, _ other: String? = nil) {
+      after(&book) { $0.plan.undoCash(other ?? key) }
+    }
     after(&book) { $0.plan.advance(to: day(1, 10)) }
     clear(&book)
     post(&book, "a", -40_000, day(1, 10), checking: 160_000)
@@ -731,6 +777,48 @@ import Foundation
     after(&quiet) { $0.plan.advance(to: day(1, 20)) }
     precondition(quiet.finances.accounts[0].balance == 140_000 && worth(quiet) == opening)
     precondition(quiet.plan.overdueCash.isEmpty)
+
+    // Renamed after the bank took it, so it looks unpaid. Marking it cleared and taking
+    // that back can't move the money a second time.
+    var again = linked([])
+    after(&again) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    after(&again) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
+    post(&again, "a", -40_000, day(1, 11), checking: 160_000)
+    after(&again) { $0.plan.unlinkBank() }
+    after(&again) {
+      $0.plan.schedules[0].rule.name = "Emergency"
+      $0.plan.schedules[0].rule.amount = -45_000
+    }
+    clear(&again)
+    precondition(again.plan.currentChecking == 160_000)
+    precondition(again.finances.accounts[0].balance == 140_000 && worth(again) == opening)
+    undo(&again, again.plan.schedules[0].key(day(1, 10)))
+    precondition(again.plan.currentChecking == 160_000)
+    precondition(again.finances.accounts[0].balance == 140_000 && worth(again) == opening)
+
+    // Undone, changed and cleared for more while disconnected. The bank's amount wins
+    // once it supplies checking again.
+    var more = linked([])
+    after(&more) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    after(&more) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
+    after(&more) { $0.plan.advance(to: day(1, 10)) }
+    clear(&more)
+    post(&more, "a", -40_000, day(1, 10), checking: 160_000)
+    after(&more) { $0.plan.unlinkBank() }
+    undo(&more, more.plan.schedules[0].key(day(1, 10)))
+    after(&more) {
+      $0.plan.schedules[0].rule.name = "Emergency"
+      $0.plan.schedules[0].rule.amount = -45_000
+    }
+    clear(&more)
+    precondition(more.finances.accounts[0].balance == 145_000 && worth(more) == opening)
+    after(&more) {
+      $0.plan.feed.id = UUID()
+      $0.plan.feed.linked = true
+      $0.plan.feed.accounts = [bank("check", "Harbor · Checking", 160_000, day(1, 10))]
+      precondition($0.plan.mapBank(["check": .checking]))
+    }
+    precondition(more.finances.accounts[0].balance == 140_000 && worth(more) == opening)
 
     // Someone matched the entry, disconnected, then removed the match.
     var matched = linked([])

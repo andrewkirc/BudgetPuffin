@@ -97,7 +97,10 @@ import SwiftUI
       next.plan.advance(to: .now)
       next.finances.reconcile(next.plan.members.map(\.id))
       next.settleSavings(after: saved)
+      // Already compared with the saved copy, so it isn't a budget seen for the first time.
+      settling = true
       book = next
+      settling = false
       if next.plan.feed.linked { try? pendingSetup.clear() }
       failure = nil
       screen = .book

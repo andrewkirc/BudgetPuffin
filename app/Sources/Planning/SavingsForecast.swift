@@ -67,10 +67,12 @@ struct SavingsOutlook {
   var oneTime: [Int]
   var overflow: Int?
   var start: Int { balances[0] }
-  // Enough months to draw a smooth line. Always the first and the last.
+  // Enough months to draw a smooth line. Always the first, the last and each full year,
+  // when one-time money arrives.
   var plotted: [Int] {
     let last = balances.count - 1
-    return Array(stride(from: 0, to: last, by: max(1, (last + 119) / 120))) + [last]
+    let step = [1, 2, 3, 4, 6].first { $0 * 120 >= last } ?? 12
+    return Array(stride(from: 0, to: last, by: step)) + [last]
   }
   func growth(at month: Int) -> Int {
     balances[month] - start - added[month] - oneTime[month]
@@ -141,9 +143,13 @@ extension Finances {
       guard let next = longer.dates(through: longer.until).first(where: { $0 > last }) else {
         continue
       }
-      let through = months(from: left[0] == today ? today : today.plus(1), to: next)
-      if through >= from {
-        result.streams.append(.init(monthly: -rule.monthlyAmount, from: from, through: through))
+      let first = months(from: today, to: left[0]) + 1
+      let through = months(from: today, to: next)
+      if through >= first {
+        result.streams.append(.init(monthly: -rule.monthlyAmount, from: first, through: through))
+      } else {
+        // Over within a month, so count each payment that's left.
+        for date in left { result.once[months(from: today, to: date) + 1, default: 0] -= rule.amount }
       }
     }
     return result
