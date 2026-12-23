@@ -135,6 +135,8 @@ import Foundation
     precondition(waiting?.counts == false && waiting?.source == .bank("in"))
     precondition(after.ending == before.ending && after.low == before.low)
     precondition(Register.matches(waiting!, "deposit 88") && Register.matches(waiting!, "Jan 4"))
+    // It's listed today. The bank's own day finds it too.
+    precondition(Register.matches(waiting!, "Jan 3") && !Register.matches(waiting!, "Jan 2"))
     // A row is found by the day it's listed under, which isn't always today.
     let posted = after.past.first { $0.id == "bank-old" }!
     precondition(Register.matches(posted, "Jan 2") && !Register.matches(posted, "Jan 4"))
@@ -164,7 +166,7 @@ import Foundation
 
     // A row left behind by a replaced account looks the same as the new one.
     for (id, account) in [("a-old", "gone"), ("b-new", "a")] {
-      var hold = row(id, day(1, 4), "Quarry Hardware", -7_300, account, pending: true)
+      var hold = row(id, day(1, 3), "Quarry Hardware", -7_300, account, pending: true)
       hold.memo = "AISLE NINE"
       add(hold)
     }
@@ -172,6 +174,7 @@ import Foundation
     held = r.ahead.filter { $0.amount == -7_300 }
     precondition(held.map(\.source) == [.bank("b-new")] && held.map(\.id) == ["pending-b-new"])
     precondition(Register.matches(held[0], "aisle") && Register.matches(held[0], "quarry"))
+    precondition(Register.matches(held[0], "Jan 3"))
   }
 
   static func sample() {

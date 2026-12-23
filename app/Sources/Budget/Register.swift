@@ -35,6 +35,8 @@ struct LedgerEntry: Identifiable, Equatable {
   var card: Card?
   // The bank's own words and the bill's name, so search finds either.
   var words = [String]()
+  // The bank's day for an entry that's listed today because it isn't final.
+  var bankDate: Date?
   // False for a row that stays visible without moving the balance.
   var counts = true
   // Everyday spending folds into one row. `from` is its first day.
@@ -201,12 +203,13 @@ extension Register {
       func add(
         _ id: String, _ state: LedgerEntry.State, _ kind: LedgerEntry.Kind,
         _ source: LedgerEntry.Source, as name: String? = nil, note: String? = nil,
-        card: Card? = nil, words: [String] = []
+        card: Card? = nil, bank: BankTransaction? = nil
       ) {
         rows.append(
           LedgerEntry(
             id: id, date: max(today, flow.date), name: name ?? flow.name, amount: flow.amount,
-            state: state, kind: kind, source: source, note: note, card: card, words: words))
+            state: state, kind: kind, source: source, note: note, card: card,
+            words: bank?.words ?? [], bankDate: bank?.date))
       }
       let index = "row-\(flow.id)"
       let direction = flow.amount > 0 ? LedgerEntry.Kind.income : .bill
@@ -235,7 +238,7 @@ extension Register {
         add(
           "pending-" + id, .expected, flow.amount > 0 ? .income : .spending, .bank(id),
           as: after("Pending · "), note: "Pending at your bank",
-          words: plan.feed.records[id]?.transaction.words ?? [])
+          bank: plan.feed.records[id]?.transaction)
       case .schedule(let id, let date):
         add(
           CashSchedule.key(scheduleID: id, date: date), flow.cleared ? .cleared : .expected,
@@ -324,7 +327,7 @@ extension Register {
         note: included
           ? "Pending. Your bank’s available balance has it."
           : "Pending. Counted once your bank posts it.",
-        words: $0.words, counts: false)
+        words: $0.words, bankDate: $0.date, counts: false)
     }
   }
 
@@ -351,7 +354,9 @@ extension Register {
     let out = rows.filter { $0.date == date && $0.counts && $0.amount < 0 }
     let bills = out.filter { !$0.isEveryday }.sorted { $0.amount < $1.amount }
     guard let first = bills.first else { return out.isEmpty ? nil : "everyday spending" }
-    return bills.count == 1 ? first.name : "\(first.name) and \(bills.count - 1) more"
+    let way = "On its way to "
+    let name = first.name.hasPrefix(way) ? first.name.dropFirst(way.count) + " payment" : first.name
+    return bills.count == 1 ? name : "\(name) and \(bills.count - 1) more"
   }
 
   // Everyday spending comes out a little each day. Show one row per week while
@@ -681,6 +686,8 @@ extension Register {
   // Match a name, the bank's own words, an amount or a date.
   static func matches(_ row: LedgerEntry, _ search: String) -> Bool {
     found(search, in: [row.name] + row.words, amount: row.amount, date: row.date)
+      || row.bankDate.map { foundDate(search.trimmingCharacters(in: .whitespacesAndNewlines), $0) }
+        == true
   }
 
   static let recent = 3
