@@ -1131,6 +1131,8 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(!encoded.contains("Interest accrued") && !encoded.contains("Payment received"))
     let copy = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
     precondition(copy.feed.loans == [loan.id])
+    // The usual payment is kept, so the loan can say when it ends. Its rows aren't.
+    precondition(copy.feed.accounts.first { $0.id == loan.id }?.loanPayment == 35_000)
 
     // The repayment is one confirmed bill on checking. Loan-side rows add nothing.
     let found = plan.paymentSuggestions(from: selected)

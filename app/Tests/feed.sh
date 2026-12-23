@@ -30,6 +30,7 @@ swiftc -module-cache-path "$CACHE" -swift-version 5 \
   "$APP_DIR/Sources/Planning/Planning.swift" \
   "$APP_DIR/Sources/Planning/SavingsForecast.swift" \
   "$APP_DIR/Sources/Planning/SavingsModel.swift" \
+  "$APP_DIR/Sources/Planning/Loans.swift" \
   "$APP_DIR/Sources/Ledger/Ledger.swift" \
   "$APP_DIR/Tests/RolePreferenceChecks.swift" \
   "$APP_DIR/Tests/SavingsLinkChecks.swift" \

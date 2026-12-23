@@ -604,7 +604,7 @@ struct Workspace: View {
     switch e {
     case .account(let a): AccountEditor(f: $finances, plan: p, a: a)
     case .goal(let a): GoalEditor(f: $finances, plan: p, a: a)
-    case .loan(let d): DebtEditor(f: $finances, people: p.members, d: d)
+    case .loan(let d): DebtEditor(f: $finances, plan: p, d: d)
     case .ledger(let l): LedgerEditor(plan: $p, events: $ledgers, focus: $tabFocus, l: l)
     case .entry(let id, let e):
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
@@ -620,7 +620,9 @@ struct Workspace: View {
         p = plan
         edit = nil
         page = .today
-        if !finances.bankOffers(p.feed).isEmpty { note = "Open Savings to match your bank accounts." }
+        if !finances.bankOffers(p.feed).isEmpty || !finances.loanOffers(p.feed).isEmpty {
+          note = "Open Savings to match your bank accounts."
+        }
       }
       #if os(macOS)
         .frame(width: 840, height: 610)

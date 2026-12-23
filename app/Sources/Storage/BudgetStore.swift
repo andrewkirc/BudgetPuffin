@@ -30,17 +30,18 @@ struct BudgetBook: Codable {
     var f = Finances()
     f.accounts = []
     f.debts = []
-    f.profiles = [0: Profile()]
+    f.profiles = [0: Profile(ageConfirmed: false)]
     f.ownership = 100
     f.coOwner = nil
     f.mortgagePrepaid = 0
     f.mortgageMonths = 0
     f.home = Home(
-      value: 0, appreciation: 0, months: 360,
-      loan: Debt(name: "Home", owner: 0, amount: 0, apr: 0, payment: 0))
+      value: 0, appreciation: 0, months: 360, loan: .unknownHome, termUnknown: true)
     f.second = f.home
     f.second.loan.name = "Second home"
-    f.modelCards = true
+    // Cards are planned to be paid in full. One that carries a balance can be added.
+    f.modelCards = false
+    f.otherInvestments = false
     return Self(plan: .personal(on: date), finances: f, ledgers: [])
   }
 }

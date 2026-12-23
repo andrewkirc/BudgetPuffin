@@ -399,7 +399,10 @@ struct BankSetup: View {
             "Savings and investments (\(savings.count))",
             value: savings.reduce(0) { $0 + $1.balance }.usd)
         }
-        if !loans.isEmpty { LabeledContent("Loans, payments only", value: String(loans.count)) }
+        if !loans.isEmpty {
+          LabeledContent(
+            "Loans (\(loans.count))", value: loans.reduce(0) { $0 + $1.owed }.usd)
+        }
         LabeledContent("Skipped", value: String(skipped))
         if unavailable > 0 { LabeledContent("Unavailable", value: String(unavailable)) }
         LabeledContent("Needs review", value: String(remaining)).fontWeight(.semibold)
@@ -595,8 +598,8 @@ private extension BankUse {
     switch self {
     case .checking: "Adds to combined checking. Matched transfers between checking accounts are excluded from income and spending."
     case .savings: "Shows the balance on your Savings page and helps identify transfers. It stays out of checking."
-    case .investment: "Shows the balance on your Savings page and helps identify transfers. Holdings and trades aren’t imported."
-    case .loan: "Helps find recurring loan payments from checking. The loan balance stays out of your budget."
+    case .investment: "Shows the balance on your Savings page, with its holdings when the bank lists them. Trades aren’t imported."
+    case .loan: "Shows what you owe on Debt payoff, or Mortgage for a home loan, and helps find the payments from checking. It never counts as spending."
     case .skip: "Excluded from this import."
     case .newCard, .card: ""
     }

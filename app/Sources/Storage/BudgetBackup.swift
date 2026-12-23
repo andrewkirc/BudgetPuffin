@@ -132,6 +132,7 @@ extension BudgetBackup {
       p.feed.loans.isEmpty, p.feed.preferences.isEmpty,
       p.feed.statementDate.map(date) != false, p.cardBalances.isEmpty,
       p.hasValidCards, Set(p.cards).isSuperset(of: book.finances.cardPlans.keys),
+      Set(p.cards).isSuperset(of: book.finances.carriedCards ?? []),
       p.cardSplits.values.allSatisfy(valid),
       [p.today, p.periodStart, p.end, p.checkingDate, p.allowanceStart].allSatisfy(date),
       p.periodStart <= p.end, p.end <= p.limit.plus(1), input.contains(p.minimumChecking),
@@ -259,7 +260,11 @@ extension BudgetBackup {
   fileprivate static func validFinances(_ f: Finances, ids: Set<Int>) -> Bool {
     func debt(_ d: Debt) -> Bool {
       ids.contains(d.owner) && (0...10_000).contains(d.apr)
-        && [d.amount, d.payment, d.extra, d.limit].allSatisfy(input.contains)
+        // A bank can report more than someone could type.
+        && d.amount >= 0 && amount.contains(d.amount) && d.payment >= 0
+        && amount.contains(d.payment) && [d.extra, d.limit].allSatisfy(input.contains)
+        && d.bankUpdated.map(date) != false
+        && d.bankAccount.map { (1...2048).contains($0.utf8.count) } != false
     }
     let rates = -2000...2000
     return (1...60).contains(f.years) && (1...60).contains(f.eventYear)
@@ -288,6 +293,11 @@ extension BudgetBackup {
           && $0.yearlyReturn.map(rates.contains) != false && $0.targetDate.map(date) != false
           && $0.bankUpdated.map(date) != false
           && $0.bankAccount.map { (1...2048).contains($0.utf8.count) } != false
+          && ($0.bankHoldings ?? []).count <= 500
+          && ($0.bankHoldings ?? []).allSatisfy {
+            amount.contains($0.value) && $0.name.count <= 200 && $0.symbol.count <= 200
+              && $0.shares?.isFinite != false && $0.listed.map(date) != false
+          }
           && distinct($0.holdings)
           && $0.holdings.allSatisfy {
             (1...999_999_999_999).contains($0.units) && (0...99_999_999).contains($0.price)
@@ -298,7 +308,9 @@ extension BudgetBackup {
 
   private static func validSavings(_ f: Finances) -> Bool {
     let accounts = Set(f.accounts.map(\.id))
-    let banks = f.accounts.compactMap(\.bankAccount)
+    let banks =
+      f.accounts.compactMap(\.bankAccount)
+      + f.loanPlaces.compactMap { f[$0]?.bankAccount }
     let history = f.history ?? []
     let transfers = f.transfers ?? []
     let days = Dictionary(grouping: history, by: \.account)

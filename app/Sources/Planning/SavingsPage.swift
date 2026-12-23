@@ -6,8 +6,7 @@ extension Workspace {
   @ViewBuilder var worthPage: some View {
     let s = statement
     let saved = s.accounts.filter { $0.kind.saved }
-    let offers = finances.bankOffers(p.feed)
-    if !offers.isEmpty { bankOffers(offers) }
+    bankOffers()
     if saved.isEmpty {
       if !p.isSolo { scope() }
       PuffinEmptyState(
@@ -26,6 +25,7 @@ extension Workspace {
       SavingsOverview(finances: $finances, owner: $owner, plan: p).folio()
       transferPrompt
     }
+    if noHomeValue { homeValuePrompt }
     if !saved.isEmpty || s.accounts.contains(where: { !$0.kind.saved }) { accountList(s) }
     if s.assets != 0 || s.liabilities != 0 { netWorth(s) }
     related([.goals, .retire, .reserves])
@@ -49,54 +49,122 @@ extension Workspace {
       .accessibilityElement(children: .contain).accessibilityLabel("Related pages")
   }
 
-  private func bankOffers(_ offers: [BankOffer]) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
-      Label("Match your bank accounts", systemImage: "building.columns").font(.headline)
-      hint(
-        "They may already be on this page. They aren’t counted until you choose, so nothing counts twice."
-      )
-      ForEach(offers) { offer in
-        Divider()
-        VStack(alignment: .leading, spacing: 10) {
-          line(offer.bank.name, offer.bank.balance.usd, true)
-          let actions = Group {
-            if let match = offer.likely {
-              Button("It’s my \(match.name)") { link(offer, to: match) }
-                .buttonStyle(.primary)
-            }
-            let others = offer.matches.filter { $0.id != offer.likely?.id }
-            if !others.isEmpty {
-              Menu(offer.likely == nil ? "It’s an account I have" : "Another account") {
-                ForEach(others) { row in
-                  Button("\(row.name) · \(row.value.usd)") { link(offer, to: row) }
-                }
-              }.fixedSize()
-            }
-            Button("Add as new") {
-              change("\(offer.bank.shortName) added.") {
-                finances.track(offer.bank, as: offer.role, p.feed)
-              }
-            }
-            Button("Leave out") {
-              change("\(offer.bank.shortName) left out.") { finances.leaveOut(offer.id) }
-            }
-          }
-          ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { actions }
-            VStack(alignment: .leading, spacing: 10) { actions }
+  // One bank account waiting for an answer, whichever page it belongs on.
+  private struct Offer: Identifiable {
+    let bank: BankAccount
+    let likely: Match?
+    let others: [Match]
+    let amount: Int
+    // Nil adds it as something new.
+    let add: (UUID?) -> Void
+    var id: String { bank.id }
+    var title: String { [bank.tidyName, bank.origin].compactMap { $0 }.joined(separator: " · ") }
+    struct Match: Identifiable {
+      let id: UUID
+      let name: String
+      let cents: Int
+    }
+  }
+
+  enum OfferPage { case savings, debts, mortgage }
+
+  // Savings shows them all, because its net worth counts loans too.
+  private func offers(_ page: OfferPage) -> [Offer] {
+    let accounts = page == .savings ? finances.bankOffers(p.feed) : []
+    let loans = finances.loanOffers(p.feed).filter { page != .mortgage || $0.bank.isMortgage }
+    let homeID = finances.home.loan.id
+    func place(_ id: UUID) -> LoanPlace { id == homeID ? .home : .debt(id) }
+    func match(_ place: LoanPlace) -> Offer.Match? {
+      finances[place].map {
+        .init(id: $0.id, name: place == .home ? "home loan" : $0.name, cents: $0.amount)
+      }
+    }
+    return accounts.map { offer in
+      func match(_ a: Account) -> Offer.Match { .init(id: a.id, name: a.name, cents: a.value) }
+      return Offer(
+        bank: offer.bank, likely: offer.likely.map(match),
+        others: offer.matches.filter { $0.id != offer.likely?.id }.map(match),
+        amount: offer.bank.balance
+      ) { finances.track(offer.bank, as: offer.role, linking: $0, p.feed) }
+    }
+      + loans.map { offer in
+        Offer(
+          bank: offer.bank, likely: offer.likely.flatMap(match),
+          others: offer.matches.filter { $0 != offer.likely }.compactMap(match),
+          amount: -offer.bank.owed
+        ) { finances.trackLoan(offer.bank, linking: $0.map(place), p.feed) }
+      }
+  }
+
+  @ViewBuilder func bankOffers(_ page: OfferPage = .savings) -> some View {
+    let offers = offers(page)
+    if !offers.isEmpty {
+      // Adding one that looks like something already here would count it twice.
+      let fresh = offers.filter { $0.likely == nil }
+      VStack(alignment: .leading, spacing: 14) {
+        Label("Match your bank accounts", systemImage: "building.columns").font(.headline)
+        hint(
+          "They may already be in your budget. They aren’t counted until you choose, so nothing counts twice."
+        )
+        if fresh.count > 1 {
+          Button(
+            fresh.count == offers.count
+              ? "Add all \(fresh.count) as new" : "Add the other \(fresh.count) as new"
+          ) {
+            change("\(fresh.count) accounts added.") { fresh.forEach { $0.add(nil) } }
           }.buttonStyle(.bordered)
             #if os(iOS)
               .controlSize(.large)
             #endif
         }
-      }
-    }.folio()
+        ForEach(offers) { offer in
+          Divider()
+          VStack(alignment: .leading, spacing: 10) {
+            line(offer.title, offer.amount.usd, true)
+            let actions = offerActions(offer)
+            ViewThatFits(in: .horizontal) {
+              HStack(spacing: 10) { actions }
+              VStack(alignment: .leading, spacing: 10) { actions }
+            }.buttonStyle(.bordered)
+              #if os(iOS)
+                .controlSize(.large)
+              #endif
+          }
+        }
+      }.folio()
+    }
   }
 
-  private func link(_ offer: BankOffer, to account: Account) {
-    change("\(account.name) now updates from your bank.") {
-      finances.track(offer.bank, as: offer.role, linking: account.id, p.feed)
+  @ViewBuilder private func offerActions(_ offer: Offer) -> some View {
+    if let match = offer.likely {
+      Button("It’s my \(match.name)") { link(offer, to: match) }.buttonStyle(.primary)
     }
+    if !offer.others.isEmpty {
+      Menu(offer.likely == nil ? "It’s one I have" : "Another one") {
+        ForEach(offer.others) { row in
+          Button("\(row.name) · \(row.cents.usd)") { link(offer, to: row) }
+        }
+      }.fixedSize()
+    }
+    Button("Add as new") { change("\(offer.bank.tidyName) added.") { offer.add(nil) } }
+    Button("Leave out") {
+      change("\(offer.bank.tidyName) left out.") { finances.leaveOut(offer.id) }
+    }
+  }
+
+  private func link(_ offer: Offer, to match: Offer.Match) {
+    change("\(match.name.prefix(1).uppercased() + match.name.dropFirst()) now updates from your bank.") {
+      offer.add(match.id)
+    }
+  }
+
+  // The mortgage counts, but nobody has said what the home is worth.
+  private var noHomeValue: Bool { statement.mortgage > 0 && finances.home.value == 0 }
+
+  private var homeValuePrompt: some View {
+    HomeValuePrompt { value in
+      change("Home value added.") { finances.home.value = value }
+    }.folio()
   }
 
   // A payment that sounds like saving but has nowhere to go would only lower net worth.
@@ -125,12 +193,28 @@ extension Workspace {
         AssetKind.allCases.filter { kind in s.accounts.contains { $0.kind == kind } }, id: \.self
       ) {
         kind in
-        let rows = s.accounts.filter { $0.kind == kind }
+        let all = s.accounts.filter { $0.kind == kind }.sorted { $0.value > $1.value }
+        // Bank accounts with nothing in them and nothing on the way. One alone is no clutter.
+        let idle = all.filter {
+          $0.bankAccount != nil && $0.value == 0 && $0.target == 0
+            && finances.contributions(to: $0, p).monthly == 0
+        }
+        let folded = idle.count > 1 ? Set(idle.map(\.id)) : []
         VStack(alignment: .leading, spacing: 7) {
-          line(kind.title, rows.reduce(0) { $0 + $1.value }.usd, true)
+          line(kind.title, all.reduce(0) { $0 + $1.value }.usd, true)
             .foregroundStyle(Color.inkAccent).padding(.bottom, 5)
             .accessibilityAddTraits(.isHeader)
-          ForEach(rows) { accountRow($0) }
+          ForEach(all.filter { !folded.contains($0.id) }) { accountRow($0) }
+          if !folded.isEmpty {
+            Divider()
+            DisclosureGroup {
+              ForEach(idle) { accountRow($0) }
+            } label: {
+              Text("Empty (\(idle.count))").foregroundStyle(Color.subtle)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+          }
         }.folio()
       }
     }
@@ -145,17 +229,19 @@ extension Workspace {
       }.buttonStyle(.plain).accessibilityHint("Opens Retirement")
     }
     let hidden = finances.hiddenBanks(p.feed)
-    if !hidden.isEmpty {
-      VStack(alignment: .leading, spacing: 8) {
-        hint("Not shown from your bank")
-        ForEach(hidden) { offer in
-          HStack {
-            Text(offer.bank.name)
-            Spacer()
-            Button("Show") {
-              change("\(offer.bank.shortName) is back.") { finances.bringBack(offer.id) }
-            }.accessibilityLabel("Show \(offer.bank.name)")
-          }
+    if !hidden.isEmpty { hiddenRows(hidden.map(\.bank)) }
+  }
+
+  func hiddenRows(_ hidden: [BankAccount]) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+      hint("Not shown from your bank")
+      ForEach(hidden) { bank in
+        HStack {
+          Text(bank.name)
+          Spacer()
+          Button("Show") {
+            change("\(bank.tidyName) is back.") { finances.bringBack(bank.id) }
+          }.accessibilityLabel("Show \(bank.name)")
         }
       }
     }
@@ -166,9 +252,18 @@ extension Workspace {
     var notes = [String]()
     if a.kind.saved, let change = finances.change(a, today: p.today) { notes.append(change.label) }
     if plan.monthly > 0 { notes.append("Adds \(plan.monthly.wholeUSD) a month") }
+    if a.kind.saved, let rate = a.yearlyReturn, rate != 0 {
+      notes.append("\(a.kind == .cash ? "Earns" : "Grows") \(rateText(rate)) a year")
+    }
     var details = [String]()
-    if let bank = bankNote(a, p.feed) { details.append(bank) }
-    details += a.holdings.map(\.symbol)
+    if let bank = bankNote(a, p.feed, from: p.feed.origin(of: a.bankAccount)) {
+      details.append(bank)
+    }
+    if let held = a.bankHoldings {
+      details.append(plural(held.count, "holding"))
+    } else {
+      details += a.holdings.map(\.symbol)
+    }
     if a.kind == .cash && a.locked > 0 { details.append("\(a.locked.usd) set aside") }
     return Group {
       Divider()
@@ -179,8 +274,8 @@ extension Workspace {
           if !p.isSolo { PersonBadge(name: person(a.owner), id: a.owner, size: 30) }
           VStack(alignment: .leading, spacing: 3) {
             Text(a.name).fontWeight(.medium)
-            if !notes.isEmpty { hint(notes.joined(separator: " · ")) }
             if !details.isEmpty { hint(details.joined(separator: " · ")) }
+            if !notes.isEmpty { hint(notes.joined(separator: " · ")) }
           }.multilineTextAlignment(.leading)
           Spacer(minLength: 0)
           Text(a.value.usd).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75)
@@ -190,7 +285,7 @@ extension Workspace {
         .frame(minHeight: 44).contentShape(Rectangle())
       }.buttonStyle(.plain)
         .accessibilityLabel(
-          ([a.name] + (p.isSolo ? [] : [person(a.owner)]) + [a.value.usd] + notes + details)
+          ([a.name] + (p.isSolo ? [] : [person(a.owner)]) + [a.value.usd] + details + notes)
             .joined(separator: ", ")
         )
         .accessibilityHint("Edit account").help("Edit \(a.name)")
@@ -226,6 +321,9 @@ extension Workspace {
             hint("No debts entered.").frame(maxWidth: .infinity, alignment: .leading)
           }
         }
+      }
+      if noHomeValue {
+        hint("Leaves out your home until you add what it’s worth.")
       }
       if mine && s.pending > 0 {
         hint("Pending purchases of \(s.pending.usd) aren’t counted until they post.")
@@ -360,12 +458,8 @@ private struct SavingsOverview: View {
   @ViewBuilder private func figures(_ total: Int) -> some View {
     let s = finances.summary(plan, owner: owner)
     let change = finances.change(owner: owner, scope: scope, today: plan.today)
-    let title =
-      switch scope {
-      case .everything: "Savings and investments"
-      case .savings: "Savings"
-      case .investments: "Investments"
-      }
+    let homeless = s.mortgage > 0 && finances.home.value == 0
+    let title = scope == .everything ? "Savings and investments" : scope.rawValue
     let lead = VStack(alignment: .leading, spacing: 3) {
       Text(title).font(.subheadline.weight(.semibold))
       Text(total.usd).font(.editorial(compact ? 38 : 44)).monospacedDigit()
@@ -376,8 +470,10 @@ private struct SavingsOverview: View {
       Text("Net worth").font(.subheadline.weight(.semibold))
       Text(s.worth.usd).font(.editorial(compact ? 24 : 29)).monospacedDigit()
         .lineLimit(1).minimumScaleFactor(0.55)
-        .foregroundStyle(s.worth < 0 ? Color.coral : Color.primary)
-      Text("Everything you own minus debts").font(.callout).foregroundStyle(Color.subtle)
+        // A mortgage without its home looks like trouble that may not be there.
+        .foregroundStyle(s.worth < 0 && !homeless ? Color.coral : Color.primary)
+      Text(homeless ? "Leaves out what your home is worth" : "Everything you own minus debts")
+        .font(.callout).foregroundStyle(Color.subtle)
     }.accessibilityElement(children: .combine)
     if compact || type.isAccessibilitySize {
       VStack(alignment: .leading, spacing: 14) {
@@ -388,6 +484,34 @@ private struct SavingsOverview: View {
       HStack(alignment: .firstTextBaseline, spacing: 24) {
         lead.frame(maxWidth: .infinity, alignment: .leading)
         worth.frame(maxWidth: .infinity, alignment: .leading)
+      }
+    }
+  }
+}
+
+// Keeps its own text, so it stays in place while someone types.
+private struct HomeValuePrompt: View {
+  let save: (Int) -> Void
+  @State private var text = ""
+
+  private var value: Int? {
+    parse(text).flatMap { (1...999_999_999).contains($0) ? $0 : nil }
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      Label("What is your home worth?", systemImage: "house").font(.headline)
+      Text(
+        "Net worth counts your mortgage, but not your home yet. A rough value is fine, and you can change it on the Mortgage page."
+      )
+      .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+      WealthPair {
+        MoneyField("Home value", text: $text, allowsZero: false)
+        Button {
+          if let value { save(value) }
+        } label: {
+          Text("Add home value").tapHeight()
+        }.buttonStyle(.bordered).disabled(value == nil)
       }
     }
   }
@@ -407,7 +531,15 @@ extension Workspace {
         title: "What are you saving for?",
         message: "Set an amount, and a date if you have one. You’ll see when you’ll get there."
       ) {
-        Button("Add goal") { newGoal() }.buttonStyle(.primary)
+        VStack(spacing: 10) {
+          Button("Add goal") { newGoal() }.buttonStyle(.primary)
+          // Money already set aside often has a purpose. Offer those, largest first.
+          let ready = s.accounts.filter { $0.kind == .cash && $0.value >= 10_000 }
+            .sorted { $0.value > $1.value }.prefix(3)
+          ForEach(ready) { a in
+            Button("Make \(a.name) a goal · \(a.value.wholeUSD)") { edit = .goal(a) }
+          }
+        }
       }
     } else {
       let target = s.goals.reduce(0) { $0 + $1.target }

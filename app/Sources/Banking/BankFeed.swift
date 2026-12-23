@@ -33,6 +33,8 @@ struct BankAccount: Identifiable, Codable, Equatable {
   var through: Date?
   // What an investment account holds, when the bank lists it. Never added to the balance.
   var holdings: [BankHolding]?
+  // What usually goes into a loan each month, from the loan's own entries.
+  var loanPayment: Int?
 }
 
 struct BankHolding: Codable, Equatable {
@@ -325,6 +327,7 @@ extension Plan {
         account.observedPending = old.observedPending
         // Nil means this reply left them out, not that there are none.
         account.holdings = account.holdings ?? old.holdings
+        account.loanPayment = old.loanPayment
       }
       if let window, let target = feed.mapping[account.id], account.issue == nil,
         account.currency == "USD"
@@ -360,6 +363,7 @@ extension Plan {
       updated.append(missing)
     }
     feed.accounts = updated
+    feed.noteLoanPayments(batch.transactions)
     if checkingSynced {
       totalLinkedChecking()
       // Wait for the whole update. A hold can go missing as it posts under a new ID.

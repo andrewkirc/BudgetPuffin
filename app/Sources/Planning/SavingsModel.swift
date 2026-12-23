@@ -141,12 +141,60 @@ struct BankOffer: Identifiable {
 }
 
 extension BankAccount {
-  fileprivate var names: [String] { [name.lowercased(), shortName.lowercased()] }
+  fileprivate var names: [String] {
+    [name.lowercased(), shortName.lowercased(), tidyName.lowercased()]
+  }
 
   // "Chase · Savings" reads as "Savings" under its bank.
   var shortName: String {
     guard let institution, name.hasPrefix(institution + " · ") else { return name }
     return String(name.dropFirst(institution.count + 3))
+  }
+
+  // Banks end a name with its last digits, sometimes twice: "HOME LOAN - 0001 (0001)".
+  private static let ending = try! NSRegularExpression(
+    pattern: #"(?:\((\d{3,6})\)|(?:\.{2,}|[x*•]{2,}|ending in|[-#]) ?(\d{3,6}))\s*$"#,
+    options: .caseInsensitive)
+  private static let extras = CharacterSet(charactersIn: " -–·:,")
+
+  private var pieces: (name: String, digits: String?) {
+    let odd: Set<Character> = ["®", "™", "©", "\u{FFFD}"]
+    var text = shortName.filter { !odd.contains($0) }.trimmingCharacters(in: Self.extras)
+    var digits: String?
+    while let match = Self.ending.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+      let range = Range(match.range, in: text),
+      let found = [1, 2].compactMap({ Range(match.range(at: $0), in: text) }).first,
+      digits == nil || digits! == text[found]
+    {
+      digits = String(text[found])
+      text = text[..<range.lowerBound].trimmingCharacters(in: Self.extras)
+    }
+    return (text.isEmpty ? shortName : text, digits)
+  }
+
+  // The name people know, without the digits and capitals. A long retirement name often says
+  // what it is only at the end: "Someday money - Long range mix - Roth IRA".
+  var tidyName: String {
+    let name = pieces.name
+    let last = name.components(separatedBy: " - ").last ?? name
+    let kinds = ["ira", "roth", "401k", "403b"]
+    let words = last.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    return BankName.calmed(
+      name.count > 30 && kinds.contains(where: words.contains) ? last : name)
+  }
+
+  // Which bank it's at and the last digits: "Harbor Bank ••0001".
+  var origin: String? {
+    // Some connections add a note after the bank's name: "Harbor Bank (Personal login)".
+    let bank = (institution ?? "").prefix { $0 != "(" }.trimmingCharacters(in: .whitespaces)
+    let parts = [bank, pieces.digits.map { "••" + $0.suffix(4) } ?? ""].filter { !$0.isEmpty }
+    return parts.isEmpty ? nil : parts.joined(separator: " ")
+  }
+}
+
+extension BankFeed {
+  func origin(of bank: String?) -> String? {
+    linked ? accounts.first { $0.id == bank }?.origin : nil
   }
 }
 
@@ -212,6 +260,7 @@ extension Finances {
       if draft.balance == opened.balance { next.balance = accounts[i].balance }
       next.bankAccount = accounts[i].bankAccount
       next.bankUpdated = accounts[i].bankUpdated
+      next.bankHoldings = accounts[i].bankHoldings
     }
     accounts[i] = next
   }
@@ -233,27 +282,43 @@ extension Finances {
       accounts[i].bankAccount = bank.id
       accounts[i].balance = bank.balance
       accounts[i].bankUpdated = bank.updated
+      accounts[i].take(bank.holdings)
       return true
     }
     leftOut?.remove(bank.id)
     let taken = Set(accounts.map { $0.name.lowercased() })
-    let short = bank.shortName
+    let short = bank.tidyName
     let words = Set(bank.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
     let retirement = !words.isDisjoint(with: [
       "ira", "roth", "401k", "401", "403b", "403", "457b", "pension", "retirement", "sep",
     ])
-    accounts.append(
-      Account(
-        name: String((taken.contains(short.lowercased()) ? bank.name : short).prefix(80)),
-        owner: Member.owner, kind: role == .savings ? .cash : retirement ? .retirement : .market,
-        balance: bank.balance, bankAccount: bank.id, bankUpdated: bank.updated))
+    var account = Account(
+      name: String((taken.contains(short.lowercased()) ? bank.name : short).prefix(80)),
+      owner: Member.owner, kind: role == .savings ? .cash : retirement ? .retirement : .market,
+      balance: bank.balance, bankAccount: bank.id, bankUpdated: bank.updated)
+    account.take(bank.holdings)
+    if role != .savings && bank.soundsSteady { account.yearlyReturn = Self.steadyReturn }
+    accounts.append(account)
     return true
   }
+
+  // Bonds and cash don't grow like stocks. Shown on the account's row and editable there.
+  static let steadyReturn = 400
 
   mutating func leaveOut(_ id: String) { leftOut = (leftOut ?? []).union([id]) }
 
   // Consider it again. It's added if it can't be here already, and offered if it could.
   mutating func bringBack(_ id: String) { leftOut?.remove(id) }
+}
+
+extension BankAccount {
+  fileprivate var soundsSteady: Bool {
+    let words = shortName.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    return [
+      "bond", "bonds", "treasury", "treasuries", "fixed income", "money market", "stable value",
+      "cash", "emergency", "rainy day", "safety net",
+    ].contains { " \(words) ".contains(" \($0) ") }
+  }
 }
 
 extension Account {
@@ -263,7 +328,45 @@ extension Account {
     balance -= holdingsValue  // The bank balance included them. The total stays put.
     bankAccount = nil
     bankUpdated = nil
+    bankHoldings = nil
   }
+
+  // A reply without a list keeps the last one. An empty list means there are none now.
+  fileprivate mutating func take(_ list: [BankHolding]?) {
+    guard let list else { return }
+    bankHoldings = list.isEmpty ? nil : list
+  }
+
+  // What's inside the account, largest first. The lines add up to the balance, or show no
+  // amounts when the bank's prices are too far from it to make sense.
+  var holdingLines: [HoldingLine] {
+    guard let bankHoldings, !bankHoldings.isEmpty else { return [] }
+    let gap = balance - bankHoldings.reduce(0) { $0 + $1.value }
+    let off = gap < 0 && -gap > abs(balance) / 20
+    var lines = bankHoldings.sorted { $0.value > $1.value }.map {
+      HoldingLine(
+        title: $0.symbol.isEmpty ? $0.name : $0.symbol,
+        detail: $0.symbol.isEmpty || $0.symbol == $0.name ? nil : $0.name,
+        cents: off ? nil : $0.value)
+    }
+    if gap > 0 { lines.append(HoldingLine(title: "Cash and other", cents: gap)) }
+    if gap < 0 && !off { lines.append(HoldingLine(title: "Priced at a different time", cents: gap)) }
+    return lines
+  }
+
+  // Set when the list is from an earlier day than the balance.
+  var holdingsDate: Date? {
+    guard let listed = bankHoldings?.compactMap(\.listed).min(), let bankUpdated,
+      cal.startOfDay(for: listed) < cal.startOfDay(for: bankUpdated)
+    else { return nil }
+    return listed
+  }
+}
+
+struct HoldingLine: Equatable {
+  var title: String
+  var detail: String?
+  var cents: Int?
 }
 
 // MARK: - One pass after every change
@@ -280,6 +383,7 @@ extension BudgetBook {
     var sources = [UUID: BalancePoint.Source]()
     if !plan.isDemo {
       refreshLinkedAccounts(after: before, &sources)
+      settleLoans(after: before)
       forgetRemovedAccounts()
       moveTransfers(after: before, &sources)
     } else {
@@ -306,6 +410,7 @@ extension BudgetBook {
     }
     return renamed || finances.history != start.0.history || finances.transfers != start.0.transfers
       || finances.leftOut != start.0.leftOut
+      || finances.debts != start.0.debts || finances.home != start.0.home
       || !finances.accounts.elementsEqual(start.0.accounts, by: { $0.isSame(as: $1) })
       || !plan.schedules.elementsEqual(start.1) {
         $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank
@@ -352,6 +457,7 @@ extension BudgetBook {
         // Keep the goal someone set here. Its money now shows in the other place.
         finances.accounts[i].bankAccount = nil
         finances.accounts[i].bankUpdated = nil
+        finances.accounts[i].bankHoldings = nil
         finances.accounts[i].balance = -account.holdingsValue
         sources[account.id] = .bank
       }
@@ -388,6 +494,7 @@ extension BudgetBook {
           sources[finances.accounts[i].id] = .bank
         }
         finances.accounts[i].bankUpdated = bank.updated
+        finances.accounts[i].take(bank.holdings)
       } else if first || chosen || !seen.contains(bank.id)
         || before?.finances.leftOut?.contains(bank.id) == true,
         let offer = finances.bankOffers(feed).first(where: { $0.id == bank.id }),
@@ -628,6 +735,7 @@ extension Account {
   fileprivate func isSame(as other: Account) -> Bool {
     id == other.id && balance == other.balance && kind == other.kind && name == other.name
       && bankAccount == other.bankAccount && bankUpdated == other.bankUpdated
+      && bankHoldings == other.bankHoldings
   }
 }
 
@@ -655,16 +763,16 @@ extension Plan {
     }
   }
 
-  // Repeating bills in an average month, without money that goes into savings.
-  var monthlyBills: Int {
-    schedules.reduce(0) { sum, schedule in
-      let rule = schedule.rule
-      guard rule.amount < 0, rule.active, rule.until >= today, schedule.saveTo == nil,
-        schedule.saveToBank == nil, !schedule.soundsLikeSaving
-      else { return sum }
-      return sum - rule.monthlyAmount
+  // Repeating bills from checking, without money that goes into savings.
+  var repeatingBills: [CashSchedule] {
+    schedules.filter {
+      $0.rule.monthlyAmount < 0 && $0.rule.active && $0.rule.until >= today && $0.saveTo == nil
+        && $0.saveToBank == nil && !$0.soundsLikeSaving
     }
   }
+
+  // What those come to in an average month.
+  var monthlyBills: Int { repeatingBills.reduce(0) { $0 - $1.rule.monthlyAmount } }
 }
 
 // MARK: - Sample

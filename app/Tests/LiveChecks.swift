@@ -37,7 +37,10 @@ import Foundation
     precondition(p.saveCard(shared, name: "Vacation") == shared)
     p.charges[0].post(9600)
     precondition(p.flows.contains { $0.name == "Vacation · estimated payment" })
-    precondition(book.finances.payoffDebts(p, owner: nil).first?.name == "Vacation")
+    // New budgets plan to pay cards in full, so a card is only a debt once someone says so.
+    precondition(book.finances.payoffDebts(p, owner: nil).isEmpty)
+    book.finances.carriedCards = [shared]
+    precondition(book.finances.payoffDebts(p, owner: nil).map(\.name) == ["Vacation"])
     p.settlements.append(Settlement(date: date, member: 1, amount: 2000))
     precondition(p.tab == 2800 && p.charges[0].items.count == 2)
     precondition(p.currentChecking == 152_000)

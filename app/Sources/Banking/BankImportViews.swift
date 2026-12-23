@@ -94,7 +94,7 @@ struct BridgeSettings: View {
   @ObservedObject var connection: BankConnection
   @Environment(\.dismiss) private var dismiss
   private enum Match: Hashable {
-    case unchanged, skip
+    case unchanged, skip, loan
     case role(BankPreference)
     case destination(BankDestination)
   }
@@ -115,7 +115,7 @@ struct BridgeSettings: View {
     for (id, match) in edits {
       switch match {
       case .unchanged: break
-      case .skip, .role: result[id] = nil
+      case .skip, .role, .loan: result[id] = nil
       case .destination(let destination): result[id] = destination
       }
     }
@@ -123,8 +123,7 @@ struct BridgeSettings: View {
   }
 
   private func savedRole(_ id: String) -> String? {
-    if feed.loans.contains(id) { return "Loan · payments only" }
-    return feed.preferences[id] == nil ? "Unassigned" : nil
+    feed.preferences[id] == nil && !feed.loans.contains(id) ? "Unassigned" : nil
   }
 
   private func role(_ id: String) -> BankPreference? {
@@ -180,6 +179,7 @@ struct BridgeSettings: View {
       get: {
         if let edit = edits[id] { return edit }
         if let target = feed.mapping[id] { return .destination(target) }
+        if feed.loans.contains(id) { return .loan }
         switch feed.preferences[id] {
         case .skip: return .skip
         case let role?: return .role(role)
@@ -204,8 +204,10 @@ struct BridgeSettings: View {
       if case .role(let role) = match { return role }
       return nil
     }
-    if !skipped.isEmpty || !roles.isEmpty {
-      updated.feed.setLoans(updated.feed.loans.subtracting(skipped).subtracting(roles.keys))
+    let loans = Set(edits.compactMap { $0.value == .loan ? $0.key : nil })
+    if !skipped.isEmpty || !roles.isEmpty || !loans.isEmpty {
+      updated.feed.setLoans(
+        updated.feed.loans.subtracting(skipped).subtracting(roles.keys).union(loans))
       var preferences = updated.feed.preferences
       for id in skipped { preferences[id] = .skip }
       for (id, role) in roles { preferences[id] = role }
@@ -261,7 +263,11 @@ struct BridgeSettings: View {
       if feed.linked && !feed.needsToken && !feed.accounts.isEmpty {
         Divider()
         HStack {
-          let used = mapping.count + feed.accounts.filter { role($0.id) != nil }.count
+          let used =
+            mapping.count
+            + feed.accounts.filter {
+              role($0.id) != nil || match($0.id).wrappedValue == .loan
+            }.count
           Text("\(used) selected").foregroundStyle(Color.subtle)
           Spacer()
           Button(saveTitle) {
@@ -329,6 +335,7 @@ struct BridgeSettings: View {
                 Text("Checking").tag(Match.destination(.checking))
                 Text("Savings").tag(Match.role(.savings))
                 Text("Investment").tag(Match.role(.investment))
+                Text("Loan").tag(Match.loan)
                 ForEach(plan.cards) { card in
                   Text("Credit card · \(plan.cardName(card))").tag(Match.destination(.card(card)))
                 }
@@ -348,8 +355,11 @@ struct BridgeSettings: View {
                 Text(
                   role == .savings
                     ? "The balance shows on Savings and stays out of checking."
-                    : "The balance shows on Savings. Trades and holdings aren’t imported."
+                    : "The balance shows on Savings, with its holdings when the bank lists them. Trades aren’t imported."
                 ).font(.callout).foregroundStyle(Color.subtle)
+              } else if match(account.id).wrappedValue == .loan, account.issue == nil {
+                Text("You owe \(account.owed.usd). It shows on Debt payoff or Mortgage.")
+                  .font(.callout).foregroundStyle(Color.subtle)
               }
               if case .card(let card) = mapping[account.id], account.issue == nil {
                 let split = plan.cardSplits[card]?.title(plan.members) ?? "Personal"
