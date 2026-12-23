@@ -459,7 +459,7 @@
           kind: .income, name: "Northwest Regional Hospital Payroll", amount: 245_000,
           date: day.plus(4), frequency: .biweekly),
         PaymentSuggestion(
-          kind: .bill, name: "Puget Sound Energy and Water Utilities", amount: 18_450,
+          kind: .bill, name: "Mistwood Lakes Power and Water Service", amount: 18_450,
           date: day.plus(6), frequency: .monthly, included: false, uncertain: true,
           note: "The amount changes a lot from month to month."),
         PaymentSuggestion(
@@ -536,7 +536,7 @@
       p.minimumChecking = 50_000
       let far = p.today.plus(400)
       p.schedules = [
-        CashSchedule(rule: Rule(name: "Puget Sound Energy and Water Utilities", amount: -218_450, start: p.today.plus(3), frequency: .monthly, until: far)),
+        CashSchedule(rule: Rule(name: "Mistwood Lakes Power and Water Service", amount: -218_450, start: p.today.plus(3), frequency: .monthly, until: far)),
         CashSchedule(rule: Rule(name: "Northwest Regional Hospital Payroll", amount: 245_000, start: p.today.plus(9), frequency: .monthly, until: far)),
       ]
       p.rules = [Rule(name: "Groceries and household supplies", amount: 20_000, start: p.today, until: p.limit)]
@@ -552,7 +552,7 @@
       let purchases = [row("r1", "m1", "Whole Foods Market Downtown Seattle", -18_650)]
       p.receiveTransactions(purchases, for: .card(.primary))
       let entries = [
-        row("r2", "c1", "Puget Sound Energy and Water Utilities", -218_450),
+        row("r2", "c1", "Mistwood Lakes Power and Water Service", -218_450),
         row("r3", "c1", "Transfer from Bartholomew Featherstonehaugh", 42_500),
       ]
       p.receiveTransactions(entries, for: .checking)
@@ -560,7 +560,7 @@
       let waiting = [
         row("r4", "x1", "Groceries and household supplies", -20_000),
         row("r5", "x1", "ONLINE CREDIT 5512", 18_650), row("r6", "x1", "Payment Thank You Mobile", 30_000),
-        row("r7", "x1", "Nordstrom Rack Northgate", -8_900),
+        row("r7", "x1", "Pebblebrook Mercantile 14", -8_640),
       ]
       p.receiveTransactions(waiting, for: .card(card))
       for entry in waiting { p.reopenBank(entry.id) }
