@@ -253,6 +253,7 @@ extension FeedChecks {
     precondition(setup.choices[payday.id] == .checking && setup.choices[store.id] == .newCard)
     precondition(setup.reason(for: payday) == "Your pay lands here.")
     precondition(setup.isQuiet(everyday) && !setup.isQuiet(payday))
+    precondition(setup.checkingTotal == (1, payday.balance))
     // Nothing says what these are. A product the app has no place for is never chosen.
     precondition(Set(setup.asked) == [odd.id, health.id])
     precondition(setup.hint(for: odd) == nil && setup.hint(for: health) == .investment)

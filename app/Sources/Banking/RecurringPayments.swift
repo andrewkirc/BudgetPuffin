@@ -321,7 +321,7 @@ extension Plan {
     }
     let reports = savingsIDs.sorted().map { id in
       SavingsTransferReport(
-        account: id, name: matchedAccountName(id),
+        account: id, name: accountLabel(id),
         outcome: savingsOutcome(
           for: id, suggestions: sorted, links: savingsPairings.links, progress: savingsProgress,
           rows: sanitized.filter { $0.account == id }),
@@ -609,7 +609,7 @@ extension Plan {
       let counts = Dictionary(grouping: linked, by: \.account).mapValues(\.count)
       let account = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
         .first!.key
-      let name = matchedAccountName(account)
+      let name = accountLabel(account)
       suggestions[index].account = account
       suggestions[index].note =
         income
@@ -754,7 +754,7 @@ extension Plan {
     }
     if rows.count == 1 && seen > 1 {
       reasons.append(
-        "Checking shows \(seen) payments like this. Only one appears in \(matchedAccountName(account)).")
+        "Checking shows \(seen) payments like this. Only one appears in \(accountLabel(account)).")
     } else if rows.count == 1 {
       reasons.append("We found only one transfer.")
     } else if frequency == .once {
@@ -780,6 +780,14 @@ extension Plan {
       $0.rule.amount == signedAmount
         && cadenceAligned(existing: $0.rule, with: date, frequency: frequency)
     }
+  }
+
+  // For sentences. The names of payments keep the bank's text, so saved ones still match.
+  fileprivate func accountLabel(_ id: String) -> String {
+    guard let account = feed.accounts.first(where: { $0.id == id }) else { return "the selected account" }
+    // Two banks can both call an account "Savings". Say which bank then.
+    let clash = feed.accounts.contains { $0.id != id && $0.label == account.label }
+    return clash ? "\(account.bankLabel) · \(account.label)" : account.label
   }
 
   fileprivate func matchedAccountName(_ id: String) -> String {
@@ -1626,7 +1634,7 @@ extension Plan {
       // Money confirmed to land in a chosen loan is a required bill from checking,
       // not a savings set-aside, an uncertain transfer or a card payment.
       item.loan = id
-      item.note = "Matched to payments into \(matchedAccountName(id))."
+      item.note = "Matched to payments into \(accountLabel(id))."
       if series.wanders { item.note! += " The day changes, so check the next date." }
       return item
     case .unknown where !isSavingsDescription(last.wording):

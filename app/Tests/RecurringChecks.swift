@@ -2107,6 +2107,11 @@ import Foundation
     precondition(
       sameNamed.map(\.name) == ["Ally · Savings", "Chase · Savings"]
         && Set(sameNamed.compactMap(\.message)).count == 2)
+    // The bank's capitals and brackets are tidied, as in the account list.
+    var raw = savingsPlan()
+    raw.feed.accounts = [account("chk", "Checking"), account("ally", "SHARE SAVINGS (0001)")]
+    precondition(
+      raw.analyzePayments(from: [], savings: ["ally"]).savings.map(\.name) == ["Share Savings ·0001"])
 
     // Applying, then analyzing the same history again, adds nothing twice.
     var applied = savingsPlan()
