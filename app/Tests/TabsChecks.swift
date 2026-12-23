@@ -528,6 +528,25 @@ import Foundation
     let projected = low(held)
     held.removeSettlement(held.settlements[0].id)
     precondition(held.currentChecking == 100_000 && low(held) == projected)
+
+    // Money on its way to you wasn't in the balance, so nothing changes without it.
+    var coming = plan()
+    var dinner = coming.newCharge(on: .cash, name: "Dinner", amount: 4_000)
+    dinner.overrideShare = Split(people: [0, 1])
+    coming.record(dinner)
+    link(&coming, balance: 100_000)
+    coming.settle(Settlement(date: coming.today, member: 1, amount: 2_000, method: .checking))
+    post(&coming, "in", 2_000, pending: true)
+    precondition(coming.settlements[0].bankEntry == "in")
+    coming.unlinkBank()
+    precondition(coming.currentChecking == 100_000)
+    var earlier = coming.settlements[0]
+    earlier.date = day(1, 3)
+    var moved = coming
+    moved.settle(earlier)
+    precondition(moved.currentChecking == 100_000)
+    coming.removeSettlement(coming.settlements[0].id)
+    precondition(coming.currentChecking == 100_000)
   }
 
   static func netting() {
