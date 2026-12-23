@@ -24,9 +24,11 @@ import Foundation
     carriedCard()
     unknownTerms()
     try holdings()
+    oldHoldings()
     names()
     returns()
     retirement()
+    clearedAge()
     print("Bank loans, payments, holdings, names, returns and retirement passed")
   }
 
@@ -852,6 +854,45 @@ import Foundation
     }
   }
 
+  // The bank's list explains the bank's balance, not one someone typed since.
+  static func oldHoldings() {
+    func fund(_ date: Date) -> BankAccount {
+      var account = bank("f", "Brokerage (0006)", 1_000_000, date)
+      account.holdings = [BankHolding(symbol: "AAA", name: "AAA Fund", shares: 2, value: 900_000)]
+      return account
+    }
+    var book = linked([], [fund(day(1, 4))])
+    book.plan.feed.setPreferences(["f": .investment])
+    book.settleSavings(after: nil)
+    after(&book) { $0.plan.unlinkBank() }
+    let opened = book.finances.accounts[0]
+    func saved(_ change: (inout Account) -> Void) -> BudgetBook {
+      var next = book
+      var draft = opened
+      change(&draft)
+      after(&next) { $0.finances.save(draft, opened: opened) }
+      return next
+    }
+    precondition(saved { $0.name = "Long term" }.finances.accounts[0].holdingLines.count == 2)
+    let removed = saved { $0.bankHoldings = nil }
+    precondition(removed.finances.accounts[0].value == 1_000_000)
+    precondition(removed.finances.accounts[0].bankHoldings == nil)
+    let typed = saved { $0.balance = 1_200_000 }
+    precondition(typed.finances.accounts[0].value == 1_200_000)
+    precondition(typed.finances.accounts[0].holdingLines.isEmpty, "Not cash and other")
+    // Both still pick up where they left off, with the bank's list.
+    for var next in [removed, typed] {
+      after(&next) {
+        $0.plan.feed.id = UUID()
+        $0.plan.feed.linked = true
+        $0.plan.feed.accounts = [fund(day(1, 8))]
+        $0.plan.feed.setPreferences(["f": .investment])
+      }
+      precondition(next.finances.accounts.map(\.value) == [1_000_000])
+      precondition(next.finances.accounts[0].holdingLines.count == 2)
+    }
+  }
+
   static func names() {
     func tidy(_ name: String) -> String { bank("x", name, 0).title }
     func origin(_ name: String) -> String? { bank("x", name, 0).origin }
@@ -937,5 +978,22 @@ import Foundation
     precondition(book.finances.profiles[1]?.hasAge == false)
     // In older budgets a deposit counted as an answer, and it still does.
     precondition(Profile(monthly: 100).hasAge && !Profile().hasAge)
+  }
+
+  // Clearing the age leaves the stop age behind. Deposits go on, and the notice agrees.
+  static func clearedAge() {
+    var book = BudgetBook.personal(on: day(1, 4))
+    book.finances.rate = 0
+    book.finances.profiles[0] = Profile(age: 35, stop: 30, monthly: 25_000, ageConfirmed: false)
+    func bothSay(_ cents: Int) -> Bool {
+      let next = book.finances.outlook(book.plan, owner: nil, scope: .retirement, months: 1)
+      return next.added[1] == cents
+        && book.finances.unassignedDeposit(book.plan, owner: nil) == cents
+    }
+    precondition(bothSay(25_000))
+    book.finances.profiles[0]?.ageConfirmed = true
+    precondition(bothSay(0))
+    book.finances.profiles[0]?.stop = 36
+    precondition(bothSay(25_000))
   }
 }

@@ -211,10 +211,18 @@ extension Finances {
     var next = draft
     // Turning off bank updates here is an edit too, and it stays.
     if draft.bankAccount == opened.bankAccount {
-      if draft.balance == opened.balance { next.balance = accounts[i].balance }
       next.bankAccount = accounts[i].bankAccount
       next.bankUpdated = accounts[i].bankUpdated
-      next.bankHoldings = accounts[i].bankHoldings
+      if draft.balance == opened.balance {
+        next.balance = accounts[i].balance
+        // The list is the bank's too. Nil here means someone removed it.
+        if draft.bankHoldings != nil || opened.bankHoldings == nil {
+          next.bankHoldings = accounts[i].bankHoldings
+        }
+      } else {
+        // The bank's list doesn't explain a balance someone typed.
+        next.bankHoldings = nil
+      }
     }
     accounts[i] = next
   }

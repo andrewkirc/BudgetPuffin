@@ -80,7 +80,7 @@ Limits:
 - If an account you typed in could be the same one, the page asks before adding it. Say it’s the same account to let the bank keep its balance, or choose **Add as new**. Until you choose, the bank’s balance isn’t counted.
 - Change the type later in **Activity → Manage accounts**. The Savings page then asks what an account updates if you already typed in one like it. An account follows one bank account at a time.
 - Open the account and choose **Stop updating from the bank** to keep the balance yourself. Deleting the account keeps it off the page, even after a refresh. You can add it again from the Savings page.
-- If you disconnect, the last balances stay. Reconnecting or restoring a backup updates the same accounts and adds no copies.
+- If you disconnect, the last balances and holdings stay. Entering a new balance removes the bank’s old list of holdings. Reconnecting or restoring a backup updates the same accounts and adds no copies.
 - A scheduled transfer into a bank-linked account doesn’t change its balance. The bank reports the new one.
 
 To link another institution, choose **Add another bank** in the account list and link it in Bridge. Return to BudgetPuffin, refresh if needed and review the new accounts. The same connection covers multiple banks. You can reopen this flow from **Activity → Manage accounts**. If you disconnect or revoke access, reconnect with a fresh token.

@@ -157,6 +157,8 @@ struct Profile: Codable {
   // 35 and 62 are placeholders until someone enters an age. New budgets say so with false.
   // Older ones say nothing, and there a deposit counted as an answer too.
   var hasAge: Bool { ageConfirmed ?? (age != 35 || stop != 62 || monthly > 0) }
+  // Without an age, deposits go on. The page asks for one.
+  func deposits(in month: Int) -> Bool { !hasAge || age * 12 + month <= stop * 12 }
   // Smooth weekly benefits across months, without ever exceeding the week cap.
   func benefit(through month: Int) -> Int {
     weekly * min(weeks * 12, month * 52) / 12
