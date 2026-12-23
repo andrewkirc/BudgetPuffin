@@ -31,11 +31,8 @@ extension Workspace {
   @ViewBuilder var schedules: some View {
     let status = p.paymentStatus
     // Once the earlier part of a series is over, it shows with the part that took over.
-    let earlier = Set(p.schedules.compactMap(\.continues))
-    let shown = p.schedules.map {
-      (schedule: $0, next: p.open($0, status).min { $0.date < $1.date })
-    }.filter {
-      $0.next != nil || (!earlier.contains($0.schedule.id) && $0.schedule.alone != true)
+    let shown = p.schedules.map { (schedule: $0, next: p.nextOpen($0, status)) }.filter {
+      $0.next != nil || ($0.schedule.alone != true && p.follower(of: $0.schedule.id) == nil)
     }
     let listed = Set(shown.map(\.schedule.id))
     let rows = shown.map {
@@ -98,6 +95,7 @@ extension Workspace {
 
   private func scheduleRow(_ row: ScheduleRow, _ listed: Set<UUID>) -> some View {
     let schedule = row.schedule
+    let starts = p.lineage(of: schedule).dropFirst().contains { listed.contains($0.id) }
     let name = schedule.rule.name
     let stack =
       type.isAccessibilitySize
@@ -114,7 +112,7 @@ extension Workspace {
               }
             })
         ).labelsHidden().toggleStyle(.switch)
-        scheduleLink(row, starting: schedule.continues.map(listed.contains) ?? false)
+        scheduleLink(row, starting: starts)
       }
       ForEach(row.changes, id: \.item.key) { part, item, skipped in
         HStack(alignment: .firstTextBaseline, spacing: 10) {

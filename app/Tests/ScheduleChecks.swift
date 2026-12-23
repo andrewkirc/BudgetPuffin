@@ -28,6 +28,16 @@ import Foundation
     averageMonths()
     changesThatStopBeingChanges()
     askingAboutThePast()
+    undoingAKeptPayment()
+    pausing()
+    holdsThatPostUnderANewID()
+    keptPaymentsStayInOrder()
+    onlyPaidPaymentsAreKept()
+    wordsMatchWhatIsSaved()
+    keptPaymentsComeBackToTheList()
+    weekendDates()
+    datesNearby()
+    randomEdits()
     sampleHousehold()
     detection()
     try backups()
@@ -998,6 +1008,459 @@ import Foundation
     precondition(past(r).isEmpty)
     r.settlePast(r.schedules[0].id)
     precondition(r.cleared.isEmpty && r.cashHistory.isEmpty)
+  }
+
+  static func match(_ p: inout Plan, _ row: String, _ due: Date) {
+    let entry = p.feed.checkingTransactions.first { $0.id == row }!
+    precondition(p.matchChecking(row, occurrence: p.bankOccurrences(for: entry).first { $0.due == due }))
+  }
+  static func hold(_ id: String, _ date: Date, _ name: String, _ amount: Int, pending: Bool = true)
+    -> BankTransaction
+  {
+    BankTransaction(id: id, account: "a", date: date, name: name, amount: amount, pending: pending)
+  }
+  // An update from the bank. A hold that isn't listed has vanished.
+  static func sync(_ p: inout Plan, on today: Date, _ rows: [BankTransaction]) {
+    p.advance(to: today)
+    let account = BankAccount(
+      id: "a", name: "Checking", currency: "USD", balance: 300_000, available: nil, updated: today)
+    p.receiveBank(
+      BankBatch(accounts: [account], transactions: rows),
+      window: DateInterval(start: day(12, 1), end: today), now: today)
+  }
+
+  static func undoingAKeptPayment() {
+    let rent = item("Rent", -100_000, day(1, 10), .monthly)
+    var p = linked([rent], [("r", day(1, 10), "CHECK #1042", -105_000)], on: day(1, 14))
+    match(&p, "r", day(1, 10))
+    p.removeSchedule(p.schedules[0].id)
+    precondition(totals(p) == [0, 105_000, 0])
+    p.matchChecking("r", occurrence: nil)
+    precondition(totals(p) == [0, 0, 105_000] && p.schedules.isEmpty && p.overdueCash.isEmpty)
+    precondition(p.cleared.isEmpty && opens(p))
+    // An equal check can't quietly take its place.
+    var q = linked(
+      [rent],
+      [("r1", day(1, 10), "CHECK #1042", -100_000), ("r2", day(1, 12), "CHECK #1099", -100_000)],
+      on: day(1, 14))
+    match(&q, "r1", day(1, 10))
+    q.removeSchedule(q.schedules[0].id)
+    q.matchChecking("r1", occurrence: nil)
+    precondition(totals(q) == [0, 0, 200_000] && q.schedules.isEmpty)
+    // A hold that never posts takes the kept copy with it.
+    var gone = linked([item("PG&E", -12_000, day(1, 15), .monthly)], [], on: day(1, 14))
+    sync(&gone, on: day(1, 14), [hold("h", day(1, 14), "PG&E", -12_300)])
+    gone.removeSchedule(gone.schedules[0].id)
+    precondition(totals(gone) == [0, 12_300, 0] && gone.schedules.count == 1)
+    sync(&gone, on: day(1, 15), [])
+    sync(&gone, on: day(1, 23), [])
+    precondition(totals(gone) == [0, 0, 0] && gone.schedules.isEmpty && gone.overdueCash.isEmpty)
+    // A payment someone also marked as paid stays paid.
+    var both = linked([rent], [("r", day(1, 10), "RENT", -100_000)], on: day(1, 14))
+    match(&both, "r", day(1, 10))
+    both.cashHistory.append(
+      ClearedCash(
+        id: both.schedules[0].key(day(1, 10)), date: day(1, 10), name: "Rent", amount: -100_000))
+    both.removeSchedule(both.schedules[0].id)
+    both.matchChecking("r", occurrence: nil)
+    precondition(totals(both) == [0, 100_000, 0] && both.schedules.count == 1)
+  }
+
+  static func pausing() {
+    func check(_ p: Plan, _ note: String) {
+      let before = (totals(p), p.currentChecking)
+      var paused = p
+      paused.setActive(p.schedules[0].id, false)
+      precondition(totals(paused) == before.0, "\(note) \(before.0) \(totals(paused))")
+      precondition(paused.currentChecking == before.1 && opens(paused), note)
+      precondition(!paused.flows.contains { $0.name == "Rent" }, note)
+      var removed = paused
+      removed.removeSchedule(p.schedules[0].id)
+      precondition(totals(removed) == before.0 && removed.currentChecking == before.1, note)
+      var resumed = paused
+      resumed.setActive(p.schedules[0].id, true)
+      precondition(totals(resumed) == before.0, note)
+    }
+    let first = manual([item("Rent", -100_000, day(2, 1), .monthly)], on: day(1, 14))
+    var p = first
+    p.clearCash(p.schedules[0], date: day(2, 1))
+    precondition(totals(p) == [0, 0, 0])
+    check(p, "February's rent, paid in January")
+    p = manual([item("Rent", -100_000, day(1, 10), .monthly)], on: day(12, 28))
+    p.clearCash(p.schedules[0], date: day(1, 10))
+    p.advance(to: day(1, 14))
+    precondition(totals(p) == [0, 100_000, 0])
+    check(p, "January's rent, paid in December")
+    p = manual([item("Rent", -100_000, day(1, 5), .monthly)], on: day(1, 14))
+    precondition(totals(p) == [0, 100_000, 0])
+    check(p, "Before the balance was entered")
+    p = linked([item("Rent", -100_000, day(12, 30), .quarterly)], [], on: day(1, 14))
+    p.changeOccurrence(p.schedules[0].id, on: day(12, 30), date: day(1, 5), amount: -100_000)
+    p.receiveTransactions(
+      [hold("r", day(1, 5), "RENT", -100_000, pending: false)], for: .checking)
+    precondition(totals(p) == [0, 100_000, 0])
+    check(p, "Moved into January and paid by the bank")
+    p = linked(
+      [item("Rent", -100_000, day(5, 1), .monthly)], [("r", day(4, 30), "RENT", -100_000)],
+      on: day(4, 30))
+    p.schedules[0].beforeWeekend = true
+    precondition(totals(p) == [0, 100_000, 0])
+    check(p, "A Saturday paid on Friday, in the month before")
+    // Open payments do go away.
+    p = first
+    p.advance(to: day(2, 1))
+    precondition(totals(p) == [0, 100_000, 0])
+    p.setActive(p.schedules[0].id, false)
+    precondition(totals(p) == [0, 0, 0] && p.cleared.isEmpty)
+  }
+
+  static func holdsThatPostUnderANewID() {
+    func start(_ repeats: Frequency = .monthly, _ more: [BankTransaction] = []) -> Plan {
+      var p = linked([item("PG&E", -12_000, day(1, 15), repeats)], [], on: day(1, 14))
+      sync(&p, on: day(1, 14), [hold("h", day(1, 14), "PG&E", -12_300)] + more)
+      precondition(totals(p)[1] == 12_300)
+      return p
+    }
+    func check(_ p: Plan, _ note: String) {
+      for amount in [-12_300, -12_350] {
+        let posted = hold("p", day(1, 15), "PG&E", amount, pending: false)
+        var p = p
+        sync(&p, on: day(1, 15), [posted])
+        precondition(totals(p) == [0, -amount, 0], "\(note) \(totals(p))")
+        precondition(p.feed.records["h"]?.status == .superseded && opens(p), note)
+        sync(&p, on: day(1, 23), [posted])
+        precondition(totals(p) == [0, -amount, 0], "\(note), a week later \(totals(p))")
+      }
+    }
+    check(start(), "Not edited")
+    var p = start(.once)
+    var edit = p.schedules[0]
+    edit.rule.name = "Electricity"
+    edit.rule.amount = -14_000
+    edit.rule.start = day(1, 25)
+    p.saveSchedule(edit)
+    check(p, "Renamed and moved")
+    p = start()
+    p.setActive(p.schedules[0].id, false)
+    check(p, "Paused")
+    p = start()
+    p.removeSchedule(p.schedules[0].id)
+    check(p, "Removed")
+
+    // Two entries that fit equally well are left for the person.
+    var two = start()
+    two.setActive(two.schedules[0].id, false)
+    sync(
+      &two, on: day(1, 15),
+      ["p1", "p2"].map { hold($0, day(1, 15), "PG&E", -12_300, pending: false) })
+    precondition(two.feed.checkingMatches.keys.sorted() == ["h"])
+    // One that already pays for something else is never taken.
+    var taken = linked(
+      [item("PG&E", -12_000, day(1, 15), .monthly), item("Solar", -12_300, day(1, 15))], [],
+      on: day(1, 14))
+    sync(&taken, on: day(1, 14), [hold("h", day(1, 14), "PG&E", -12_300)])
+    taken.setActive(taken.schedules[0].id, false)
+    taken.receiveTransactions(
+      [hold("s", day(1, 14), "PG&E", -12_300, pending: false)], for: .checking)
+    match(&taken, "s", day(1, 15))
+    let solar = taken.feed.checkingMatches["s"]
+    sync(&taken, on: day(1, 15), [])
+    precondition(taken.feed.checkingMatches["s"] == solar && taken.feed.checkingMatches["h"] != nil)
+    // Another merchant isn't it.
+    var other = start()
+    other.setActive(other.schedules[0].id, false)
+    sync(&other, on: day(1, 15), [hold("x", day(1, 15), "SAFEWAY", -12_300, pending: false)])
+    precondition(other.feed.checkingMatches["h"] != nil && other.feed.checkingMatches["x"] == nil)
+  }
+
+  static func keptPaymentsStayInOrder() {
+    var p = manual([item("Rent", -100_000, day(1, 10), .monthly)])
+    let a = p.schedules[0].id
+    let c = p.changeLater(a, from: day(3, 10), date: nil, amount: -120_000)!
+    let b = p.changeLater(a, from: day(2, 10), date: nil, amount: -110_000)!
+    p.clearCash(p.schedules.first { $0.id == b }!, date: day(2, 10))
+    p.removeSchedule(b)
+    func part(_ id: UUID) -> CashSchedule { p.schedules.first { $0.id == id }! }
+    precondition(p.lineage(of: part(c)).map(\.rule.start) == [day(3, 10), day(2, 10), day(1, 10)])
+    precondition(p.follower(of: a)?.id == c)
+    // The last part can't move onto the payment that was made.
+    var early = part(c)
+    early.rule = early.rule.starting(on: day(2, 10), replacing: day(3, 10))
+    precondition(p.saveSchedule(early) == nil)
+    let status = p.paymentStatus
+    precondition(p.startLimits(for: part(c), from: day(3, 10), status).earliest == day(2, 11))
+    precondition(
+      p.conflict(for: part(c), from: day(3, 10), on: day(2, 10), status)
+        == "Choose a date after Feb 10, when another Rent payment was due.")
+    // The first part takes the paid one back when it runs on, instead of adding another.
+    var on = part(a)
+    on.rule.until = Rule.never
+    on.rule.ends = false
+    p.saveSchedule(on)
+    precondition(due(p, day(3, 31)) == [day(1, 10), day(2, 10), day(3, 10)])
+    precondition(p.schedules.count == 2 && p.cleared == [p.schedules[0].key(day(2, 10))])
+    precondition(p.schedules[0].occurrence(on: day(2, 10)).amount == -110_000)
+    precondition(p.cashHistory.map(\.id) == Array(p.cleared) && p.currentChecking == 10_000)
+
+    // The same after changing how often and back.
+    var q = manual([item("Gym", -5_000, day(1, 10), .monthly)])
+    q.clearCash(q.schedules[0], date: day(2, 10))
+    for repeats in [Frequency.quarterly, .monthly] {
+      var edit = q.schedules.first { $0.alone != true }!
+      edit.rule.frequency = repeats
+      q.saveSchedule(edit)
+    }
+    precondition(q.schedules.count == 1 && q.cleared == [q.schedules[0].key(day(2, 10))])
+    precondition(q.open(q.schedules[0], q.paymentStatus).prefix(2).map(\.date) == [day(1, 10), day(3, 10)])
+    // Another payment can't land on a day that's already paid for.
+    var r = manual([item("Gym", -5_000, day(1, 10), .monthly)])
+    r.clearCash(r.schedules[0], date: day(2, 10))
+    var edit = r.schedules[0]
+    edit.rule.frequency = .once
+    r.saveSchedule(edit)
+    let once = r.schedules.first { $0.alone != true }!
+    precondition(r.changeOccurrence(once.id, on: day(1, 10), date: day(2, 10), amount: -5_000) == nil)
+    precondition(
+      r.conflict(for: once, from: day(1, 10), on: day(2, 10), r.paymentStatus)
+        == "Gym is already paid for Feb 10. Choose another date.")
+    precondition(r.changeOccurrence(once.id, on: day(1, 10), date: day(2, 12), amount: -5_000) != nil)
+  }
+
+  static func onlyPaidPaymentsAreKept() {
+    // A bill from before the balance counts as paid on its day.
+    var p = manual([item("Rent", -100_000, day(1, 5), .monthly)], on: day(1, 15))
+    p.checkingDate = day(1, 10)
+    precondition(totals(p) == [0, 100_000, 0])
+    p.removeSchedule(p.schedules[0].id)
+    precondition(totals(p) == [0, 100_000, 0] && p.currentChecking == 120_000)
+    precondition(p.cashHistory.map(\.date) == [day(1, 5)] && p.cleared.count == 1)
+    // An earlier balance still had it to pay.
+    p.setChecking(120_000, on: day(1, 1))
+    precondition(p.overdueCash.isEmpty && totals(p) == [0, 100_000, 0])
+    precondition(p.currentChecking == 20_000)
+    // One that was never paid leaves with its series.
+    var q = linked([item("Rent", -100_000, day(2, 1), .monthly)], [], on: day(2, 5))
+    q.changeOccurrence(q.schedules[0].id, on: day(2, 1), date: day(1, 28), amount: -100_000)
+    precondition(q.keptPayments(removing: q.schedules[0], q.paymentStatus).isEmpty)
+    q.removeSchedule(q.schedules[0].id)
+    precondition(q.schedules.isEmpty)
+  }
+
+  static func wordsMatchWhatIsSaved() {
+    func words(_ p: inout Plan, saving draft: CashSchedule) -> String {
+      let id = p.saveSchedule(draft)
+      let saved = p.schedules.first { $0.id == id }!
+      return saved.sentence(next: p.open(saved, p.paymentStatus).map(\.date))
+    }
+    var p = manual([item("Bonus", 150_000, day(1, 6))])
+    p.clearCash(p.schedules[0], date: day(1, 6))
+    var edit = p.schedules[0]
+    edit.rule.frequency = .monthly
+    edit.rule.start = day(1, 20)
+    precondition(
+      words(&p, saving: edit) == "Every month on the 20th. Next: Feb 20, Mar 20, Apr 20.")
+    // It stops before the part that follows.
+    var q = manual([item("Rent", -100_000, day(1, 10), .monthly)])
+    let a = q.schedules[0].id
+    let b = q.changeLater(a, from: day(3, 10), date: nil, amount: -120_000)!
+    var second = q.schedules.first { $0.id == b }!
+    second.rule = second.rule.starting(on: day(2, 11), replacing: day(3, 10))
+    q.saveSchedule(second)
+    var weekly = q.schedules.first { $0.id == a }!
+    weekly.rule.frequency = .weekly
+    weekly.rule.start = day(2, 1)
+    precondition(words(&q, saving: weekly) == "Every week on Monday. Next: Feb 1, Feb 8.")
+    // A one-time payment can't move ahead of the series it came from.
+    var r = manual([item("Rent", -100_000, day(1, 10), .monthly)])
+    r.clearCash(r.schedules[0], date: day(1, 10))
+    var once = r.schedules[0]
+    once.rule.frequency = .once
+    once.rule.start = day(2, 10)
+    let id = r.saveSchedule(once)!
+    precondition(r.changeOccurrence(id, on: day(2, 10), date: day(1, 5), amount: -100_000) == nil)
+    once = r.schedules.first { $0.id == id }!
+    precondition(once.rule.start == day(2, 10))
+    precondition(
+      r.conflict(for: once, from: day(2, 10), on: day(1, 5), r.paymentStatus)
+        == "Choose a date after Jan 10, when another Rent payment was due.")
+
+    // A new name only needs a new preview when the bank matches by name.
+    func remade(_ p: Plan, _ change: (inout CashSchedule) -> Void) -> Bool {
+      var draft = p.schedules[0]
+      draft.rule.name = "Ren"
+      let first = PreviewKey(draft, in: p, p.paymentStatus)
+      change(&draft)
+      return first != PreviewKey(draft, in: p, p.paymentStatus)
+    }
+    let rent = item("Rent", -100_000, day(1, 10), .monthly)
+    precondition(!remade(manual([rent])) { $0.rule.name = "Rents" })
+    precondition(remade(manual([rent])) { $0.rule.name = "Rent" }, "Back to the saved name")
+    precondition(remade(manual([rent])) { $0.rule.amount = -1 })
+    precondition(remade(linked([rent], [], on: day(1, 4))) { $0.rule.name = "Rents" })
+  }
+
+  static func keptPaymentsComeBackToTheList() {
+    var p = manual([item("Rent", -50_000, day(1, 10), .weekly)])
+    p.clearCash(p.schedules[0], date: day(1, 10))
+    p.removeSchedule(p.schedules[0].id)
+    precondition(p.schedules[0].alone == true)
+    p.undoCash(p.cashHistory[0].id)
+    let one = p.schedules[0]
+    precondition(one.alone == nil && p.nextOpen(one, p.paymentStatus)?.date == day(1, 10))
+    p.skipCash(one, date: day(1, 10))
+    precondition(p.changes(in: p.schedules[0], listed: [], p.paymentStatus).map(\.skipped) == [true])
+    // Editing one makes it an ordinary payment too.
+    var q = manual([item("Rent", -50_000, day(1, 10), .weekly)])
+    q.clearCash(q.schedules[0], date: day(1, 10))
+    q.removeSchedule(q.schedules[0].id)
+    var edit = q.schedules[0]
+    edit.rule.frequency = .monthly
+    q.saveSchedule(edit)
+    precondition(q.schedules.map(\.alone) == [nil])
+  }
+
+  static func weekendDates() {
+    // Jan 3, 2027 is a Sunday, so this is due on Friday, Jan 1.
+    var p = manual([item("Rent", -100_000, day(1, 3), .monthly)], on: day(1, 1))
+    p.schedules[0].beforeWeekend = true
+    let id = p.schedules[0].id
+    precondition(p.changeLater(id, from: day(1, 3), date: day(1, 3), amount: nil) == nil)
+    precondition(p.changeOccurrence(id, on: day(1, 3), date: day(1, 3), amount: -100_000)?.date == day(1, 3))
+    precondition(p.changeLater(id, from: day(1, 3), date: day(1, 5), amount: nil) != nil)
+  }
+
+  // Starting close to a date gives the same payments as going through all of them.
+  static func datesNearby() {
+    for repeats in Frequency.allCases {
+      var bill = item("j", -1, day(1, 31).plus(-900), repeats)
+      bill.beforeWeekend = true
+      let all = bill.rule.dates(through: day(6, 30))
+      for (i, date) in all.enumerated() where i % 5 == 0 {
+        bill.setEdit(OccurrenceEdit(date: date.plus(i % 2 == 0 ? 40 : -40)), on: date)
+      }
+      let items = bill.occurrences(through: day(6, 30))
+      for step in stride(from: -950, through: 160, by: 37) {
+        let lower = day(1, 31).plus(step)
+        precondition(bill.rule.dates(from: lower, through: day(6, 30)) == all.filter { $0 >= lower })
+        precondition(
+          bill.occurrences(from: lower, through: day(6, 30)) == items.filter { $0.date >= lower })
+      }
+    }
+    // A bill due long ago but paid this month still belongs to the month it was due.
+    var p = manual([item("Dentist", -8_000, day(1, 20).plus(-400))])
+    p.checkingDate = day(1, 1)
+    p.clearCash(p.schedules[0], date: day(1, 20).plus(-400))
+    precondition(totals(p) == [0, 0, 0] && p.currentChecking == 112_000)
+  }
+
+  // Many small edits in a row. Money that already moved never changes when a series is
+  // edited, paused or removed, whatever came before.
+  static func randomEdits() {
+    struct Dice: RandomNumberGenerator {
+      var state: UInt64
+      mutating func next() -> UInt64 {
+        state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+        let mixed = (state ^ (state >> 33)) &* 0xff51_afd7_ed55_8ccd
+        return mixed ^ (mixed >> 33)
+      }
+    }
+    func moved(_ p: Plan) -> [Int] {
+      let ahead = p.flows.filter { $0.schedule != nil && !$0.cleared && $0.date <= p.end }
+      let late = p.overdueCash.filter { $0.amount < 0 && $0.date >= p.periodStart }
+      let now = totals(p)
+      return [
+        now[0] - ahead.filter { $0.amount > 0 }.reduce(0) { $0 + $1.amount },
+        now[1] + (ahead.filter { $0.amount < 0 }.map(\.amount) + late.map(\.amount)).reduce(0, +),
+        now[2], p.currentChecking,
+      ]
+    }
+    let kinds: [Frequency] = [.once, .weekly, .biweekly, .twice, .monthly, .monthly, .quarterly]
+    for seed in 1...60 {
+      var dice = Dice(state: UInt64(seed) &* 7919)
+      func roll(_ range: ClosedRange<Int>) -> Int { Int.random(in: range, using: &dice) }
+      let today = day(1, roll(3...28))
+      let list = ["Alpha", "Bravo"].enumerated().map { i, name in
+        item(
+          name, (i == 0 ? 1 : -1) * (10_000 + 7 * i), day(1, 1).plus(roll(-20...45)),
+          kinds[roll(0...6)])
+      }
+      let bank = seed % 2 == 0
+      var rows = [BankTransaction]()
+      var p: Plan
+      if bank {
+        for bill in list {
+          for due in bill.occurrences(from: day(1, 1), through: today.plus(2)) {
+            let date = min(today, due.date.plus(roll(0...2)))
+            rows.append(
+              hold(
+                "r\(rows.count)", date, bill.rule.name, due.amount,
+                pending: due.amount < 0 && date >= today.plus(-3)))
+          }
+        }
+        p = linked(list, [], on: today)
+        sync(&p, on: today, rows)
+      } else {
+        p = manual(list, on: today)
+        p.checkingDate = day(1, roll(1...3))
+      }
+      for step in 1...12 {
+        let status = p.paymentStatus
+        guard let bill = p.schedules.filter({ $0.alone != true }).randomElement(using: &dice)
+        else { break }
+        let next = p.open(bill, status).prefix(3).randomElement(using: &dice)
+        let before = moved(p)
+        var keeps = false
+        switch roll(0...9) {
+        case 0: if let next { p.clearCash(bill, date: next.original) }
+        case 1: if let next { p.skipCash(bill, date: next.original) }
+        case 2, 3:
+          guard let next, !bank else { continue }
+          var edit = bill
+          edit.rule = edit.rule.starting(
+            on: max(p.today, next.original.plus(roll(-9...31))), replacing: next.original)
+          edit.rule.frequency = kinds[roll(0...6)]
+          edit.rule.monthDays = nil
+          p.saveSchedule(edit)
+          keeps = true
+        case 4:
+          guard let next, !bank else { continue }
+          p.changeLater(
+            bill.id, from: next.original, date: max(p.today, next.original.plus(roll(-9...9))),
+            amount: bill.rule.amount * 2)
+          keeps = true
+        case 5:
+          p.setActive(bill.id, !bill.rule.active)
+          keeps = bill.rule.active
+        case 6:
+          p.removeSchedule(bill.id)
+          keeps = true
+        case 7:
+          if let row = p.feed.checkingMatches.keys.sorted().randomElement(using: &dice) {
+            p.matchChecking(row, occurrence: nil)
+          }
+        default:
+          // A hold posts under a new ID, or never posts.
+          guard let i = rows.firstIndex(where: \.pending) else { continue }
+          let old = rows.remove(at: i)
+          if roll(0...1) == 0 {
+            rows.append(hold("n\(step)", old.date, old.name, old.amount, pending: false))
+          }
+          sync(&p, on: p.today.plus(1), rows)
+          sync(&p, on: p.today.plus(8), rows)
+        }
+        let note = "seed \(seed) step \(step)"
+        if keeps { precondition(moved(p) == before, "\(note) \(before) \(moved(p))") }
+        precondition(p.schedules.allSatisfy { part in
+          part.alone != true || p.cleared.contains(part.key(part.rule.start))
+        }, note)
+        let links = p.schedules.compactMap(\.continues)
+        precondition(Set(links).count == links.count, note)
+        precondition(Set(p.cashHistory.map(\.id)).count == p.cashHistory.count, note)
+        let matches = p.feed.checkingMatches.values.map(\.key)
+        precondition(Set(matches).count == matches.count && p.cleared.isSuperset(of: matches), note)
+      }
+      precondition(opens(p), "seed \(seed)")
+    }
   }
 
   static func sampleHousehold() {

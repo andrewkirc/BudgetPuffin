@@ -585,6 +585,7 @@ extension Plan {
   ) {
     let present = Set(rows.map(\.id))
     let unresolved = Set(feed.reviews.flatMap { bankMatches($0).map(\.id) })
+    followHolds(in: account.id, present: present)
     for var record in feed.records.values
     where record.transaction.account == account.id
       && record.transaction.pending && !present.contains(record.id)
@@ -609,13 +610,53 @@ extension Plan {
     }
   }
 
+  // A hold that pays a bill can vanish because it posted under a new ID. Move the match to
+  // that entry: same account and merchant, up to ten days later, and not claimed by another
+  // payment. An equal amount is the best fit. If several fit as well, the person decides.
+  private mutating func followHolds(in account: String, present: Set<String>) {
+    let rows = feed.records.values.filter {
+      $0.status == .checking && $0.transaction.account == account
+    }.map(\.transaction)
+    let gone = rows.filter { $0.pending && !present.contains($0.id) }.sorted { $0.id < $1.id }
+    guard !gone.isEmpty else { return }
+    let automatic = Dictionary(
+      paymentStatus.matches.map { ($0.row, $0.schedule) }, uniquingKeysWith: { first, _ in first })
+    let bought = Set(charges.compactMap(\.bankEntry))
+    func rank(_ hold: BankTransaction, _ row: BankTransaction) -> Int? {
+      let gap = cal.dateComponents(
+        [.day], from: cal.startOfDay(for: hold.date), to: cal.startOfDay(for: row.date)).day ?? .max
+      guard (-1...10).contains(gap), row.amount.signum() == hold.amount.signum(),
+        sameMerchant(row.name, hold.name)
+      else { return nil }
+      return row.amount == hold.amount ? 0 : 1
+    }
+    for hold in gone where !bought.contains(hold.id) {
+      let match = feed.checkingMatches[hold.id]
+      let bill = match?.scheduleID ?? automatic[hold.id]
+      let fits = rows.compactMap { row -> (row: BankTransaction, rank: Int)? in
+        guard !row.pending, !bought.contains(row.id), feed.checkingMatches[row.id] == nil,
+          bill == nil || automatic[row.id] == nil || automatic[row.id] == bill
+        else { return nil }
+        return rank(hold, row).map { (row, $0) }
+      }
+      guard let best = fits.map(\.rank).min(), case let choices = fits.filter({ $0.rank == best }),
+        choices.count == 1, case let row = choices[0].row, bill != nil || automatic[row.id] != nil,
+        !gone.contains(where: { $0.id != hold.id && rank($0, row) ?? .max <= best })
+      else { continue }
+      if let match { feed.checkingMatches[row.id] = match }
+      feed.checkingMatches[hold.id] = nil
+      feed.records[hold.id]?.status = .superseded
+    }
+  }
+
   func bankOccurrences(for row: BankTransaction) -> [Booking] {
     guard !row.pending else { return [] }
     let taken = Set(feed.checkingMatches.values.map(\.key))
     return schedules.flatMap { schedule in
-      schedule.occurrences(through: min(forecastEnd, row.date.plus(14))).compactMap {
-        item -> Booking? in
-        guard item.date >= row.date.plus(-14), item.amount.signum() == row.amount.signum(),
+      schedule.occurrences(
+        from: row.date.plus(-14), through: min(forecastEnd, row.date.plus(14))
+      ).compactMap { item -> Booking? in
+        guard item.amount.signum() == row.amount.signum(),
           !taken.contains(item.key), !skipped.contains(item.key), !cleared.contains(item.key)
         else { return nil }
         return Booking(
@@ -627,11 +668,12 @@ extension Plan {
 
   // A payment stays paid when someone marked it, or when another entry also pays it.
   private mutating func unmatch(_ id: String) {
-    guard let key = feed.checkingMatches.removeValue(forKey: id)?.key,
-      !cashHistory.contains(where: { $0.id == key }),
-      !feed.checkingMatches.values.contains(where: { $0.key == key })
+    guard let match = feed.checkingMatches.removeValue(forKey: id),
+      !cashHistory.contains(where: { $0.id == match.key }),
+      !feed.checkingMatches.values.contains(where: { $0.key == match.key })
     else { return }
-    cleared.remove(key)
+    cleared.remove(match.key)
+    dropKept(match.scheduleID)
   }
 
   @discardableResult

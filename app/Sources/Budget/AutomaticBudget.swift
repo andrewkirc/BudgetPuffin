@@ -192,14 +192,30 @@ extension AutomaticBudget {
       return byAccount[source] ?? []
     }
 
-    // Gather active, non-skipped CashSchedule occurrences through horizonEnd.
+    // Gather non-skipped CashSchedule occurrences through horizonEnd. A paused schedule
+    // only keeps the ones already paid. Bank entries match within two weeks, so nothing
+    // much older than the oldest entry matters, unless a match or this period's history
+    // still points to it.
+    let oldest = [periodStart, checkingDate, checkingEntries.first?.day ?? today].min()!.plus(-45)
+    let recent = plan.cashHistory.filter { $0.date >= periodStart }.map(\.id)
+    var older = [String: Set<String>]()
+    for key in plan.feed.checkingMatches.values.map(\.key) + recent where plan.cleared.contains(key) {
+      older[String(key.prefix(36)), default: []].insert(key)
+    }
     var scheduleNames = [UUID: CheckingName]()
     var occurrences = [ScheduleOccurrence]()
     for schedule in plan.schedules {
       let name = CheckingName(schedule.rule.name)
       scheduleNames[schedule.id] = name
-      for item in schedule.occurrences(through: horizonEnd) where !plan.skipped.contains(item.key) {
-        guard item.amount != 0, item.amount != Int.min else { continue }
+      var live = schedule
+      live.rule.active = true
+      let past = (older[schedule.id.uuidString] ?? []).compactMap(live.payment)
+        .filter { $0.date < oldest }
+      for item in past + live.occurrences(from: oldest, through: horizonEnd)
+      where !plan.skipped.contains(item.key) {
+        guard item.amount != 0, item.amount != Int.min,
+          schedule.rule.active || plan.cleared.contains(item.key)
+        else { continue }
         let day = cal.startOfDay(for: item.date)
         let inPeriod = day >= periodStart && day <= periodEnd
         occurrences.append(
@@ -208,9 +224,7 @@ extension AutomaticBudget {
             amount: item.amount, inPeriod: inPeriod))
       }
     }
-    occurrences.sort {
-      ($0.day, $0.schedule.id.uuidString, $0.key) < ($1.day, $1.schedule.id.uuidString, $1.key)
-    }
+    occurrences.sort { ($0.day, $0.key) < ($1.day, $1.key) }
     let occByKey = Dictionary(
       occurrences.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
     let cashHistoryByID = Dictionary(

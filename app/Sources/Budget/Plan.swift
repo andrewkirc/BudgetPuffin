@@ -34,7 +34,7 @@ enum Frequency: String, CaseIterable, Codable {
   case semiannual = "Every six months"
   case yearly = "Yearly"
 }
-struct Rule: Identifiable, Codable {
+struct Rule: Identifiable, Codable, Equatable {
   var id = UUID()
   var name: String
   var amount: Int
@@ -181,7 +181,9 @@ struct Plan: Codable {
   var bookings: [Booking] {
     let taken = Set(charges.compactMap { $0.match })
     return rules.flatMap { r in
-      r.dates(through: end).map { Booking(id: r.id, date: $0, name: r.name, amount: r.amount) }
+      r.dates(from: periodStart, through: end).map {
+        Booking(id: r.id, date: $0, name: r.name, amount: r.amount)
+      }
     }
     .filter { $0.date >= periodStart && !taken.contains($0.key) }.sorted { $0.date < $1.date }
   }
@@ -319,7 +321,7 @@ struct Plan: Codable {
   }
 }
 
-struct CashSchedule: Identifiable, Codable {
+struct CashSchedule: Identifiable, Codable, Equatable {
   var rule: Rule
   var exceptions: Set<Date> = []
   // Bank-detected income can share a name, amount and payday across checking accounts.
@@ -560,6 +562,11 @@ extension Plan {
     guard !feed.checkingMatches.values.contains(where: { $0.key == key }) else { return }
     cleared.remove(key)
     cashHistory.removeAll { $0.id == key }
+    // A payment kept on its own is something to pay again, so it goes back in the list.
+    for i in schedules.indices
+    where schedules[i].alone == true && key.hasPrefix(schedules[i].id.uuidString) {
+      schedules[i].alone = nil
+    }
   }
 
   // A manual opening balance precedes the day's activity. An imported posted
