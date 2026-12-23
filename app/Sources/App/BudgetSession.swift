@@ -28,7 +28,7 @@ import SwiftUI
       // Every edit, bank refresh and undo passes through here, so savings balances
       // and their history can't miss one. Setting the book runs this again.
       var next = book
-      if !settling, next.settleSavings(after: screen == .book && !restoring ? oldValue : nil) {
+      if !settling, next.settleSavings(after: screen != .book ? nil : restoring ? book : oldValue) {
         settling = true
         book = next
         settling = false

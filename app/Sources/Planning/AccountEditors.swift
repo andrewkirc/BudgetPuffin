@@ -4,8 +4,7 @@ import SwiftUI
 // How fresh a bank balance is, in words.
 func bankNote(_ account: Account, _ feed: BankFeed, now: Date = .now) -> String? {
   guard account.bankAccount != nil, let updated = account.bankUpdated else { return nil }
-  let present = feed.supplies(account) && feed.accounts.contains { $0.id == account.bankAccount }
-  guard present else {
+  guard feed.updates(account) else {
     return "Last from bank \(updated.formatted(date: .abbreviated, time: .omitted))"
   }
   if now.timeIntervalSince(updated) < 60 { return "From bank, updated just now" }
@@ -45,19 +44,15 @@ struct AccountEditor: View {
   private var fromBank: Bool { plan.feed.supplies(a) }
   private var scheduled: Contributions { f.contributions(to: a, plan) }
 
-  private func cents(_ text: String) -> Int? {
-    text.trimmingCharacters(in: .whitespaces).isEmpty ? 0 : parse(text)
-  }
-
   // The account as it would be saved, or nil while something can't be used.
   private var draft: Account? {
     var result = a
     result.name = a.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !result.name.isEmpty, let held = cents(locked), held >= 0,
-      let saved = cents(monthly), saved >= 0
+    guard !result.name.isEmpty, let held = centsOrZero(locked), held >= 0,
+      let saved = centsOrZero(monthly), saved >= 0
     else { return nil }
     if !fromBank {
-      guard let amount = cents(balance), amount >= 0 || amount == a.balance else { return nil }
+      guard let amount = centsOrZero(balance), amount >= 0 || a.balance < 0 else { return nil }
       result.balance = amount
     }
     result.locked = a.kind == .cash ? held : 0
@@ -144,11 +139,13 @@ struct AccountEditor: View {
     if a.kind.saved {
       if scheduled.scheduled {
         LabeledContent("Added each month", value: scheduled.monthly.usd).monospacedDigit()
-        small("From the payments that save into this account.")
+        small(scheduled.note)
       } else {
         MoneyField(
           "Added each month", text: $monthly,
-          note: "Used for the forecast. A schedule that saves into this account replaces it.")
+          note:
+            "Used for the forecast. A repeating payment that saves into this account replaces it while it runs."
+        )
       }
       Input(
         a.kind == .cash ? "Yearly interest (%)" : "Yearly return (%)",
@@ -164,7 +161,7 @@ struct AccountEditor: View {
       MoneyField(
         "Keep out of the emergency fund", text: $locked,
         note: "Money here that you’ve promised to something else.")
-      if let held = cents(locked), let total = fromBank ? a.balance : cents(balance),
+      if let held = centsOrZero(locked), let total = fromBank ? a.balance : centsOrZero(balance),
         held > max(0, total)
       {
         Label("This is more than the balance.", systemImage: "exclamationmark.circle")
@@ -206,7 +203,7 @@ struct AccountEditor: View {
         }.folio()
       }
       if !a.holdings.isEmpty && a.bankAccount == nil {
-        LabeledContent("Account total", value: ((cents(balance) ?? 0) + a.holdingsValue).usd)
+        LabeledContent("Account total", value: ((centsOrZero(balance) ?? 0) + a.holdingsValue).usd)
           .font(.headline).monospacedDigit()
       }
     }
@@ -239,7 +236,7 @@ struct GoalEditor: View {
   private var draft: Account? {
     var result = a
     result.name = a.name.trimmingCharacters(in: .whitespacesAndNewlines)
-    let saved = monthly.isEmpty ? 0 : parse(monthly)
+    let saved = centsOrZero(monthly)
     guard !result.name.isEmpty, let goal = parse(target), goal > 0, let saved, saved >= 0 else {
       return nil
     }
@@ -267,6 +264,13 @@ struct GoalEditor: View {
       action: "Remove goal", question: "Remove the goal for \(a.name)?",
       explanation: "The account and its \(a.value.usd) stay on your Savings page.")
     WealthSheet(title: isNew ? "Add goal" : a.name, footer: footer) {
+      if isNew && !plan.isSolo {
+        LabeledContent("Whose goal") {
+          Picker("Whose goal", selection: Binding(get: { a.owner }, set: give)) {
+            ForEach(plan.members) { Text($0.name).tag($0.id) }
+          }.labelsHidden().pickerStyle(.menu)
+        }
+      }
       if isNew && !free.isEmpty {
         LabeledContent("Save it in") {
           Picker("Save it in", selection: Binding(get: { a.id }, set: choose)) {
@@ -296,12 +300,18 @@ struct GoalEditor: View {
       let pace = f.contributions(to: a, plan)
       if pace.scheduled {
         LabeledContent("Added each month", value: pace.monthly.usd).monospacedDigit()
-        note("From the payments that save into this account.")
+        note(pace.note)
       } else {
         MoneyField("Added each month", text: $monthly)
       }
       if let draft { result(draft) }
     }
+  }
+
+  // Another person's goal can't go in this person's account.
+  private func give(_ owner: Int) {
+    if known { choose(.none) }
+    a.owner = owner
   }
 
   private func choose(_ id: UUID) {
@@ -324,7 +334,7 @@ struct GoalEditor: View {
     return VStack(alignment: .leading, spacing: 8) {
       GoalStatus(outlook: outlook)
       ForEach(outlook.lines(from: plan.today, date: draft.targetDate), id: \.self) { Text($0) }
-      if let needed = outlook.needed, outlook.status == .behind,
+      if let needed = outlook.needed, outlook.status == .behind, outlook.due ?? 0 >= 1,
         !f.contributions(to: draft, plan).scheduled
       {
         let amount = (needed + 99) / 100 * 100

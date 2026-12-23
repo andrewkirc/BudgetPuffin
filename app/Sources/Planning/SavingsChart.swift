@@ -31,7 +31,7 @@ struct SavingsChart: View {
     return min(date(-1), max(reach, past.first?.day ?? today))
   }
   private func forecast(_ line: SavingsOutlook) -> [Point] {
-    line.balances.indices.map { Point(id: date($0), cents: line.balances[$0]) }
+    line.plotted.map { Point(id: date($0), cents: line.balances[$0]) }
   }
 
   private var ticks: [Date] {
@@ -57,13 +57,12 @@ struct SavingsChart: View {
   }
 
   var body: some View {
-    let shown = past.filter { $0.day >= first }
+    let shown = past.since(first)
     let ahead = forecast(outlook)
     let other = alternative.map(forecast) ?? []
-    let low = min(0, (ahead + other).map(\.dollars).min() ?? 0)
-    let high = max(
-      100, (ahead + other).map(\.dollars).max() ?? 0,
-      shown.map { Double($0.cents) / 100 }.max() ?? 0)
+    let amounts = (ahead + other).map(\.dollars) + shown.map { Double($0.cents) / 100 }
+    let low = min(0, amounts.min() ?? 0)
+    let high = max(100, amounts.max() ?? 0)
     let span = months <= 36
     VStack(alignment: .leading, spacing: 10) {
       readout.frame(maxWidth: .infinity, alignment: .leading)

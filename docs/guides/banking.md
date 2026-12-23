@@ -60,7 +60,7 @@ Limits:
 
 - A savings or investment account appears on **Savings** with its balance and when the bank last updated it. Each refresh updates the same account.
 - If an account you typed in could be the same one, the page asks before adding it. Say it’s the same account to let the bank keep its balance, or choose **Add as new**. Until you choose, the bank’s balance isn’t counted.
-- Change the type or the linked account later in **Activity → Manage**, under **Use as**.
+- Change the type later in **Activity → Manage**, under **Use as**. An account that isn’t on the page yet also shows **On the Savings page**, where you choose what it updates. Saving without choosing leaves it as it was. An account follows one bank account at a time.
 - Open the account and choose **Stop updating from the bank** to keep the balance yourself. Deleting the account keeps it off the page, even after a refresh. You can add it again from the Savings page.
 - If you disconnect, the last balances stay. Reconnecting or restoring a backup updates the same accounts and adds no copies.
 - A scheduled transfer into a bank-linked account doesn’t change its balance. The bank reports the new one.

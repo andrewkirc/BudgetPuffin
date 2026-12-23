@@ -6,16 +6,25 @@ import Foundation
   static func main() throws {
     growth()
     contributions()
+    endedPayments()
+    oneTimeCosts()
     addsUp()
     history()
+    chartLines()
     transfers()
     matchedTransfers()
     postedTransfers()
     linkedDestination()
     try reconnects()
+    postedStaysPut()
+    postedAmounts()
+    movedPayments()
     bankAccounts()
+    oneBankEach()
     goals()
+    lateGoals()
     sentences()
+    assumptions()
     sample()
     try saved()
     print("Savings forecasts, history, transfers, bank links and goals passed")
@@ -105,10 +114,12 @@ import Foundation
     book.plan.schedules[0].rule.until = day(6, 10)
     precondition(now(0).streams[0].through == 6)
     let stops = book.finances.outlook(book.plan, owner: nil, scope: .savings, months: 24)
-    precondition(stops.added[24] == 240_000 && stops.added[6] == 240_000)
+    precondition(stops.added[6] == 240_000)
+    // The amount someone typed covers the months after that.
+    precondition(stops.added[24] == 240_000 + 18 * 7_500)
     // A single transfer counts once, and not after it has cleared.
     book.plan.schedules = [schedule(40_000, .once, from: day(3, 10), into: cash)]
-    precondition(now(0).once == [3: 40_000] && now(0).monthly == 0)
+    precondition(now(0).once == [3: 40_000] && now(0).monthly == 7_500)
     book.plan.cleared = [book.plan.schedules[0].key(day(3, 10))]
     precondition(now(0).once.isEmpty)
 
@@ -138,6 +149,127 @@ import Foundation
     precondition(book.finances.monthsToRetirement(owner: nil) == nil, "No age entered yet")
     book.finances.profiles[0]?.ageConfirmed = true
     precondition(book.finances.monthsToRetirement(owner: nil) == 27 * 12)
+  }
+
+  // Only a repeating payment that is still running replaces the amount someone typed.
+  static func endedPayments() {
+    var book = start(day(1, 15))
+    book.finances.accounts = [fund(.cash, 100_000)]
+    book.finances.accounts[0].contribution = 20_000
+    let id = book.finances.accounts[0].id
+    func now() -> Contributions {
+      book.finances.contributions(to: book.finances.accounts[0], book.plan)
+    }
+    func added(_ month: Int) -> Int {
+      book.finances.outlook(book.plan, owner: nil, months: 24).added[month]
+    }
+    // A one-time payment, cleared or still to come, sits on top of it.
+    book.plan.schedules = [schedule(50_000, .once, from: day(1, 10), into: id)]
+    book.plan.cleared = [book.plan.schedules[0].key(day(1, 10))]
+    precondition(!now().scheduled && now().monthly == 20_000 && added(12) == 240_000)
+    book.plan.schedules = [schedule(100_000, .once, from: day(2, 20), into: id)]
+    precondition(!now().scheduled && now().monthly == 20_000 && added(12) == 340_000)
+    // So does a repeating payment that has made its last payment.
+    book.plan.schedules = [schedule(40_000, into: id)]
+    book.plan.schedules[0].rule.until = day(1, 10)
+    precondition(!now().scheduled && added(12) == 240_000)
+    book.plan.schedules[0].rule.until = day(2, 9)
+    precondition(!now().scheduled && added(12) == 240_000, "No payment is left before that date")
+    // While one runs it sets the pace. After its last payment the typed amount counts again.
+    book.plan.schedules[0].rule.until = day(4, 9)
+    precondition(now().scheduled && now().monthly == 40_000 && now().note.contains("$200"))
+    precondition(added(2) == 80_000 && added(12) == 80_000 + 10 * 20_000)
+    book.finances.accounts[0].contribution = nil
+
+    // "This and later" ends one part and starts another. No month counts both.
+    for today in [day(1, 1), day(1, 4), day(1, 9), day(1, 10), day(1, 15), day(1, 31)] {
+      for frequency in [Frequency.weekly, .biweekly, .monthly, .five] {
+        for amount in [40_000, 55_000] {
+          let whole = schedule(40_000, frequency, into: id)
+          book.plan.today = today
+          book.plan.schedules = [whole]
+          let before = added(24)
+          let split = whole.dates(through: day(5, 31)).last!
+          var first = whole
+          first.rule.until = split.plus(-1)
+          book.plan.schedules = [first, schedule(amount, frequency, from: split, into: id)]
+          let rate = -whole.rule.monthlyAmount
+          let late = -book.plan.schedules[1].rule.monthlyAmount
+          for month in 1...24 {
+            precondition(
+              [rate, late].contains(now().regular(in: month)), "\(today) \(frequency) \(month)")
+          }
+          precondition(now().monthly == rate, "The pace shown is today's")
+          if amount == 40_000 { precondition(added(24) == before, "\(today) \(frequency)") }
+        }
+      }
+    }
+    // Splitting at the next payment leaves an old part whose last date is still ahead.
+    book.plan.today = day(1, 15)
+    var old = schedule(40_000, into: id)
+    old.rule.until = day(2, 9)
+    book.plan.schedules = [old, schedule(40_000, from: day(2, 10), into: id)]
+    precondition(now().monthly == 40_000 && added(12) == 480_000)
+    // The same after running for years, when the last date is far from the first.
+    book.plan.schedules[0].rule.start = day(1, 10).plus(-1826)
+    precondition(now().monthly == 40_000 && added(12) == 480_000)
+    // A payment that already cleared is in the balance, so it isn't still to come.
+    book.plan.today = day(1, 10)
+    book.plan.schedules = [schedule(40_000, into: id)]
+    book.plan.schedules[0].rule.until = day(3, 31)
+    precondition(added(12) == 120_000)
+    book.plan.cleared = [book.plan.schedules[0].key(day(1, 10))]
+    precondition(added(12) == 80_000)
+  }
+
+  // A cost comes out of the investments, so the rest grows at its own return.
+  static func oneTimeCosts() {
+    var f = start().finances
+    f.accounts = [fund(.market, 200_000)]
+    f.accounts[0].yearlyReturn = 1_000
+    f.rate = 0
+    f.cost = 150_000
+    f.eventYear = 1
+    var line = f.outlook(nil, owner: nil, months: 36)
+    precondition(line.balances[12] == 70_000 && line.balances[24] == 77_000)
+    precondition(line.balances[36] == 84_700 && line.oneTime[36] == -150_000)
+    // Two accounts share it in proportion.
+    f.accounts.append(fund(.retirement, 100_000))
+    line = f.outlook(nil, owner: nil, months: 24)
+    let rest = (220_000.0 + 100_000 - 150_000) / 320_000
+    precondition(line.balances[12] == 170_000)
+    precondition(
+      line.balances[24] == Int((220_000 * rest * 1.1).rounded() + (100_000 * rest).rounded()))
+    // More than there is waits as a shortfall, without interest, until deposits cover it.
+    f.accounts = [fund(.market, 100_000)]
+    f.accounts[0].yearlyReturn = 1_000
+    f.accounts[0].contribution = 1_000
+    f.cost = 200_000
+    line = f.outlook(nil, owner: nil, months: 120)
+    precondition(line.balances[12] < 0 && line.balances[13] == line.balances[12] + 1_000)
+    precondition(line.balances[120] > 0)
+    precondition(f.outlook(nil, owner: nil, scope: .savings, months: 24).oneTime[24] == 0)
+  }
+
+  static func chartLines() {
+    // An account last changed before the chart begins still has a line across it.
+    let rows = [
+      DayTotal(day: day(1, 1).plus(-540), cents: -1_000_000),
+      DayTotal(day: day(1, 1).plus(-420), cents: 1_500_000),
+      DayTotal(day: day(1, 1), cents: 1_500_000),
+    ]
+    let first = day(1, 1).plus(-365)
+    precondition(rows.since(first) == [DayTotal(day: first, cents: 1_500_000), rows[2]])
+    precondition(rows.since(rows[0].day) == rows && rows.since(rows[1].day) == Array(rows[1...]))
+    precondition(rows.since(day(1, 1).plus(-900)) == rows && [DayTotal]().since(first).isEmpty)
+    // Long forecasts draw fewer points, and always both ends.
+    for months in [0, 1, 12, 60, 120, 121, 240, 372, 720] {
+      let line = Array(repeating: 0, count: months + 1)
+      let plotted = SavingsOutlook(balances: line, added: line, oneTime: line).plotted
+      precondition(plotted.first == 0 && plotted.last == months && plotted.count <= 121)
+      precondition(plotted == Array(Set(plotted)).sorted())
+      if months <= 120 { precondition(plotted.count == months + 1) }
+    }
   }
 
   static func addsUp() {
@@ -294,7 +426,9 @@ import Foundation
     after(&book) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
     let earlier = book
     clear()
-    after(&book) { $0 = earlier }
+    // The app settles the copy against itself, so nothing in it counts as a new edit.
+    book = earlier
+    precondition(!book.settleSavings(after: earlier))
     precondition(book.finances.accounts[0].balance == 100_000)
 
     // The sample's checking never moves when a payment clears, so savings doesn't either.
@@ -376,7 +510,6 @@ import Foundation
     post(&book, "a", -40_000, day(1, 11), checking: 160_000)
     precondition(book.finances.accounts[0].balance == 140_000)
     precondition(book.finances.summary(book.plan, owner: nil).worth == worth)
-    precondition(book.finances.transfers?.first?.automatic == true)
     // Seeing the same entry again, marking it cleared or moving the schedule adds nothing.
     post(&book, "a", -40_000, day(1, 12), checking: 160_000)
     let key = book.plan.schedules[0].key(day(1, 10))
@@ -441,11 +574,103 @@ import Foundation
     after(&book) {
       $0.plan.feed.accounts.append(savings)
       $0.plan.feed.setPreferences(["save": .savings])
-      $0.finances.track(savings, as: .savings, linking: $0.finances.accounts[0].id)
+      $0.finances.track(
+        savings, as: .savings, linking: $0.finances.accounts[0].id, $0.plan.feed)
     }
     precondition(book.finances.accounts.map(\.balance) == [141_000])
     after(&book) { $0.plan.undoCash($0.plan.schedules[0].key(day(1, 10))) }
     precondition(book.finances.accounts[0].balance == 141_000)
+  }
+
+  // Marked cleared, then posted, then marked expected while linked. The bank's entry is
+  // proof, so later edits to the schedule can't take the money out of savings.
+  static func postedStaysPut() {
+    let edits: [(inout Plan) -> Void] = [
+      { $0.schedules[0].rule.start = day(2, 10) }, { $0.schedules[0].rule.amount = -90_000 },
+      { $0.schedules[0].rule.active = false }, { $0.schedules.remove(at: 0) },
+      { $0.schedules[0].saveTo = nil }, { $0.advance(to: day(3, 1)) },
+    ]
+    for (i, edit) in edits.enumerated() {
+      var book = linked([])
+      after(&book) { $0.finances.accounts = [fund(.cash, 100_000)] }
+      after(&book) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
+      func worth() -> Int { book.finances.summary(book.plan, owner: nil).worth }
+      let opening = worth()
+      let key = book.plan.schedules[0].key(day(1, 10))
+      after(&book) { $0.plan.advance(to: day(1, 10)) }
+      after(&book) { $0.plan.clearCash($0.plan.schedules[0], date: day(1, 10)) }
+      post(&book, "a", -40_000, day(1, 10), checking: 160_000)
+      after(&book) { $0.plan.undoCash(key) }
+      after(&book) { edit(&$0.plan) }
+      precondition(book.finances.accounts[0].balance == 140_000 && worth() == opening, "Edit \(i)")
+    }
+  }
+
+  // The bank took $405 for a $400 transfer. Undo returns the same cents to both sides.
+  static func postedAmounts() {
+    var book = linked([])
+    after(&book) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    after(&book) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
+    func worth() -> Int { book.finances.summary(book.plan, owner: nil).worth }
+    let opening = worth()
+    let key = book.plan.schedules[0].key(day(1, 10))
+    func clear() { after(&book) { $0.plan.clearCash($0.plan.schedules[0], date: day(1, 10)) } }
+    after(&book) { $0.plan.advance(to: day(1, 10)) }
+    clear()
+    post(&book, "a", -40_500, day(1, 10), checking: 159_500)
+    // Marking it expected and cleared again while linked changes nothing.
+    after(&book) { $0.plan.undoCash(key) }
+    clear()
+    precondition(book.finances.accounts[0].balance == 140_500 && worth() == opening)
+    after(&book) { $0.plan.unlinkBank() }
+    precondition(worth() == opening)
+    after(&book) { $0.plan.undoCash(key) }
+    precondition(book.plan.currentChecking == 200_000)
+    precondition(book.finances.accounts[0].balance == 100_000 && worth() == opening)
+    clear()
+    precondition(book.finances.accounts[0].balance == 140_500 && worth() == opening)
+
+    // Undone while disconnected. Linking checking again brings back the bank's balance,
+    // so the transfer stands, whatever happened to its schedule.
+    after(&book) { $0.plan.undoCash(key) }
+    after(&book) { $0.plan.schedules.remove(at: 0) }
+    precondition(book.finances.accounts[0].balance == 100_000 && worth() == opening)
+    after(&book) {
+      $0.plan.feed.id = UUID()
+      $0.plan.feed.linked = true
+      $0.plan.feed.accounts = [bank("check", "Harbor · Checking", 159_500, day(1, 10))]
+      precondition($0.plan.mapBank(["check": .checking]))
+    }
+    precondition(book.plan.checking == 159_500)
+    precondition(book.finances.accounts[0].balance == 140_500 && worth() == opening)
+    precondition(book.finances.transfers?.count == 1)
+  }
+
+  // Changing a series can give payments that already cleared new dates, or a new series.
+  static func movedPayments() {
+    var book = start()
+    after(&book) { $0.finances.accounts = [fund(.cash, 100_000)] }
+    after(&book) { $0.plan.schedules = [schedule(40_000, into: $0.finances.accounts[0].id)] }
+    let old = book.plan.schedules[0]
+    after(&book) { $0.plan.clearCash(old, date: day(1, 10)) }
+    after(&book) { $0.plan.clearCash(old, date: day(2, 10)) }
+    precondition(book.finances.accounts[0].balance == 180_000)
+    var next = schedule(40_000, from: day(1, 12), into: old.saveTo)
+    after(&book) {
+      let names = [
+        old.key(day(1, 10)): next.key(day(1, 12)), old.key(day(2, 10)): next.key(day(2, 12)),
+      ]
+      $0.plan.schedules = [next]
+      $0.plan.cleared = Set($0.plan.cleared.map { names[$0]! })
+      for i in $0.plan.cashHistory.indices {
+        $0.plan.cashHistory[i].id = names[$0.plan.cashHistory[i].id]!
+      }
+    }
+    precondition(book.finances.accounts[0].balance == 180_000)
+    precondition(book.finances.transfers?.count == 2)
+    next = book.plan.schedules[0]
+    after(&book) { $0.plan.undoCash(next.key(day(2, 12))) }
+    precondition(book.finances.accounts[0].balance == 140_000)
   }
 
   // Undo and clear must agree on both sides of a transfer, whatever happened between.
@@ -627,14 +852,16 @@ import Foundation
     let offer = book.finances.bankOffers(book.plan.feed)[0]
     precondition(offer.matches.map(\.name) == ["savings", "Emergency"])
     var added = book
-    after(&added) { $0.finances.track(offer.bank, as: offer.role) }
+    after(&added) { $0.finances.track(offer.bank, as: offer.role, $0.plan.feed) }
     precondition(added.finances.accounts.last?.name == "Harbor · Savings", "Names stay distinct")
-    after(&added) { $0.finances.track(offer.bank, as: offer.role) }
+    after(&added) { $0.finances.track(offer.bank, as: offer.role, $0.plan.feed) }
     precondition(added.finances.accounts.count == 4)
     var kept = book
     after(&kept) { $0.finances.leaveOut(offer.id) }
     precondition(kept.finances.bankOffers(kept.plan.feed).isEmpty)
-    after(&book) { $0.finances.track(offer.bank, as: offer.role, linking: offer.matches[0].id) }
+    after(&book) {
+      $0.finances.track(offer.bank, as: offer.role, linking: offer.matches[0].id, $0.plan.feed)
+    }
     precondition(book.finances.accounts.count == 3 && book.finances.accounts[2].balance == 525_000)
     precondition(book.finances.bankOffers(book.plan.feed).isEmpty)
 
@@ -647,7 +874,7 @@ import Foundation
     ]
     fundBook.settleSavings(after: nil)
     let mine = fundBook.finances.accounts[0].id
-    after(&fundBook) { $0.finances.track(roth, as: .investment, linking: mine) }
+    after(&fundBook) { $0.finances.track(roth, as: .investment, linking: mine, $0.plan.feed) }
     precondition(fundBook.finances.accounts[0].value == 900_000)
     after(&fundBook) { $0.finances.accounts[0].stopBankUpdates() }
     precondition(fundBook.finances.accounts[0].value == 900_000)
@@ -661,6 +888,127 @@ import Foundation
     precondition(book.plan.schedules[0].saveToBank == nil)
     precondition(
       book.finances.contributions(to: book.finances.accounts[0], book.plan).monthly == 40_000)
+  }
+
+  // Bank accounts are linked, added or left out only when someone says so.
+  static func oneBankEach() {
+    let first = bank("b1", "Harbor · Savings", 500_000)
+    let second = bank("b2", "Harbor · Savings", 300_000)
+    // Updates were turned off and the balance typed since. Later saves leave it alone.
+    var book = linked([first], roles: ["b1": .savings])
+    book.settleSavings(after: nil)
+    after(&book) { $0.finances.accounts[0].stopBankUpdates() }
+    after(&book) { $0.finances.accounts[0].balance = 600_000 }
+    after(&book) {
+      $0.plan.feed.setPreferences(["b1": .savings])
+      precondition($0.plan.mapBank($0.plan.feed.mapping))
+      $0.plan.feed.lastSync = day(1, 9)
+    }
+    precondition(book.finances.accounts.map(\.balance) == [600_000])
+    precondition(book.finances.leftOut == ["b1"])
+    // Showing it again asks first, because it could be the account that's already here.
+    after(&book) { $0.finances.bringBack("b1") }
+    precondition(book.finances.accounts.map(\.balance) == [600_000])
+    precondition(book.finances.bankOffers(book.plan.feed).map(\.id) == ["b1"])
+    // With nothing it could be, it comes straight back.
+    after(&book) { $0.finances.leaveOut("b1") }
+    after(&book) { $0.finances.accounts = [] }
+    precondition(book.finances.accounts.isEmpty)
+    after(&book) { $0.finances.bringBack("b1") }
+    precondition(book.finances.accounts.map(\.balance) == [500_000])
+
+    // Two bank accounts can't both be the one account with a goal.
+    book = linked([first, second], roles: ["b1": .savings, "b2": .savings])
+    book.finances.accounts = [fund(.cash, 500_000)]
+    book.finances.accounts[0].target = 1_000_000
+    let goal = book.finances.accounts[0].id
+    book.settleSavings(after: nil)
+    precondition(book.finances.bankOffers(book.plan.feed).count == 2)
+    precondition(book.finances.bankOffers(book.plan.feed).allSatisfy { $0.likely?.id == goal })
+    book.finances.accounts[0].name = "Emergency fund"
+    precondition(book.finances.bankOffers(book.plan.feed).allSatisfy { $0.likely == nil })
+    after(&book) {
+      let feed = $0.plan.feed
+      precondition($0.finances.track(first, as: .savings, linking: goal, feed))
+      precondition(!$0.finances.track(second, as: .savings, linking: goal, feed))
+      precondition(!$0.finances.track(second, as: .savings, linking: UUID(), feed))
+    }
+    func held() -> Bool {
+      book.finances.accounts.map(\.balance) == [500_000]
+        && book.finances.accounts[0].bankAccount == "b1" && book.finances.accounts[0].target > 0
+        && book.finances.bankOffers(book.plan.feed).map(\.id) == ["b2"]
+    }
+    precondition(held(), "The other one still waits for an answer")
+    after(&book) { $0.plan.feed.lastSync = day(1, 9) }
+    after(&book) { $0.plan.minimumChecking = 5 }
+    precondition(held())
+    // A connection problem doesn't make the account free to take.
+    after(&book) {
+      $0.plan.feed.accounts[1].issue = "Check the connection."
+      let feed = $0.plan.feed
+      precondition(!$0.finances.track(second, as: .savings, linking: goal, feed))
+    }
+    after(&book) {
+      let feed = $0.plan.feed
+      precondition($0.finances.track(second, as: .savings, feed))
+    }
+    precondition(book.finances.accounts.map(\.balance) == [500_000, 300_000])
+  }
+
+  // A date this month or earlier, and accounts below zero.
+  static func lateGoals() {
+    var book = BudgetBook.personal(on: day(12, 18))
+    var account = Account(name: "Trip", owner: 0, kind: .cash, balance: 599_000, target: 600_000)
+    account.yearlyReturn = 850
+    func outlook() -> GoalOutlook { book.finances.goal(account, book.plan) }
+    for date in [day(12, 18).plus(-30), day(12, 25)] {
+      for balance in [599_000, 100_000, -50_000] {
+        account.balance = balance
+        account.targetDate = date
+        precondition(outlook().status == .behind && outlook().needed == 600_000 - balance)
+      }
+    }
+    // The amount it asks for is enough, and a cent less isn't, from any starting point.
+    account.target = 500_000
+    for (rate, balance) in [(850, -500_000), (-500, 10_000), (0, -1), (2_000, -20_000)] {
+      for months in [1, 12, 37] {
+        account.yearlyReturn = rate
+        account.balance = balance
+        account.targetDate = cal.date(byAdding: .month, value: months, to: day(12, 18))
+        account.contribution = nil
+        let needed = outlook().needed!
+        account.contribution = needed
+        precondition(outlook().status == .onTrack, "\(rate) \(balance) \(months)")
+        account.contribution = needed - 1
+        precondition(outlook().status == .behind, "\(rate) \(balance) \(months)")
+      }
+    }
+    // One-time payments count toward it.
+    account = Account(name: "Trip", owner: 0, kind: .cash, balance: 0, target: 120_000)
+    account.targetDate = cal.date(byAdding: .month, value: 6, to: day(12, 18))
+    book.plan.schedules = [schedule(60_000, .once, from: day(12, 20), into: account.id)]
+    precondition(outlook().needed == 10_000)
+    precondition(centsOrZero("  ") == 0 && centsOrZero("") == 0 && centsOrZero("abc") == nil)
+    precondition(centsOrZero("-250") == -25_000)
+  }
+
+  static func assumptions() {
+    var book = start()
+    book.finances.accounts = [fund(.cash, 1_000_000)]
+    book.finances.rate = 850
+    func text(_ scope: SavingsScope) -> String {
+      book.finances.assumption(book.plan, owner: nil, scope: scope)
+    }
+    precondition(!text(.investments).contains("8.5%") && !text(.everything).contains("8.5%"))
+    // Retirement deposits grow too, even before there's an investment account.
+    book.finances.profiles = [0: Profile(age: 40, stop: 60, monthly: 50_000)]
+    precondition(
+      text(.investments)
+        == "Assumes investments return 8.5% a year. This is an estimate, not a promise.")
+    precondition(text(.everything).contains("8.5%") && !text(.savings).contains("8.5%"))
+    book.finances.accounts.append(fund(.market, 1))
+    book.finances.accounts[1].yearlyReturn = 400
+    precondition(text(.everything).contains("the return you set for each investment, or 8.5%"))
   }
 
   static func goals() {

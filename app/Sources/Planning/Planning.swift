@@ -231,8 +231,12 @@ struct Finances: Codable {
   // Yearly view of the same forecast the Savings page draws, plus the home. A rate
   // answers "what if every investment returned this?" Nil uses each account's own.
   func projection(_ p: Plan? = nil, owner: Int?, rate: Int? = nil) -> [FuturePoint] {
+    projection(
+      from: outlook(p, owner: owner, scope: .investments, months: years * 12, rate: rate),
+      owner: owner)
+  }
+  func projection(from outlook: SavingsOutlook, owner: Int?) -> [FuturePoint] {
     let rows = home.schedule
-    let outlook = outlook(p, owner: owner, scope: .investments, months: years * 12, rate: rate)
     return (0...years).map { year in
       let balance = outlook.balances[year * 12]
       let worth = home.projectedValue(year)

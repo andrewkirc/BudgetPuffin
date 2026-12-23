@@ -125,7 +125,8 @@ extension FeedChecks {
     precondition(offers.count == 1 && offers[0].matches.first?.name == "Online savings")
     precondition(manual.value.plan.schedules.contains { $0.saveToBank == offers[0].id })
     manual.update {
-      $0.finances.track(offers[0].bank, as: offers[0].role, linking: offers[0].matches[0].id)
+      $0.finances.track(
+        offers[0].bank, as: offers[0].role, linking: offers[0].matches[0].id, $0.plan.feed)
     }
     precondition(manual.value.finances.accounts.count == 2)
     precondition(manual.value.finances.accounts[0].balance == 560_000)
