@@ -83,6 +83,19 @@ extension Workspace {
       test.book.plan.minimumChecking += 100
       test.book.plan.feed.lastSync = .now
       guard !test.offerUndo(to: before, from: start) else { throw StoreError.invalidData }
+      // Importing a statement adds bank entries too, and it's one change someone made.
+      (before, start) = (test.book, test.revision)
+      let row = BankTransaction(
+        id: "row", account: "file", date: test.book.plan.today, name: "Cafe", amount: -1_250,
+        pending: false)
+      test.book.plan.receiveTransactions([row], for: .card(.primary))
+      guard test.offerUndo(to: before, from: start, inOneStep: true), test.canUndo else {
+        throw StoreError.invalidData
+      }
+      test.undo()
+      guard test.book.plan.charges.count == 1, test.book.plan.feed.records.isEmpty else {
+        throw StoreError.invalidData
+      }
       // Undo also puts savings back, and never acts on the older copy as a new edit.
       let day = test.book.plan.today
       let fund = Account(name: "Fund", owner: 0, kind: .cash, balance: 10_000)

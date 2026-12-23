@@ -29,7 +29,7 @@ On **iPhone**, check today's allowance or split a dinner receipt by item. On **i
 - **Explore a sample household** opens the offline December 18, 2026 scenario. The demonstration never uses your bank connection. Choose **Return to my budget** in **Settings**, the sidebar or **More** to leave it. Only sample edits reset on quit.
 - **Import encrypted backup** opens a separate copy on a device without an existing budget.
 
-[Welcome screen](site/public/screens/iphone/welcome.png) · [SimpleFIN setup](site/public/screens/ipad/simplefin.png) · [Posted charges](site/public/screens/iphone/activity-posted.png) · [Household balances](site/public/screens/mac/household.png) · [Weekend trip ledger](site/public/screens/ipad/group-ledgers.png)
+[Welcome screen](site/public/screens/iphone/welcome.png) · [SimpleFIN setup](site/public/screens/ipad/simplefin.png) · [Posted charges](site/public/screens/iphone/activity-posted.png) · [Tabs](site/public/screens/mac/tabs.png) · [Weekend trip ledger](site/public/screens/ipad/group-ledgers.png)
 
 ## Settings and starting over
 

@@ -68,10 +68,12 @@ import SwiftUI
 
   // Offer one step back to the book as it was before an edit. A bank refresh in
   // between brings new transactions, and restoring the old copy would drop them.
+  // Nothing can come in between when the edit happened in one step.
   @discardableResult
-  func offerUndo(to before: BudgetBook, from start: Int) -> Bool {
+  func offerUndo(to before: BudgetBook, from start: Int, inOneStep: Bool = false) -> Bool {
     let safe =
-      revision != start && before.plan.feed.refreshStamp == book.plan.feed.refreshStamp
+      revision != start
+      && (inOneStep || before.plan.feed.refreshStamp == book.plan.feed.refreshStamp)
       && before.plan.isDemo == book.plan.isDemo && before.plan.today == book.plan.today
       && !erasing
     undoPoint = safe ? UndoPoint(book: before, revision: revision) : nil

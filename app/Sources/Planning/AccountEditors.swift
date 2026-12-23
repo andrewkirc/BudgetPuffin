@@ -363,7 +363,8 @@ extension GoalOutlook {
       result.append(
         monthly > 0 ? "At \(pace) a month: \(label(day))" : "With growth alone: \(label(day))")
     } else if monthly > 0 {
-      result.append("At \(pace) a month: more than 100 years")
+      result.append(
+        "At \(pace) a month: " + (stops == nil ? "more than 100 years" : "short of this goal"))
     } else {
       result.append("Add a monthly amount to see when you’ll reach it.")
     }
@@ -374,6 +375,9 @@ extension GoalOutlook {
           ? "\(amount) short for \(label(date))"
           : status == .onTrack
             ? "Your date: \(label(date))" : "Needs \(amount) a month for \(label(date))")
+    }
+    if let stops, let day = cal.date(byAdding: .month, value: stops, to: today) {
+      result.append("Saving stops in \(label(day)), at the age in Retirement")
     }
     return result
   }
