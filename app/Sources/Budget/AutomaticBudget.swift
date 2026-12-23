@@ -132,10 +132,9 @@ extension AutomaticBudget {
         day = day.plus(1)
       }
     }
-    let bills = Set(
-      plan.schedules.filter { $0.rule.amount < 0 }.compactMap {
-        CheckingName($0.rule.name).normalized
-      })
+    let bills = plan.schedules.filter { $0.rule.amount < 0 }
+    let names = Set(bills.compactMap { CheckingName($0.rule.name).normalized })
+    let merchants = Set(bills.compactMap(\.rule.merchant))
     return LookAhead(
       budget: result.budget,
       near: rows(for: plan, result, events: result.events, through: result.horizonEnd),
@@ -144,7 +143,10 @@ extension AutomaticBudget {
       settled: result.settled, settledKeys: result.status.settled, paid: result.paid,
       moved: result.moved,
       bills: Set(
-        result.entries.filter { $0.name.normalized.map(bills.contains) == true }.map(\.tx.id)))
+        result.entries.filter {
+          $0.name.normalized.map(names.contains) == true
+            || $0.name.merchant.map(merchants.contains) == true
+        }.map(\.tx.id)))
   }
 
   // What to expect for everyday spending each month after this period, in whole dollars.
@@ -241,11 +243,15 @@ extension AutomaticBudget {
     // The name people see and the merchant behind it. A bill keeps its merchant when renamed.
     var title: String?
     var merchant: String?
+    var hasPayee = false
+    // What the same payee's other planned payments cost.
+    var others = Set<Int>()
 
     init(_ row: BankTransaction) {
       self.init(row.name)
       title = cleanName(row.title)
       merchant = row.merchant
+      hasPayee = row.payee != nil
     }
 
     init(_ rule: Rule) {
@@ -392,8 +398,10 @@ extension AutomaticBudget {
     var scheduleNames = [UUID: CheckingName]()
     var occurrences = [ScheduleOccurrence]()
     var laterOccurrences = [ScheduleOccurrence]()
+    let others = otherAmounts(in: plan)
     for schedule in plan.schedules {
-      let name = CheckingName(schedule.rule)
+      var name = CheckingName(schedule.rule)
+      name.others = others[schedule.id] ?? []
       scheduleNames[schedule.id] = name
       let reach = max(horizonEnd, lookAhead ?? horizonEnd)
       var live = schedule
@@ -606,7 +614,7 @@ extension AutomaticBudget {
           let gap = abs(daysBetween(entry.day, occ.day))
           guard gap <= limit else { continue }
           let exact = entry.tx.amount == occ.amount
-          if matchesScheduleName(entry.name, occ.name) {
+          if pays(entry, occ.name, occ.amount) {
             claims.append((occ, entry, exact ? 0 : 1, gap))
           } else if !named, exact, !entry.tx.payment,
             !plan.schedules.contains(where: {
@@ -695,7 +703,7 @@ extension AutomaticBudget {
         guard entry.tx.amount.signum() == occ.amount.signum() else { continue }
         let gap = abs(daysBetween(entry.day, occ.day))
         guard gap <= maxGap else { continue }
-        let nameOK = matchesScheduleName(entry.name, occ.name)
+        let nameOK = pays(entry, occ.name, occ.amount)
         let exactAmount = entry.tx.amount == occ.amount
         guard entry.tx.payment ? nameOK : (nameOK || exactAmount) else { continue }
         let rank = (nameOK && exactAmount) ? 0 : (nameOK ? 1 : 2)
@@ -1463,11 +1471,59 @@ extension AutomaticBudget {
       && (lhs.raw.contains(rhs.raw) || rhs.raw.contains(lhs.raw))
   }
 
-  private static func matchesScheduleName(_ lhs: CheckingName, _ rhs: CheckingName) -> Bool {
-    if let merchant = lhs.merchant, !merchant.isEmpty, merchant == rhs.merchant { return true }
-    if matchesRawName(lhs, rhs) || (!rhs.raw.isEmpty && lhs.title == rhs.raw) { return true }
-    guard let a = lhs.normalized, let b = rhs.normalized else { return false }
+  private static func matchesScheduleName(_ entry: CheckingName, _ schedule: CheckingName) -> Bool {
+    if let merchant = schedule.merchant, !merchant.isEmpty {
+      if merchant == entry.merchant { return true }
+      // The bank names both, so one word in common isn't enough. "Apple" isn't "Apple Cash".
+      if entry.hasPayee {
+        return entry.title == schedule.raw
+          || (entry.normalized != nil && entry.normalized == schedule.normalized)
+      }
+    }
+    if matchesRawName(entry, schedule) { return true }
+    // A name typed here follows what people read, not the bank's text.
+    if let title = entry.title, !schedule.raw.isEmpty,
+      title == schedule.raw
+        || (min(title.count, schedule.raw.count) >= 4
+          && (title.contains(schedule.raw) || schedule.raw.contains(title)))
+    {
+      return true
+    }
+    guard let a = entry.normalized, let b = schedule.normalized else { return false }
     return a == b
+  }
+
+  // One payee can have two planned payments, such as a loan and a card at the same bank. An
+  // entry for exactly the other one's amount, or nowhere near this one, isn't this payment.
+  private static func pays(_ entry: CheckingEntry, _ name: CheckingName, _ amount: Int) -> Bool {
+    guard matchesScheduleName(entry.name, name) else { return false }
+    guard name.merchant != nil, entry.tx.amount != amount else { return true }
+    return !name.others.contains(entry.tx.amount) && isSimilar(entry.tx.amount, amount)
+  }
+
+  private static func otherAmounts(in plan: Plan) -> [UUID: Set<Int>] {
+    let payees = Dictionary(
+      grouping: plan.schedules.filter { $0.rule.active && $0.rule.merchant != nil },
+      by: \.rule.merchant
+    ).values.filter { $0.count > 1 }
+    guard !payees.isEmpty else { return [:] }
+    // Parts of one series aren't two payments.
+    let earlier = Dictionary(
+      plan.schedules.compactMap { part in part.continues.map { (part.id, $0) } },
+      uniquingKeysWith: { first, _ in first })
+    func origin(_ id: UUID) -> UUID {
+      var id = id
+      for _ in plan.schedules { id = earlier[id] ?? id }
+      return id
+    }
+    var result = [UUID: Set<Int>]()
+    for payee in payees {
+      let series = payee.map { (id: $0.id, origin: origin($0.id), amount: $0.rule.amount) }
+      for one in series {
+        result[one.id] = Set(series.filter { $0.origin != one.origin }.map(\.amount))
+      }
+    }
+    return result
   }
 
   private static func looksLikeRefund(_ name: String) -> Bool {
@@ -1537,7 +1593,7 @@ extension AutomaticBudget {
       if let maxDay, entry.day > maxDay { continue }
       let gap = abs(daysBetween(entry.day, targetDay))
       guard gap <= maxGapDays else { continue }
-      let nameOK = matchesScheduleName(entry.name, scheduleName)
+      let nameOK = pays(entry, scheduleName, signedAmount)
       let exactAmount = entry.tx.amount == signedAmount
       let closeAmountOK =
         exactAmount && !entry.isTransfer

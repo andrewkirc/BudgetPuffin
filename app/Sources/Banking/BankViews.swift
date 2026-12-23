@@ -8,8 +8,8 @@ extension Workspace {
 
   var activity: some View {
     ActivityJournal(
-      plan: $p, bank: $bank, notice: $note, connection: connection, refresh: sync,
-      add: newPurchase, delete: deletePurchase
+      plan: $p, bank: $bank, notice: $note, connection: connection, query: $activitySearch,
+      refresh: sync, add: newPurchase, delete: deletePurchase
     ) {
       // A purchase opens in the same form from every page.
       if case .charge(let charge) = $0 { openCharge(charge.id) } else { edit = $0 }
@@ -30,6 +30,7 @@ private struct ActivityJournal: View {
   @Binding var bank: BankDemo
   @Binding var notice: String
   @ObservedObject var connection: BankConnection
+  @Binding var query: String
   let refresh: () -> Void
   let add: () -> Void
   let delete: (Charge) -> Void
@@ -41,7 +42,6 @@ private struct ActivityJournal: View {
   @State private var managing = false
   @State private var confirming: Charge?
   @State private var filter: Card?
-  @State private var query = ""
 
   private var posted: Int { plan.cards.reduce(0) { $0 + plan.posted($1) } }
   private var held: Int { plan.cards.reduce(0) { $0 + plan.pending($1) } }
@@ -75,7 +75,7 @@ private struct ActivityJournal: View {
       } else {
         if plan.feed.issue == nil { bankPanel }
         BankDecided(plan: $plan)
-        CheckingActivity(plan: $plan)
+        CheckingActivity(plan: $plan) { open(.bankEntry($0)) }
       }
       if !plan.isDemo && !plan.feed.skippedEntries.isEmpty {
         DisclosureGroup("Skipped imports") {
@@ -238,12 +238,13 @@ private struct ActivityJournal: View {
         if !type.isAccessibilitySize { Spacer() }
         Button("Add purchase", systemImage: "plus") { add() }.buttonStyle(.bordered)
       }
-      if !plan.charges.isEmpty {
+      let checking = plan.checkingRows(matching: query)
+      if !plan.charges.isEmpty || !plan.feed.checkingTransactions.isEmpty || !query.isEmpty {
         HStack(spacing: 8) {
           Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle)
             .accessibilityHidden(true)
-          TextField("Search by name or amount", text: $query).textFieldStyle(.plain)
-            .autocorrectionDisabled().accessibilityLabel("Search purchases by name or amount")
+          TextField("Name, amount or date", text: $query).textFieldStyle(.plain)
+            .autocorrectionDisabled().accessibilityLabel("Search by name, amount or date")
           if !query.isEmpty {
             Button("Clear search", systemImage: "xmark.circle.fill") { query = "" }
               .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
@@ -253,14 +254,14 @@ private struct ActivityJournal: View {
           .background(Color.panel, in: RoundedRectangle(cornerRadius: 12))
         Picker("Paid with", selection: $filter) {
           Text("All purchases").tag(Card?.none)
-          ForEach(plan.usedSources) { Text(plan.cardName($0)).tag(Optional($0)) }
+          ForEach(plan.usedSources) { Text(plan.shortCardName($0)).tag(Optional($0)) }
         }.fixedSize()
       }
-      if entries.isEmpty {
+      if entries.isEmpty && checking.isEmpty {
         Text(
           plan.charges.isEmpty
             ? "Nothing here yet. Add a purchase as you make it."
-            : "No purchases match. Try another name, amount or card."
+            : "No purchases match. Try another name, amount, date or card."
         )
         .foregroundStyle(Color.subtle).padding(.vertical, 8)
       }
@@ -275,7 +276,42 @@ private struct ActivityJournal: View {
         }.background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
           .clipShape(RoundedRectangle(cornerRadius: 14))
       }
+      if !checking.isEmpty && filter == nil {
+        Text("In checking").font(.subheadline.weight(.semibold))
+          .foregroundStyle(Color.subtle).padding(.top, 8).accessibilityAddTraits(.isHeader)
+        VStack(spacing: 0) {
+          ForEach(checking.prefix(20)) { row in
+            if row.id != checking.first?.id { Divider().padding(.leading, 14) }
+            checkingRow(row)
+          }
+        }.background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
+        if checking.count > 20 {
+          Text("\(checking.count - 20) more. Type more to narrow them down.").font(.callout)
+            .foregroundStyle(Color.subtle)
+        }
+      }
     }
+  }
+
+  private func checkingRow(_ row: BankTransaction) -> some View {
+    let layout =
+      type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+    return Button {
+      open(.bankEntry(row.id))
+    } label: {
+      VStack(alignment: .leading, spacing: 4) {
+        layout {
+          Text(row.title).font(.headline)
+          if !type.isAccessibilitySize { Spacer(minLength: 0) }
+          Text(row.amount.signedUSD).font(.headline).monospacedDigit().fixedSize()
+        }
+        Text("Checking · \(row.date.brief)\(row.pending ? " · Not final yet" : "")").font(.callout)
+          .foregroundStyle(Color.subtle)
+      }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 12).padding(.horizontal, 14).contentShape(Rectangle())
+    }.buttonStyle(.plain).accessibilityHint("Opens this entry")
   }
 
   private func dayTitle(_ date: Date) -> String {
@@ -293,6 +329,11 @@ private struct ActivityJournal: View {
       ) { delete(charge) }
     } else if !plan.hasRefund(charge) {
       Button("Edit", systemImage: "pencil") { open(.charge(charge)) }
+      if charge.source != nil && plan.canSplit(charge) {
+        Button("Split with someone", systemImage: "person.2") {
+          open(.expense(ExpenseDraft(plan, splitting: charge)))
+        }
+      }
       Button(
         charge.items.isEmpty
           ? "Itemize receipt" : "Edit \(plural(charge.items.count, "receipt line"))",
@@ -310,7 +351,7 @@ private struct ActivityJournal: View {
     let status = refunded
       ? "Refunded" : charge.pending ? "Not final yet" : charge.amount < 0 ? "Credit" : nil
     let details = [
-      plan.cardName(charge.card), charge.source,
+      plan.shortCardName(charge.card), charge.source,
       charge.match == nil ? nil : "Planned",
       plan.isSolo || charge.owed == 0
         ? nil : "You \(charge.mine.usd) · Others \(charge.owed.usd)",
@@ -422,7 +463,7 @@ private struct ActivityJournal: View {
       if !compact { cardFace(card) }
       VStack(alignment: .leading, spacing: 6) {
         HStack(alignment: .firstTextBaseline) {
-          Text(plan.cardName(card)).font(.headline)
+          Text(plan.shortCardName(card)).font(.headline)
           Spacer()
           if compact {
             Text((plan.posted(card) + plan.pending(card)).usd).font(.headline).monospacedDigit()
@@ -638,15 +679,22 @@ struct ChargeForm: View {
   @State private var more: Bool
   @State private var splitting = false
   @State private var otherDate = false
+  @State private var allCards = false
+  // Opens the split form for a purchase the bank brought in.
+  private let split: (ExpenseDraft) -> Void
   @FocusState private var focus: Field?
   private enum Field { case amount, name }
 
-  init(model: Binding<Plan>, charge: Charge, notice: Binding<String>) {
+  init(
+    model: Binding<Plan>, charge: Charge, notice: Binding<String>,
+    split: @escaping (ExpenseDraft) -> Void = { _ in }
+  ) {
+    self.split = split
     _model = model
     _original = State(initialValue: model.wrappedValue.charges.first { $0.id == charge.id })
     _charge = State(initialValue: charge)
     _notice = notice
-    _amount = State(initialValue: raw(charge.amount))
+    _amount = State(initialValue: grouped(charge.amount))
     // Open the extra fields only when this purchase already uses them, or the
     // bank hasn't reported it yet.
     let waiting = model.wrappedValue.unreportedCheckingPurchases.contains { $0.id == charge.id }
@@ -708,7 +756,7 @@ struct ChargeForm: View {
           } else if charge.amount < 0 {
             LabeledContent(charge.name, value: charge.amount.usd).font(.headline)
             Text(
-              "\(model.cardName(charge.card)) · \(charge.purchaseDate.formatted(date: .abbreviated, time: .omitted))"
+              "\(model.shortCardName(charge.card)) · \(charge.purchaseDate.formatted(date: .abbreviated, time: .omitted))"
             )
             if !model.isSolo {
               Text("You \(charge.mine.usd) · Others \(charge.owed.usd)").monospacedDigit()
@@ -783,6 +831,7 @@ struct ChargeForm: View {
           .accessibilityLabel(hold && !charge.pending ? "Final amount" : "Amount")
       }.padding(.horizontal, 14).padding(.vertical, 6)
         .background(Color.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).stroke(Color.subtle.opacity(0.35)) }
         .contentShape(Rectangle()).onTapGesture { focus = .amount }
     }
     VStack(alignment: .leading, spacing: 8) {
@@ -802,17 +851,13 @@ struct ChargeForm: View {
         }
       }
     }
-    VStack(alignment: .leading, spacing: 8) {
-      Text("Paid with").font(.headline)
-      Wrap {
-        ForEach(model.paymentSources) { card in
-          Chip(title: model.cardName(card), selected: charge.card == card) { charge.card = card }
-        }
-        if !model.isDemo && !sourceLocked {
-          CardNameButton(plan: $model) { charge.card = $0 }.buttonStyle(.borderless)
-            .frame(minHeight: 44)
-        }
-      }.disabled(sourceLocked)
+    Group {
+      if sourceLocked {
+        // Nothing to choose, so one line says it.
+        LabeledContent("Paid with", value: model.shortCardName(charge.card))
+      } else {
+        paidWith
+      }
     }.onChange(of: charge.card) { _, card in
       // A split chosen for this purchase stays when only the way it was paid changes.
       charge.cardShare = model.cardSplits[card]
@@ -823,11 +868,39 @@ struct ChargeForm: View {
     }
     when
     if !model.isSolo || !charge.items.isEmpty { allocation }
+    // With nobody added yet there's no split to show, so offer to start one.
+    if model.isSolo, charge.source != nil, let saved = current, model.canSplit(saved) {
+      Button("Split with someone", systemImage: "person.2") {
+        split(ExpenseDraft(model, splitting: saved))
+      }.buttonStyle(.bordered).controlSize(.large)
+    }
     if hasMore {
       DisclosureGroup(isExpanded: $more) {
         details.padding(.top, 10)
       } label: {
         Text("More details").font(.headline).frame(minHeight: 44)
+      }
+    }
+  }
+
+  // Checking, cash and the cards used last. The rest wait behind "More".
+  private var paidWith: some View {
+    var cards = allCards ? model.cards : model.recentCards(3)
+    if charge.card.isCredit && !cards.contains(charge.card) { cards.append(charge.card) }
+    return VStack(alignment: .leading, spacing: 8) {
+      Text("Paid with").font(.headline)
+      Wrap {
+        ForEach([Card.checking, .cash] + cards) { card in
+          Chip(title: model.shortCardName(card), selected: charge.card == card) { charge.card = card }
+        }
+        if !allCards && model.cards.count > cards.count {
+          Button("More (\(model.cards.count - cards.count))", systemImage: "ellipsis") {
+            allCards = true
+          }.buttonStyle(.borderless).frame(minHeight: 44)
+        } else if !model.isDemo {
+          CardNameButton(plan: $model) { charge.card = $0 }.buttonStyle(.borderless)
+            .frame(minHeight: 44)
+        }
       }
     }
   }

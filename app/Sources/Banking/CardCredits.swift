@@ -98,11 +98,8 @@ extension BankTransaction {
 }
 
 extension BankAccount {
-  // The number a bank writes after a card's name: "Rewards (1234)" or "Rewards ...1234".
-  var digits: String? {
-    let end = name.reversed().drop { !$0.isNumber && !$0.isLetter }.prefix { $0.isNumber }
-    return end.count == 4 ? String(end.reversed()) : nil
-  }
+  // The number a bank writes after an account's name.
+  var digits: String? { AccountName.parts(name).mask }
   var bankName: String { institution ?? name.components(separatedBy: " · ").first ?? name }
 }
 

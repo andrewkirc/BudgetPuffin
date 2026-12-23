@@ -64,18 +64,19 @@ struct CardForecast {
     let today = cal.startOfDay(for: plan.today)
     let posted = plan.posted(card)
     let owed = posted - early
-    let next = cal.startOfDay(for: plan.nextPayment(for: card))
+    var next = plan.payment(for: card, monthsLater: 0, from: today)
+    if next < today { next = plan.payment(for: card, monthsLater: 1, from: today) }
     let choice = plan.cardPayoffs?[card]
     let payments = rows.filter(\.payment).sorted { $0.day > $1.day }
 
     // A payment due in the last few days can still be on its way with nothing to show for it.
-    let last = plan.payment(for: card, monthsLater: -1)
+    let last = plan.payment(for: card, monthsLater: -1, from: next)
     let recent = early > 0 || payments.contains { $0.day > last.plus(-20) }
     let since = plan.feed.knownSince(card).map { cal.startOfDay(for: $0) }
     let late =
       choice != .full && since.map { $0 <= last.plus(-Self.statementDays) } == true
       && CardCash.days(last, today) <= 5 && !recent
-    let first = late ? last : next
+    var first = late ? last : next
     let closed = first.plus(-Self.statementDays)
 
     var statement: Int?
@@ -108,6 +109,8 @@ struct CardForecast {
         if paid || statement > a.amount { repeated = a.amount }
       }
     }
+    // Without a statement to go by, one payment near the due date covers the month.
+    if statement == nil, repeated == nil { first = cal.startOfDay(for: plan.nextPayment(for: card)) }
     self.plan = plan
     self.card = card
     self.today = today
@@ -151,8 +154,8 @@ struct CardForecast {
 
 extension Plan {
   // The payment day in another month. The 29th to 31st move to the last day of a shorter one.
-  func payment(for card: Card, monthsLater: Int, from date: Date? = nil) -> Date {
-    let month = cal.dateInterval(of: .month, for: date ?? nextPayment(for: card))!.start
+  func payment(for card: Card, monthsLater: Int, from date: Date) -> Date {
+    let month = cal.dateInterval(of: .month, for: date)!.start
     let target = cal.dateInterval(of: .month, for: cal.date(byAdding: .month, value: monthsLater, to: month)!)!
     let day = min(31, max(1, paymentDay[card, default: 21]))
     return min(target.start.plus(day - 1), target.end.plus(-1))

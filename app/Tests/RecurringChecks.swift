@@ -651,7 +651,7 @@ import Foundation
       monthEndRent.kind == .bill && monthEndRent.frequency == .monthly
         && monthEndRent.date == makeDate(2027, 3, 31))
 
-    let cityElectric = item("CITY ELECTRIC")!
+    let cityElectric = item("City Electric")!
     precondition(cityElectric.amount == 10_000 && cityElectric.variable && cityElectric.included)
     precondition(item("Auto loan 1")?.amount == 25_000 && item("Auto loan 2")?.amount == 32_000)
     precondition(item("Water Utility Autopay")?.included == true)
@@ -1495,8 +1495,8 @@ import Foundation
     plan.minimumChecking = 50_000
 
     let found = plan.paymentSuggestions(from: history)
-    let payroll = found.first { $0.name == "ACME PAYROLL" }!
-    let util = found.first { $0.name == "CITY UTIL BILL" }!
+    let payroll = found.first { $0.name == "Acme Payroll" }!
+    let util = found.first { $0.name == "City Util Bill" }!
     let att = found.first { $0.name == "ATT" }!
     precondition(
       payroll.kind == .income && payroll.amount == 210_000 && payroll.frequency == .monthly
@@ -1533,7 +1533,7 @@ import Foundation
       earlyBudget.income == 220_000 && earlyBudget.bills == 20_500
         && earlyBudget.available == 0 && earlyBudget.lowestBalance <= 30_000)
     precondition(
-      !earlyPlan.flows.contains { $0.name == "ACME PAYROLL" && $0.date == makeDate(2026, 8, 1) })
+      !earlyPlan.flows.contains { $0.name == "Acme Payroll" && $0.date == makeDate(2026, 8, 1) })
 
     // Rolling into Aug 1 and Aug 2 still recognizes the Jul 30 early deposit without re-forecasting.
     for day in [makeDate(2026, 8, 1), makeDate(2026, 8, 2)] {
@@ -1541,7 +1541,7 @@ import Foundation
       let b = earlyPlan.automaticBudget!
       precondition(b.income == 220_000 && earlyPlan.overdueCash.isEmpty)
       precondition(
-        !earlyPlan.flows.contains { $0.name == "ACME PAYROLL" && $0.date == makeDate(2026, 8, 1) })
+        !earlyPlan.flows.contains { $0.name == "Acme Payroll" && $0.date == makeDate(2026, 8, 1) })
     }
 
     // Next-month repeats: on-time payroll, early posted variable bill, and pending short-name bill.
@@ -1564,7 +1564,7 @@ import Foundation
       augEarlyBudget.income == 215_000 && augEarlyBudget.bills == 21_200
         && augEarlyBudget.spending == 0 && augEarly.overdueCash.isEmpty)
     precondition(
-      !augEarly.flows.contains { $0.name == "CITY UTIL BILL" && $0.date == makeDate(2026, 8, 5) })
+      !augEarly.flows.contains { $0.name == "City Util Bill" && $0.date == makeDate(2026, 8, 5) })
     precondition(
       !augEarly.flows.contains { $0.name == "ATT" && $0.date == makeDate(2026, 8, 8) }
         && augEarly.flows.contains { $0.name == "Pending · ATT" && $0.amount == -8_200 })
@@ -1592,7 +1592,7 @@ import Foundation
     var clearedPlan = plan
     let aug6 = makeDate(2026, 8, 6)
     clearedPlan.advance(to: aug6)
-    let utilSchedule = clearedPlan.schedules.first { $0.rule.name == "CITY UTIL BILL" }!
+    let utilSchedule = clearedPlan.schedules.first { $0.rule.name == "City Util Bill" }!
     clearedPlan.clearCash(utilSchedule, date: makeDate(2026, 8, 5))
     syncChecking(
       &clearedPlan, on: aug6, balance: 400_000,
@@ -1867,7 +1867,7 @@ import Foundation
     let codedItem = savingsItems(coded).first!
     precondition(
       coded.suggestions.count == 1 && codedItem.included && !codedItem.uncertain
-        && codedItem.name.contains("SAV 4821") && codedItem.account == "s1"
+        && codedItem.name == "Web Xfer to Sav 4821" && codedItem.account == "s1"
         && codedItem.date == d(4, 15) && codedItem.history.count == 6 && codedItem.note == nil)
 
     // Without a shared description the live budget could not match next month's row by name,

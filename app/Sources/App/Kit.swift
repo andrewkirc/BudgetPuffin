@@ -54,6 +54,12 @@ struct MoneyField: View {
     self.allowsZero = allowsZero
   }
 
+  private func addCommas() {
+    guard !focused, let cents = parse(text), cents.magnitude >= 100_000 else { return }
+    let tidy = grouped(cents)
+    if tidy != text { text = tidy }
+  }
+
   private var problem: String? {
     guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
     guard let cents = parse(text) else { return "Enter an amount such as 1,250.50." }
@@ -85,6 +91,9 @@ struct MoneyField: View {
       } label: {
         Text(title)
       }
+      // An amount filled in for you gets commas. One being typed is left alone.
+      .onChange(of: text, initial: true) { addCommas() }
+      .onChange(of: focused) { addCommas() }
       #if os(iOS)
         // The whole row starts typing, since the amount itself can be small.
         .contentShape(Rectangle()).onTapGesture { focused = true }
@@ -192,6 +201,7 @@ struct PersonBadge: View {
   let name: String
   let id: Int
   var size: CGFloat = 34
+  @ScaledMetric(relativeTo: .body) private var scale = 1.0
   private static let colors = [
     Color.adaptive(0x00664F, 0x80E4BC), .adaptive(0x2F6690, 0x8FC7EE),
     .adaptive(0x8A5A12, 0xF9C574), .adaptive(0x7A3E78, 0xE3B4E1),
@@ -203,7 +213,9 @@ struct PersonBadge: View {
     return String(letters).uppercased()
   }
   var body: some View {
-    Text(initials)
+    // Grow with large text, but stay small enough to sit beside a name.
+    let size = size * min(scale, 1.6)
+    return Text(initials)
       .font(.system(size: size * (initials.count > 1 ? 0.38 : 0.46), weight: .semibold))
       .foregroundStyle(Color.paper).frame(width: size, height: size)
       .background(Self.colors[abs(id) % Self.colors.count], in: Circle())

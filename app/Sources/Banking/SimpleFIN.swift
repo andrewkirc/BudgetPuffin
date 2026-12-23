@@ -295,18 +295,38 @@ private struct AccountSet: Decodable {
     }
   }
   struct Holdings: Decodable {
-    struct Row: Decodable { let symbol, description, shares, market_value: Label? }
+    struct Row: Decodable {
+      let symbol, description, shares, market_value: Label?
+      let created: Moment?
+    }
     var rows: [BankHolding]?
     init(from decoder: Decoder) {
       guard let list = try? decoder.singleValueContainer().decode([Row].self) else { return }
       rows = list.prefix(500).compactMap { row in
-        guard let value = row.market_value?.text.flatMap(bankCents), value != 0 else { return nil }
+        guard let value = row.market_value?.text.flatMap(Self.cents), value != 0 else { return nil }
         let symbol = row.symbol?.text ?? ""
         let name = row.description?.text ?? symbol
         guard !name.isEmpty else { return nil }
         return BankHolding(
-          symbol: symbol, name: name, shares: row.shares?.text.flatMap(Double.init), value: value)
+          symbol: symbol, name: name,
+          shares: row.shares?.text.flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil },
+          value: value, listed: row.created?.date)
       }
+    }
+    // Shares times a price can have more than two decimals, unlike a balance.
+    static func cents(_ text: String) -> Int? {
+      if let exact = bankCents(text) { return exact }
+      guard text.utf8.count <= 32, let value = Double(text), abs(value) < 1e9 else { return nil }
+      return Int((value * 100).rounded())
+    }
+  }
+  struct Moment: Decodable {
+    var date: Date?
+    init(from decoder: Decoder) {
+      guard let time = try? decoder.singleValueContainer().decode(Int.self),
+        (1...7_258_118_400).contains(time)
+      else { return }
+      date = Date(timeIntervalSince1970: Double(time))
     }
   }
 
@@ -344,7 +364,8 @@ private struct AccountSet: Decodable {
         id: key, name: display, currency: account.currency, balance: balance ?? 0,
         available: account.available.flatMap(bankCents), updated: updated,
         reportedKind: account.extra?.kind, institution: bank)
-      info.holdings = account.holdings?.rows
+      // A balances-only reply sends an empty list for every account.
+      info.holdings = discovery ? nil : account.holdings?.rows
       info.issue =
         notices.first {
           ($0.conn_id == nil || $0.conn_id == account.conn_id)

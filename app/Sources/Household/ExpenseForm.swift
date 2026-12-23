@@ -30,7 +30,7 @@ struct ExpenseForm: View {
     _ledgers = ledgers
     _notice = notice
     _draft = State(initialValue: draft)
-    _amount = State(initialValue: raw(draft.amount))
+    _amount = State(initialValue: grouped(draft.amount))
     _typed = State(initialValue: draft.values.mapValues(raw))
     _rate = State(initialValue: decimalText(draft.rate, 4))
     _details = State(initialValue: draft.currency != "USD")
@@ -42,10 +42,12 @@ struct ExpenseForm: View {
     let roster = draft.roster(book)
     VStack(alignment: .leading, spacing: 0) {
       Text(draft.existing ? "Edit expense" : "Split an expense").font(.editorial(27))
+        .lineLimit(2)
         .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
         .accessibilityAddTraits(.isHeader)
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
+          recent
           bill
           paidBy(roster)
           split(roster)
@@ -76,9 +78,63 @@ struct ExpenseForm: View {
       #if os(macOS)
         .frame(width: 540, height: 740)
       #endif
-      .onAppear { if draft.amount == 0 { focus = .amount } }
+      // With purchases to pick from, the keyboard would only cover them.
+      .onAppear { if draft.amount == 0 && plan.splittable(1).isEmpty { focus = .amount } }
       .onChange(of: amount) { _, text in draft.amount = max(0, parse(text) ?? 0) }
       .onChange(of: rate) { _, text in draft.rate = exchange(text) }
+  }
+
+  // Most costs to share are already here from the bank. Offer those before a blank form.
+  @ViewBuilder private var recent: some View {
+    if !draft.existing && draft.original == nil && draft.bankEntry == nil && draft.amount == 0
+      && draft.name.isEmpty && draft.payerIsYou
+    {
+      let found = plan.splittable(5)
+      if !found.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("From your bank").font(.headline).accessibilityAddTraits(.isHeader)
+          ForEach(found) { item in
+            Divider()
+            Button {
+              if let charge = item.charge {
+                use(ExpenseDraft(plan, splitting: charge))
+              } else if let row = item.row {
+                use(ExpenseDraft(plan, splitting: row))
+              }
+            } label: {
+              let layout =
+                type.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+              layout {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(item.name).lineLimit(2)
+                  Text(item.date.brief).font(.caption).foregroundStyle(Color.subtle)
+                }
+                if !type.isAccessibilitySize { Spacer(minLength: 8) }
+                Text(item.amount.usd).fontWeight(.medium).monospacedDigit().fixedSize()
+              }.multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityElement(children: .combine)
+              .accessibilityHint("Splits this purchase")
+          }
+        }.folio()
+        Text("Or type it in").font(.callout).foregroundStyle(Color.subtle)
+      }
+    }
+  }
+
+  // Start over from something the bank has, keeping who it's being split with.
+  private func use(_ next: ExpenseDraft) {
+    var next = next
+    next.people = draft.people
+    next.added = draft.added
+    next.event = draft.event
+    draft = next
+    amount = grouped(next.amount)
+    typed = [:]
+    focus = nil
   }
 
   private var bill: some View {
@@ -89,7 +145,7 @@ struct ExpenseForm: View {
           .accessibilityHidden(true)
         TextField("Amount", text: $amount, prompt: Text("0.00"))
           .textFieldStyle(.plain).font(.editorial(44)).monospacedDigit()
-          .focused($focus, equals: .amount).minimumScaleFactor(0.6)
+          .focused($focus, equals: .amount).minimumScaleFactor(0.6).disabled(draft.fromBank)
           #if os(iOS)
             .keyboardType(.decimalPad)
           #endif
@@ -113,15 +169,23 @@ struct ExpenseForm: View {
 
   private func paidBy(_ roster: [TabPerson]) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Paid by").font(.headline)
-      FlowLayout {
-        ForEach(roster) { person in
-          Chip(title: person.name, person: person, selected: draft.payer == person.id) {
-            draft.payer = person.id
+      if draft.fromBank {
+        Label(
+          "You, from \(plan.shortCardName(draft.card)). Your bank sets the amount.",
+          systemImage: "lock"
+        ).font(.callout).foregroundStyle(Color.subtle)
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        Text("Paid by").font(.headline)
+        FlowLayout {
+          ForEach(roster) { person in
+            Chip(title: person.name, person: person, selected: draft.payer == person.id) {
+              draft.payer = person.id
+            }
           }
         }
       }
-      if draft.payerIsYou {
+      if draft.payerIsYou && !draft.fromBank {
         let row =
           type.isAccessibilitySize
           ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
@@ -132,9 +196,9 @@ struct ExpenseForm: View {
             Text("Checking").tag(Card.checking)
             Text("Cash").tag(Card.cash)
             Section("Cards") {
-              ForEach(plan.cards) { Text(plan.cardName($0)).tag($0) }
+              ForEach(plan.cards) { Text(plan.shortCardName($0)).tag($0) }
             }
-          }.labelsHidden()
+          }.labelsHidden().lineLimit(1)
         }
         .onChange(of: draft.card) { _, card in
           if !dueEdited { draft.due = ExpenseDraft.usualDue(plan, card: card, date: draft.date) }
@@ -226,7 +290,9 @@ struct ExpenseForm: View {
 
   private func addPerson(_ name: String, _ known: TabPerson?) {
     guard !name.isEmpty else { return }
-    let person = known ?? TabPerson(id: UUID(), name: name)
+    // The badge color they'll have once saved.
+    let next = (plan.members.map(\.id).max() ?? 0) + 1 + draft.added.count
+    let person = known ?? TabPerson(id: UUID(), name: name, color: next % 6)
     if known == nil { draft.added.append(person) }
     if !draft.people.contains(person.id) { toggle(person.id) }
     newName = ""
@@ -384,11 +450,16 @@ struct ExpenseForm: View {
         if problem == .name {
           Text("Add what it was for to save.").font(.callout).foregroundStyle(Color.subtle)
             .fixedSize(horizontal: false, vertical: true)
-        } else if let name = draft.duplicate(plan) {
+        } else if let twin = draft.twin(plan) {
           Label(
-            "\(name) for the same amount is already saved for this day.",
+            "\(twin.name) for the same amount is already saved on \(twin.date.brief).",
             systemImage: "exclamationmark.circle"
           ).font(.callout).foregroundStyle(Color.amber)
+            .fixedSize(horizontal: false, vertical: true)
+          if let charge = twin.charge {
+            Button("Split that one instead") { use(ExpenseDraft(plan, splitting: charge)) }
+              .buttonStyle(.bordered)
+          }
         }
       }
       HStack {

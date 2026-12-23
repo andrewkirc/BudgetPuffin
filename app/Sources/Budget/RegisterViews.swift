@@ -151,6 +151,7 @@ struct RegisterRow: View {
     case .payback: "Edit payment"
     case .paying: "See why it’s held"
     case .cards: "Card payments"
+    case .bank: "Details"
     default: entry.amount > 0 ? "Edit income" : "Edit bill"
     }
   }
@@ -164,7 +165,7 @@ struct RegisterRow: View {
       [
         (
           linked
-            ? "Already in my bank balance" : entry.amount > 0 ? "Mark received" : "Mark cleared",
+            ? "Already in my bank balance" : entry.amount > 0 ? "Mark as received" : "Mark as paid",
           .clear
         ), ("Skip this one", .skip),
       ]
@@ -210,6 +211,8 @@ struct RegisterList: View {
   let earlier: Bool
   let marked: String?
   let linked: Bool
+  // When the bank's balance is from, once it's old.
+  var stale: Date?
   @Binding var expanded: Set<String>
   let showEarlier: () -> Void
   let act: (RegisterRow.Action, LedgerEntry) -> Void
@@ -298,7 +301,12 @@ struct RegisterList: View {
         Text(register.today.brief)
       }
       if !type.isAccessibilitySize { Spacer(minLength: 0) }
-      if !compact { Text("In checking now").foregroundStyle(Color.subtle) }
+      if let stale {
+        Text(compact ? "As of \(stale.brief)" : "In checking as of \(stale.brief)")
+          .foregroundStyle(Color.subtle)
+      } else if !compact {
+        Text("In checking now").foregroundStyle(Color.subtle)
+      }
       Text(register.current.usd).fontWeight(.bold).monospacedDigit()
         .foregroundStyle(register.current < 0 ? Color.coral : Color.deep)
     }.lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 12).padding(.trailing, edge)
@@ -311,7 +319,8 @@ struct RegisterList: View {
       }
       .padding(.vertical, 6)
       .accessibilityElement(children: .combine)
-      .accessibilityLabel("Today, \(register.today.brief). In checking now, \(register.current.usd)")
+      .accessibilityLabel(
+        "Today, \(register.today.brief). In checking \(stale.map { "as of \($0.brief)" } ?? "now"), \(register.current.usd)")
   }
 
   private var opening: some View {

@@ -2,11 +2,6 @@
 import SwiftUI
 
 extension BankAccount {
-  var accountName: String {
-    guard let institution, name.hasPrefix(institution + " · ") else { return name }
-    return String(name.dropFirst(institution.count + 3))
-  }
-
   var selectable: Bool { currency == "USD" && issue == nil }
 
   // The group the account selection screen shows the account under.
@@ -16,8 +11,18 @@ extension BankAccount {
   var reviewHint: BankUse? { suggestion?.review }
   var suggestionReason: String? { suggestion?.reason }
 
+  // Products the app has no place for, whatever else the name says.
+  private static let unsupported = [
+    "debit", "prepaid", "pre paid", "atm", "gift", "check card", "checkcard",
+    "certificate", "cd", "hsa", "health", "fsa", "529",
+  ]
+  var unsupportedName: Bool {
+    let text = " " + AccountName.words(accountName).joined(separator: " ") + " "
+    return reportedKind == .unsupported || Self.unsupported.contains { text.contains(" \($0) ") }
+  }
+
   private var suggestion: (likely: BankUse?, review: BankUse?, reason: String)? {
-    guard selectable else { return nil }
+    guard selectable, !unsupportedName else { return nil }
     func normalized(_ value: String) -> String {
       value.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     }
@@ -27,10 +32,6 @@ extension BankAccount {
     let issuer = " " + normalized(institution ?? "") + " "
     func has(_ terms: [String]) -> Bool { terms.contains { text.contains(" \($0) ") } }
     func from(_ brand: String) -> Bool { issuer.contains(" \(brand) ") }
-    guard !has([
-      "debit", "prepaid", "pre paid", "atm", "gift", "check card", "checkcard",
-      "certificate", "cd", "hsa", "health", "fsa", "529",
-    ]) else { return nil }
 
     var kinds = Set<Kind>()
     if has(["saving", "savings", "money market", "hysa"]) { kinds.insert(.savings) }
@@ -38,7 +39,7 @@ extension BankAccount {
     if has(["loan", "loans", "mortgage", "heloc", "line of credit"]) { kinds.insert(.loan) }
     if has([
       "ira", "roth", "brokerage", "investment", "investments", "investing", "retirement",
-      "401k", "401 k", "403b", "403 b",
+      "401k", "401 k", "403b", "403 b", "crypto", "cryptocurrency",
     ]) { kinds.insert(.investment) }
 
     // Require both issuer and product for names that could be ordinary words.
@@ -150,7 +151,15 @@ struct SelectionIssue: Equatable {
   @Published private(set) var newAccounts: Set<String> = []
   @Published private(set) var progress: String?
   @Published var problem: String?
+  // Accounts that needed an answer. They stay together once answered, so nothing jumps.
+  @Published private(set) var asked: [String] = []
+  // The last 89 days, read once with the balances. Nil when the bank didn't send them.
+  @Published private(set) var activity: BankActivity?
+  private var clues: [String: AccountClue] = [:]
   private(set) var existing = false
+  private var unreachable = false
+  // A budget that already imports can stop using checking. A new one needs it.
+  private var importing = false
   private var started = false
   private var importedAccounts: [BankAccount] = []
   private var canRenamePrimary = false
@@ -158,7 +167,6 @@ struct SelectionIssue: Equatable {
   private let pending: PendingBankSetup?
   private var budgetID: UUID?
   private var decisions: [String: BankUse] = [:]
-  private var resetIDs = Set<String>()
   private var initialChecking: Set<String>?
   private enum Origin { case decision, saved, history, suggestion }
   private var origins: [String: Origin] = [:]
@@ -180,6 +188,7 @@ struct SelectionIssue: Equatable {
     guard !started else { return }
     started = true
     existing = plan.feed.linked
+    importing = existing && !plan.feed.mapping.isEmpty
     importedAccounts = plan.feed.accounts.filter { plan.feed.mapping[$0.id] != nil }
     canRenamePrimary =
       !updating && !existing && plan.cards == [.primary]
@@ -197,6 +206,7 @@ struct SelectionIssue: Equatable {
           draft.feed.linked = true
           draft.feed.attempts = saved.attempts
           draft.feed.accounts = pending.accounts
+          activity = pending.activity
           initialChecking = saved.initialChecking
           decisions = saved.decisions.filter {
             if case .card(let card) = $0.value { return availableCards.contains(card) }
@@ -234,7 +244,7 @@ struct SelectionIssue: Equatable {
         .init(
           id: feed.id, budget: budgetID, attempts: feed.attempts, decisions: decisions,
           initialChecking: initialChecking),
-        accounts: feed.accounts)
+        accounts: feed.accounts, activity: activity)
       resumeWarning = pendingAccess == nil ? nil : Self.unsaved
     } catch {
       resumeWarning = Self.unsaved
@@ -265,7 +275,7 @@ struct SelectionIssue: Equatable {
   var selectionIssue: SelectionIssue? {
     let accounts = draft.feed.accounts
     func names(_ rows: [BankAccount]) -> String {
-      ListFormatter.localizedString(byJoining: rows.map(\.accountName))
+      ListFormatter.localizedString(byJoining: rows.map(\.label))
     }
     let unavailable = accounts.filter { !$0.selectable && (choices[$0.id] ?? .skip) != .skip }
     if !unavailable.isEmpty {
@@ -282,8 +292,10 @@ struct SelectionIssue: Equatable {
           "\(names(sharing)) are all set to \(draft.cardName(card)). A card belongs to one account. Keep it on one, and choose a new credit card or Skip for the others.",
         accounts: sharing.map(\.id), note: "Also set to \(draft.cardName(card)).")
     }
-    if !accounts.contains(where: { $0.selectable && choices[$0.id] == .checking }) {
-      let likely = accounts.filter { $0.selectable && $0.likelyUse == .checking }
+    if !importing, !accounts.contains(where: { $0.selectable && choices[$0.id] == .checking }) {
+      let likely = accounts.filter {
+        $0.selectable && ($0.likelyUse == .checking || activity?.receivesPay($0.id) == true)
+      }
       return SelectionIssue(
         message:
           "Choose Checking for at least one USD account. Income and bills are tracked from checking.",
@@ -292,7 +304,7 @@ struct SelectionIssue: Equatable {
     let remaining = unresolved
     if !remaining.isEmpty {
       return SelectionIssue(
-        message: "Choose a type for each remaining account or use Skip remaining above.",
+        message: remaining.count == 1 ? "1 account left" : "\(remaining.count) accounts left",
         accounts: remaining.map(\.id), note: "Choose a type or Skip.")
     }
     return nil
@@ -318,6 +330,7 @@ struct SelectionIssue: Equatable {
     problem = nil
   }
 
+  // Continuing confirms the types on screen, so a later refresh can't change them.
   func acceptSuggestions() {
     guard progress == nil else { return }
     for account in suggested {
@@ -332,22 +345,6 @@ struct SelectionIssue: Equatable {
     checkpoint()
   }
 
-  func canReset(_ account: BankAccount) -> Bool {
-    account.selectable && (origins[account.id] == .decision || origins[account.id] == .saved)
-  }
-
-  func resetChoice(for account: BankAccount) {
-    guard progress == nil, canReset(account) else { return }
-    let id = account.id
-    decisions[id] = nil
-    if priorDestination(of: id) == nil { resetIDs.insert(id) }
-    choices[id] = nil
-    origins[id] = nil
-    suggestAccounts()
-    problem = nil
-    checkpoint()
-  }
-
   private func priorDestination(of id: String) -> BankDestination? {
     draft.feed.records.values.first { $0.transaction.account == id && $0.status != .ignored }?
       .destination
@@ -355,12 +352,13 @@ struct SelectionIssue: Equatable {
 
   // A matching label is a hint, never permission to merge card histories.
   private func matchingCard(_ account: BankAccount) -> Card? {
-    if let use = account.likelyUse, use != .newCard { return nil }
-    if let hint = account.reviewHint, hint != .newCard { return nil }
+    if let use = suggestion(for: account)?.use, use != .newCard { return nil }
+    // Older versions named cards with the bank's own text.
+    let names = Set(
+      [account.accountName, account.name, account.cardLabel, account.fullLabel]
+        .map { $0.lowercased() })
     let matches = availableCards.filter { card in
-      let label = draft.cardName(card).lowercased()
-      return !choices.values.contains(.card(card))
-        && (label == account.accountName.lowercased() || label == account.name.lowercased())
+      !choices.values.contains(.card(card)) && names.contains(draft.cardName(card).lowercased())
     }
     return matches.count == 1 ? matches.first : nil
   }
@@ -368,24 +366,64 @@ struct SelectionIssue: Equatable {
   func hint(for account: BankAccount) -> BankUse? {
     guard account.selectable, choices[account.id] == nil else { return nil }
     if let match = matchingCard(account) { return .card(match) }
-    return account.reviewHint ?? account.likelyUse
+    return suggestion(for: account)?.use
   }
 
-  func choiceNote(for account: BankAccount) -> String? {
+  // A clear name comes first, then clear activity. One weak clue is only a hint.
+  private func suggestion(for account: BankAccount) -> AccountClue? {
+    guard account.selectable else { return nil }
+    let reason = account.suggestionReason ?? ""
+    if let use = account.likelyUse { return .init(use: use, reason: reason, certain: true) }
+    let clue = clues[account.id]
+    guard let hint = account.reviewHint else {
+      guard let clue, account.unsupportedName else { return clue }
+      return .init(use: clue.use, reason: clue.reason, certain: false)
+    }
+    if let clue, clue.use == hint || clue.certain {
+      // Two clues that agree are enough to choose. Two that disagree aren't.
+      return .init(use: clue.use, reason: clue.reason, certain: clue.use == hint)
+    }
+    return .init(use: hint, reason: reason, certain: false)
+  }
+
+  func reason(for account: BankAccount) -> String? {
     switch origins[account.id] {
-    case .decision: return "Your choice"
-    case .saved: return "Saved choice"
-    case .history: return "Based on previous imports"
-    case .suggestion: return account.suggestionReason
+    case .decision, .saved: return nil
+    case .history: return "Based on earlier imports."
+    case .suggestion: return suggestion(for: account)?.reason
     case nil:
-      if matchingCard(account) != nil { return "Matches a budget card by name. Check before linking." }
-      if account.likelyUse == .checking { return "Include this account in combined checking?" }
-      return account.suggestionReason
+      if matchingCard(account) != nil { return "It has the same name as a card in your budget." }
+      if account.likelyUse == .checking { return "Include this in your checking balance?" }
+      return suggestion(for: account)?.reason
+    }
+  }
+
+  // No money and nothing in or out lately. These fold away, with a type already set.
+  func isQuiet(_ account: BankAccount) -> Bool {
+    guard account.selectable, account.balance == 0, choices[account.id] != nil,
+      !asked.contains(account.id), !newAccounts.contains(account.id)
+    else { return false }
+    if let activity { return activity.rows(for: account.id).isEmpty }
+    let records = draft.feed.records.values
+    return !records.isEmpty && !records.contains { $0.transaction.account == account.id }
+  }
+
+  // Pay that lands outside checking would be missing from the plan. Someone who sends part
+  // of their pay to savings already has the rest in checking.
+  var missedPay: BankAccount? {
+    guard let activity else { return nil }
+    let missed = draft.feed.accounts.filter {
+      $0.selectable && choices[$0.id] != .checking && activity.receivesPay($0.id)
+    }
+    let covered = choices.contains { $0.value == .checking && activity.receivesPay($0.key) }
+    return missed.first {
+      !covered || (choices[$0.id] == .skip && origins[$0.id] == .decision)
     }
   }
 
   private func suggestAccounts() {
     let feed = draft.feed
+    clues = activity?.clues(for: feed.accounts) ?? [:]
     // Recompute tentative suggestions when a bank changes its metadata.
     choices = [:]
     origins = [:]
@@ -398,7 +436,6 @@ struct SelectionIssue: Equatable {
         origins[id] = .decision
         continue
       }
-      guard !resetIDs.contains(id) else { continue }
       if let destination = feed.mapping[id] {
         choices[id] = BankUse(destination)
       } else if loans.contains(id) {
@@ -422,14 +459,22 @@ struct SelectionIssue: Equatable {
     // Never expand an established checking pool without an explicit choice.
     if initialChecking == nil && !feed.accounts.isEmpty {
       initialChecking = choices.values.contains(.checking)
-        ? [] : Set(feed.accounts.filter { $0.likelyUse == .checking }.map(\.id))
+        ? []
+        : Set(
+          feed.accounts.filter {
+            suggestion(for: $0).map { $0.certain && $0.use == .checking } == true
+          }.map(\.id))
     }
     for account in feed.accounts where account.selectable && choices[account.id] == nil {
-      guard matchingCard(account) == nil, let use = account.likelyUse,
-        use != .checking || initialChecking?.contains(account.id) == true else { continue }
-      choices[account.id] = use
+      guard matchingCard(account) == nil, let found = suggestion(for: account), found.certain,
+        found.use != .checking || initialChecking?.contains(account.id) == true
+      else { continue }
+      choices[account.id] = found.use
       origins[account.id] = .suggestion
     }
+    let present = Set(feed.accounts.map(\.id))
+    asked = asked.filter(present.contains)
+    asked += unresolved.map(\.id).filter { !asked.contains($0) }
   }
 
   // Pasted and typed tokens share this path. Every refusal shows a problem, so a
@@ -453,40 +498,13 @@ struct SelectionIssue: Equatable {
     await discover(token: token, now: now)
   }
 
-  // Accounts a bank-wide choice may change. A saved mapping or earlier imports
-  // fix an account's destination, so those change only one at a time.
-  func bulkAccounts(at bank: String) -> [BankAccount] {
-    draft.feed.accounts.filter {
-      $0.bank == bank && $0.selectable && draft.feed.mapping[$0.id] == nil
-        && priorDestination(of: $0.id) == nil
-        && (origins[$0.id] == nil || origins[$0.id] == .suggestion)
-    }
-  }
-
-  // Card and savings shortcuts leave suggested checking, loan and investment roles alone.
-  func bulkChanges(_ use: BankUse, at bank: String) -> [BankAccount] {
-    guard [.skip, .savings, .newCard].contains(use) else { return [] }
-    return bulkAccounts(at: bank).filter { account in
-      let current = choices[account.id]
-      if let current, use != .skip && [.checking, .investment, .loan].contains(current) { return false }
-      return current != use
-    }
-  }
-
-  func chooseAll(_ use: BankUse, at bank: String) {
-    guard progress == nil else { return }
-    for account in bulkChanges(use, at: bank) {
-      decide(use, for: account)
-    }
-    checkpoint()
-  }
-
   // A successful claim consumes the setup token even if discovery later fails.
   // Keep the returned credential available for retry and same-device resume.
   func discover(token: String? = nil, now: Date = .now) async {
     guard !draft.isDemo, !restoreFailed, progress == nil, draft.feed.linked == (token == nil) else { return }
     progress = "Finding accounts…"
     problem = nil
+    unreachable = false
     defer { progress = nil }
     do {
       if let token {
@@ -508,12 +526,48 @@ struct SelectionIssue: Equatable {
       let previous = Set(draft.feed.accounts.map(\.id))
       draft.receiveBank(batch, window: nil, now: now)
       newAccounts = previous.isEmpty ? [] : Set(batch.accounts.map(\.id)).subtracting(previous)
+      try await readActivityForTypes(now: now)
       suggestAccounts()
       checkpoint()
     } catch {
       await report(error)
     }
   }
+
+  // Names alone still make a usable list, so a failed read isn't a failed connection. The
+  // review tries again.
+  private func readActivityForTypes(now: Date) async throws {
+    progress = "Reading recent activity…"
+    activity = nil
+    do {
+      let found = try await readActivity(now: now)
+      for index in draft.feed.accounts.indices {
+        if let list = found.holdings(of: draft.feed.accounts[index].id) {
+          draft.feed.accounts[index].holdings = list
+        }
+      }
+    } catch let failure as BankFailure where failure == .revoked || failure == .missing {
+      throw failure
+    } catch {
+      if Task.isCancelled { throw error }
+    }
+  }
+
+  // Bridge warns on requests over 45 days. Overlap by one second in case an endpoint
+  // excludes its boundary.
+  private func readActivity(now: Date) async throws -> BankActivity {
+    if let activity, activity.isCurrent(now) { return activity }
+    let middle = now.addingTimeInterval(-44.5 * 86400)
+    let earlier = try await fetch(
+      window: DateInterval(
+        start: now.addingTimeInterval(Self.reach), end: middle.addingTimeInterval(1)), now: now)
+    let recent = try await fetch(window: DateInterval(start: middle, end: now), now: now)
+    let found = BankActivity(earlier: earlier, recent: recent, read: now)
+    activity = found
+    checkpoint()
+    return found
+  }
+  private static let reach: TimeInterval = -89 * 86400
 
   private func fetch(window: DateInterval?, now: Date) async throws -> BankBatch {
     guard !draft.feed.needsToken else { throw BankFailure.revoked }
@@ -539,6 +593,7 @@ struct SelectionIssue: Equatable {
   private func report(_ error: Error) async {
     guard !Task.isCancelled else { return }
     let failure = error as? BankFailure ?? .network
+    if case .setup = failure {} else { unreachable = true }
     if failure == .revoked || failure == .missing {
       if !existing {
         do { try await discardCredential() } catch {
@@ -547,7 +602,8 @@ struct SelectionIssue: Equatable {
         }
         pendingAccess = nil
         decisions = [:]
-        resetIDs = []
+        asked = []
+        activity = nil
         initialChecking = nil
         origins = [:]
         resumeWarning = nil
@@ -577,13 +633,18 @@ struct SelectionIssue: Equatable {
     var placeholder: Card? =
       canRenamePrimary && !choices.values.contains(.card(.primary))
       ? .primary : nil
+    let new = plan.feed.accounts.filter { choices[$0.id] == .newCard }
+    let labels = Dictionary(grouping: new) { $0.cardLabel.lowercased() }
     for account in plan.feed.accounts {
       switch choices[account.id] {
       case .checking: mapping[account.id] = .checking
       case .card(let card): mapping[account.id] = .card(card)
       case .newCard:
-        let base = account.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let label = String((base.isEmpty ? "Card" : base).prefix(56))
+        // Two cards with one name also get their bank's name.
+        let short = account.cardLabel
+        let alone = labels[short.lowercased()]?.count == 1
+        let label =
+          alone && plan.canNameCard(short, replacing: placeholder) ? short : account.fullLabel
         var name = label
         for number in 2...(Plan.cardLimit + 2) {
           if plan.canNameCard(name, replacing: placeholder) { break }
@@ -600,8 +661,8 @@ struct SelectionIssue: Equatable {
     return mapping
   }
 
-  private func mappedPlan() throws -> Plan {
-    var plan = draft
+  private func mappedPlan(from base: Plan) throws -> Plan {
+    var plan = base
     let mapping = try allocateCards(in: &plan)
     guard plan.mapBank(mapping) else {
       throw BankFailure.setup(
@@ -610,22 +671,61 @@ struct SelectionIssue: Equatable {
     return plan
   }
 
+  // Remember non-importing roles on the candidate, including temporarily absent accounts.
+  private func rememberRoles(in plan: inout Plan) {
+    let present = Set(draft.feed.accounts.map(\.id))
+    let loans = Set(choices.compactMap { $0.value == .loan ? $0.key : nil })
+    plan.feed.setLoans(loans.union(draft.feed.loans.subtracting(present)))
+    var preferences = draft.feed.preferences.filter { !present.contains($0.key) }
+    for (id, use) in choices {
+      switch use {
+      case .skip: preferences[id] = .skip
+      case .savings: preferences[id] = .savings
+      case .investment: preferences[id] = .investment
+      default: break
+      }
+    }
+    plan.feed.setPreferences(preferences)
+  }
+
+  // A budget that already has its bank can save its types while the bank can't be reached.
+  // The next refresh brings the activity.
+  var canSaveTypes: Bool {
+    existing && unreachable && !draft.feed.needsToken && selectionProblem == nil
+  }
+  func saveTypes(onReady: (Plan) -> Void) async {
+    guard canSaveTypes, progress == nil else { return }
+    do {
+      var base = draft
+      // Balances from a preview wait for the refresh that also reads their activity.
+      let saved = Dictionary(uniqueKeysWithValues: importedAccounts.map { ($0.id, $0) })
+      base.feed.accounts = base.feed.accounts.map { saved[$0.id] ?? $0 }
+      var plan = try mappedPlan(from: base)
+      rememberRoles(in: &plan)
+      onReady(plan)
+    } catch {
+      await report(error)
+    }
+  }
+
   func review(
     now: Date = .now, onReady: (Plan, [BankTransaction], Set<String>) -> Void
   ) async {
     guard !draft.isDemo, draft.feed.linked, progress == nil, selectionProblem == nil else { return }
     progress = "Looking for income and bills…"
     problem = nil
+    unreachable = false
     defer { progress = nil }
     do {
-      var plan = try mappedPlan()
-      // Bridge warns on requests over 45 days. Overlap by one second in case
-      // an endpoint excludes its boundary. Prefer recent rows on duplicate IDs.
-      let startOfHistory = now.addingTimeInterval(-89 * 86400)
-      let middle = now.addingTimeInterval(-44.5 * 86400)
-      let earlier = try await fetch(
-        window: DateInterval(start: startOfHistory, end: middle.addingTimeInterval(1)), now: now)
-      let batch = try await fetch(window: DateInterval(start: middle, end: now), now: now)
+      var plan = try mappedPlan(from: draft)
+      let activity = try await readActivity(now: now)
+      let batch = activity.recent
+      let read = activity.read
+      // Don't keep a reply that can't be used, so the next try asks the bank again.
+      func refuse(_ reason: String) -> BankFailure {
+        self.activity = nil
+        return .setup(reason)
+      }
       plan.feed.attempts = draft.feed.attempts
       // Investment and retirement accounts follow the same transfers-only path as
       // savings. A contribution from checking is money set aside, and a withdrawal
@@ -634,26 +734,23 @@ struct SelectionIssue: Equatable {
         choices.compactMap { [.savings, .investment].contains($0.value) ? $0.key : nil })
       let loans = Set(choices.compactMap { $0.value == .loan ? $0.key : nil })
       let selected = transfers.union(loans).union(plan.feed.mapping.keys)
-      for response in [earlier, batch] {
+      for response in [activity.earlier, batch] {
         if let issue = response.accounts.first(where: { selected.contains($0.id) && !$0.selectable }
         )?.issue {
-          throw BankFailure.setup(issue)
+          throw refuse(issue)
         }
         guard selected.isSubset(of: response.accounts.filter(\.selectable).map(\.id)) else {
-          throw BankFailure.setup(
+          throw refuse(
             "A selected account is unavailable. Refresh your accounts or check access in SimpleFIN."
           )
         }
       }
-      var seen = Set<String>()
-      let rows = (batch.transactions + earlier.transactions).filter {
-        selected.contains($0.account) && seen.insert($0.id).inserted
-      }
+      let rows = activity.rows.filter { selected.contains($0.account) }
 
       // Only the current budget period counts as a live sync. Feeding even an
       // empty 89-day window to receiveBank would advance old account cursors.
-      let start = max(plan.periodStart, startOfHistory)
-      let end = min(plan.end.plus(1), now)
+      let start = max(plan.periodStart, read.addingTimeInterval(Self.reach))
+      let end = min(plan.end.plus(1), read)
       guard start <= end else { throw BankFailure.response }
       var live = batch
       live.transactions = rows.filter {
@@ -665,23 +762,12 @@ struct SelectionIssue: Equatable {
       plan.feed.accounts = importedAccounts.filter { plan.feed.mapping[$0.id] != nil }
       // How each card was paid lately, and what was on its last statement.
       plan.feed.keepEarlier(
-        rows, since: startOfHistory, period: plan.periodStart, today: plan.today)
-      plan.receiveBank(live, window: DateInterval(start: start, end: end), now: now)
-      // Remember non-importing roles on the candidate, including temporarily absent accounts.
-      let present = Set(draft.feed.accounts.map(\.id))
-      plan.feed.setLoans(loans.union(draft.feed.loans.subtracting(present)))
-      var preferences = draft.feed.preferences.filter { !present.contains($0.key) }
-      for (id, use) in choices {
-        switch use {
-        case .skip: preferences[id] = .skip
-        case .savings: preferences[id] = .savings
-        case .investment: preferences[id] = .investment
-        default: break
-        }
-      }
-      plan.feed.setPreferences(preferences)
+        rows, since: read.addingTimeInterval(Self.reach), period: plan.periodStart, today: plan.today)
+      plan.receiveBank(live, window: DateInterval(start: start, end: end), now: read)
+      rememberRoles(in: &plan)
+      plan.feed.noteLoanPayments(rows)
       guard selected.isSubset(of: plan.feed.accounts.filter(\.selectable).map(\.id)) else {
-        throw BankFailure.setup(
+        throw refuse(
           "A selected account is unavailable. Refresh your accounts or check access in SimpleFIN.")
       }
       if let pendingAccess {

@@ -229,11 +229,14 @@ import Foundation
     precondition(far.charges.isEmpty && far.feed.reviewCount == 1 && far.bookings.count == 1)
     let question = far.question(for: far.feed.reviews[0])
     precondition(question.main.reserve != nil && !question.safe)
+    // The menu names the plan. The button stays short enough for one line on a phone.
+    precondition(question.main.title.contains("Fern") && question.main.button.count <= 22)
     // The same amount at another shop is not proof.
     var other = planned(12_000)
     refresh(&other, [row("g", "rew", day(12, 15), "Harbor Outfitters", -12_000)])
     precondition(other.feed.reviewCount == 1 && other.bookings.count == 1)
     precondition(other.question(for: other.feed.reviews[0]).main.reserve == nil)
+    precondition(other.question(for: other.feed.reviews[0]).main.button.count <= 22)
   }
 
   static func checkRefunds() {
@@ -341,7 +344,7 @@ import Foundation
     // A card that still has the bank's long name is shortened inside the sentence.
     var long = plan
     long.saveCard(rewards, name: "Birch Bank · Rewards (2222)")
-    precondition(held(long)[0].name == "On its way to Rewards ·2222")
+    precondition(held(long)[0].name == "On its way to Birch Bank Rewards ·2222")
     precondition(total(plan) == before && plan.currentChecking == 500_000)
     let row = Register(plan).ahead.first { $0.name.hasPrefix("On its way") }!
     precondition(row.source == .paying(plan.payments[0].id) && row.counts)
@@ -768,6 +771,7 @@ import Foundation
             "chk": balance("chk", opening), "rew": balance("rew", -owed["rew"]!),
             "trv": balance("trv", -owed["trv"]!),
           ], since: today == first ? day(12, 1).plus(-60) : recent)
+        precondition(plan.feed.reviews.allSatisfy { plan.question(for: $0).main.button.count <= 22 })
         plan.acceptSafeReviews()
         if chance(10) {
           plan = try! JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))

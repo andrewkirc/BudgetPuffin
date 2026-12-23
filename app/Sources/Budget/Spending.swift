@@ -33,8 +33,8 @@ extension Workspace {
         Text("Repeat a recent purchase?").font(.editorial(23))
         Text(
           p.isSolo
-            ? "Based on your recent purchases. A single purchase repeats monthly."
-            : "Based on your most recent share and purchase dates. A single purchase repeats monthly."
+            ? "Bought from the same place for about the same amount, a month or a year apart."
+            : "Bought from the same place for about the same amount, a month or a year apart. Your share is shown."
         ).foregroundStyle(Color.subtle)
         ForEach(suggestions) { r in
           HStack {
@@ -73,8 +73,14 @@ extension Workspace {
             } label: {
               VStack(alignment: .leading, spacing: 6) {
                 line(rule.name, (rows.count * rule.amount).usd, true)
+                // With none left this period, say when the next one is instead of "0 ×".
                 Text(
-                  "\(rule.frequency.rawValue) · \(rows.count) × \(rule.amount.usd)\(rows.first.map { " · Next " + $0.date.brief } ?? "")"
+                  rows.first.map {
+                    "\(rule.frequency.rawValue) · \(rows.count) × \(rule.amount.usd) · Next \($0.date.brief)"
+                  }
+                    ?? "\(rule.frequency.rawValue) · \(rule.amount.usd) · "
+                    + (rule.dates(through: p.limit).first { $0 >= p.today }
+                      .map { "Next \($0.brief), after this period" } ?? "No dates left")
                 )
                 .font(.callout).foregroundStyle(Color.subtle)
               }.contentShape(Rectangle())

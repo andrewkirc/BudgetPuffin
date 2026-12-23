@@ -9,6 +9,9 @@ struct Input: View {
   @Binding var n: Int
   var places = 2
   var range = 0...999_999_999
+  // Shows "Not set" when there's no answer yet, and lets someone take theirs back.
+  private var blank = false
+  private var clear: (() -> Void)?
   @State private var draft: String?
   @State private var selection: TextSelection?
   @State private var rejected = false
@@ -22,6 +25,17 @@ struct Input: View {
     self.places = places
     self.range = range
   }
+  init(
+    _ title: String, optional: Binding<Int?>, _ places: Int = 2,
+    _ range: ClosedRange<Int> = 0...999_999_999
+  ) {
+    self.init(
+      title,
+      Binding(get: { optional.wrappedValue ?? 0 }, set: { optional.wrappedValue = $0 }),
+      places, range)
+    blank = optional.wrappedValue == nil
+    clear = { optional.wrappedValue = nil }
+  }
   var body: some View {
     HStack {
       if !title.isEmpty {
@@ -32,8 +46,14 @@ struct Input: View {
         TextField(
           title,
           text: Binding(
-            get: { draft ?? decimalText(n, places) },
+            get: { draft ?? (blank ? "" : decimalText(n, places)) },
             set: { s in
+              if let clear, s.trimmingCharacters(in: .whitespaces).isEmpty {
+                clear()
+                draft = ""
+                rejected = false
+                return
+              }
               let comma = Locale.current.decimalSeparator == "," && !s.contains(".")
               let clean = s.replacingOccurrences(of: ",", with: comma ? "." : "")
                 .replacingOccurrences(of: "$", with: "")
@@ -61,7 +81,7 @@ struct Input: View {
               rejected = false
               n = max(range.lowerBound, converted)
               draft = clean
-            }), selection: $selection
+            }), selection: $selection, prompt: clear == nil ? nil : Text("Not set")
         ).focused($focused).multilineTextAlignment(.trailing).monospacedDigit()
           .textFieldStyle(.paper)
           #if os(iOS)
@@ -72,7 +92,7 @@ struct Input: View {
           #endif
           .frame(width: places == 0 && range.upperBound < 10000 ? 74 : (places > 2 ? 145 : 120))
           .onChange(of: focused) { _, v in
-            if v {
+            if v && !blank {
               let text = decimalText(n, places)
               selection = TextSelection(range: text.startIndex..<text.endIndex)
             } else {
@@ -133,35 +153,69 @@ struct EditFooter: View {
 
 struct DebtEditor: View {
   @Binding var f: Finances
-  let people: [Member]
-  @State var d: Debt
+  let plan: Plan
+  @State private var d: Debt
+  private let opened: Debt
+
+  init(f: Binding<Finances>, plan: Plan, d: Debt) {
+    _f = f
+    self.plan = plan
+    _d = State(initialValue: d)
+    opened = d
+  }
+
+  private var people: [Member] { plan.members }
+  private var fromBank: Bool { d.card == nil && plan.feed.supplies(d) }
+  // Leaving a card out only makes sense when someone added it here.
+  private var added: Bool {
+    !f.modelCards && d.card.map { f.carriedCards?.contains($0) == true } == true
+  }
+
+  private func save() {
+    if let card = d.card {
+      f.cardPlans[card] = d
+    } else if let i = f.debts.firstIndex(where: { $0.id == d.id }) {
+      var next = d
+      // The bank can send a newer balance while this is open.
+      if d.bankAccount == opened.bankAccount {
+        if d.amount == opened.amount { next.amount = f.debts[i].amount }
+        next.bankAccount = f.debts[i].bankAccount
+        next.bankUpdated = f.debts[i].bankUpdated
+      }
+      f.debts[i] = next
+    } else {
+      f.debts.append(d)
+    }
+  }
 
   var body: some View {
     let exists = d.card == nil && f.debts.contains { $0.id == d.id }
     let footer = EditFooter(
-      exists: exists, valid: !d.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      remove: { f.debts.removeAll { $0.id == d.id } },
-      save: {
+      exists: exists || added,
+      valid: !d.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      remove: {
         if let card = d.card {
-          f.cardPlans[card] = d
-        } else if let i = f.debts.firstIndex(where: { $0.id == d.id }) {
-          f.debts[i] = d
+          f.carriedCards?.remove(card)
         } else {
-          f.debts.append(d)
+          f.debts.removeAll { $0.id == d.id }
         }
       },
-      question: "Delete \(d.name)?",
-      explanation:
-        "This removes \(d.amount.usd) from what you owe here. Your real loan doesn’t change.")
+      save: save, action: added ? "Leave out" : "Delete",
+      question: added ? "Leave out \(d.name)?" : "Delete \(d.name)?",
+      explanation: added
+        ? "Do this when you pay it in full each month. It still counts toward net worth."
+        : "This removes \(d.amount.usd) from what you owe here. Your real loan doesn’t change.")
     WealthSheet(title: d.card != nil ? d.name : (exists ? "Edit debt" : "Add debt"), footer: footer)
     {
       if d.card != nil {
         Text("Activity shows \(d.amount.usd) posted. Enter your APR and monthly payment.")
       } else {
-        Text(
-          "Use a loan or a separate revolving account. Activity and the mortgage already count toward net worth."
-        )
-        .foregroundStyle(Color.subtle)
+        if !exists {
+          Text(
+            "Use a loan or a separate revolving account. Activity and the mortgage already count toward net worth."
+          )
+          .foregroundStyle(Color.subtle)
+        }
         TextField("Account name", text: $d.name)
         if people.count > 1 {
           LabeledContent("Owner") {
@@ -169,27 +223,112 @@ struct DebtEditor: View {
               .labelsHidden().pickerStyle(.menu)
           }
         }
-        Input("Outstanding ($)", $d.amount)
+        if fromBank {
+          LabeledContent("You owe", value: d.amount.usd).monospacedDigit().font(.headline)
+          if let note = bankNote(d, plan.feed, from: plan.feed.origin(of: d.bankAccount)) {
+            small(note)
+          }
+          Button("Stop updating from the bank") { d.stopBankUpdates() }.buttonStyle(.borderless)
+        } else {
+          Input("Outstanding ($)", $d.amount)
+          if let note = bankNote(d, plan.feed) { small(note) }
+        }
       }
-      Input("APR (%)", $d.apr, 2, 0...10000)
-      Input("Monthly payment ($)", $d.payment)
+      Input("Interest rate, APR (%)", optional: $d.rate, 2, 0...10000)
+      if d.rate == nil { small("It’s on your statement. Banks don’t send it.") }
+      payment
       Input("Extra each month ($)", $d.extra)
-      Input("Credit limit ($) · optional", $d.limit)
+      if !fromBank { Input("Credit limit ($) · optional", $d.limit) }
       Divider()
-      if let result = d.payoff(d.payment + d.extra) {
-        Text("\(plural(result.months, "month")) · \(result.interest.usd) in interest").font(
-          .headline)
-        if d.extra > 0, let base = d.payoff(d.payment) {
+      DebtOutlook(debt: d)
+      if fromBank && exists && f.home.loan.amount == 0 {
+        Button("This is my home’s mortgage") {
+          save()
+          f.makeHomeLoan(d.id)
+          dismiss()
+        }.buttonStyle(.borderless)
+      }
+    }
+  }
+
+  // A bill that pays the loan keeps the payment right by itself.
+  @ViewBuilder private var payment: some View {
+    let bills = d.card == nil ? plan.loanBills : []
+    let bill = bills.first { $0.id == d.bill }
+    if !bills.isEmpty {
+      LabeledContent("Paid by") {
+        Picker(
+          "Paid by",
+          selection: Binding(
+            get: { bill?.id },
+            set: { id in
+              d.bill = id
+              if let next = bills.first(where: { $0.id == id }) {
+                d.payment = -next.rule.monthlyAmount
+              }
+            })
+        ) {
+          Text("An amount I enter").tag(nil as UUID?)
+          ForEach(bills) {
+            Text("\($0.rule.name) · \((-$0.rule.monthlyAmount).usd)").tag(Optional($0.id))
+          }
+        }.labelsHidden().pickerStyle(.menu)
+      }
+    }
+    if bill != nil {
+      LabeledContent("Monthly payment", value: d.payment.usd).monospacedDigit()
+    } else {
+      Input("Monthly payment ($)", optional: $d.payment.zeroIsUnset)
+    }
+  }
+
+  private func small(_ text: String) -> some View {
+    Text(text).font(.callout).foregroundStyle(Color.subtle)
+      .fixedSize(horizontal: false, vertical: true)
+  }
+
+  @Environment(\.dismiss) private var dismiss
+}
+
+extension Binding where Value == Int {
+  // For amounts where zero only means nobody has entered one.
+  var zeroIsUnset: Binding<Int?> {
+    Binding<Int?>(
+      get: { wrappedValue == 0 ? nil : wrappedValue }, set: { wrappedValue = $0 ?? 0 })
+  }
+}
+
+// When a debt will be gone, or the one thing needed to work that out.
+struct DebtOutlook: View {
+  let debt: Debt
+  var body: some View {
+    switch debt.outlook {
+    case .paidOff:
+      Label("Paid off", systemImage: "checkmark.circle.fill").font(.headline)
+        .foregroundStyle(Color.inkAccent)
+    case .needsRate:
+      ask(
+        debt.payment + debt.extra == 0
+          ? "Add the interest rate and monthly payment to see when this is paid off."
+          : "Add the interest rate to see when this is paid off.")
+    case .needsPayment: ask("Add the monthly payment to see when this is paid off.")
+    case .never:
+      Text("Increase the payment to clear this balance within 100 years.").foregroundStyle(
+        Color.coral)
+    case .done(let months, let interest):
+      VStack(alignment: .leading, spacing: 6) {
+        Text("Paid off in \(plural(months, "month")) · \(interest.usd) interest").font(.headline)
+        if debt.extra > 0, let base = debt.payoff(debt.payment) {
           Text(
-            "Saves \(plural(base.months - result.months, "month")) and \((base.interest - result.interest).usd) in interest."
+            "Extra payments save \(plural(base.months - months, "month")) and \((base.interest - interest).usd) in interest."
           )
           .foregroundStyle(Color.inkAccent)
         }
-      } else {
-        Text("Increase the payment to clear this balance within 100 years.").foregroundStyle(
-          Color.coral)
-      }
+      }.fixedSize(horizontal: false, vertical: true)
     }
+  }
+  private func ask(_ text: String) -> some View {
+    Text(text).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
   }
 }
 
@@ -227,6 +366,9 @@ extension Workspace {
     let s = statement
     let debts = finances.payoffDebts(p, owner: owner)
     let mine = owner == nil || owner == 0
+    let shown = Set(debts.compactMap(\.card))
+    let paid = mine ? p.cards.filter { p.posted($0) > 0 && !shown.contains($0) } : []
+    bankOffers(.debts)
     if debts.isEmpty {
       if !p.isSolo { scope() }
       PuffinEmptyState(
@@ -234,26 +376,59 @@ extension Workspace {
         message:
           "Add a loan or card balance to see when it will be paid off and what a little extra each month saves."
       ) {
-        VStack(spacing: 10) {
-          Button("Add debt") { newDebt() }.buttonStyle(.primary)
-          if mine && s.cards > 0 {
-            Button("Use my card balances · \(s.cards.usd)") { finances.modelCards = true }
-          }
-        }
+        Button("Add debt") { newDebt() }.buttonStyle(.primary)
       }
+      if !paid.isEmpty { paidCards(paid).folio() }
     } else {
-      debtPlan(debts, cards: mine ? s.cards : 0)
+      debtPlan(debts, cards: mine ? s.cards : 0, paid: paid)
+    }
+    let hidden = finances.hiddenLoans(p.feed)
+    if !hidden.isEmpty {
+      hiddenRows(hidden)
     }
     related([.mortgage, .worth])
   }
 
   private func newDebt() {
-    edit = .loan(Debt(name: "", owner: owner ?? 0, amount: 0, apr: 0, payment: 0))
+    edit = .loan(
+      Debt(name: "", owner: owner ?? 0, amount: 0, apr: 0, payment: 0, rateUnknown: true))
   }
 
-  @ViewBuilder private func debtPlan(_ debts: [Debt], cards: Int) -> some View {
-    let results = debts.map { $0.payoff($0.payment + $0.extra) }
+  // Cards planned to be paid in full aren't a debt to work off. One that carries a balance is.
+  private func paidCards(_ cards: [Card]) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      hint(
+        "Cards you pay in full aren’t included. You have \(plural(cards.count, "card")) with \(cards.reduce(0) { $0 + p.posted($1) }.usd)."
+      )
+      Menu("Include a card that carries a balance") {
+        ForEach(cards) { card in
+          Button("\(p.cardName(card)) · \(p.posted(card).usd)") {
+            finances.carriedCards = (finances.carriedCards ?? []).union([card])
+            if let debt = finances.payoffDebts(p, owner: owner).first(where: { $0.card == card }) {
+              edit = .loan(debt)
+            }
+          }
+        }
+        if cards.count > 1 {
+          Divider()
+          Button("All of them") {
+            change("Card balances included.") { finances.modelCards = true }
+          }
+        }
+      }.fixedSize()
+    }.frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  @ViewBuilder private func debtPlan(_ debts: [Debt], cards: Int, paid: [Card]) -> some View {
+    let results = debts.map { debt -> (months: Int, interest: Int)? in
+      switch debt.outlook {
+      case .paidOff: (0, 0)
+      case .done(let months, let interest): (months, interest)
+      default: nil
+      }
+    }
     let valid = results.allSatisfy { $0 != nil }
+    let open = debts.filter { [.needsRate, .needsPayment].contains($0.outlook) }.count
     let term = results.compactMap { $0?.months }.max() ?? 0
     let total = debts.reduce(0) { $0 + $1.amount }
     VStack(alignment: .leading, spacing: 16) {
@@ -262,12 +437,16 @@ extension Workspace {
       WealthMetrics(
         (total.usd, "You owe", "Without the mortgage"),
         (
-          valid ? plural(term, "month") : "Not yet", "Paid off in",
-          valid ? "Paying all of them at once" : "Raise a payment below"
+          valid ? plural(term, "month") : open > 0 ? "—" : "Not yet", "Paid off in",
+          valid
+            ? "Paying all of them at once"
+            : open > 0
+              ? "\(plural(open, "debt")) \(open == 1 ? "needs" : "need") details below"
+              : "Raise a payment below"
         ),
         (
           valid ? results.reduce(0) { $0 + ($1?.interest ?? 0) }.usd : "—", "Interest",
-          "With extra payments"
+          valid ? "With extra payments" : "Once every debt is complete"
         ))
       if valid && term > 0 {
         let schedules = debts.map { $0.schedule($0.payment + $0.extra) }
@@ -277,9 +456,11 @@ extension Workspace {
         Text("What’s left to pay").font(.headline)
         WealthChart(values: [total] + balances, monthly: true)
       }
-      if cards > 0 || (finances.modelCards && debts.contains { $0.card != nil }) {
+      if finances.modelCards && (cards > 0 || debts.contains { $0.card != nil }) {
         Toggle("Include card balances (\(cards.usd))", isOn: $finances.modelCards)
           .toggleStyle(.row)
+      } else if !paid.isEmpty {
+        paidCards(paid)
       }
       hint(
         "Assumes the rate stays the same and you borrow nothing new."
@@ -303,7 +484,10 @@ extension Workspace {
       HStack {
         VStack(alignment: .leading, spacing: 3) {
           Text(d.name).font(.headline)
-          hint((p.isSolo ? "" : "\(person(d.owner)) · ") + "\(rateText(d.apr)) APR")
+          hint(
+            (p.isSolo ? "" : "\(person(d.owner)) · ")
+              + (d.rate.map { "\(rateText($0)) APR" } ?? "Rate not set"))
+          if let note = bankNote(d, p.feed, from: p.feed.origin(of: d.bankAccount)) { hint(note) }
         }
         Spacer()
         Text(d.amount.usd).font(.headline).monospacedDigit()
@@ -316,22 +500,22 @@ extension Workspace {
         )
       }
       Divider()
-      line("Monthly payment", "\(d.payment.usd) + \(d.extra.usd) extra")
-      if let result = d.payoff(d.payment + d.extra) {
-        line("Paid off in", "\(plural(result.months, "month")) · \(result.interest.usd) interest")
-        if d.extra > 0, let base = d.payoff(d.payment) {
-          Text(
-            "Saves \(plural(base.months - result.months, "month")) and \((base.interest - result.interest).usd) in interest."
-          )
-          .foregroundStyle(Color.inkAccent)
+      if d.amount > 0 {
+        line(
+          "Monthly payment",
+          (d.payment == 0 ? "Not set" : d.payment.usd)
+            + (d.extra > 0 ? " + \(d.extra.usd) extra" : ""))
+        if let bill = p.loanBills.first(where: { $0.id == d.bill }) {
+          hint("Paid by \(bill.rule.name).")
         }
-      } else {
-        Text("Increase the payment to clear this balance within 100 years.").foregroundStyle(
-          Color.coral)
       }
-      Divider()
-      Text("Monthly payments by term").font(.subheadline.weight(.semibold))
-      monthlyOptions([12, 24, 36, 48], narrow: twoColumns) { d.payment(for: $0) }
+      DebtOutlook(debt: d)
+      // Payments by term need a rate too.
+      if d.rate != nil && d.amount > 0 {
+        Divider()
+        Text("Monthly payments by term").font(.subheadline.weight(.semibold))
+        monthlyOptions([12, 24, 36, 48], narrow: twoColumns) { d.payment(for: $0) }
+      }
     }.folio()
   }
 
@@ -368,6 +552,8 @@ extension Workspace {
     let safety = finances.safety(s, owner: owner)
     let basic = safety.runway(benefits: false)
     let full = safety.runway(benefits: true)
+    let bills = finances.essentials(p)
+    let monthly = bills.reduce(0) { $0 + $1.cents }
     wealthColumns {
       if safety.bills == 0 {
         if !p.isSolo { scope() }
@@ -377,8 +563,8 @@ extension Workspace {
             + (safety.cash > 0 ? "\(safety.cash.usd) would cover" : "you could cover")
             + " without income."
         ) {
-          if owner ?? 0 == 0 && p.monthlyBills > 0 {
-            Button("Use my recurring bills · \(p.monthlyBills.wholeUSD) a month") { useBills() }
+          if owner ?? 0 == 0 && monthly > 0 {
+            Button("Use my recurring bills · \(monthly.wholeUSD) a month") { useBills(monthly) }
               .buttonStyle(.primary)
           }
         }
@@ -438,11 +624,12 @@ extension Workspace {
           Divider()
           if !p.isSolo { Text(m.name).font(.headline) }
           Input("Monthly essentials ($)", b.bills)
-          if m.id == 0 && p.monthlyBills > 0 && b.wrappedValue.bills != p.monthlyBills
-            && safety.bills > 0
-          {
-            Button("Use my recurring bills · \(p.monthlyBills.wholeUSD)") { useBills() }
-              .buttonStyle(.borderless)
+          if m.id == 0 && monthly > 0 {
+            if b.wrappedValue.bills != monthly && safety.bills > 0 {
+              Button("Use my recurring bills · \(monthly.wholeUSD)") { useBills(monthly) }
+                .buttonStyle(.borderless)
+            }
+            billList(bills)
           }
           WealthPair {
             Input("Weekly benefit ($)", b.weekly)
@@ -466,9 +653,28 @@ extension Workspace {
     related([.worth, .goals])
   }
 
-  private func useBills() {
+  private func useBills(_ cents: Int) {
     change("Essentials filled in from your recurring bills.") {
-      profile(0).wrappedValue.bills = p.monthlyBills
+      profile(0).wrappedValue.bills = cents
+    }
+  }
+
+  // Exactly what the recurring bills figure counts, so a missing one is easy to spot.
+  private func billList(_ bills: [(name: String, cents: Int)]) -> some View {
+    let missing = finances.loansWithoutPayment
+    return DisclosureGroup {
+      VStack(alignment: .leading, spacing: 8) {
+        ForEach(bills.indices, id: \.self) { i in line(bills[i].name, bills[i].cents.usd) }
+        if !missing.isEmpty {
+          hint(
+            "The payment on \(ListFormatter.localizedString(byJoining: missing)) isn’t known yet. If it isn’t listed, add it on \(missing == ["your mortgage"] ? "Mortgage" : "Debt payoff")."
+          )
+        }
+        hint("Leaves out food and anything you pay by card. Add those yourself.")
+      }.padding(.top, 8)
+    } label: {
+      Text("What recurring bills include").font(.callout).foregroundStyle(Color.subtle)
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }
   }
 }
@@ -490,8 +696,11 @@ extension Workspace {
     let term = max(1, (h.months + 11) / 12)
     let equity = (0...term).map { h.equity(at: $0, schedule: rows) }
     let empty = h.value == 0 && h.loan.amount == 0
+    if !secondHome { bankOffers(.mortgage) }
     wealthColumns {
-      if empty {
+      if !empty && !h.ready {
+        unfinishedHome(h)
+      } else if empty {
         homePicker
         PuffinEmptyState(
           title: secondHome ? "Thinking about another home?" : "How much of your home is yours?",
@@ -509,18 +718,25 @@ extension Workspace {
           Divider()
           WealthMetrics(
             (
-              h.equity.usd, "Equity today",
+              h.value > 0 ? h.equity.usd : "—", "Equity today",
               h.value > 0
                 ? "\(String(format:"%.1f",100 * Double(h.equity) / Double(h.value)))% owned"
-                : "No market value"
+                : "Add the property value"
             ),
             (
               (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Monthly payment",
               "Principal and interest"
             ),
-            (total.usd, "Total interest", "\(rows.count) payments left"), warning: h.equity < 0)
-          Text("Projected equity").font(.headline)
-          WealthChart(values: equity, year: p.year)
+            (total.usd, "Total interest", "\(rows.count) payments left"),
+            warning: h.value > 0 && h.equity < 0)
+          // Without a value, the loan is all there is to draw.
+          Text(h.value > 0 ? "Projected equity" : "What’s left to pay").font(.headline)
+          WealthChart(
+            values: h.value > 0
+              ? equity
+              : [h.loan.amount]
+                + (1...term).map { rows.isEmpty ? 0 : rows[min($0 * 12, rows.count) - 1].left },
+            year: p.year)
           if h.loan.extra > 0 {
             Text(
               "Extra payments save \(plural(base.count - rows.count, "month")) and \((base.reduce(0) { $0 + $1.interest } - total).usd) in interest."
@@ -538,12 +754,17 @@ extension Workspace {
       VStack(alignment: .leading, spacing: 14) {
         Text("Loan terms").font(.editorial(21))
         WealthPair {
-          Input("Property value ($)", binding.value)
-          Input("Loan remaining ($)", binding.loan.amount)
+          Input("Property value ($)", optional: binding.value.zeroIsUnset)
+          if !secondHome && p.feed.supplies(h.loan) {
+            LabeledContent("Loan remaining", value: h.loan.amount.usd).monospacedDigit()
+          } else {
+            Input("Loan remaining ($)", binding.loan.amount)
+          }
         }
+        if !secondHome { homeBank(h) }
         WealthPair {
-          Input("Annual rate (%)", binding.loan.apr, 2, 0...5000)
-          Input("Term in months (1–600)", binding.months, 0, 1...600)
+          Input("Annual rate (%)", optional: binding.loan.rate, 2, 0...5000)
+          Input("Months left (1–600)", optional: binding.term, 0, 1...600)
         }
         WealthPair {
           Input("Extra per month ($)", binding.loan.extra)
@@ -565,61 +786,127 @@ extension Workspace {
         }
       }.id(secondHome).folio()
     }
-    if !empty {
+    if !empty && h.ready {
       VStack(alignment: .leading, spacing: 14) {
-        Text("Annual payments and equity").font(.editorial(21))
+        Text(h.value > 0 ? "Annual payments and equity" : "Annual payments").font(.editorial(21))
         hint(
-          "Equity at each anniversary. Payment totals use the actual months left, including a short final year."
+          (h.value > 0 ? "Equity at each anniversary. " : "")
+            + "Payment totals use the actual months left, including a short final year."
         )
         AnnualTable(
-          headings: ["Year", "Months", "Principal", "Interest", "Loan left", "Equity"],
+          headings: ["Year", "Months", "Principal", "Interest", "Loan left"]
+            + (h.value > 0 ? ["Equity"] : []),
           rows: (1...term).map { y in
             let slice = rows.dropFirst((y - 1) * 12).prefix(12)
             let principal = slice.reduce(0) { $0 + $1.principal }
             let interest = slice.reduce(0) { $0 + $1.interest }
             return [
               String(p.year + y), String(slice.count), principal.usd, interest.usd,
-              (slice.last?.left ?? 0).usd, equity[y].wholeUSD,
-            ]
+              (slice.last?.left ?? 0).usd,
+            ] + (h.value > 0 ? [equity[y].wholeUSD] : [])
           })
       }.folio()
     }
     related([.debt, .worth])
   }
 
-  // A placeholder age isn't an answer. Remember that someone entered one.
-  private func age(_ id: Int, _ value: WritableKeyPath<Profile, Int>) -> Binding<Int> {
+  // What's known about a home whose loan terms nobody has entered yet.
+  private func unfinishedHome(_ h: Home) -> some View {
+    VStack(alignment: .leading, spacing: 16) {
+      WealthPair {
+        Text("Property equity").font(.editorial(21)).frame(maxWidth: .infinity, alignment: .leading)
+        homePicker
+      }
+      Divider()
+      WealthMetrics(
+        (h.loan.amount.usd, "You owe", "On this home"),
+        (
+          h.loan.payment > 0 ? h.loan.payment.usd : "—", "Paid each month",
+          h.loan.payment > 0 ? "May include taxes and insurance" : "Not known yet"
+        ),
+        (
+          h.value > 0 ? h.equity.usd : "—", "Equity today",
+          h.value > 0 ? "Value minus the loan" : "Add the property value"
+        ))
+      Text(
+        "Add the \([h.loan.rate == nil ? "interest rate" : nil, h.term == nil ? "months left" : nil].compactMap { $0 }.joined(separator: " and ")) to see your payments, interest and equity in the years ahead. Your loan statement has both."
+      ).fixedSize(horizontal: false, vertical: true)
+      hint(
+        secondHome
+          ? "Only a comparison. This home stays out of your net worth."
+          : "This home counts toward your net worth.")
+    }.folio()
+  }
+
+  // Where the balance comes from, and a way out if the bank's loan isn't for this home.
+  @ViewBuilder private func homeBank(_ h: Home) -> some View {
+    if let note = bankNote(h.loan, p.feed, from: p.feed.origin(of: h.loan.bankAccount)) {
+      hint(note)
+      if h.loan.payment > 0, h.ready {
+        let bill = p.loanBills.first { $0.id == h.loan.bill }?.rule.name
+        hint(
+          "You pay \(h.loan.payment.usd) a month\(bill.map { " as \($0)" } ?? ""). It may include taxes and insurance."
+        )
+      }
+      if p.feed.supplies(h.loan) {
+        Menu("Change this loan") {
+          Button("Stop updating from the bank") {
+            change("Your mortgage stops updating from the bank.") {
+              finances.home.loan.stopBankUpdates()
+            }
+          }
+          Button("Not for this home. Move it to Debt payoff") {
+            let bank = p.feed.accounts.first { $0.id == h.loan.bankAccount }
+            change("Moved to Debt payoff.") {
+              finances.moveHomeLoan(named: bank?.title ?? "Loan")
+            }
+          }
+        }.fixedSize()
+      }
+    }
+  }
+
+  // The age and stop age stay "Not set" until someone enters an age.
+  private func age(_ id: Int, _ value: WritableKeyPath<Profile, Int>) -> Binding<Int?> {
     let b = profile(id)
     return Binding(
-      get: { b.wrappedValue[keyPath: value] },
+      get: { b.wrappedValue.hasAge ? b.wrappedValue[keyPath: value] : nil },
       set: {
         var next = b.wrappedValue
-        next[keyPath: value] = $0
-        next.ageConfirmed = true
+        next[keyPath: value] = $0 ?? Profile()[keyPath: value]
+        next.ageConfirmed = $0 != nil || (value != \.age && next.hasAge)
         b.wrappedValue = next
       })
   }
 
   @ViewBuilder var retirementPage: some View {
     let months = finances.years * 12
-    let base = finances.outlook(p, owner: owner, scope: .investments, months: months)
+    let scope = finances.retirementScope
+    let base = finances.outlook(p, owner: owner, scope: scope, months: months)
     let other = finances.outlook(
-      p, owner: owner, scope: .investments, months: months, rate: finances.alternative)
+      p, owner: owner, scope: scope, months: months, rate: finances.alternative)
     let yearly = finances.projection(from: base, owner: owner)
     let empty =
       base.start == 0 && base.added[12] == 0 && finances.windfall == 0
       && selectedPeople.allSatisfy { profile($0.id).wrappedValue.monthly == 0 }
     wealthColumns {
       if empty {
-        if !p.isSolo { scope() }
+        if !p.isSolo { self.scope() }
         PuffinEmptyState(
           title: "What could retirement look like?",
           message:
-            "Enter your age and what you put away each month below, or add an investment account."
+            "Enter your age and what you put away each month below, or add a retirement account."
         ) {
-          Button("Add investment account") {
-            edit = .account(Account(name: "", owner: owner ?? 0, kind: .retirement))
-          }.buttonStyle(.primary)
+          VStack(spacing: 10) {
+            Button("Add retirement account") {
+              edit = .account(Account(name: "", owner: owner ?? 0, kind: .retirement))
+            }.buttonStyle(.primary)
+            if scope == .retirement && otherInvestments > 0 {
+              Button("Use my other investments · \(otherInvestments.wholeUSD)") {
+                change("Other investments included.") { finances.otherInvestments = true }
+              }
+            }
+          }
         }
       } else {
         retirementOutlook(base, other, yearly[finances.years])
@@ -632,13 +919,20 @@ extension Workspace {
     related([.worth, .goals, .reserves])
   }
 
+  // Investments that aren't retirement accounts, for whoever is shown.
+  private var otherInvestments: Int {
+    statement.accounts.filter { $0.kind == .market }.reduce(0) { $0 + $1.value }
+  }
+
   @ViewBuilder private func retirementOutlook(
     _ base: SavingsOutlook, _ other: SavingsOutlook, _ last: FuturePoint
   ) -> some View {
     let months = finances.years * 12
     let own = finances.accounts.contains {
-      $0.kind.invested && $0.yearlyReturn != nil && (owner == nil || $0.owner == owner)
+      finances.retirementScope.includes($0.kind) && $0.yearlyReturn != nil
+        && (owner == nil || $0.owner == owner)
     }
+    let ages = selectedPeople.map { profile($0.id).wrappedValue }
     VStack(alignment: .leading, spacing: 16) {
       scope("Retirement savings")
       Divider()
@@ -654,7 +948,7 @@ extension Workspace {
         ),
         warning: last.portfolio < 0)
       SavingsChart(
-        past: finances.timeline(owner: owner, scope: .investments, today: p.today),
+        past: finances.timeline(owner: owner, scope: finances.retirementScope, today: p.today),
         outlook: base, alternative: other, today: cal.startOfDay(for: p.today),
         alternativeName: "At \(rateText(finances.alternative))"
       ).id("\(months)-\(owner ?? -1)")
@@ -664,8 +958,18 @@ extension Workspace {
           who: p.isSolo || owner == 0
             ? "you add" : owner == nil ? "together you add" : "\(person(owner!)) adds")
       ).font(.title3.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+      if statement.accounts.contains(where: { $0.kind == .market }) {
+        Toggle(
+          "Include other investments (\(otherInvestments.wholeUSD))",
+          isOn: Binding(
+            get: { finances.otherInvestments != false }, set: { finances.otherInvestments = $0 })
+        ).toggleStyle(.row)
+      }
       hint(
-        "Deposits go in at the start of each month until the age you chose. A return of \(rateText(finances.rate)) means exactly that after a full year. Leaves out withdrawals and taxes."
+        (ages.allSatisfy(\.hasAge)
+          ? "Deposits go in at the start of each month until the age you chose."
+          : "Deposits go in at the start of each month for the whole time. Add an age below so they stop when you do.")
+          + " A return of \(rateText(finances.rate)) means exactly that after a full year. Leaves out withdrawals and taxes."
       )
       if base.overflow != nil || other.overflow != nil {
         Text("These amounts are too large to show. Lower the return or the number of years.")
@@ -682,18 +986,23 @@ extension Workspace {
       Text("Monthly deposits").font(.editorial(21)).accessibilityAddTraits(.isHeader)
       ForEach(selectedPeople) { m in
         let b = profile(m.id)
-        let known = finances.accounts.filter { $0.owner == m.id && $0.kind.invested }
-          .reduce(0) { $0 + finances.contributions(to: $1, p).regular(in: 1) }
+        let known = finances.accounts.filter {
+          $0.owner == m.id && finances.retirementScope.includes($0.kind)
+        }.reduce(0) { $0 + finances.contributions(to: $1, p).regular(in: 1) }
         if !p.isSolo {
           Divider()
           Text(m.name).font(.headline)
         }
         WealthPair {
-          Input("Age now", age(m.id, \.age), 0, 0...110)
-          Input("Stop saving at", age(m.id, \.stop), 0, 0...110)
+          Input("Age now", optional: age(m.id, \.age), 0, 0...110)
+          Input("Stop saving at", optional: age(m.id, \.stop), 0, 0...110)
+            .disabled(!b.wrappedValue.hasAge)
         }
         WealthPair {
-          Input("Into investments each month ($)", b.monthly, 2, 0...9_999_999)
+          Input(
+            finances.retirementScope == .retirement
+              ? "Into retirement each month ($)" : "Into investments each month ($)", b.monthly, 2,
+            0...9_999_999)
           Input("Raise it each year (%)", b.raise, 2, -10000...1000)
         }
         if known > 0 {
@@ -748,7 +1057,10 @@ extension Workspace {
         hint("Adds the equity in your current home. Leaves out cash, vehicles and debts.")
       }
       AnnualTable(
-        headings: ["Year", "Investments", "At \(rateText(finances.alternative))"]
+        headings: [
+          "Year", finances.retirementScope == .retirement ? "Retirement" : "Investments",
+          "At \(rateText(finances.alternative))",
+        ]
           + (home ? ["Home equity", "With home"] : ["In today’s dollars"]),
         rows: main.map { pt in
           [String(p.year + pt.id), pt.portfolio.wholeUSD, other.balances[pt.id * 12].wholeUSD]

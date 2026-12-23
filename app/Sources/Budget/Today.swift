@@ -11,6 +11,14 @@ extension Workspace {
       if p.end < p.today {
         Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
           .buttonStyle(.primary)
+      } else if session.justSetUp && !p.isBlank && p.feed.issue == nil {
+        // Right after setup this takes the place of the reminder below.
+        SetupSummary(
+          p: p, nothingToSpend: estimate?.available == 0,
+          matchAccounts: !finances.bankOffers(p.feed).isEmpty
+            || !finances.loanOffers(p.feed).isEmpty,
+          go: { page = $0 }, dismiss: { session.justSetUp = false }
+        ).frame(maxWidth: 560)
       } else if p.feed.reviewCount > 0 || p.feed.issue != nil {
         Button {
           page = .bank
@@ -109,9 +117,11 @@ extension Workspace {
   }
 
   func allowance(_ estimate: AutomaticBudget?, brief: Bool = false) -> some View {
-    Allowance(
-      p: p, estimate: estimate, small: compact, brief: brief, open: { edit = .budget },
-      go: open)
+    let short = register.short.flatMap { $0.date > p.end ? register.name($0.date) : nil }
+    return Allowance(
+      p: p, estimate: estimate, small: compact, brief: brief,
+      later: short.map { "Checking runs short on \($0), after this period." },
+      open: { edit = .budget }, go: open)
   }
 
   @ViewBuilder func planSummary(_ estimate: AutomaticBudget?) -> some View {
@@ -249,7 +259,7 @@ extension Workspace {
           ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
           : AnyLayout(HStackLayout(spacing: 12))
         Button {
-          open(r.origin)
+          open(r)
         } label: {
           layout {
             VStack(spacing: 0) {
@@ -257,7 +267,8 @@ extension Workspace {
               Text(r.date.formatted(.dateTime.day())).font(.headline)
             }.padding(.horizontal, 4).frame(minWidth: 38, minHeight: 42).background(
               Color.rail, in: RoundedRectangle(cornerRadius: 9))
-            Text(r.name).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+            Text(upcomingName(r)).fontWeight(.medium)
+              .fixedSize(horizontal: false, vertical: true)
             if !type.isAccessibilitySize { Spacer(minLength: 0) }
             Text(r.amount.signedUSD).fontWeight(.medium).monospacedDigit()
               .foregroundStyle(r.amount > 0 ? Color.inkAccent : Color.primary).fixedSize()
@@ -271,18 +282,30 @@ extension Workspace {
       }
     }.folio()
   }
+  private func upcomingName(_ flow: Flow) -> String {
+    if case .card(let card) = flow.origin { return p.shortCardName(card) + " payment" }
+    return flow.name
+  }
+
   // Open what a coming payment is made from.
-  func open(_ origin: FlowOrigin) {
-    switch origin {
+  func open(_ flow: Flow) {
+    if case .pending = flow.origin,
+      let id = p.pendingEntry(named: flow.name, amount: flow.amount)
+    {
+      edit = .bankEntry(id)
+      return
+    }
+    switch flow.origin {
     case .schedule(let id, let date), .overdue(let id, let date): edit = .occurrence(id, date)
     case .purchase(let id): openCharge(id)
     case .share(let member): openPerson(member)
     case .payback(let id): openPayment(id)
     case .planned(let id, _):
       if let rule = p.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
-    case .card, .cards, .paying(_, nil): edit = p.isDemo ? .budget : .cardPayments
+    case .card(let card), .paying(let card, nil): edit = p.isDemo ? .budget : .cardPayments(card)
+    case .cards: edit = p.isDemo ? .budget : .cardPayments()
     case .paying(_, let id?): edit = .paying(id)
-    case .bank: page = .bank
+    case .bank(let id): edit = .bankEntry(id)
     default:
       cashMode = 0
       page = .cash
@@ -307,7 +330,7 @@ extension Workspace {
   var activityPreview: some View {
     VStack(alignment: .leading, spacing: 14) {
       jump("Activity", .bank)
-      if let c = p.charges.first {
+      if let c = p.newestPurchase {
         Button {
           openCharge(c.id)
         } label: {
@@ -315,7 +338,7 @@ extension Workspace {
             line(c.name, c.amount.usd, true)
             Text(
               [
-                c.purchaseDate.brief, p.cardName(c.card), c.pending ? "Not final yet" : nil,
+                c.purchaseDate.brief, p.shortCardName(c.card), c.pending ? "Not final yet" : nil,
                 p.isSolo ? nil : "Your share \(c.mine.usd)",
               ].compactMap { $0 }.joined(separator: " · ")
             ).font(.callout).foregroundStyle(Color.subtle)
@@ -427,6 +450,8 @@ struct Allowance: View {
   let small: Bool
   // The Spending plan page only needs the figure and rates.
   var brief = false
+  // Said in "How we got this" when checking runs short after this period.
+  var later: String?
   let open: () -> Void
   let go: (EstimateLink) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
@@ -532,7 +557,7 @@ struct Allowance: View {
         if let destination { go(destination) }
         destination = nil
       }) {
-        HowWeGotThis(p: p, estimate: estimate) { destination = $0 }
+        HowWeGotThis(p: p, estimate: estimate, later: later) { destination = $0 }
       }
   }
 
@@ -553,17 +578,15 @@ struct Allowance: View {
     }
   }
 
+  // The amount stays on the right. A long note wraps under the label instead.
   private var checking: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(alignment: .firstTextBaseline) {
-        checkingLabel
-        Spacer(minLength: 8)
-        checkingAmount
-      }
-      VStack(alignment: .leading, spacing: 4) {
-        checkingLabel
-        checkingAmount
-      }.frame(maxWidth: .infinity, alignment: .leading)
+    let layout =
+      type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+    return layout {
+      checkingLabel.frame(maxWidth: .infinity, alignment: .leading)
+      checkingAmount.fixedSize()
     }.accessibilityElement(children: .combine)
   }
 
@@ -571,6 +594,10 @@ struct Allowance: View {
     VStack(alignment: .leading, spacing: 2) {
       Text("In checking now").font(.headline)
       Text(p.checkingNote).font(.caption).fixedSize(horizontal: false, vertical: true)
+      if p.checkingStale != nil {
+        Label("More than two days old", systemImage: "exclamationmark.circle")
+          .font(.caption.weight(.semibold)).foregroundStyle(Color.coral)
+      }
     }
   }
 

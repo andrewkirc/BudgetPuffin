@@ -94,7 +94,11 @@ enum Editor: Identifiable {
   case charge(Charge)
   case split(Card)
   case rule(Rule)
-  case budget, reset, household, examples, cardPayments, backup, bridge, bankSetup, erase
+  case budget, reset, household, examples, backup, bridge, bankSetup, erase
+  case cardPayments(Card? = nil)
+  // One entry from the bank, and money from someone that it shows.
+  case bankEntry(String)
+  case repaid(TabPerson, String)
   case settlement(TabPerson, TabScope?, Settlement?)
   case expense(ExpenseDraft)
   case person, message(TabPerson), statements
@@ -140,6 +144,8 @@ enum Editor: Identifiable {
     case .person: 41
     case .message: 42
     case .statements: 43
+    case .bankEntry: 44
+    case .repaid: 45
     }
   }
   // Bank access, backups and erasing have their own confirmations.
@@ -174,6 +180,8 @@ struct Workspace: View {
   @State private var undoNote: String?
   @State private var beforeEdit: (book: BudgetBook, revision: Int, note: String)?
   @State var focusLow = false
+  // What Activity is searching for, so another page can send you to an entry.
+  @State var activitySearch = ""
   @State var registers = RegisterCache()
   @State var bank = BankDemo()
   @State var cashMode = 0
@@ -249,6 +257,7 @@ struct Workspace: View {
       showMore = false
       // Leaving Tabs closes the person or event that was open there.
       if new != .shared { tabFocus = nil }
+      if new != .bank { activitySearch = "" }
     }
     .onChange(of: edit?.id) { _, id in
       if id != nil {
@@ -521,18 +530,33 @@ struct Workspace: View {
       }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
         .frame(maxWidth: .infinity, alignment: .leading)
     }.scrollDismissesKeyboard(.interactively)
+      .modifier(PullToRefresh(connection: connection, on: canPull, refresh: sync))
       // Keep the title and Add within reach on a long page. Very large text
       // needs the whole screen, so the bar scrolls away there.
       .safeAreaInset(edge: .top, spacing: 0) {
         if !type.isAccessibilitySize {
           topBar(item).padding(.horizontal, gutter).padding(.top, phone ? 4 : 18)
-            .padding(.bottom, 10)
+            .padding(.bottom, 10).padding(.trailing, scrollerWidth)
             .background(Color.paper.opacity(0.97).ignoresSafeArea(edges: .top))
         }
       }
       // Open a person or an event at the top, not where the last page was scrolled.
       .background(Color.paper.ignoresSafeArea())
       .id(item == .shared ? "\(item.id)\(tabFocus.map { "\($0)" } ?? "")" : item.id)
+  }
+
+  var canPull: Bool {
+    !p.isDemo && p.feed.linked && !p.feed.needsToken && !p.feed.mapping.isEmpty
+  }
+
+  // Scroll bars that are always on narrow the page but not the pinned header.
+  var scrollerWidth: CGFloat {
+    #if os(macOS)
+      NSScroller.preferredScrollerStyle == .legacy
+        ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+    #else
+      0
+    #endif
   }
 
   func topBar(_ item: Page) -> some View {
@@ -610,35 +634,62 @@ struct Workspace: View {
     switch e {
     case .account(let a): AccountEditor(f: $finances, plan: p, a: a)
     case .goal(let a): GoalEditor(f: $finances, plan: p, a: a)
-    case .loan(let d): DebtEditor(f: $finances, people: p.members, d: d)
+    case .loan(let d): DebtEditor(f: $finances, plan: p, d: d)
     case .ledger(let l): LedgerEditor(plan: $p, events: $ledgers, focus: $tabFocus, l: l)
     case .entry(let id, let e):
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
         EntryEditor(l: $ledgers[index], names: tabBook.view(ledgers[index]), e: e)
       }
-    case .bankSetup:
-      BudgetSetup(plan: p, path: .banks, updating: true, pending: session.pendingSetup) { feed in
+    case .bankSetup, .bridge:
+      BudgetSetup(
+        plan: p, path: .banks, updating: true, pending: session.pendingSetup,
+        connection: .init(automatic: $p.feed.automatic) {
+          connection.disconnect(plan: $p, notice: $note)
+        }
+      ) { feed in
         if p.feed.id == feed.id && p.feed.attempts != feed.attempts {
           p.feed.attempts = feed.attempts
         }
         edit = nil
       } onSave: { plan in
+        let added = plan.schedules.count + plan.rules.count > p.schedules.count + p.rules.count
+        // Types can be saved without reaching the bank.
+        let checked =
+          plan.feed.accounts.compactMap(\.through).max() != p.feed.accounts.compactMap(\.through).max()
+        let automatic = p.feed.automatic
         p = plan
+        p.feed.automatic = automatic
         edit = nil
         page = .today
-        if !finances.bankOffers(p.feed).isEmpty { note = "Open Savings to match your bank accounts." }
+        note =
+          added
+          ? "Accounts and payments saved."
+          : checked ? "Accounts saved. No new payments found." : "Accounts saved."
+        if !finances.bankOffers(p.feed).isEmpty || !finances.loanOffers(p.feed).isEmpty {
+          note = "Open Savings to match your bank accounts."
+        }
       }
+      .onChange(of: p.feed.linked) { _, linked in if !linked { edit = nil } }
       #if os(macOS)
         .frame(width: 840, height: 610)
       #elseif os(iOS)
         .presentationSizing(.page)
       #endif
-    case .bridge: BridgeSettings(plan: $p, finances: $finances, notice: $note, connection: connection)
     case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
-    case .cardPayments: CardPaymentsEditor(model: $p)
     case .paying(let id): CardOnItsWay(plan: $p, id: id)
     case .period(let part): PeriodItems(plan: p, part: part)
+    case .cardPayments(let card): CardPaymentsEditor(model: $p, card: card)
+    case .bankEntry(let id):
+      BankEntrySheet(plan: $p, id: id, open: { edit = $0 }) { search in
+        activitySearch = search
+        page = .bank
+        edit = nil
+      }.environment(\.change, ChangeAction { change($0, $1) })
+    case .repaid(let person, let row):
+      SettleForm(
+        plan: $p, notice: $note, ledgers: ledgers, person: person,
+        bankRow: p.feed.records[row]?.transaction)
     case .household:
       HouseholdEditor(
         model: $p, people: p.members, book: tabBook, opening: p.includeOpening,
@@ -647,7 +698,8 @@ struct Workspace: View {
           : Set(finances.accounts.map(\.owner) + finances.debts.map(\.owner)).union(
             p.feed.protectedMembers))
     case .receipt(let id): ReceiptEditor(model: $p, notice: $note, target: id)
-    case .charge(let c): ChargeForm(model: $p, charge: c, notice: $note)
+    case .charge(let c):
+      ChargeForm(model: $p, charge: c, notice: $note) { edit = .expense($0) }
     case .split(let card):
       SplitForm(model: $p, card: card, split: p.cardSplits[card] ?? p.everyone)
     case .rule(let r): RuleForm(model: $p, rule: r, notice: $note)
@@ -755,6 +807,29 @@ struct Workspace: View {
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .fontWeight(strong ? .semibold : .regular)
+  }
+}
+
+// Pull a page down on iPhone or iPad to check the bank.
+struct PullToRefresh: ViewModifier {
+  let connection: BankConnection
+  let on: Bool
+  let refresh: () -> Void
+
+  func body(content: Content) -> some View {
+    #if os(iOS)
+      if on {
+        content.refreshable { @MainActor in
+          guard !connection.busy else { return }
+          refresh()
+          while connection.busy { try? await Task.sleep(for: .milliseconds(200)) }
+        }
+      } else {
+        content
+      }
+    #else
+      content
+    #endif
   }
 }
 

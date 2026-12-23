@@ -110,9 +110,11 @@ extension Plan {
     let matches = bankMatches(record)
     let plans = plannedMatches(row, in: bookings)
     if matches.isEmpty {
-      guard let plan = plans.first else { return Answer(decision: .add) }
-      let sameShop = Set(plans.filter(\.named).map(\.booking.id))
-      guard plan.named, sameShop.count == 1, isClose(-row.amount, to: plan.booking.amount) else {
+      guard !plans.isEmpty else { return Answer(decision: .add) }
+      // The nearest one planned at that shop. Two at the same price each take their own date.
+      let close = plans.filter { $0.named && isClose(-row.amount, to: $0.booking.amount) }
+      let exact = close.first { $0.booking.amount == -row.amount }
+      guard let plan = exact ?? (Set(close.map(\.booking.id)).count == 1 ? close.first : nil) else {
         return nil
       }
       return Answer(decision: .add, reserve: plan.booking.key)
@@ -176,6 +178,9 @@ struct BankQuestion {
     let title: String
     let decision: Plan.BankDecision
     var reserve: String?
+    // A button stays on one line. The reason above it already names the entry.
+    var short: String?
+    var button: String { short ?? title }
   }
   let why: String
   let main: Choice
@@ -209,7 +214,7 @@ extension Plan {
     let refunds = bought.prefix(3).enumerated().map {
       Choice(
         id: 10 + $0.offset, title: "Refund of \($0.element.name), \($0.element.purchaseDate.brief)",
-        decision: .link($0.element.id))
+        decision: .link($0.element.id), short: "It’s a refund")
     }
     switch cardCredit(row) {
     case .payment:
@@ -257,12 +262,12 @@ extension Plan {
       Choice(
         id: 10 + index,
         title: "Same as \(charge.name), \(charge.purchaseDate.brief), \(charge.amount.usd)",
-        decision: .link(charge.id), reserve: reserve)
+        decision: .link(charge.id), reserve: reserve, short: "Same purchase")
     }
     let planned = plans.prefix(3).enumerated().map { index, plan in
       Choice(
         id: 20 + index, title: "It’s the planned \(plan.booking.name), \(plan.booking.amount.usd)",
-        decision: .add, reserve: plan.booking.key)
+        decision: .add, reserve: plan.booking.key, short: "It’s the planned one")
     }
     if let charge = matches.first {
       let same = matches.count == 1 && row.isFrom(charge.name)
@@ -294,7 +299,10 @@ extension Plan {
     if let plan = plans.first?.booking {
       return BankQuestion(
         why: "Same amount as your planned \(plan.name) on \(plan.date.brief).",
-        main: Choice(id: 0, title: "Something else. Keep the plan", decision: .add), others: planned)
+        main: Choice(
+          id: 0, title: "Something else. Keep the plan", decision: .add,
+          short: "Not the planned one"),
+        others: planned)
     }
     return BankQuestion(
       why: "You asked to check this one.", main: add,

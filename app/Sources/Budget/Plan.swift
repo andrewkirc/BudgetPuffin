@@ -53,6 +53,7 @@ struct Booking: Identifiable {
   let id: UUID, date: Date, name: String, amount: Int
   // The date a schedule first gave this payment. It differs from `date` once it's moved.
   var original: Date?
+  var merchant: String?
   var due: Date { original ?? date }
   var key: String { id.uuidString + "-" + String(Int(due.timeIntervalSince1970)) }
 }
@@ -221,7 +222,7 @@ struct Plan: Codable, Equatable {
     let taken = Set(charges.compactMap { $0.match })
     return rules.flatMap { r in
       r.dates(from: periodStart, through: end).map {
-        Booking(id: r.id, date: $0, name: r.name, amount: r.amount)
+        Booking(id: r.id, date: $0, name: r.name, amount: r.amount, merchant: r.merchant)
       }
     }
     .filter { $0.date >= periodStart && !taken.contains($0.key) }.sorted { $0.date < $1.date }
@@ -384,6 +385,8 @@ struct CashSchedule: Identifiable, Codable, Equatable {
   // ID, which becomes an account once that bank account is on the Savings page.
   var saveTo: UUID? = nil
   var saveToBank: String? = nil
+  // The linked loan this bill pays, when the bank showed the money landing there.
+  var paysLoan: String? = nil
   // A payment kept by itself after its series changed or went. Lists leave it out.
   var alone: Bool? = nil
   var id: UUID { rule.id }
@@ -563,37 +566,35 @@ extension Plan {
     return bills.filter { $0.amount != 0 }.sorted { $0.date < $1.date }
   }
 
+  // Only purchases that really repeat: the same place, about the same amount, a month or a
+  // year apart, with nothing else bought there in between. At most three, or nothing.
   var suggestions: [Rule] {
     let reversed = Set(charges.compactMap(\.reversalOf))
-    let known = Set(rules.map { $0.name.lowercased() })
-    let eligible = charges.filter {
-      !$0.pending && $0.mine > 0 && $0.match == nil && !reversed.contains($0.id)
-        && !known.contains($0.name.lowercased())
+    let known = Set((rules.map(\.name) + schedules.map(\.rule.name)).map { $0.lowercased() })
+    let bought = charges.filter {
+      !$0.pending && $0.amount > 0 && $0.reversalOf == nil && !reversed.contains($0.id)
     }
-    let grouped = Dictionary(grouping: eligible) { $0.name.lowercased() }
-    return grouped.keys.sorted().compactMap { name in
+    let grouped = Dictionary(grouping: bought) { $0.name.lowercased() }
+    let found = grouped.keys.sorted().compactMap { name -> Rule? in
       let history = grouped[name]!.sorted { $0.purchaseDate > $1.purchaseDate }
-      guard let last = history.first else { return nil }
-      let prior = history.first { $0.card == last.card && $0.purchaseDate < last.purchaseDate }
-      let gap = prior.map {
-        cal.dateComponents([.day], from: $0.purchaseDate, to: last.purchaseDate).day!
-      }
+      guard history.count > 1, !known.contains(name) else { return nil }
+      let last = history[0]
+      let prior = history[1]
+      guard last.match == nil, last.mine > 0,
+        abs(last.amount - prior.amount) <= max(50, last.amount / 33)
+      else { return nil }
+      let gap = cal.dateComponents([.day], from: prior.purchaseDate, to: last.purchaseDate).day!
       let interval: Frequency
-      let next: Date
-      switch gap ?? 0 {
-      case 6...8:
-        interval = .weekly
-        next = last.purchaseDate.plus(7)
-      case 13...15:
-        interval = .biweekly
-        next = last.purchaseDate.plus(14)
-      case 34...36:
-        interval = .five
-        next = last.purchaseDate.plus(35)
-      default:
-        interval = .monthly
-        next = cal.date(byAdding: .month, value: 1, to: last.purchaseDate)!
+      let step: Calendar.Component
+      switch gap {
+      case 26...35: (interval, step) = (.monthly, .month)
+      case 355...376: (interval, step) = (.yearly, .year)
+      default: return nil
       }
+      // One that's well overdue has stopped.
+      guard cal.dateComponents([.day], from: last.purchaseDate, to: today).day! <= gap + 10,
+        var next = cal.date(byAdding: step, value: 1, to: last.purchaseDate)
+      else { return nil }
       var result = Rule(
         id: last.id, name: last.name, amount: last.mine, start: next, frequency: interval,
         until: limit)
@@ -601,10 +602,12 @@ extension Plan {
         guard let upcoming = result.dates(through: limit).first(where: { $0 >= today }) else {
           return nil
         }
-        result.start = upcoming
+        next = upcoming
+        result.start = next
       }
       return isDemo && next > end ? nil : result
     }
+    return Array(found.sorted { $0.amount > $1.amount }.prefix(3))
   }
 }
 
@@ -656,8 +659,34 @@ extension Plan {
     var month = cal.dateInterval(of: .month, for: today)!
     let day = min(31, max(1, paymentDay[card, default: 21]))
     func due() -> Date { min(month.start.plus(day - 1), month.end.plus(-1)) }
-    if due() < today { month = cal.dateInterval(of: .month, for: month.end)! }
+    if due() < today || isPaid(card, due: due()) {
+      month = cal.dateInterval(of: .month, for: month.end)!
+    }
     return due()
+  }
+
+  // This month's payment has already reached the card, so nothing more is due yet.
+  private func isPaid(_ card: Card, due: Date) -> Bool {
+    let first = due.plus(-15)
+    let end = today.plus(1)
+    guard !isDemo, first < end else { return false }
+    var last: (date: Date, amount: Int)?
+    func add(_ date: Date, _ amount: Int) {
+      guard date >= first, date < end else { return }
+      if let last, (last.date, last.amount) >= (date, amount) { return }
+      last = (date, amount)
+    }
+    for payment in payments where payment.card == card { add(payment.date, payment.amount) }
+    for record in feed.records.values
+    where record.transaction.amount > 0 && !record.transaction.pending
+      && record.transaction.date >= first && record.destination == .card(card)
+      && isCardAccountPayment(record.transaction)
+    {
+      add(record.transaction.date, record.transaction.amount)
+    }
+    guard let last else { return false }
+    return coversCard(
+      due: due, paid: last.date, amount: last.amount, left: max(0, posted(card) + pending(card)))
   }
 
   // `date` is the payment's original date, even if it was moved.

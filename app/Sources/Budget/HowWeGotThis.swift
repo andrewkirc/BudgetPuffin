@@ -11,6 +11,7 @@ enum EstimateLink {
 struct HowWeGotThis: View {
   let p: Plan
   let estimate: AutomaticBudget?
+  var later: String?
   let go: (EstimateLink) -> Void
   @Environment(\.dismiss) private var dismiss
 
@@ -64,8 +65,9 @@ struct HowWeGotThis: View {
       } else if estimate.available < estimate.remaining {
         row("Checking has to stay above \(p.minimumChecking.usd) until more pay arrives.", "", .forecast)
       } else {
-        row("Nothing else holds it back. Checking stays covered.", "", .forecast)
+        row("Nothing else holds it back. Checking stays covered this period.", "", .forecast)
       }
+      if let later { row(later, "", .forecast) }
       row("Always keep in checking", p.minimumChecking.usd, .budget)
     }
     group("Days left") {
@@ -93,11 +95,15 @@ struct HowWeGotThis: View {
       row("Spending budget", p.cap.usd, .budget)
       row("Minus planned purchases", p.planned.usd, .plan)
       row("Minus already spent", p.spent.usd, .activity)
-      total("Left to spend", p.remaining)
     }
     group("Days left") {
       row("\(plural(p.days.count, "day")). Weekends get \(p.weekendPercent)%.", "", .budget)
+      // The same figures Today shows, so the sheet ends where Today starts.
+      total("Left to spend", p.remaining)
+      line("Each weekday", p.weekday.usd)
+      line("Each two-day weekend", p.weekend.usd)
       row("Checking is forecast separately.", "", .forecast)
+      if let later { row(later, "", .forecast) }
     }
   }
 

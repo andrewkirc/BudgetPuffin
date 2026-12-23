@@ -22,11 +22,15 @@ enum SavingsScope: String, CaseIterable {
   case everything = "Everything"
   case savings = "Savings"
   case investments = "Investments"
+  case retirement = "Retirement"
+  // The choices on the Savings page. The Retirement page has its own switch.
+  static let allCases: [SavingsScope] = [.everything, .savings, .investments]
   func includes(_ kind: AssetKind) -> Bool {
     switch self {
     case .everything: kind.saved
     case .savings: kind == .cash
     case .investments: kind.invested
+    case .retirement: kind == .retirement
     }
   }
 }
@@ -279,7 +283,7 @@ extension Finances {
       parts.append(
         mine.allSatisfy { !$0.kind.invested || $0.yearlyReturn == nil }
           ? "Assumes investments return \(rateText(rate)) a year."
-          : "Uses the return you set for each investment, or \(rateText(rate)) a year.")
+          : "Uses each investment’s own return, or \(rateText(rate)) a year.")
     }
     if !cash.isEmpty {
       parts.append(
@@ -343,10 +347,11 @@ extension Finances {
             let amount = plans[i].total(in: month)
             values[i] += Double(amount)
             added += amount
-            if mine[i].kind.invested { invested += regular }
+            if retirementScope.includes(mine[i].kind) { invested += regular }
           }
         }
-        if let profile, profile.age * 12 + month <= profile.stop * 12 {
+        // Without an age, deposits go on. The page asks for one.
+        if let profile, !profile.hasAge || profile.age * 12 + month <= profile.stop * 12 {
           let raise = pow(1 + Double(profile.raise) / 10000, Double((month - 1) / 12))
           // The Retirement deposit is the person's total. Deposits already going into
           // an account are part of it, so only the rest is added here.
@@ -391,7 +396,7 @@ extension Finances {
   func unassignedDeposit(_ p: Plan?, owner: Int?) -> Int {
     profiles.filter { (owner == nil || $0.key == owner) && $0.value.age < $0.value.stop }
       .reduce(0) { sum, row in
-        let known = accounts.filter { $0.owner == row.key && $0.kind.invested }
+        let known = accounts.filter { $0.owner == row.key && retirementScope.includes($0.kind) }
           .reduce(0) { $0 + contributions(to: $1, p).regular(in: 1) }
         return sum + max(0, row.value.monthly - known)
       }

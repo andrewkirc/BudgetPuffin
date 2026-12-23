@@ -1,0 +1,684 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+
+// The shapes real banks send, with made-up people, places and amounts.
+@main struct PatternChecks {
+  static var failures = [String]()
+
+  static func main() {
+    changingCodes()
+    twoPaymentsOnePayee()
+    looseMonths()
+    loans()
+    shopping()
+    amounts()
+    pay()
+    moneyFromPeople()
+    subscriptions()
+    savingsTransfers()
+    renamedPay()
+    olderPlans()
+    laterScans()
+    secondPayments()
+    typedByHand()
+    cardPayoffs()
+    paidCycles()
+    settling()
+    changingBills()
+    plannedPurchases()
+    precondition(failures.isEmpty, failures.joined(separator: "\n"))
+    print("Payment patterns, renamed payments, loans and card due dates passed")
+  }
+
+  // MARK: Helpers
+
+  static func day(_ month: Int, _ day: Int) -> Date {
+    cal.date(from: DateComponents(year: 2026, month: month, day: day))!
+  }
+
+  static let today = day(6, 15)
+
+  static func row(
+    _ account: String, _ name: String, _ amount: Int, _ date: Date, payee: String? = nil,
+    payment: Bool = false, id: String? = nil
+  ) -> BankTransaction {
+    BankTransaction(
+      id: id ?? "\(account)|\(name)|\(amount)|\(date.timeIntervalSince1970)", account: account,
+      date: date, name: name, amount: amount, pending: false, payment: payment, payee: payee)
+  }
+
+  static func rows(
+    _ account: String, _ name: String, _ amount: Int, _ dates: [Date], payee: String? = nil
+  ) -> [BankTransaction] {
+    dates.map { row(account, name, amount, $0, payee: payee) }
+  }
+
+  // Checking, two savings accounts, a loan and a card, all updated today.
+  static func home(owed: Int = 0, history: [BankTransaction] = []) -> (plan: Plan, card: Card) {
+    var plan = Plan.personal(on: today)
+    let card = plan.saveCard(.primary, name: "Harbor card")!
+    func account(_ id: String, _ name: String, _ balance: Int) -> BankAccount {
+      BankAccount(
+        id: id, name: name, currency: "USD", balance: balance, available: nil, updated: today)
+    }
+    plan.feed.linked = true
+    plan.feed.accounts = [
+      account("chk", "Everyday checking", 400_000), account("sav", "Rainy day", 900_000),
+      account("roth", "Retirement", 900_000), account("loan", "Car loan", -900_000),
+      account("card", "Harbor card", -owed),
+    ]
+    precondition(plan.mapBank(["chk": .checking, "card": .card(card)]))
+    plan.feed.setLoans(["loan"])
+    receive(history, into: &plan)
+    return (plan, card)
+  }
+
+  static func receive(_ history: [BankTransaction], into plan: inout Plan) {
+    plan.feed.accounts = plan.feed.accounts.map {
+      BankAccount(
+        id: $0.id, name: $0.name, currency: $0.currency, balance: $0.balance, available: nil,
+        updated: plan.today)
+    }
+    plan.receiveBank(
+      BankBatch(
+        accounts: plan.feed.accounts,
+        transactions: history.filter { ["chk", "card"].contains($0.account) }),
+      window: DateInterval(start: plan.periodStart, end: plan.today), now: plan.today)
+  }
+
+  static func find(_ history: [BankTransaction], in plan: Plan? = nil) -> [PaymentSuggestion] {
+    (plan ?? home().plan).analyzePayments(from: history, savings: ["sav", "roth"]).suggestions
+  }
+
+  static func show(_ list: [PaymentSuggestion]) -> String {
+    list.map {
+      "\($0.kind) \($0.name) \($0.amount) \($0.date) \($0.frequency) \($0.included) \($0.note ?? "")"
+    }.joined(separator: "\n")
+  }
+
+  static func check(
+    _ passed: Bool, _ list: [PaymentSuggestion] = [], _ line: Int = #line
+  ) {
+    guard !passed else { return }
+    failures.append("line \(line)\n\(show(list))")
+  }
+
+  // MARK: Finding payments
+
+  static func changingCodes() {
+    // The code changes every time. The payee doesn't.
+    let named = [
+      row("chk", "OAKFIN INVEST FUNDS K10042917 WEB ID: 2000000001", -12_400, day(4, 8), payee: "Oakfin"),
+      row("chk", "OAKFIN INVEST FUNDS K77310258 WEB ID: 2000000001", -12_400, day(5, 8), payee: "Oakfin"),
+      row("chk", "OAKFIN INVEST FUNDS K50911774 WEB ID: 2000000001", -12_400, day(6, 8), payee: "Oakfin"),
+    ]
+    var found = find(named)
+    check(found.count == 1 && found[0].name == "Oakfin" && found[0].amount == 12_400, found)
+    check(found[0].frequency == .monthly && found[0].date == day(7, 8), found)
+    // Older entries and some banks have no payee.
+    let bare = [
+      row("chk", "BRIGHT POWER CO PPD ID: 1000000001 REF 88120044", -8_450, day(4, 20)),
+      row("chk", "BRIGHT POWER CO PPD ID: 1000000001 REF 90417733", -9_100, day(5, 20)),
+      row("chk", "BRIGHT POWER CO PPD ID: 1000000001 REF 13350926", -8_800, day(3, 20)),
+    ]
+    found = find(bare)
+    check(found.count == 1 && found[0].date == day(6, 20) && found[0].included, found)
+    check(!found[0].name.contains("90417733") && !found[0].name.contains("1000000001"), found)
+    // One dash, asterisk or month name shouldn't split a payee.
+    let months = [
+      row("chk", "HILL HOA * APR DUES", -21_000, day(4, 3)),
+      row("chk", "HILL HOA * MAY DUES", -21_000, day(5, 3)),
+      row("chk", "HILL HOA * JUN DUES", -21_000, day(6, 3)),
+    ]
+    found = find(months)
+    check(found.count == 1 && found[0].date == day(7, 3), found)
+  }
+
+  static func twoPaymentsOnePayee() {
+    // Two phone lines at one company, two days apart, at different prices.
+    var history = rows("chk", "NORTHWAVE MOBILE BILL", -4_650, [day(4, 2), day(5, 2), day(6, 2)])
+      + rows("chk", "NORTHWAVE MOBILE BILL", -7_150, [day(4, 4), day(5, 4), day(6, 4)])
+    var found = find(history)
+    check(found.map(\.amount) == [4_650, 7_150], found)
+    check(found.map(\.date) == [day(7, 2), day(7, 4)] && found.allSatisfy(\.included), found)
+    // Applying both adds both, and a new scan finds neither again.
+    var plan = home(history: history).plan
+    plan.applyReviewedPayments(found)
+    check(plan.schedules.map(\.rule.amount) == [-4_650, -7_150], found)
+    check(plan.schedules.map(\.rule.start) == [day(7, 2), day(7, 4)], found)
+    check(find(history, in: plan).isEmpty, find(history, in: plan))
+
+    // The same price on both, and one bill hasn't come yet this month.
+    history = rows("chk", "NORTHWAVE MOBILE BILL", -4_650, [day(3, 28), day(4, 28), day(5, 28)])
+      + rows("chk", "NORTHWAVE MOBILE BILL", -4_650, [day(4, 6), day(5, 6), day(6, 6)])
+    found = find(history)
+    check(found.count == 2 && found.map(\.date) == [day(6, 28), day(7, 6)], found)
+    plan = home(history: history).plan
+    plan.applyReviewedPayments(found)
+    check(plan.schedules.count == 2 && find(history, in: plan).isEmpty, find(history, in: plan))
+
+    // Equal payments that leave on the same day go to different places.
+    for count in 2...3 {
+      history = [day(4, 9), day(5, 9), day(6, 9)].flatMap { date in
+        (0..<count).map { row("chk", "CITY BANK TRANSFER", -15_300, date, id: "\($0) \(date)") }
+      }
+      found = find(history)
+      check(found.count == count, found)
+      check(found.allSatisfy { $0.amount == 15_300 && $0.date == day(7, 9) }, found)
+    }
+
+    // A loan and a card at one bank share a name. The card isn't connected.
+    history = rows("chk", "CITY BANK WEB PYMT", -31_250, [day(4, 11), day(5, 11), day(6, 11)])
+      + rows("loan", "Payment received", 31_250, [day(4, 11), day(5, 11), day(6, 11)])
+      + [(4, 22, 18_410), (5, 21, 9_935), (5, 29, 4_120)].map { month, date, amount in
+        row("chk", "CITY BANK WEB PYMT", -amount, day(month, date))
+      }
+    found = find(history)
+    check(found.contains { $0.kind == .bill && $0.amount == 31_250 && $0.included }, found)
+    check(!found.contains { $0.included && $0.amount != 31_250 }, found)
+  }
+
+  static func looseMonths() {
+    // Equal amounts whose day moves around are still monthly.
+    var found = find(rows("chk", "ELM STREET RENT", -140_000, [day(3, 30), day(5, 4), day(6, 2)]))
+    check(found.count == 1 && found[0].frequency == .monthly && found[0].included, found)
+    check((day(6, 28)...day(7, 5)).contains(found[0].date), found)
+    // Three payments that come every 20 days aren't.
+    found = find(rows("chk", "ELM STREET SUPPLY", -14_600, [day(4, 20), day(5, 10), day(5, 30)]))
+    check(!found.contains { $0.frequency == .monthly }, found)
+    // Nor is something earlier each time. That's another rhythm.
+    found = find(
+      rows("card", "Drift Shop", -2_050, [day(3, 20), day(4, 16), day(5, 13), day(6, 9)]))
+    check(found.isEmpty, found)
+  }
+
+  static func loans() {
+    // Two payments are enough when the loan account shows both, even on moving dates.
+    var history = rows("chk", "ONLINE PAYMENT", -38_900, [day(4, 21), day(6, 1)])
+      + rows("loan", "Payment", 38_900, [day(4, 22), day(6, 2)])
+    var found = find(history)
+    check(found.count == 1 && found[0].kind == .bill && found[0].included, found)
+    check(found[0].frequency == .monthly && found[0].amount == 38_900, found)
+    check(found[0].note?.contains("Car loan") == true, found)
+    check(found[0].note?.contains("check the next date") == true, found)
+    check((day(6, 21)...day(7, 3)).contains(found[0].date), found)
+    // One late payment doesn't move the date for good.
+    history = rows("chk", "ONLINE PAYMENT", -38_900, [day(3, 21), day(4, 21), day(6, 4)])
+      + rows("loan", "Payment", 38_900, [day(3, 21), day(4, 21), day(6, 4)])
+    found = find(history)
+    check(found.count == 1 && (day(6, 18)...day(6, 25)).contains(found[0].date), found)
+    // Without the loan account, two uneven payments prove nothing.
+    found = find(rows("chk", "ONLINE PAYMENT", -38_900, [day(4, 21), day(6, 1)]))
+    check(!found.contains(where: \.included), found)
+  }
+
+  static func shopping() {
+    for (name, amounts, dates) in [
+      ("Two prices", [2_050, 3_100], [day(5, 10), day(6, 10)]),
+      ("A week apart", [1_450, 1_450], [day(6, 3), day(6, 10)]),
+      ("Two weeks apart", [1_450, 1_450], [day(5, 27), day(6, 10)]),
+      ("Weekly lunch", [1_210, 1_547, 980], [day(5, 27), day(6, 3), day(6, 10)]),
+    ] {
+      let history = zip(amounts, dates).map { row("card", "\(name) Deli", -$0, $1) }
+      check(find(history).isEmpty, find(history))
+      let debit = zip(amounts, dates).map { row("chk", "\(name) Deli", -$0, $1) }
+      check(find(debit).isEmpty, find(debit))
+    }
+    // Four equal purchases among many others at one shop are chance.
+    let busy = [(3, 20), (4, 2), (4, 20), (5, 20)].map { row("card", "Corner Shop", -1_200, day($0, $1)) }
+      + [(3, 25, 940), (4, 5, 2_315), (4, 13, 1_777), (4, 29, 655), (5, 8, 3_020), (6, 1, 1_105)]
+      .map { row("card", "Corner Shop", -$2, day($0, $1)) }
+    check(find(busy).isEmpty, find(busy))
+  }
+
+  static func amounts() {
+    let dates = [day(3, 12), day(4, 12), day(5, 12), day(6, 12)]
+    func amount(_ name: String, _ values: [Int]) -> (Int, Bool) {
+      let used = dates.suffix(values.count)
+      let found = find(zip(values, used).map { row("card", name, -$0, $1) })
+      check(found.count == 1 && found[0].date == day(7, 12), found)
+      return (found[0].amount, found[0].variable)
+    }
+    // A price change means the new price, not something in between.
+    check(amount("Stream Box", [1_299, 1_299, 1_299, 1_599]) == (1_599, false))
+    check(amount("Stream Box", [2_650, 5_100, 3_700]) == (3_700, false))
+    // A meter's bill is different every month.
+    check(amount("Tidewater Electric", [8_013, 9_127, 8_646]) == (8_595, true))
+  }
+
+  static func pay() {
+    let fridays = [day(4, 17), day(5, 1), day(5, 15), day(5, 29), day(6, 12)]
+    var found = find(rows("chk", "LUMEN WORKS PAYROLL PPD ID: 1000000001", 210_000, fridays))
+    check(found.count == 1 && found[0].frequency == .biweekly && found[0].included, found)
+    check(found[0].amount == 210_000 && found[0].date == day(6, 26), found)
+    // A bonus doesn't become the usual pay. A raise does once it repeats.
+    func paid(_ values: [Int]) -> Int {
+      let list = find(zip(values, fridays).map { row("chk", "LUMEN WORKS PAYROLL", $0, $1) })
+      check(list.count == 1, list)
+      return list[0].amount
+    }
+    check(paid([210_000, 210_000, 210_000, 210_000, 460_000]) == 210_000)
+    check(paid([210_000, 210_000, 210_000, 225_000, 225_000]) == 225_000)
+    // The 15th and the last day of the month are two monthly paydays, not every two weeks.
+    found = find(
+      rows(
+        "chk", "LUMEN WORKS PAYROLL", 210_000,
+        [day(3, 31), day(4, 15), day(4, 30), day(5, 15), day(5, 29), day(6, 15)]))
+    check(found.count == 2 && found.allSatisfy { $0.frequency == .monthly && $0.included }, found)
+    check(found.allSatisfy { $0.amount == 210_000 }, found)
+    // Even when a short run of them is about two weeks apart each time.
+    found = find(
+      rows("chk", "LUMEN WORKS PAYROLL", 210_000, [day(4, 15), day(4, 30), day(5, 15), day(5, 29)]))
+    check(found.count == 2 && found.allSatisfy { $0.frequency == .monthly }, found)
+    // Pay seen once asks for the next date.
+    found = find([row("chk", "LUMEN WORKS PAYROLL", 210_000, day(6, 12))])
+    check(found.count == 1 && found[0].uncertain && !found[0].included, found)
+    // Cents of interest aren't income to plan around.
+    check(find(rows("chk", "INTEREST PAYMENT", 12, [day(3, 31), day(4, 30), day(5, 31)])).isEmpty)
+  }
+
+  static func moneyFromPeople() {
+    let dates = [day(4, 5), day(5, 5), day(6, 5)]
+    var found = find(rows("chk", "ZELLE PAYMENT FROM WREN DOYLE 100", 65_000, dates))
+    check(found.count == 1 && found[0].kind == .income && found[0].amount == 65_000, found)
+    check(found[0].uncertain && !found[0].included && found[0].date == day(7, 5), found)
+    check(found[0].note?.contains("Zelle") == true, found)
+    found = find(rows("chk", "BRAMBLE CO REIMBURSEMENT", 6_180, dates))
+    check(found.count == 1 && found[0].uncertain && !found[0].included, found)
+    check(found[0].note?.contains("paid back") == true, found)
+    // Different amounts, or only two, don't repeat well enough to ask about.
+    found = find(zip([2_150, 6_400, 1_875], dates).map { row("chk", "ZELLE PAYMENT FROM WREN DOYLE", $0, $1) })
+    check(found.isEmpty, found)
+    check(find(rows("chk", "ZELLE PAYMENT FROM WREN DOYLE", 65_000, [day(5, 5), day(6, 5)])).isEmpty)
+    // Paying a person every month is offered, but left for a yes.
+    found = find(rows("chk", "ZELLE PAYMENT TO WREN DOYLE", -65_000, dates))
+    check(found.count == 1 && found[0].kind == .bill && !found[0].included, found)
+  }
+
+  static func subscriptions() {
+    // One more purchase at the same price doesn't hide a subscription.
+    var found = find(rows("card", "Pixel Vault", -999, [day(4, 7), day(5, 7), day(5, 19), day(6, 7)]))
+    check(found.count == 1 && found[0].frequency == .monthly && found[0].date == day(7, 7), found)
+    // Two plans from one store.
+    found = find(
+      rows("card", "Pixel Vault", -999, [day(4, 7), day(5, 7), day(6, 7)])
+        + rows("card", "Pixel Vault", -299, [day(4, 23), day(5, 23), day(3, 23)]))
+    check(found.map(\.amount).sorted() == [299, 999], found)
+    check(found.map(\.date) == [day(6, 23), day(7, 7)], found)
+    // Money back, then no charge when one was due: it was cancelled.
+    let ended = rows("card", "Pixel Vault", -4_150, [day(3, 13), day(4, 13), day(5, 13)])
+    check(find(ended).count == 1, find(ended))
+    check(find(ended + [row("card", "Pixel Vault", 1_350, day(5, 20))]).isEmpty)
+    // A few cents a month isn't worth planning.
+    check(find(rows("card", "Pixel Cloud", -7, [day(4, 2), day(5, 2), day(6, 2)])).isEmpty)
+    // Nothing for two months: it ended.
+    check(find(rows("card", "Pixel Vault", -999, [day(2, 7), day(3, 7), day(4, 7)])).isEmpty)
+    // A card the bank updates once a month can't show the latest charge yet.
+    var (plan, _) = home()
+    plan.feed.accounts = plan.feed.accounts.map {
+      $0.id != "card" ? $0
+        : BankAccount(
+          id: $0.id, name: $0.name, currency: "USD", balance: 0, available: nil, updated: day(5, 18))
+    }
+    found = find(rows("card", "Pixel Vault", -999, [day(3, 9), day(4, 9), day(5, 9)]), in: plan)
+    check(found.count == 1 && found[0].date == day(7, 9), found)
+  }
+
+  static func savingsTransfers() {
+    // One name moves money to two accounts on the same day, plus a one-off.
+    let dates = [day(4, 10), day(5, 11), day(6, 10)]
+    var history = rows("chk", "ONLINE TRANSFER", -20_000, dates)
+      + rows("chk", "ONLINE TRANSFER", -35_000, dates)
+      + rows("sav", "Deposit", 20_000, dates) + rows("roth", "Contribution", 35_000, dates)
+      + [row("chk", "ONLINE TRANSFER", -7_700, day(5, 26))]
+    let found = find(history).filter { $0.kind == .savings }
+    check(found.count == 2 && found.allSatisfy { $0.included && $0.frequency == .monthly }, found)
+    check(Set(found.map { "\($0.account ?? "") \($0.amount)" }) == ["sav 20000", "roth 35000"], found)
+
+    // Two transfers of different amounts aren't a habit.
+    let two = [(5, 27, 6_180), (6, 10, 21_400)].flatMap { month, date, amount in
+      [
+        row("chk", "OAKFIN INVEST TRANSFER WEB ID: 2000000001", -amount, day(month, date), payee: "Oakfin"),
+        row("sav", "Deposit", amount, day(month, date)),
+      ]
+    }
+    check(!find(two).contains(where: \.included), find(two))
+
+    // Savings shared only its newest deposit. Checking remembers the rest, on uneven dates.
+    history = rows("chk", "KESTREL INVEST", -35_000, [day(3, 24), day(4, 6), day(5, 29), day(6, 9)])
+      + [row("roth", "Contribution", 35_000, day(6, 9))]
+    let notes = find(history).compactMap(\.note).joined()
+    check(!notes.contains("only one transfer"), find(history))
+    check(notes.contains("Checking shows 4 payments like this"), find(history))
+    let single = find([
+      row("chk", "KESTREL INVEST", -35_000, day(6, 9)), row("roth", "Contribution", 35_000, day(6, 9)),
+    ])
+    check(single.compactMap(\.note).joined().contains("only one transfer"), single)
+  }
+
+  // MARK: Payments already in the plan
+
+  static let payRows = rows(
+    "chk", "PAYROLL CO PPD ID: 123456", 210_000,
+    [day(4, 17), day(5, 1), day(5, 15), day(5, 29), day(6, 12)])
+
+  static func income(_ plan: Plan) -> Int {
+    plan.schedules.filter { $0.rule.amount > 0 }.reduce(0) { $0 + $1.rule.amount }
+  }
+
+  // Someone calls their pay "Paycheck". The next scan must not offer it, or add it, again.
+  static func renamedPay() {
+    var plan = home(history: payRows).plan
+    var review = find(payRows, in: plan)
+    check(review.count == 1 && review[0].kind == .income && review[0].included, review)
+    review[0].name = "Paycheck"
+    plan.applyReviewedPayments(review)
+    check(plan.schedules.count == 1 && plan.schedules[0].rule.name == "Paycheck", review)
+    check(plan.schedules[0].rule.merchant == payRows[0].merchant, review)
+
+    let again = find(payRows, in: plan)
+    check(again.isEmpty, again)
+    plan.applyReviewedPayments(again)
+    check(income(plan) == 210_000)
+    // Even the same review applied twice adds nothing.
+    plan.applyReviewedPayments(review)
+    check(income(plan) == 210_000)
+    // Nor after the next payday, or a raise.
+    plan.today = day(6, 27)
+    let later = payRows + [row("chk", "PAYROLL CO PPD ID: 123456", 218_000, day(6, 26))]
+    receive(later, into: &plan)
+    check(find(later, in: plan).isEmpty, find(later, in: plan))
+    check(income(plan) == 210_000)
+
+    // Going back and scanning again keeps the new name on one payment.
+    let fresh = home(history: payRows).plan
+    let shown = MergedPaymentReview(fresh: find(payRows, in: fresh))
+    var edited = shown.suggestions
+    edited[0].name = "Paycheck"
+    let merged = fresh.mergeReview(
+      find(payRows, in: fresh), keeping: fresh.reviewCarryover(shown, reviewed: edited))
+    check(merged.suggestions.map(\.name) == ["Paycheck"], merged.suggestions)
+  }
+
+  // Earlier versions saved the bank's own words as the name, and no payee.
+  static func olderPlans() {
+    var plan = home(history: payRows).plan
+    plan.schedules = [
+      CashSchedule(
+        rule: Rule(
+          name: "PAYROLL CO PPD ID: 123456", amount: 210_000, start: day(6, 26),
+          frequency: .biweekly, until: Rule.never, ends: false))
+    ]
+    check(find(payRows, in: plan).isEmpty, find(payRows, in: plan))
+    let bills = [
+      row("chk", "OAKFIN INVEST FUNDS K10042917 WEB ID: 2000000001", -12_400, day(4, 8), payee: "Oakfin"),
+      row("chk", "OAKFIN INVEST FUNDS K77310258 WEB ID: 2000000001", -12_400, day(5, 8), payee: "Oakfin"),
+      row("chk", "OAKFIN INVEST FUNDS K50911774 WEB ID: 2000000001", -12_400, day(6, 8), payee: "Oakfin"),
+    ]
+    plan.schedules = [
+      CashSchedule(
+        rule: Rule(
+          name: bills[1].name, amount: -12_400, start: day(7, 8), frequency: .monthly,
+          until: Rule.never, ends: false))
+    ]
+    check(find(bills, in: plan).isEmpty, find(bills, in: plan))
+    // The same goes for card subscriptions.
+    let charges = [day(4, 7), day(5, 7), day(6, 7)].map {
+      row("card", "PIXELVAULT* 88AB12 HTTPSPIXEL", -999, $0, payee: "Pixel Vault")
+    }
+    check(find(charges, in: plan).count == 1, find(charges, in: plan))
+    plan.rules = [
+      Rule(
+        name: "PIXELVAULT* 88AB12 HTTPSPIXEL", amount: 999, start: day(7, 7), frequency: .monthly,
+        until: day(12, 31))
+    ]
+    check(find(charges, in: plan).isEmpty, find(charges, in: plan))
+    plan.rules = []
+    var renamed = find(charges, in: plan)
+    renamed[0].name = "Photo storage"
+    plan.applyReviewedPayments(renamed)
+    check(plan.rules.count == 1 && find(charges, in: plan).isEmpty, find(charges, in: plan))
+  }
+
+  // Weeks later, a scan with newer bank rows finds what's planned, not something new.
+  static func laterScans() {
+    // A loan's day moved by a week.
+    let dates = [day(4, 2), day(5, 12), day(6, 2)]
+    let loan = rows("chk", "ONLINE PAYMENT", -38_900, dates) + rows("loan", "Payment", 38_900, dates)
+    var plan = home(history: loan).plan
+    var found = find(loan, in: plan)
+    check(found.count == 1, found)
+    found[0].name = "Car"
+    plan.applyReviewedPayments(found)
+    // The bill remembers which loan it pays, so the long view counts it once.
+    check(plan.schedules.map(\.paysLoan) == ["loan"])
+    let more = [day(7, 11), day(8, 1)]
+    let later = loan + rows("chk", "ONLINE PAYMENT", -38_900, more)
+      + rows("loan", "Payment", 38_900, more)
+    plan.today = day(8, 3)
+    receive(later, into: &plan)
+    check(find(later, in: plan).isEmpty, find(later, in: plan))
+
+    // Someone who is paid every two weeks can plan it by the month. Ask before adding both.
+    plan = home(history: payRows).plan
+    found = find(payRows, in: plan)
+    found[0].frequency = .monthly
+    found[0].date = day(7, 1)
+    plan.applyReviewedPayments(found)
+    found = find(payRows, in: plan)
+    check(found.count == 1 && found[0].uncertain && !found[0].included, found)
+    check(found[0].note?.contains("already has this amount") == true, found)
+    plan.applyReviewedPayments(found)
+    check(income(plan) == 210_000)
+
+    // Planned transfers aren't leftovers to check.
+    let moves = [day(4, 10), day(5, 10), day(6, 10)]
+    let transfers = rows("chk", "ONLINE TRANSFER", -20_000, moves)
+      + rows("chk", "ONLINE TRANSFER", -35_000, moves)
+      + rows("sav", "Deposit", 20_000, moves) + rows("roth", "Contribution", 35_000, moves)
+    plan = home(history: transfers).plan
+    plan.applyReviewedPayments(find(transfers, in: plan))
+    let scan = plan.analyzePayments(from: transfers, savings: ["sav", "roth"])
+    check(plan.schedules.count == 2 && scan.suggestions.isEmpty, scan.suggestions)
+    check(scan.savings.allSatisfy { $0.outcome == .alreadyPlanned }, scan.suggestions)
+  }
+
+  static func secondPayments() {
+    // The plan has one phone line. The other is real and still shows.
+    let lines = rows("chk", "NORTHWAVE MOBILE BILL", -4_650, [day(4, 2), day(5, 2), day(6, 2)])
+      + rows("chk", "NORTHWAVE MOBILE BILL", -4_650, [day(4, 6), day(5, 6), day(6, 6)])
+    var plan = home(history: lines).plan
+    let both = find(lines, in: plan)
+    check(both.count == 2, both)
+    plan.applyReviewedPayments([both[0]])
+    let other = find(lines, in: plan)
+    check(other.count == 1 && other[0].alongside == 1, other)
+    plan.applyReviewedPayments(other)
+    check(plan.schedules.count == 2 && find(lines, in: plan).isEmpty, find(lines, in: plan))
+  }
+
+  static func typedByHand() {
+    // "Rent" typed before the bank was connected is probably the same payment.
+    let rent = rows("chk", "ELM STREET HOMES", -140_000, [day(4, 2), day(5, 2), day(6, 2)])
+    var plan = home(history: rent).plan
+    plan.schedules = [
+      CashSchedule(
+        rule: Rule(
+          name: "Rent", amount: -140_000, start: day(7, 1), frequency: .monthly, until: Rule.never,
+          ends: false))
+    ]
+    var found = find(rent, in: plan)
+    check(found.count == 1 && found[0].uncertain && !found[0].included, found)
+    check(found[0].note?.contains("already has a payment of this amount") == true, found)
+    // A different amount is a different bill.
+    plan.schedules[0].rule.amount = -90_000
+    found = find(rent, in: plan)
+    check(found.count == 1 && found[0].included && found[0].note == nil, found)
+  }
+
+  // MARK: Cards
+
+  static func paid(_ account: String, _ amount: Int, _ date: Date) -> BankTransaction {
+    account == "card"
+      ? row("card", "Payment thank you", amount, date, payment: true)
+      : row("chk", "HARBOR CARD AUTOPAY", -amount, date)
+  }
+
+  static func cardPayoffs() {
+    func payoff(_ owed: Int, _ history: [BankTransaction]) -> PaymentSuggestion {
+      let plan = home(owed: owed).plan
+      let found = find(history, in: plan).filter { $0.kind == .payoff }
+      check(found.count == 1, found)
+      return found[0]
+    }
+    // Checking stopped naming the card in April. The card itself knows better.
+    var item = payoff(
+      80_000,
+      [paid("chk", 61_000, day(3, 9)), paid("card", 61_000, day(3, 9)), paid("card", 74_000, day(5, 24))])
+    check(item.date == day(6, 24) && !item.uncertain && item.amount == 80_000, [item])
+    // And the other way around.
+    item = payoff(80_000, [paid("card", 61_000, day(3, 9)), paid("chk", 61_000, day(3, 9))]
+      + [paid("card", 74_000, day(4, 20)), paid("chk", 74_000, day(4, 19)), paid("card", 70_000, day(5, 24))])
+    check(item.date == day(6, 24), [item])
+    // Paid three days before the date, so the next one is a month later.
+    item = payoff(80_000, [paid("card", 74_000, day(5, 15)), paid("card", 30_000, day(6, 15))])
+    check(item.date == day(7, 15), [item])
+
+    // The same small amount each month is paying the card down.
+    let steady = [paid("card", 15_300, day(4, 20)), paid("card", 15_300, day(5, 20))]
+    item = payoff(400_000, steady)
+    check(item.amount == 15_300 && item.balance == 400_000 && item.frequency == .monthly, [item])
+    check(item.included && item.note?.contains(400_000.usd) == true, [item])
+    var (plan, card) = home(owed: 400_000)
+    plan.applyReviewedPayments([item])
+    // It stays with the card instead of becoming a bill beside the card's own purchases.
+    check(plan.cardPayoffs == [card: .fixed(15_300)] && plan.schedules.isEmpty)
+    check(plan.paymentDay[card] == 20 && !plan.manualSchedules.contains(card))
+    let due = AutomaticBudget.flows(for: plan).filter { $0.amount < 0 && !$0.isAllowance }
+    check(due.map(\.amount) == [-15_300] && due.map(\.date) == [day(6, 20)])
+    plan.applyReviewedPayments([item])
+    check(plan.cardPayoffs == [card: .fixed(15_300)])
+    // Equal payments close to the balance clear it.
+    item = payoff(16_000, steady)
+    check(item.amount == 16_000 && item.balance == nil && item.frequency == .once, [item])
+
+    // No payment seen: hold the money, but say the date is a guess and don't save it.
+    item = payoff(80_000, [])
+    check(item.uncertain && item.included && item.note?.contains("don’t know") == true, [item])
+    (plan, card) = home(owed: 80_000)
+    plan.applyReviewedPayments([item])
+    check(plan.paymentDay[card] == nil && !plan.manualSchedules.contains(card))
+    item.uncertain = false
+    item.date = day(7, 3)
+    plan.applyReviewedPayments([item])
+    check(plan.paymentDay[card] == 3)
+    // A day the person already chose isn't a guess.
+    item = find([], in: plan).first { $0.kind == .payoff }!
+    check(!item.uncertain && item.date == day(7, 3), [item])
+  }
+
+  // The plan itself skips a card payment that was just made.
+  static func paidCycles() {
+    var (plan, card) = home(owed: 51_000)
+    plan.paymentDay[card] = 17
+    check(plan.nextPayment(for: card) == day(6, 17))
+    let made = [paid("card", 62_000, day(6, 14)), paid("chk", 62_000, day(6, 14))]
+    receive(made, into: &plan)
+    check(plan.nextPayment(for: card) == day(7, 17))
+    // A payment for last month doesn't count for this one.
+    (plan, card) = home(owed: 51_000)
+    plan.paymentDay[card] = 28
+    receive([paid("card", 20_000, day(6, 2))], into: &plan)
+    check(plan.nextPayment(for: card) == day(6, 28))
+  }
+
+  // Bank rows settle the planned payment they belong to, whatever it's called now.
+  static func settling() {
+    let lines = rows("chk", "NORTHWAVE MOBILE BILL", -4_650, [day(4, 18), day(5, 18)])
+      + rows("chk", "NORTHWAVE MOBILE BILL", -7_150, [day(4, 20), day(5, 20)])
+      + rows("chk", "NORTHWAVE MOBILE BILL", -4_650, [day(3, 18)])
+      + rows("chk", "NORTHWAVE MOBILE BILL", -7_150, [day(3, 20)])
+    var plan = home(history: lines).plan
+    var found = find(lines, in: plan)
+    check(found.count == 2, found)
+    for i in found.indices { found[i].name = found[i].amount == 4_650 ? "My phone" : "Mum’s phone" }
+    plan.applyReviewedPayments(found)
+    func due(_ plan: Plan) -> [String] {
+      AutomaticBudget.flows(for: plan).filter { $0.amount < 0 && $0.date <= day(6, 30) }
+        .map(\.name).sorted()
+    }
+    check(due(plan) == ["Mum’s phone", "My phone"], found)
+    plan.today = day(6, 21)
+    receive([row("chk", "NORTHWAVE MOBILE BILL", -7_150, day(6, 20))], into: &plan)
+    check(!due(plan).contains("Mum’s phone"), found)
+    receive(
+      [
+        row("chk", "NORTHWAVE MOBILE BILL", -7_150, day(6, 20)),
+        row("chk", "NORTHWAVE MOBILE BILL", -4_650, day(6, 19)),
+      ], into: &plan)
+    check(due(plan).isEmpty, found)
+  }
+
+  static func unpaid(_ rule: Rule, _ history: [BankTransaction]) -> Bool {
+    var (plan, _) = home()
+    plan.schedules = [CashSchedule(rule: rule)]
+    plan.today = day(6, 20)
+    receive(history, into: &plan)
+    return AutomaticBudget.flows(for: plan).contains { $0.amount < 0 && $0.date <= day(6, 30) }
+  }
+
+  static func changingBills() {
+    func bill(_ name: String, _ amount: Int, _ merchant: String?) -> Rule {
+      Rule(
+        name: name, amount: -amount, start: day(6, 18), frequency: .monthly, until: Rule.never,
+        ends: false, merchant: merchant)
+    }
+    let power = row("chk", "TIDEWATER ELEC 0418842 PMT", -9_940, day(6, 19), payee: "Tidewater Electric")
+    check(unpaid(bill("Power", 8_600, "tidewater electric"), []))
+    // A renamed bill is paid even when it cost something else this month.
+    check(!unpaid(bill("Power", 8_600, "tidewater electric"), [power]))
+    // So is one saved with the bank's own words by an earlier version.
+    check(!unpaid(bill("TIDEWATER ELEC 0391175 PMT", 8_600, nil), [power]))
+    // A payee whose name only starts the same doesn't pay it.
+    let wallet = row("chk", "PIXEL CASH SENT", -8_100, day(6, 19), payee: "Pixel Cash")
+    check(unpaid(bill("Pixel", 8_600, "pixel"), [wallet]))
+    // Nor does something far smaller from the same payee.
+    let small = row("chk", "TIDEWATER ELEC 0418843 PMT", -500, day(6, 19), payee: "Tidewater Electric")
+    check(unpaid(bill("Power", 8_600, "tidewater electric"), [small]))
+  }
+
+  // A subscription that arrives near its price takes the plan's place by itself. Other shopping
+  // there is added as usual, and the plan can be brought back.
+  static func plannedPurchases() {
+    var (plan, card) = home()
+    plan.rules = [
+      Rule(
+        name: "Photo storage", amount: 999, start: day(6, 18), frequency: .monthly,
+        until: day(12, 31), merchant: "pixel vault")
+    ]
+    plan.today = day(6, 20)
+    receive(
+      [
+        row("card", "PIXELVAULT* 88AB12", -1_099, day(6, 18), payee: "Pixel Vault"),
+        row("card", "PIXELVAULT* 90XY77", -7_400, day(6, 19), payee: "Pixel Vault"),
+      ], into: &plan)
+    check(plan.charges.filter { $0.card == card }.map(\.amount).sorted() == [1_099, 7_400])
+    check(plan.feed.reviewCount == 0 && plan.bookings.isEmpty)
+    let id = plan.decidedEntries.first { $0.transaction.amount == -1_099 }!.id
+    check(plan.reopenBank(id) && plan.bookings.count == 1 && plan.feed.reviewCount == 1)
+
+    // Two plans at one shop for the same price each take the charge nearest their own date.
+    (plan, _) = home()
+    plan.rules = [(12, "Mum’s storage"), (18, "Photo storage")].map {
+      Rule(
+        name: $0.1, amount: 999, start: day(6, $0.0), frequency: .monthly, until: day(12, 31),
+        merchant: "pixel vault")
+    }
+    plan.today = day(6, 20)
+    let late = row("card", "PIXELVAULT* 88AB12", -999, day(6, 17), payee: "Pixel Vault")
+    receive([late], into: &plan)
+    check(plan.bookings.map(\.name) == ["Mum’s storage"] && plan.feed.reviewCount == 0)
+    receive([late, row("card", "PIXELVAULT* 71CD34", -999, day(6, 13), payee: "Pixel Vault")], into: &plan)
+    check(plan.bookings.isEmpty && plan.feed.reviewCount == 0 && plan.charges.count == 2)
+  }
+}

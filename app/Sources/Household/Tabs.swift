@@ -7,8 +7,9 @@ struct TabPerson: Identifiable, Equatable {
   let id: UUID
   var name: String
   var member: Int?
-  // A steady color for the badge.
-  var tint: Int { member ?? Int(id.uuid.0) }
+  // Chosen by the book, so it stays the same between launches.
+  var color: Int?
+  var tint: Int { color ?? member ?? Int(id.uuid.0) }
   // Say the direction in words everywhere a balance appears.
   func standing(_ balance: Int) -> String {
     balance == 0 ? "Settled up" : balance > 0 ? "Owes you \(balance.usd)" : "You owe \((-balance).usd)"
@@ -92,10 +93,17 @@ final class TabBook {
     + guests
   private(set) lazy var guests: [TabPerson] = {
     var seen = Set(plan.members.map(\.sharingID))
+    // A guest takes a badge color nobody has, in the order they joined. With all six
+    // taken, the name picks one. A random id must not, or it changes on every launch.
+    var used = Set(plan.members.map { $0.id % 6 })
     var result = [TabPerson]()
     for ledger in ledgers where you(in: ledger) != nil {
       for person in ledger.people where seen.insert(person.sharingID).inserted {
-        result.append(TabPerson(id: person.sharingID, name: person.name))
+        let color =
+          (0..<6).first { !used.contains($0) }
+          ?? person.name.unicodeScalars.reduce(0) { $0 + Int($1.value) } % 6
+        used.insert(color)
+        result.append(TabPerson(id: person.sharingID, name: person.name, color: color))
       }
     }
     return result

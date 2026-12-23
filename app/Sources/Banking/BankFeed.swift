@@ -33,6 +33,8 @@ struct BankAccount: Identifiable, Codable, Equatable {
   var through: Date?
   // What an investment account holds, when the bank lists it. Never added to the balance.
   var holdings: [BankHolding]?
+  // What usually goes into a loan each month, from the loan's own entries.
+  var loanPayment: Int?
 }
 
 struct BankHolding: Codable, Equatable {
@@ -40,6 +42,7 @@ struct BankHolding: Codable, Equatable {
   let name: String
   let shares: Double?
   let value: Int
+  var listed: Date?  // When the bank last put this list together.
 }
 
 struct BankTransaction: Identifiable, Codable, Equatable {
@@ -379,6 +382,9 @@ extension Plan {
         account.since = old.since
         account.through = old.through
         account.observedPending = old.observedPending
+        // Nil means this reply left them out, not that there are none.
+        account.holdings = account.holdings ?? old.holdings
+        account.loanPayment = old.loanPayment
       }
       if let window, let target = feed.mapping[account.id], account.issue == nil,
         account.currency == "USD"
@@ -420,6 +426,7 @@ extension Plan {
         since: window.end >= periodStart ? window.start : nil, period: periodStart, today: today)
       settleReviews()
     }
+    feed.noteLoanPayments(batch.transactions)
     if checkingSynced {
       totalLinkedChecking()
       // Wait for the whole update. A hold can go missing as it posts under a new ID.
@@ -547,15 +554,16 @@ extension Plan {
   // Planned purchases this could be, nearest first. The same shop, or else the same amount
   // when nobody knows which shop the plan meant.
   func plannedMatches(_ row: BankTransaction, in planned: [Booking]) -> [(booking: Booking, named: Bool)] {
-    let shops = Dictionary(
-      rules.compactMap { rule in rule.merchant.map { (rule.id, $0) } }, uniquingKeysWith: { first, _ in first })
-    return planned.compactMap { booking -> (booking: Booking, named: Bool)? in
+    planned.compactMap { booking -> (booking: Booking, named: Bool)? in
       guard booking.amount > 0, abs(booking.date.timeIntervalSince(row.date)) < 8 * 86400 else { return nil }
-      if row.isFrom(booking.name) || shops[booking.id] == row.merchant { return (booking, true) }
-      return booking.amount == -row.amount && shops[booking.id] == nil ? (booking, false) : nil
+      if row.isFrom(booking.name) || booking.merchant == row.merchant {
+        // The same shop can also sell something else that day, for a very different amount.
+        return isSimilar(booking.amount, row.amount) ? (booking, true) : nil
+      }
+      return booking.amount == -row.amount && booking.merchant == nil ? (booking, false) : nil
     }.sorted {
-      (abs($0.booking.date.timeIntervalSince(row.date)), abs($0.booking.amount + row.amount), $0.booking.key)
-        < (abs($1.booking.date.timeIntervalSince(row.date)), abs($1.booking.amount + row.amount), $1.booking.key)
+      (abs($0.booking.date.timeIntervalSince(row.date)), abs($0.booking.amount + row.amount), $0.booking.date)
+        < (abs($1.booking.date.timeIntervalSince(row.date)), abs($1.booking.amount + row.amount), $1.booking.date)
     }
   }
 
@@ -1036,7 +1044,7 @@ extension Plan {
   func paysSchedule(_ row: BankTransaction) -> Bool {
     schedules.contains { schedule in
       guard schedule.rule.active, (schedule.rule.amount < 0) == (row.amount < 0),
-        row.isFrom(schedule.rule.name)
+        row.isFrom(schedule.rule)
       else { return false }
       return schedule.rule.amount == row.amount
         || schedule.dates(through: row.date.plus(7)).last.map { near($0, row) } == true

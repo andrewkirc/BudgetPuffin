@@ -2,7 +2,7 @@
 import SwiftUI
 import CryptoKit
 
-private actor MemoryVault: BankCredentials {
+actor MemoryVault: BankCredentials {
   var item: String?
   private var key: UUID?
   private let cancelOnSave: Bool
@@ -78,6 +78,10 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     try await verifyPayees()
     try await verifyDiscoveryRetries()
     try await verifyRecognition()
+    verifyAccountNames()
+    verifyAccountClues()
+    try await verifyActivitySetup()
+    try await verifyManagedAccounts()
     try await verifyRolePreferences()
     try await verifyResume()
     try await verifyMapping()
@@ -115,7 +119,10 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
          "balance-date":\(timestamp),"transactions":[],"holdings":[
           {"id":"h1","symbol":"AAA","description":"Sample Fund","shares":"1.5","market_value":"60.00"},
           {"id":"h2","symbol":"BBB","description":"No price","shares":"2","market_value":"0.00"},
-          {"id":"h3","symbol":7,"description":"Bond Fund","shares":null,"market_value":"39.50"}]},
+          {"id":"h3","symbol":7,"description":"Bond Fund","shares":null,"market_value":"39.50"},
+          {"id":"h4","symbol":"CCC","description":"Fine prices","shares":"inf",
+           "market_value":"12.34567","created":\(timestamp)},
+          {"id":"h5","symbol":"DDD","description":"Not a price","market_value":"nan"}]},
         {"conn_id":"x","id":"3","currency":"USD","name":"Odd","balance":"1.00",
          "balance-date":\(timestamp),"transactions":[],"holdings":"none"}]}
       """
@@ -139,7 +146,15 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       batch.accounts[1].holdings == [
         BankHolding(symbol: "AAA", name: "Sample Fund", shares: 1.5, value: 6_000),
         BankHolding(symbol: "", name: "Bond Fund", shares: nil, value: 3_950),
+        // Shares times a price can have more decimals than a balance.
+        BankHolding(
+          symbol: "CCC", name: "Fine prices", shares: nil, value: 1_235,
+          listed: Date(timeIntervalSince1970: Double(timestamp))),
       ])
+    // A balances-only reply lists nothing for every account, which isn't an answer.
+    let quick = try await SimpleFIN { _ in (Data(json.utf8), 200) }
+      .accounts(access, window: nil, now: now)
+    precondition(quick.accounts.allSatisfy { $0.holdings == nil })
   }
 
   static func verifyProtocol() async throws {
@@ -314,7 +329,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(p.pending(.primary) == 0 && p.charges[0].amount == 1100)
     p.rules = [Rule(name: "Bistro", amount: 1300, start: snapshot)]
     // A planned purchase links itself at about the planned price. Any other price still asks.
-    p.receiveTransactions([row("feast", -5200)], for: target)
+    p.receiveTransactions([row("feast", -3000)], for: target)
     precondition(p.feed.reviewCount == 1 && !p.resolveBank("feast", as: .add, reserve: "wrong"))
     precondition(p.resolveBank("feast", as: .ignore) && p.planned == 1300)
     p.receiveTransactions([row("meal", -1200)], for: target)
@@ -482,7 +497,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       p.members = Member.sample
       let original = shared ? Split(people: [0, 1], otherPercent: 38) : nil
       p.cardSplits[.primary] = original
-      p.rules = [Rule(name: "Market", amount: 20_000, start: snapshot)]
+      p.rules = [Rule(name: "Market", amount: 12_000, start: snapshot)]
       p.receiveTransactions([incoming], for: destination)
       precondition(p.feed.reviewCount == 1 && p.feed.protectedMembers.contains(1) == shared)
       p.cardSplits[.primary] = shared ? nil : p.everyone
@@ -495,7 +510,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     var reopened = Plan.personal(on: now)
     reopened.members = Member.sample
     reopened.cardSplits[.primary] = reopened.everyone
-    reopened.rules = [Rule(name: "Market", amount: 20_000, start: snapshot)]
+    reopened.rules = [Rule(name: "Market", amount: 12_000, start: snapshot)]
     reopened.receiveTransactions([incoming], for: destination)
     precondition(reopened.resolveBank("split", as: .ignore))
     reopened.members[1] = Member(id: 1, name: "Someone new")
@@ -638,12 +653,17 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     actor Script {
       var claims = 0
       var gets = 0
+      var history = 0
       func respond(_ request: URLRequest) throws -> (Data, Int) {
         if request.httpMethod == "POST" {
           claims += 1
           return (Data(FeedChecks.access.utf8), 200)
         }
-        precondition(request.url?.query?.contains("balances-only=1") == true)
+        // The balances can be asked for again. Each part of the history is read once.
+        guard request.url?.query?.contains("balances-only=1") == true else {
+          history += 1
+          return (Data(FeedChecks.json.utf8), 200)
+        }
         gets += 1
         if gets == 1 { throw URLError(.timedOut) }
         precondition(request.timeoutInterval == 85)
@@ -659,7 +679,9 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     await setup.discover(token: token, now: now)
     let claims = await script.claims
     let gets = await script.gets
-    precondition(claims == 1 && gets == 3 && setup.draft.feed.attempts.count == 3)
+    let history = await script.history
+    precondition(claims == 1 && gets == 3 && history == 2)
+    precondition(setup.draft.feed.attempts.count == 5)
     precondition(setup.problem == nil && setup.progress == nil && setup.draft.feed.accounts.count == 3)
 
     for (status, expected) in [
@@ -779,7 +801,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
         card.id: .newCard, cash.id: .checking, savings.id: .savings,
       ])
     precondition(setup.unresolved.map(\.id) == [other.id] && setup.selectionIssue != nil)
-    precondition(setup.availableCards.isEmpty && setup.proposedCardNames[card.id] == card.name)
+    precondition(setup.availableCards.isEmpty && setup.proposedCardNames[card.id] == "Charge card")
     // A second checking account is allowed and joins the combined balance.
     setup.choose(.checking, for: other)
     precondition(setup.selectionProblem == nil && setup.checkingTotal == (2, 110000))
@@ -800,7 +822,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(!original.feed.linked && original.charges.isEmpty && setup.draft.charges.isEmpty)
     precondition(reviewed.feed.id != original.feed.id && reviewed.feed.attempts.count == 3)
     precondition(reviewed.feed.mapping == [card.id: .card(.primary), cash.id: .checking])
-    precondition(reviewed.cards == [.primary] && reviewed.cardName(.primary) == card.name)
+    precondition(reviewed.cards == [.primary] && reviewed.cardName(.primary) == "Charge card")
     precondition(reviewed.charges.count == 1 && reviewed.feed.records.count == 2)
     precondition(reviewed.feed.account(for: .checking)?.since == reviewed.periodStart)
     precondition(reviewed.feed.account(for: .card(.primary))?.since == reviewed.periodStart)
@@ -883,12 +905,11 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       again.choices == [
         card.id: .card(.primary), cash.id: .checking, savings.id: .savings, other.id: .skip,
       ])
-    precondition(again.bulkAccounts(at: "Local").isEmpty)
-    precondition(again.bulkAccounts(at: "Sample").isEmpty)
-    again.chooseAll(.newCard, at: "Local")
+    again.skipRemaining()
     precondition(
       again.choices[cash.id] == .checking && again.choices[savings.id] == .savings
         && again.choices[other.id] == .skip && again.selectionProblem == nil)
+    precondition(again.asked.isEmpty)
     again.choose(.savings, for: savings)
     precondition(again.choices[savings.id] == .savings)
     precondition(again.draft.feed.mapping == reviewed.feed.mapping)
@@ -920,8 +941,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       ])
     precondition(Set(returning.unresolved.map(\.id)) == [everyday.id, other.id])
     precondition(returning.selectionProblem != nil)
-    precondition(
-      returning.bulkAccounts(at: "Local").map(\.id) == [everyday.id, savings.id, other.id])
+    precondition(returning.asked == [everyday.id, other.id])
     precondition(returning.draft.feed.mapping.isEmpty)
 
     try await BankConnection.discardSetup(updated.feed, keeping: reviewed.feed, vault: vault)
@@ -1134,6 +1154,8 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(!encoded.contains("Interest accrued") && !encoded.contains("Payment received"))
     let copy = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
     precondition(copy.feed.loans == [loan.id])
+    // The usual payment is kept, so the loan can say when it ends. Its rows aren't.
+    precondition(copy.feed.accounts.first { $0.id == loan.id }?.loanPayment == 35_000)
 
     // The repayment is one confirmed bill on checking. Loan-side rows add nothing.
     let found = plan.paymentSuggestions(from: selected)
@@ -1270,27 +1292,23 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     cards.start(plan)
     precondition(cards.choices == [joint.id: .checking])
     precondition(cards.hint(for: freedom) == .card(.primary))
-    precondition(cards.bulkAccounts(at: "Issuer").map(\.id) == [freedom.id, gold.id, platinum.id])
+    precondition(cards.asked == [freedom.id, second.id, gold.id, platinum.id])
     cards.choose(.card(.primary), for: freedom)
     cards.choose(.card(.primary), for: second)
     precondition(cards.selectionIssue?.accounts == [freedom.id, second.id])
     cards.choose(.newCard, for: second)
-    cards.chooseAll(.checking, at: "Issuer")
-    cards.chooseAll(.card(.primary), at: "Issuer")
     precondition(cards.choices[gold.id] == nil && cards.choices[platinum.id] == nil)
-    cards.chooseAll(.newCard, at: "Issuer")
+    cards.choose(.newCard, for: platinum)
+    precondition(cards.unresolved.map(\.id) == [gold.id])
+    // Skipping what's left never touches an answer.
+    cards.skipRemaining()
     precondition(
-      cards.choices[freedom.id] == .card(.primary) && cards.choices[gold.id] == .newCard
+      cards.choices[freedom.id] == .card(.primary) && cards.choices[gold.id] == .skip
         && cards.choices[platinum.id] == .newCard && cards.choices[stale.id] == nil
         && cards.choices[second.id] == .newCard)
-    cards.choose(.skip, for: platinum)
-    cards.chooseAll(.skip, at: "Issuer")
-    precondition(cards.choices[freedom.id] == .card(.primary) && cards.choices[gold.id] == .newCard)
     precondition(cards.selectionProblem == nil && cards.draft.feed.mapping.isEmpty)
-    cards.resetChoice(for: gold)
-    precondition(cards.unresolved.map(\.id) == [gold.id])
-    cards.skipRemaining()
-    precondition(cards.choices[gold.id] == .skip)
+    // Answered accounts stay in the group that asked, so the list doesn't jump.
+    precondition(cards.asked == [freedom.id, second.id, gold.id, platinum.id])
     guard let created = plan.saveCard(name: "Issuer · Gold") else { preconditionFailure() }
     plan.feed.accounts = [joint, gold]
     let reused = offline()
@@ -1342,8 +1360,8 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(refreshing.draft.feed.mapping.isEmpty && refreshing.draft.feed.records.isEmpty)
   }
 
-  // Integration of several checking accounts, Investment and Loan. Bank-wide
-  // choices leave those per-account choices alone. Offline, synthetic accounts.
+  // Integration of several checking accounts, Investment and Loan. Skipping what's left
+  // and continuing leave those choices alone. Offline, synthetic accounts.
   @MainActor static func verifyCombinedChoices() async {
     func account(_ id: String, _ name: String) -> BankAccount {
       BankAccount(
@@ -1368,24 +1386,19 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       ])
     setup.choose(.loan, for: loan)
     setup.choose(.investment, for: brokerage)
-    precondition(setup.bulkChanges(.savings, at: "Sample").map(\.id) == [rewards.id])
-    setup.chooseAll(.savings, at: "Sample")
-    precondition(setup.bulkChanges(.savings, at: "Sample").isEmpty)
+    precondition(setup.asked == [rewards.id])
+    setup.skipRemaining()
     precondition(
       setup.choices == [
         joint.id: .checking, personal.id: .checking, loan.id: .loan,
-        brokerage.id: .investment, rewards.id: .savings,
+        brokerage.id: .investment, rewards.id: .skip,
       ])
     precondition(setup.selectionIssue == nil && setup.checkingTotal.count == 2)
-    setup.chooseAll(.newCard, at: "Sample")
+    setup.choose(.savings, for: rewards)
+    setup.acceptSuggestions()
+    precondition(setup.suggested.isEmpty && setup.choices[rewards.id] == .savings)
     precondition(setup.choices[loan.id] == .loan && setup.choices[brokerage.id] == .investment)
-    // Explicit choices are protected, including choices made in bulk.
-    precondition(setup.bulkChanges(.skip, at: "Sample").count == 2)
-    setup.chooseAll(.skip, at: "Sample")
-    precondition(setup.bulkChanges(.skip, at: "Sample").isEmpty)
-    precondition(setup.choices[loan.id] == .loan && setup.choices[brokerage.id] == .investment)
-    precondition(setup.choices[rewards.id] == .savings)
-    precondition(setup.selectionIssue != nil && setup.draft.feed.mapping.isEmpty)
+    precondition(setup.draft.feed.mapping.isEmpty)
   }
 
   @MainActor static func verifyResume() async throws {
@@ -1418,7 +1431,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     let resumed = BankSetupModel(client: resumeClient, vault: vault, pending: restored)
     resumed.start(.personal(on: now))
     precondition(resumed.draft.feed.linked && resumed.draft.feed.accounts.isEmpty)
-    precondition(resumed.draft.feed.attempts.count == 1 && resumed.draft.feed.id == id)
+    precondition(resumed.draft.feed.attempts.count == 3 && resumed.draft.feed.id == id)
     await resumed.discover(now: now)
     precondition(resumed.choices[card.id] == .skip && resumed.suggested.count == 1)
     resumed.acceptSuggestions()

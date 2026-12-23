@@ -32,22 +32,6 @@ extension Plan {
     return cardAccounts.first { $0.id == card }?.name ?? "Card"
   }
 
-  // "Birch Bank · Rewards Card (2222)" reads as "Rewards Card ·2222" inside a sentence.
-  func shortCardName(_ card: Card) -> String {
-    let name = cardName(card)
-    guard let account = feed.account(for: .card(card)), account.name == name,
-      let digits = account.digits
-    else { return name }
-    let bank = account.bankName + " · "
-    var short = name.hasPrefix(bank) ? String(name.dropFirst(bank.count)) : name
-    // Some banks repeat the number: "Rewards ...2222 (2222)".
-    for part in ["(\(digits))", "...\(digits)", "-\(digits)", "- \(digits)"] {
-      short = short.replacingOccurrences(of: part, with: "")
-    }
-    short = short.trimmingCharacters(in: .whitespaces)
-    return (short.isEmpty ? account.bankName : short) + " ·" + digits
-  }
-
   // After disconnecting, a purchase leaves the balance by itself. The starting balance adds
   // back what the bank had already taken for it. Editing or removing the purchase can't
   // return that money.
@@ -89,10 +73,28 @@ extension Plan {
     return isDemo || feed.linkedCards.contains(.primary) ? .primary : .checking
   }
 
-  // Filters list checking and cash only once something was paid that way.
+  // Filters list only what something was paid with.
   var usedSources: [Card] {
-    let used = Set(offCard.map(\.card))
-    return [.checking, .cash].filter(used.contains) + cards
+    let used = Set(charges.map(\.card))
+    return paymentSources.filter(used.contains)
+  }
+
+  // The cards used last, for a short list of choices. New cards fill any space left.
+  func recentCards(_ limit: Int) -> [Card] {
+    var seen = Set<Card>()
+    let used = charges.map(\.card).filter { $0.isCredit && seen.insert($0).inserted }
+    return Array((used + cards.filter { !seen.contains($0) }).prefix(limit))
+  }
+
+  // Short enough for a phone, unless another card would then read the same.
+  func shortCardName(_ card: Card) -> String {
+    let full = cardName(card)
+    guard card.isCredit else { return full }
+    let short = AccountName.saved(full)
+    let clash = cardAccounts.contains {
+      $0.id != card && AccountName.saved($0.name).caseInsensitiveCompare(short) == .orderedSame
+    }
+    return clash ? full : short
   }
 
   // Everything bought from checking or with cash, never owed to a card.
