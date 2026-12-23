@@ -30,6 +30,8 @@ ls "$BUDGETPUFFIN_BUILD_DIR/packages"
 
 The packager compiles the Swift sources under `app/Sources/` with optimization, verifies code signatures, checks each executable's platform and validates the phone and tablet device families. `./app/scripts/build.sh device` also works independently. Use `BUDGETPUFFIN_CLOUD=1 ./app/scripts/build.sh mac` or `BUDGETPUFFIN_CLOUD=1 ./app/scripts/build.sh device` for compile checks only. Those builds lack the entitlements needed to use iCloud.
 
+The iPhone Duo layout compiles only with Xcode 27.1 or later. A build from an older Xcode leaves it out and uses the usual phone and tablet layouts. Check the `xcodebuild -version` line in the workflow log before saying a release supports it.
+
 ## Release a version
 
 For “open PR” requests, use the [BudgetPuffin PR skill](../.agents/skills/budgetpuffin-open-pr/SKILL.md). Include the release metadata in the same PR as the app change. Leave versions and history alone for docs, site or tooling changes that don't affect what people install.
