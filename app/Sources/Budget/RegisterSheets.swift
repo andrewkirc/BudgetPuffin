@@ -68,7 +68,7 @@ struct WhatIfSheet: View {
         Text("What if?").font(.editorial(27))
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(.primary)
       }.controlSize(.large).padding(20)
       PaperForm {
         Section {
@@ -153,7 +153,7 @@ struct DateSheet: View {
           show(day)
         } label: {
           Text("Show in list").frame(maxWidth: .infinity)
-        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+        }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
       }.controlSize(.large).padding(20)
     }.onAppear {
       date = min(register.end, max(register.start, start))

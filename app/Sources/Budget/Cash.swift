@@ -166,8 +166,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           // animation could stop short.
           if let goal { proxy.scrollTo(goal.row, anchor: .center) }
         }
-    }.onAppear {
-      if showLow { pick.kept = register.low.date }
+    }.onChange(of: showLow, initial: true) { _, show in
+      if show { pick.kept = register.low.date }
       showLow = false
     }
   }
@@ -306,7 +306,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         "Add what’s in checking, then your next paycheck and bills. Your ledger fills in day by day."
     ) {
       VStack(spacing: 10) {
-        Button("Add your checking balance") { edit = .budget }.buttonStyle(.borderedProminent)
+        Button("Add your checking balance") { edit = .budget }.buttonStyle(.primary)
         Button("Add income or a bill") {
           edit = .schedule(
             CashSchedule(

@@ -736,6 +736,8 @@ import Foundation
       }
     }
     sameAmounts()
+    heldBill()
+    connectedAgain()
     // Paid and cleared well after it was due. It's one bill, not a bill and spending.
     for (frequency, late) in [(Frequency.weekly, 4), (.biweekly, 9), (.monthly, 14)] {
       var p = Plan.personal(on: day(1, 4).plus(late))
@@ -750,6 +752,48 @@ import Foundation
       precondition(p.overdueCash.isEmpty, label)
       precondition(check(p, label).past.map(\.id) == ["bank-own"], label)
     }
+  }
+
+  // A bill you cleared while the bank still holds it is one bill, not a bill and spending.
+  static func heldBill() {
+    var p = Plan.personal(on: day(1, 10))
+    p.schedules = [
+      repeating("Paycheck", 400_000, day(1, 1), p), repeating("Rent", -150_000, day(1, 10), p),
+    ]
+    bank(&p, [("a", 400_000)], since: day(1, 1))
+    p.receiveTransactions(
+      [
+        row("pay", day(1, 1), "Paycheck", 400_000),
+        row("hold", day(1, 10), "Rent", -150_000, pending: true),
+      ], for: .checking)
+    let before = p.automaticBudget!
+    precondition(before.bills == 150_000 && before.spending == 0)
+    let ahead = check(p, "held").ahead.map(\.amount)
+    p.clearCash(p.schedules[1], date: day(1, 10))
+    let after = p.automaticBudget!
+    precondition(after.bills == 150_000 && after.spending == 0)
+    precondition(after.remaining == before.remaining && after.lowestBalance == before.lowestBalance)
+    precondition(check(p, "held and cleared").ahead.map(\.amount) == ahead)
+  }
+
+  // The same account under a new number lists its history again.
+  static func connectedAgain() {
+    var p = Plan.personal(on: day(1, 10))
+    bank(&p, [("a", 100_000)], since: day(1, 1))
+    p.receiveTransactions(
+      [
+        row("old", day(1, 5), "Market", -8_000), row("older", day(1, 4), "Bakery", -1_000),
+        row("hold", day(1, 9), "Gas", -4_000, pending: true),
+      ], for: .checking)
+    precondition(p.automaticBudget!.spending == 13_000)
+    p.unlinkBank()
+    bank(&p, [("b", 96_000)], since: day(1, 1))
+    p.receiveTransactions(
+      [row("new", day(1, 5), "MARKET", -8_000, "b"), row("gas", day(1, 10), "Gas", -4_000, "b")],
+      for: .checking)
+    // What only the first account listed is still money you spent.
+    precondition(p.automaticBudget!.spending == 13_000)
+    precondition(check(p, "connected again").ahead.allSatisfy { $0.amount != -4_000 })
   }
 
   // Payments for the same amount only take an entry that can be theirs.

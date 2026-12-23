@@ -10,7 +10,7 @@ extension Workspace {
     if !p.isDemo {
       if p.end < p.today {
         Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(.primary)
       } else if p.feed.reviewCount > 0 || p.feed.issue != nil {
         Button {
           page = .bank

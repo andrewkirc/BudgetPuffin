@@ -184,7 +184,7 @@ struct BankSetup: View {
     } label: {
       Label("Continue with SimpleFIN", systemImage: "arrow.up.right.square")
         .frame(maxWidth: .infinity)
-    }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+    }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
     Button("I already have a setup token") { enteringToken = true }
       .buttonStyle(.borderless).frame(maxWidth: .infinity).setupTarget()
   }
@@ -209,7 +209,7 @@ struct BankSetup: View {
       "Copy your one-time setup token from SimpleFIN Bridge. Paste or enter it here to see accounts at all your linked banks."
     )
     PasteButton(payloadType: String.self) { strings in claim(strings, from: .pasted) }
-    .labelStyle(ConnectLabel()).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+    .labelStyle(ConnectLabel()).buttonStyle(.primary).buttonBorderShape(.capsule)
     .accessibilityHint("Pastes your setup token and connects.")
     .frame(maxWidth: .infinity)
     Label(TokenEntry.pasteHint, systemImage: "info.circle")
@@ -232,7 +232,7 @@ struct BankSetup: View {
         claim([typedToken], from: .typed)
       } label: {
         Label("Connect", systemImage: "link").frame(maxWidth: .infinity)
-      }.buttonStyle(.borderedProminent).disabled(!canConnectTyped)
+      }.buttonStyle(.primary).disabled(!canConnectTyped)
         #if os(macOS)
           .keyboardShortcut(.defaultAction)
         #endif
@@ -341,7 +341,7 @@ struct BankSetup: View {
         }
       } label: {
         Label("Find income and bills", systemImage: "arrow.right").frame(maxWidth: .infinity)
-      }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+      }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
         .disabled(model.selectionProblem != nil)
         .accessibilityHint(model.selectionProblem ?? "")
     }

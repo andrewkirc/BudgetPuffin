@@ -157,7 +157,7 @@ struct HouseholdEditor: View {
             model.householdSync = sync && !participants.isEmpty
           }
           dismiss()
-        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid)
+        }.buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(!valid)
       }.controlSize(.large).padding(18)
     }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
@@ -294,7 +294,7 @@ struct SplitForm: View {
         Button("Save split") {
           model.cardSplits[card] = split
           dismiss()
-        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(
+        }.buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(
           split.people == [Member.owner])
       }.controlSize(.large).padding(18)
     }.background(Color.paper).interactiveDismissDisabled()
