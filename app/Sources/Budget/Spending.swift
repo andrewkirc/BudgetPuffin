@@ -4,15 +4,19 @@ import SwiftUI
 extension Workspace {
   @ViewBuilder var plans: some View {
     let estimate = register.budget
-    if twoColumns {
-      HStack(alignment: .top, spacing: 22) {
-        allowance(estimate, brief: true)
-        planSummary(estimate).frame(width: sideWidth)
-      }
-    } else {
+    PageColumns(aside: twoColumns ? sideWidth : nil) {
       allowance(estimate, brief: true)
+    } side: {
       planSummary(estimate)
     }
+    PageColumns(first: .rest) {
+      planNotes(estimate)
+    } side: {
+      plannedPurchases
+    }
+  }
+
+  @ViewBuilder private func planNotes(_ estimate: AutomaticBudget?) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       heading("Allowance", "Edit budget") { edit = .budget }
       Text(
@@ -48,6 +52,9 @@ extension Workspace {
         }
       }.folio()
     }
+  }
+
+  private var plannedPurchases: some View {
     VStack(alignment: .leading, spacing: 16) {
       heading("Planned purchases", "Add") { newRule() }
       Picker("Display", selection: $planMode) {

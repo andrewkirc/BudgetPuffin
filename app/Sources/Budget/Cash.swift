@@ -79,40 +79,28 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
 
   var body: some View {
     ScrollViewReader { proxy in
-      ScrollView {
+      // The chart keeps its side of the fold while the days scroll on the other.
+      FoldStack(gutter: gutter) {
         VStack(alignment: .leading, spacing: compact ? 16 : 20) {
-          if type.isAccessibilitySize { bar() }
-          if !pins && showsFigures { pinned }
-          if type.isAccessibilitySize {
-            // A segmented control doesn't grow with the text.
-            ChoiceRow(
-              choices: [(0, "Day by day", "Day by day"), (2, "Monthly", "Monthly"), (1, "Schedules", "Schedules")],
-              selection: $mode)
-          } else {
-            Picker("View", selection: $mode) {
-              Text("Day by day").tag(0)
-              Text("Monthly").tag(2)
-              Text("Schedules").tag(1)
-            }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
-              .frame(maxWidth: compact ? .infinity : 420, alignment: .leading)
-          }
+          if type.isAccessibilitySize { bar().part(.first) }
+          if !pins && showsFigures { pinned.part(.first) }
+          views.part(.first)
+          if mode != 0 && !isEmpty { outlook.part(.first).whenApart(true) }
           switch mode {
-          case 1: schedules()
+          case 1: Group { schedules() }.part(.rest)
           case 2:
-            lookAhead
-            RegisterMonths(register: register)
+            lookAhead.whenApart(false)
+            RegisterMonths(register: register).part(.rest)
           default:
             if isEmpty {
-              start
+              start.part(.first)
             } else {
-              outlook
-              list
+              outlook.part(.first)
+              list.part(.rest)
             }
           }
-        }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }.scrollDismissesKeyboard(.interactively)
-        .modifier(pull)
+        }
+      }.modifier(pull)
         .safeAreaInset(edge: .top, spacing: 0) {
           if !type.isAccessibilitySize {
             VStack(alignment: .leading, spacing: phone ? 8 : 12) {
@@ -143,6 +131,22 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     }.onChange(of: showLow, initial: true) { _, show in
       if show { pick.kept = register.low.date }
       showLow = false
+    }
+  }
+
+  @ViewBuilder private var views: some View {
+    if type.isAccessibilitySize {
+      // A segmented control doesn't grow with the text.
+      ChoiceRow(
+        choices: [(0, "Day by day", "Day by day"), (2, "Monthly", "Monthly"), (1, "Schedules", "Schedules")],
+        selection: $mode)
+    } else {
+      Picker("View", selection: $mode) {
+        Text("Day by day").tag(0)
+        Text("Monthly").tag(2)
+        Text("Schedules").tag(1)
+      }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+        .frame(maxWidth: compact ? .infinity : 420, alignment: .leading)
     }
   }
 
@@ -309,7 +313,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         searchField
         ChoiceRow(
           choices: Register.Filter.allCases.map { ($0, $0.rawValue, "Show \($0.rawValue.lowercased())") },
-          selection: $filter, fills: compact)
+          selection: $filter, fills: compact
+        ).layoutPriority(1)
       }
       if filtered {
         let found = months.flatMap(\.entries)

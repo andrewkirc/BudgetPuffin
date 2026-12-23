@@ -6,28 +6,31 @@ extension Workspace {
   @ViewBuilder var worthPage: some View {
     let s = statement
     let saved = s.accounts.filter { $0.kind.saved }
-    bankOffers()
-    if saved.isEmpty {
-      if !p.isSolo { scope() }
-      PuffinEmptyState(
-        title: "See where your savings are heading",
-        message:
-          "Add a savings or investment account. You’ll see how it changes and what it could grow to."
-      ) {
-        VStack(spacing: 10) {
-          Button("Add account") { newAccount() }.buttonStyle(.primary)
-          if !p.isDemo {
-            Button(p.feed.linked ? "Choose bank accounts" : "Connect a bank") { manageBank() }
+    PageColumns {
+      bankOffers()
+      if saved.isEmpty {
+        if !p.isSolo { scope() }
+        PuffinEmptyState(
+          title: "See where your savings are heading",
+          message:
+            "Add a savings or investment account. You’ll see how it changes and what it could grow to."
+        ) {
+          VStack(spacing: 10) {
+            Button("Add account") { newAccount() }.buttonStyle(.primary)
+            if !p.isDemo {
+              Button(p.feed.linked ? "Choose bank accounts" : "Connect a bank") { manageBank() }
+            }
           }
         }
+      } else {
+        SavingsOverview(finances: $finances, owner: $owner, plan: p).folio()
+        transferPrompt
       }
-    } else {
-      SavingsOverview(finances: $finances, owner: $owner, plan: p).folio()
-      transferPrompt
+      if noHomeValue { homeValuePrompt }
+    } side: {
+      if !saved.isEmpty || s.accounts.contains(where: { !$0.kind.saved }) { accountList(s) }
+      if s.assets != 0 || s.liabilities != 0 { netWorth(s) }
     }
-    if noHomeValue { homeValuePrompt }
-    if !saved.isEmpty || s.accounts.contains(where: { !$0.kind.saved }) { accountList(s) }
-    if s.assets != 0 || s.liabilities != 0 { netWorth(s) }
     related([.goals, .retire, .reserves])
   }
 
@@ -45,7 +48,7 @@ extension Workspace {
     return ViewThatFits(in: .horizontal) {
       HStack(spacing: 10) { buttons }
       VStack(alignment: .leading, spacing: 10) { buttons }
-    }.frame(maxWidth: .infinity, alignment: .leading)
+    }.frame(maxWidth: .infinity, alignment: .leading).part(.rest)
       .accessibilityElement(children: .contain).accessibilityLabel("Related pages")
   }
 
@@ -131,7 +134,7 @@ extension Workspace {
               #endif
           }
         }
-      }.folio()
+      }.folio().part(.first)
     }
   }
 
@@ -526,7 +529,7 @@ extension Workspace {
     let s = statement
     let rows = s.goals.map { ($0, finances.goal($0, p)) }
     if rows.isEmpty {
-      if !p.isSolo { scope() }
+      if !p.isSolo { scope().part(.first) }
       PuffinEmptyState(
         title: "What are you saving for?",
         message: "Set an amount, and a date if you have one. You’ll see when you’ll get there."
@@ -540,38 +543,41 @@ extension Workspace {
             Button("Make \(a.name) a goal · \(a.value.wholeUSD)") { edit = .goal(a) }
           }
         }
-      }
+      }.part(.first)
     } else {
       let target = s.goals.reduce(0) { $0 + $1.target }
       let gap = s.gap(pooled: finances.pooled)
       let behind = rows.filter { $0.1.status == .behind }.count
       let open = rows.filter { $0.1.status != .funded }
-      VStack(alignment: .leading, spacing: 16) {
-        scope(plural(rows.count, "goal"))
-        Divider()
-        WealthMetrics(
-          ((target - gap).usd, "Saved so far", "Toward \(target.usd)"),
-          (
-            gap.usd, "Still to go",
-            open.isEmpty ? "Every goal reached" : "Across \(plural(open.count, "goal"))"
-          ),
-          (
-            open.reduce(0) { $0 + $1.1.monthly }.wholeUSD, "Added each month",
-            behind == 0 ? "Into these accounts" : "\(plural(behind, "goal")) behind"
-          ))
-        WealthTrack(part: target - gap, total: target)
-        if gap > 0 && s.goals.contains(where: { $0.value > $0.target }) || finances.pooled {
-          Toggle("Count extra in one goal toward the others", isOn: $finances.pooled)
-            .toggleStyle(.row)
-        }
-      }.folio()
-      heading("Your goals", "Add goal") { newGoal() }
-      VStack(alignment: .leading, spacing: 13) {
-        ForEach(rows, id: \.0.id) { a, outlook in
-          if a.id != rows.first?.0.id { Divider() }
-          goalRow(a, outlook)
-        }
-      }.folio()
+      PageColumns {
+        VStack(alignment: .leading, spacing: 16) {
+          scope(plural(rows.count, "goal"))
+          Divider()
+          WealthMetrics(
+            ((target - gap).usd, "Saved so far", "Toward \(target.usd)"),
+            (
+              gap.usd, "Still to go",
+              open.isEmpty ? "Every goal reached" : "Across \(plural(open.count, "goal"))"
+            ),
+            (
+              open.reduce(0) { $0 + $1.1.monthly }.wholeUSD, "Added each month",
+              behind == 0 ? "Into these accounts" : "\(plural(behind, "goal")) behind"
+            ))
+          WealthTrack(part: target - gap, total: target)
+          if gap > 0 && s.goals.contains(where: { $0.value > $0.target }) || finances.pooled {
+            Toggle("Count extra in one goal toward the others", isOn: $finances.pooled)
+              .toggleStyle(.row)
+          }
+        }.folio()
+      } side: {
+        heading("Your goals", "Add goal") { newGoal() }
+        VStack(alignment: .leading, spacing: 13) {
+          ForEach(rows, id: \.0.id) { a, outlook in
+            if a.id != rows.first?.0.id { Divider() }
+            goalRow(a, outlook)
+          }
+        }.folio()
+      }
     }
     related([.worth, .reserves, .retire])
   }

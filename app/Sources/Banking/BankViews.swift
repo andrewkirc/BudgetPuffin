@@ -53,7 +53,7 @@ private struct ActivityJournal: View {
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 22) {
+    PageColumns(spacing: 22) {
       // Entries waiting for a decision come first.
       if !plan.isDemo {
         if let record = plan.feed.reviews.first {
@@ -71,6 +71,7 @@ private struct ActivityJournal: View {
         if bank.connection != .disconnected && bank.expired == nil { demoRow }
       }
       transactions
+    } side: {
       owed
       if plan.isDemo {
         demoControls.folio()
