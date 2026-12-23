@@ -667,6 +667,7 @@ struct SelectionIssue: Equatable {
       // Remember non-importing roles on the candidate, including temporarily absent accounts.
       let present = Set(draft.feed.accounts.map(\.id))
       plan.feed.setLoans(loans.union(draft.feed.loans.subtracting(present)))
+      plan.feed.noteLoanPayments(rows)
       var preferences = draft.feed.preferences.filter { !present.contains($0.key) }
       for (id, use) in choices {
         switch use {

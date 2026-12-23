@@ -185,7 +185,7 @@ enum BankName {
 
   // Banks shout. Keep initials such as "CVS" and state codes, and any name that already
   // has small letters.
-  private static func calmed(_ text: String) -> String {
+  static func calmed(_ text: String) -> String {
     guard !text.contains(where: \.isLowercase) else { return text }
     let joining: Set<String> = ["of", "in", "on", "at", "to", "by", "de", "la", "el", "le", "my"]
     let initials: Set<String> = ["usa", "atm", "ach", "ira", "llc", "ups", "att"]
