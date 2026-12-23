@@ -14,6 +14,8 @@ swiftc -module-cache-path "$CACHE" -swift-version 5 \
   "$APP_DIR/Sources/Budget/Plan.swift" \
   "$APP_DIR/Sources/Budget/Schedule.swift" \
   "$APP_DIR/Sources/Budget/AutomaticBudget.swift" \
+  "$APP_DIR/Sources/Budget/CardCash.swift" \
+  "$APP_DIR/Sources/Budget/CardForecast.swift" \
   "$APP_DIR/Sources/Budget/Cards.swift" \
   "$APP_DIR/Sources/Banking/BankModel.swift" \
   "$APP_DIR/Sources/Banking/BankNames.swift" \

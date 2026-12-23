@@ -13,6 +13,8 @@ for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks S
     "$APP_DIR/Sources/Budget/Plan.swift" \
     "$APP_DIR/Sources/Budget/Schedule.swift" \
     "$APP_DIR/Sources/Budget/AutomaticBudget.swift" \
+    "$APP_DIR/Sources/Budget/CardCash.swift" \
+    "$APP_DIR/Sources/Budget/CardForecast.swift" \
     "$APP_DIR/Sources/Budget/Register.swift" \
     "$APP_DIR/Sources/Budget/Cards.swift" \
     "$APP_DIR/Sources/Budget/TodayFacts.swift" \

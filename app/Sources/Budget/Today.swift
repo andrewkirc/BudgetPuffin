@@ -274,7 +274,8 @@ extension Workspace {
     case .payback(let id): openPayment(id)
     case .planned(let id, _):
       if let rule = p.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
-    case .card, .cards: edit = p.isDemo ? .budget : .cardPayments
+    case .card, .cards, .paying(_, nil): edit = p.isDemo ? .budget : .cardPayments
+    case .paying(_, let id?): edit = .paying(id)
     default:
       cashMode = 0
       page = .cash

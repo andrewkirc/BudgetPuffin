@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+
+// How much of a card to expect to pay each month. Nil in the plan means the app estimates it.
+enum CardPayoff: Codable, Equatable {
+  case full
+  case fixed(Int)
+}
+
+// What each card will likely take from checking, and when. A bank asks for the balance on the
+// last statement, about 25 days before the payment is due. Anything bought since waits a month.
+struct CardForecast {
+  struct Due: Equatable {
+    let date: Date
+    let amount: Int
+    let note: String
+  }
+  static let statementDays = 25
+  static let fullNote = "Estimate from today’s card balance"
+
+  private let plan: Plan
+  private let card: Card
+  private let today: Date
+  private let total: Int  // Posted and pending, less what already left checking.
+  private let first: Date
+  private let statement: Int?  // What is left of the last statement. Nil when nobody knows.
+  private let repeated: Int?  // The same amount every month.
+  private let skipsFirst: Bool  // This month's is already paid.
+
+  // Card activity for the statement estimate. Positive lowers what you owe.
+  fileprivate struct Row {
+    let day: Date
+    let amount: Int
+    let payment: Bool
+  }
+
+  // One forecast for every card whose payment you don't schedule yourself.
+  static func all(_ plan: Plan, early: [Card: Int] = [:]) -> [Card: CardForecast] {
+    var rows = [Card: [Row]]()
+    for payment in plan.payments where !plan.feed.linkedCards.contains(payment.card) {
+      rows[payment.card, default: []].append(
+        Row(day: cal.startOfDay(for: payment.date), amount: payment.amount, payment: true))
+    }
+    let accounts = plan.feed.linked ? plan.feed.mapping : [:]
+    for record in plan.feed.records.values where !record.transaction.pending {
+      let row = record.transaction
+      guard case .card(let card) = accounts[row.account] else { continue }
+      var paid = false
+      if case .payment = record.status { paid = true }
+      rows[card, default: []].append(
+        Row(day: cal.startOfDay(for: row.date), amount: row.amount, payment: paid))
+    }
+    for row in (plan.feed.earlier ?? [:]).values {
+      guard let card = row.card else { continue }
+      rows[card, default: []].append(
+        Row(day: cal.startOfDay(for: row.date), amount: row.amount, payment: row.payment))
+    }
+    return plan.cards.filter { !plan.manualSchedules.contains($0) }.reduce(into: [:]) {
+      $0[$1] = CardForecast(plan, $1, rows: rows[$1] ?? [], early: early[$1, default: 0])
+    }
+  }
+
+  private init(_ plan: Plan, _ card: Card, rows: [Row], early: Int) {
+    let today = cal.startOfDay(for: plan.today)
+    let posted = plan.posted(card)
+    let owed = posted - early
+    let next = cal.startOfDay(for: plan.nextPayment(for: card))
+    let choice = plan.cardPayoffs?[card]
+    let payments = rows.filter(\.payment).sorted { $0.day > $1.day }
+
+    // A payment due in the last few days can still be on its way with nothing to show for it.
+    let last = plan.payment(for: card, monthsLater: -1)
+    let recent = early > 0 || payments.contains { $0.day > last.plus(-20) }
+    let since = plan.feed.knownSince(card).map { cal.startOfDay(for: $0) }
+    let late =
+      choice != .full && since.map { $0 <= last.plus(-Self.statementDays) } == true
+      && CardCash.days(last, today) <= 5 && !recent
+    let first = late ? last : next
+    let closed = first.plus(-Self.statementDays)
+
+    var statement: Int?
+    if choice == nil, let since, since <= closed, closed < today {
+      let bought = rows.filter { !$0.payment && $0.day > closed }.reduce(0) { $0 + $1.amount }
+      statement = min(max(0, owed + bought), max(0, owed))
+    }
+
+    var repeated: Int?
+    var paid = false
+    if case .fixed(let cents) = choice {
+      repeated = cents
+      paid = payments.contains { $0.day > first.plus(-20) }
+    } else if let statement, let since, payments.count > 1,
+      case let (a, b) = (payments[0], payments[1]), a.amount == b.amount,
+      (20...45).contains(CardCash.days(b.day, a.day)), CardCash.days(a.day, today) <= 45,
+      since <= b.day.plus(-Self.statementDays)
+    {
+      // Twice the same amount, with more due each time, is an installment.
+      let left = [a, b].allSatisfy { payment in
+        let day = payment.day
+        let balance = posted + rows.filter { $0.day > day }.reduce(0) { $0 + $1.amount }
+        let bought = rows.filter {
+          !$0.payment && $0.day > day.plus(-Self.statementDays) && $0.day <= day
+        }.reduce(0) { $0 + $1.amount }
+        return balance + bought >= max(2_500, payment.amount / 4)
+      }
+      if left {
+        paid = a.day > first.plus(-20)
+        if paid || statement > a.amount { repeated = a.amount }
+      }
+    }
+    self.plan = plan
+    self.card = card
+    self.today = today
+    self.total = owed + plan.pending(card)
+    self.first = first
+    self.statement = statement
+    self.repeated = repeated
+    self.skipsFirst = repeated != nil && paid
+  }
+
+  // `spent` leaves out purchases from today, to compare with this morning.
+  func dues(through end: Date, without spent: Int = 0) -> [Due] {
+    var left = max(0, total - spent)
+    guard left > 0 else { return [] }
+    var dues = [Due]()
+    func add(_ month: Int, _ amount: Int, _ note: String) {
+      guard amount > 0 else { return }
+      let date = month == 0 ? first : plan.payment(for: card, monthsLater: month, from: first)
+      if date <= end { dues.append(Due(date: max(today, date), amount: amount, note: note)) }
+      left -= amount
+    }
+    if let repeated {
+      let chosen = plan.cardPayoffs?[card] != nil
+      let note = chosen ? "The amount you set" : "Estimate. Same as your last two payments"
+      var month = skipsFirst ? 1 : 0
+      while left > 0, repeated > 0, month < 1200,
+        plan.payment(for: card, monthsLater: month, from: first) <= end
+      {
+        add(month, min(repeated, left), note)
+        month += 1
+      }
+    } else if let statement {
+      add(0, min(statement, left), "Estimate of your last statement")
+      add(1, left, "Estimate. Bought since your last statement")
+    } else {
+      add(0, left, Self.fullNote)
+    }
+    return dues
+  }
+}
+
+extension Plan {
+  // The payment day in another month. The 29th to 31st move to the last day of a shorter one.
+  func payment(for card: Card, monthsLater: Int, from date: Date? = nil) -> Date {
+    let month = cal.dateInterval(of: .month, for: date ?? nextPayment(for: card))!.start
+    let target = cal.dateInterval(of: .month, for: cal.date(byAdding: .month, value: monthsLater, to: month)!)!
+    let day = min(31, max(1, paymentDay[card, default: 21]))
+    return min(target.start.plus(day - 1), target.end.plus(-1))
+  }
+}

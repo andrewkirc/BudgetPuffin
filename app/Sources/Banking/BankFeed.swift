@@ -111,7 +111,8 @@ struct BankFeed: Codable, Equatable {
   // explicit lower bound, so use their earliest successful query if available.
   private var importStarts: [String: Date]? = [:]
   var records = [String: BankRecord]()
-  // Card activity from before the first import, and the first day it covers for each card.
+  // Card activity from before the first import, and the first day it covers for each card
+  // and for checking.
   private(set) var earlier: [String: EarlierRow]?
   private var earlierSince: [Card: Date]?
   var checkingMatches = [String: CheckingMatch]()
@@ -235,18 +236,27 @@ struct BankFeed: Codable, Equatable {
       kept[row.id] = EarlierRow(date: row.date, amount: row.amount, card: card, payment: pays)
     }
     for row in recent where mapping[row.account] == .checking && row.amount < 0 {
-      guard !payer.cards(paidBy: row).isEmpty || (paid.contains(row.amount) && CardPayer.paysSomeCard(row))
-      else { continue }
-      kept[row.id] = EarlierRow(date: row.date, amount: row.amount)
+      let cards = payer.cards(paidBy: row)
+      guard !cards.isEmpty || (paid.contains(row.amount) && CardPayer.paysSomeCard(row)) else { continue }
+      kept[row.id] = EarlierRow(date: row.date, amount: row.amount, pays: cards)
     }
     kept = kept.filter { $0.value.date >= today.plus(-100) }
     earlier = kept.isEmpty ? nil : kept
     guard let since else { return }
-    for (id, target) in mapping {
-      if case .card(let card) = target, since < importStart(for: id, period: period) {
-        earlierSince = (earlierSince ?? [:]).merging([card: since]) { min($0, $1) }
-      }
+    for (id, target) in mapping where since < importStart(for: id, period: period) {
+      var card = Card.checking
+      if case .card(let linked) = target { card = linked }
+      earlierSince = (earlierSince ?? [:]).merging([card: since]) { min($0, $1) }
     }
+  }
+
+  // The first day every checking account's card payments are here.
+  var checkingSince: Date? {
+    let starts = linkedChecking.compactMap { account in
+      account.since.map { max($0, importStarts?[account.id] ?? $0) }
+    }
+    guard let start = starts.max() else { return nil }
+    return min(start, earlierSince?[.checking] ?? start)
   }
 
   fileprivate mutating func rememberChecking(_ ids: Set<String>) { lastChecking = ids }
@@ -808,11 +818,13 @@ extension Plan {
       unreportedSettlements
       + settlements.filter { $0.amount < 0 && bankEntry(for: $0)?.pending == true }
     let checkingBefore = feed.checkingIDs
+    // One side of a card payment can still be missing. After this nobody will report it.
+    let moving = isDemo ? nil : AutomaticBudget.cardCash(for: self)
     guard !isDemo, feed.setMapping(next) else { return false }
     for id in next.keys { feed.rememberStart(for: id, period: periodStart) }
     for card in cards.subtracting(feed.linkedCards) {
       if let balance = cardBalances.removeValue(forKey: card) {
-        manualOpening[card, default: 0] += balance - posted(card)
+        manualOpening[card, default: 0] += balance - posted(card) - (moving?.early[card] ?? 0)
       }
     }
     if checkingWasLinked && !feed.checkingLinked {
@@ -821,6 +833,7 @@ extension Plan {
       // They leave today, whenever they were made, so editing one later still counts.
       let balance =
         checking - waiting.reduce(0) { $0 + $1.amount } + paybacks.reduce(0) { $0 + $1.amount }
+        - (moving?.onTheWay.reduce(0) { $0 + $1.amount } ?? 0)
       feed.rememberChecking(checkingBefore)
       checkingDate = today
       let held = Set(

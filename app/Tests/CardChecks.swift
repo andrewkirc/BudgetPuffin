@@ -12,6 +12,12 @@ import Foundation
     checkRefunds()
     try checkChangingADecision()
     checkAcceptingSuggestions()
+    try checkPaymentsOnTheirWay()
+    checkCheckingFirst()
+    checkScheduledPayoff()
+    checkForecast()
+    checkInstallments()
+    try checkChosenPayoff()
     print("Card payments, refunds and automatic decisions passed")
   }
 
@@ -61,8 +67,10 @@ import Foundation
     plan.receiveBank(
       BankBatch(
         accounts: plan.feed.accounts.map {
-          account(
+          var next = account(
             $0.id, $0.name, balances[$0.id] ?? $0.balance, bank: $0.institution!, updated: now)
+          next.reportedKind = $0.reportedKind
+          return next
         }, transactions: rows),
       window: DateInterval(start: since ?? min(plan.periodStart, now.plus(-10)), end: now), now: now)
   }
@@ -306,5 +314,279 @@ import Foundation
     precondition(plan.feed.reviewCount == 2 && plan.safeReviews.map(\.id) == ["k"])
     precondition(plan.acceptSafeReviews() == 1 && plan.spent == -2_500)
     precondition(plan.feed.reviews.map(\.id) == ["t"] && plan.acceptSafeReviews() == 0)
+  }
+
+  // Everything checking will have once all that is known has happened, without the allowance.
+  static func total(_ plan: Plan) -> Int {
+    plan.flows.filter { !$0.isAllowance }.reduce(0) { $0 + $1.amount }
+  }
+  static func held(_ plan: Plan) -> [Flow] {
+    plan.flows.filter { if case .paying = $0.origin { true } else { false } }
+  }
+  static func estimates(_ plan: Plan) -> [Flow] {
+    plan.flows.filter { if case .card = $0.origin { true } else { false } }
+  }
+
+  static func checkPaymentsOnTheirWay() throws {
+    var plan = linked(on: day(12, 10))
+    refresh(&plan, [], on: day(12, 14))
+    let before = total(plan)
+    let onCard = row("p", "rew", day(12, 16), "Payment Thank You - Web", 30_000)
+    let left = row("c", "chk", day(12, 18), "BIRCH BANK CARD PAYMENT", -30_000)
+    refresh(&plan, [onCard], on: day(12, 16), balances: ["rew": -60_000])
+    precondition(held(plan).map(\.amount) == [-30_000] && held(plan)[0].date == day(12, 16))
+    precondition(held(plan)[0].name == "On its way to Rewards")
+    // A card that still has the bank's long name is shortened inside the sentence.
+    var long = plan
+    long.saveCard(rewards, name: "Birch Bank · Rewards (2222)")
+    precondition(held(long)[0].name == "On its way to Rewards ·2222")
+    precondition(total(plan) == before && plan.currentChecking == 500_000)
+    let row = Register(plan).ahead.first { $0.name.hasPrefix("On its way") }!
+    precondition(row.source == .paying(plan.payments[0].id) && row.counts)
+    // The bank's available balance can't show a payment it hasn't listed.
+    var available = plan
+    available.useAvailable = true
+    precondition(held(available).count == 1)
+
+    // Checking lists it as pending, then posts it. It's never held twice.
+    var posted = plan
+    refresh(
+      &posted, [onCard, self.row("c", "chk", day(12, 17), "BIRCH BANK CARD PAYMENT", -30_000, pending: true)],
+      on: day(12, 17))
+    precondition(held(posted).isEmpty && total(posted) == before)
+    refresh(&posted, [onCard, left], on: day(12, 18), balances: ["chk": 470_000])
+    precondition(held(posted).isEmpty && total(posted) == before)
+    precondition(posted.automaticBudget!.spending == 0)
+
+    // Checking never shows it. It's held for a week and then let go.
+    var never = plan
+    refresh(&never, [onCard], on: day(12, 22))
+    precondition(held(never).count == 1)
+    refresh(&never, [onCard], on: day(12, 23))
+    precondition(held(never).isEmpty)
+    // That card isn't paid from here, so the next payment isn't held either.
+    let next = self.row("q", "rew", day(12, 26), "Payment Thank You - Web", 10_000)
+    refresh(&never, [onCard, next], on: day(12, 26), balances: ["rew": -50_000])
+    precondition(never.payments.count == 2 && held(never).isEmpty)
+
+    // One tap says the same thing at once. Undo is the plan from before.
+    var told = plan
+    told.paidElsewhere(told.payments[0].id)
+    precondition(held(told).isEmpty && total(told) == before + 30_000)
+    refresh(&told, [onCard, next], on: day(12, 26), balances: ["rew": -50_000])
+    precondition(held(told).isEmpty)
+    // Once a payment does show up in checking, the card is paid from here again.
+    refresh(
+      &told, [onCard, next, self.row("d", "chk", day(12, 26), "BIRCH BANK CARD PAYMENT", -10_000)],
+      on: day(12, 26), balances: ["chk": 490_000])
+    let third = self.row("r", "rew", day(12, 28), "Payment Thank You - Web", 4_000)
+    refresh(&told, [onCard, next, third], on: day(12, 28), balances: ["rew": -46_000])
+    precondition(held(told).map(\.amount) == [-4_000])
+
+    // Another checking account the budget leaves out could have paid it. Don't guess.
+    var other = linked(on: day(12, 10))
+    other.feed.accounts.append(
+      BankAccount(
+        id: "oth", name: "Dune Bank · Checking (4444)", currency: "USD", balance: 1_000,
+        available: nil, updated: day(12, 10), reportedKind: .checking, institution: "Dune Bank"))
+    refresh(&other, [onCard], on: day(12, 16), balances: ["rew": -60_000])
+    precondition(other.payments.count == 1 && held(other).isEmpty)
+    // The card's own text can name the account it came from.
+    for (digits, count) in [("4444", 0), ("1111", 1)] {
+      var named = other
+      named.payments = []
+      named.feed.records = [:]
+      refresh(
+        &named, [self.row("p", "rew", day(12, 16), "Payment from account ...\(digits)", 30_000)],
+        on: day(12, 16))
+      precondition(named.payments.count == 1 && held(named).count == count)
+    }
+
+    // Disconnecting takes the money out for good. Nothing will report it later.
+    var gone = plan
+    gone.unlinkBank()
+    precondition(gone.currentChecking == 470_000 && gone.posted(rewards) == 60_000)
+    let copy = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+    precondition(copy == plan && total(copy) == before)
+  }
+
+  // Checking can post first. The card still says you owe it all, but you don't.
+  static func checkCheckingFirst() {
+    var plan = linked(on: day(12, 10))
+    let old = [
+      row("p0", "rew", day(12, 2), "Payment Thank You - Web", 5_000),
+      row("c0", "chk", day(12, 2), "BIRCH BANK CARD PAYMENT", -5_000),
+    ]
+    refresh(&plan, old, on: day(12, 14))
+    let before = total(plan)
+    let left = row("c", "chk", day(12, 16), "BIRCH BANK CARD PAYMENT", -30_000)
+    refresh(&plan, old + [left], on: day(12, 16), balances: ["chk": 470_000])
+    precondition(total(plan) == before && plan.automaticBudget!.spending == 0)
+    var gone = plan
+    gone.unlinkBank()
+    precondition(gone.currentChecking == 470_000 && gone.posted(rewards) == 60_000)
+    refresh(
+      &plan, old + [left, row("p", "rew", day(12, 17), "Payment Thank You - Web", 30_000)],
+      on: day(12, 17), balances: ["rew": -60_000])
+    precondition(total(plan) == before && held(plan).isEmpty && plan.payments.count == 2)
+
+    // Nothing says this bank's card is one of yours yet, so it isn't taken off what you owe.
+    var unknown = linked(on: day(12, 10))
+    refresh(&unknown, [left], on: day(12, 16), balances: ["chk": 470_000])
+    precondition(total(unknown) == total(linked(on: day(12, 10))) - 30_000)
+    // The card's number does say so.
+    var exact = linked(on: day(12, 10))
+    refresh(
+      &exact, [row("c", "chk", day(12, 16), "Payment to card ending in 2222", -30_000)],
+      on: day(12, 16), balances: ["chk": 470_000])
+    precondition(total(exact) == total(linked(on: day(12, 10))) && exact.automaticBudget!.spending == 0)
+    // Two banks took the same amount on days next to each other. Each finds its own.
+    var twins = linked(on: day(12, 10))
+    refresh(
+      &twins,
+      [
+        row("a", "rew", day(12, 14), "AUTOPAY PAYMENT", 4_000),
+        row("b", "trv", day(12, 15), "AUTOPAY PAYMENT", 4_000),
+        row("x", "chk", day(12, 15), "BIRCH BANK AUTOPAY", -4_000),
+        row("y", "chk", day(12, 14), "CEDAR CARD AUTOPAY", -4_000),
+      ], on: day(12, 16))
+    let paid = AutomaticBudget.cardCash(for: twins).paid
+    func payment(_ card: Card) -> UUID { twins.payments.first { $0.card == card }!.id }
+    precondition(paid == [payment(rewards): "x", payment(travel): "y"])
+  }
+
+  // Someone who schedules a card's payment sees it once, for what the card really got.
+  static func checkScheduledPayoff() {
+    var plan = linked(on: day(12, 10))
+    plan.manualSchedules = [rewards]
+    plan.schedules = [
+      CashSchedule(
+        rule: Rule(
+          name: "Rewards payment", amount: -28_000, start: day(12, 17), frequency: .monthly,
+          until: plan.limit))
+    ]
+    refresh(&plan, [row("p", "rew", day(12, 16), "Payment Thank You - Web", 30_000)], on: day(12, 16),
+      balances: ["rew": -60_000])
+    func outflow(_ plan: Plan) -> Int {
+      plan.flows.filter { $0.amount < 0 && !$0.isAllowance && $0.date < day(1, 1) }
+        .filter { if case .card = $0.origin { false } else { true } }.reduce(0) { $0 - $1.amount }
+    }
+    precondition(held(plan).count == 1 && outflow(plan) == 30_000)
+    precondition(plan.automaticBudget!.bills == 30_000)
+    refresh(
+      &plan,
+      [
+        row("p", "rew", day(12, 16), "Payment Thank You - Web", 30_000),
+        row("c", "chk", day(12, 18), "BIRCH BANK CARD PAYMENT", -30_000),
+      ], on: day(12, 18), balances: ["chk": 470_000])
+    precondition(held(plan).isEmpty && plan.payments.count == 1)
+  }
+
+  // The balance on the last statement is due. What you bought since waits a month.
+  static func checkForecast() {
+    func ago(_ days: Int) -> Date { now.plus(-days) }
+    // Due on the 28th, so the statement closed on Dec 3.
+    func planned(_ rows: [BankTransaction], owed: Int, on date: Date = now) -> Plan {
+      var plan = linked(on: date, owed: owed)
+      plan.paymentDay[rewards] = 28
+      plan.manualSchedules = [travel]
+      refresh(&plan, rows, on: date, since: ago(95))
+      return plan
+    }
+    let older = row("o", "rew", ago(40), "Fern Grocer", -50_000)
+    let newer = row("n", "rew", day(12, 10), "Harbor Outfitters", -20_000)
+    let hold = row("h", "rew", day(12, 17), "Juniper Cafe", -1_500, pending: true)
+    let plan = planned([older, newer, hold], owed: 70_000)
+    // Only the statement is due within this budget's window.
+    precondition(estimates(plan).map(\.amount) == [-50_000] && estimates(plan)[0].date == day(12, 28))
+    precondition(estimates(plan)[0].note == "Estimate of your last statement")
+    let rows = Register(plan).ahead.filter { $0.source == .cards }
+    precondition(rows.map(\.amount) == [-50_000, -21_500] && rows[1].date == day(1, 28))
+    precondition(rows[1].note == "Estimate. Bought since your last statement")
+    precondition(Set(rows.map(\.id)).count == 2)
+
+    // Money back can't be told from the statement, so the careful amount stays due.
+    let refund = planned([older, newer, row("r", "rew", day(12, 12), "Fern Grocer", 5_000)], owed: 65_000)
+    precondition(estimates(refund).map(\.amount) == [-50_000])
+    // Paid early: this cycle is done, and only the new purchases are left.
+    let paid = planned(
+      [older, newer, row("p", "rew", day(12, 15), "Payment Thank You - Web", 50_000),
+        row("c", "chk", day(12, 15), "BIRCH BANK CARD PAYMENT", -50_000)], owed: 20_000)
+    precondition(estimates(paid).isEmpty)
+    precondition(Register(paid).ahead.filter { $0.source == .cards }.map(\.amount) == [-20_000])
+    // Paid in part: the rest of the statement is still due.
+    let part = planned(
+      [older, newer, row("p", "rew", day(12, 15), "Payment Thank You - Web", 30_000),
+        row("c", "chk", day(12, 15), "BIRCH BANK CARD PAYMENT", -30_000)], owed: 40_000)
+    precondition(estimates(part).map(\.amount) == [-20_000])
+
+    // Two days past the due day with nothing on the card: it's still coming.
+    let late = planned([older, newer], owed: 70_000, on: day(12, 30))
+    precondition(estimates(late).map(\.amount) == [-50_000, -20_000])
+    precondition(estimates(late)[0].date == day(12, 30))
+    // The app can't see back to the last statement, so it plans for the full balance.
+    var short = linked(owed: 70_000)
+    short.paymentDay[rewards] = 24
+    short.manualSchedules = [travel]
+    refresh(&short, [newer], on: now)
+    precondition(estimates(short).map(\.amount) == [-70_000])
+    precondition(estimates(short)[0].note == CardForecast.fullNote)
+    // A purchase today only moves next month's payment.
+    var today = plan
+    refresh(&today, [older, newer, hold, row("t", "rew", now, "Tidewater Books", -900, pending: true)],
+      on: now, since: ago(95))
+    precondition(estimates(today).map(\.amount) == [-50_000])
+    let (a, b) = (plan.automaticBudget!, today.automaticBudget!)
+    precondition(b.spentToday == 900 && b.remaining == a.remaining - 900)
+  }
+
+  static func checkInstallments() {
+    func ago(_ days: Int) -> Date { now.plus(-days) }
+    func planned(_ amounts: [Int], owed: Int) -> Plan {
+      var plan = linked(owed: owed)
+      plan.paymentDay[rewards] = 28
+      plan.manualSchedules = [travel]
+      var rows = [row("big", "rew", ago(90), "Harbor Outfitters", -120_000)]
+      for (i, amount) in amounts.enumerated() {
+        let date = ago(20 + 30 * i)
+        rows.append(row("p\(i)", "rew", date, "Payment Thank You - Web", amount))
+        rows.append(row("c\(i)", "chk", date, "BIRCH BANK CARD PAYMENT", -amount))
+      }
+      refresh(&plan, rows, on: now, since: ago(98))
+      return plan
+    }
+    // Two equal payments, each well below what was due: the next one is the same.
+    let plan = planned([10_000, 10_000], owed: 100_000)
+    precondition(estimates(plan).map(\.amount) == [-10_000])
+    precondition(estimates(plan)[0].note == "Estimate. Same as your last two payments")
+    var year = plan
+    year.ledgerMonths = 12
+    let rows = Register(year).ahead.filter { $0.source == .cards }
+    precondition(rows.count == 10 && rows.reduce(0) { $0 - $1.amount } == 100_000)
+    precondition(Set(rows.map(\.id)).count == rows.count)
+    // Different amounts follow no pattern, so the whole statement is due.
+    precondition(estimates(planned([10_000, 12_000], owed: 98_000)).map(\.amount) == [-98_000])
+    // Never more than what is owed.
+    precondition(estimates(planned([10_000, 10_000], owed: 6_000)).map(\.amount) == [-6_000])
+  }
+
+  static func checkChosenPayoff() throws {
+    var plan = linked(owed: 90_000)
+    plan.paymentDay = [rewards: 28, travel: 28]
+    // Older budgets have no choice saved, and a hand-tracked card keeps its full balance.
+    precondition(plan.cardPayoffs == nil && estimates(plan).map(\.amount) == [-90_000, -40_000])
+    plan.cardPayoffs = [rewards: .fixed(25_000), travel: .full]
+    precondition(estimates(plan).map(\.amount) == [-25_000, -40_000])
+    precondition(estimates(plan)[0].note == "The amount you set")
+    // This month's is paid, so the next one is due in January.
+    refresh(
+      &plan,
+      [
+        row("p", "rew", day(12, 17), "Payment Thank You - Web", 25_000),
+        row("c", "chk", day(12, 17), "BIRCH BANK CARD PAYMENT", -25_000),
+      ], on: now, balances: ["rew": -65_000, "chk": 475_000])
+    precondition(estimates(plan).map(\.amount) == [-40_000])
+    let copy = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+    precondition(copy == plan)
   }
 }

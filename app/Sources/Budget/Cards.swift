@@ -32,6 +32,22 @@ extension Plan {
     return cardAccounts.first { $0.id == card }?.name ?? "Card"
   }
 
+  // "Birch Bank · Rewards Card (2222)" reads as "Rewards Card ·2222" inside a sentence.
+  func shortCardName(_ card: Card) -> String {
+    let name = cardName(card)
+    guard let account = feed.account(for: .card(card)), account.name == name,
+      let digits = account.digits
+    else { return name }
+    let bank = account.bankName + " · "
+    var short = name.hasPrefix(bank) ? String(name.dropFirst(bank.count)) : name
+    // Some banks repeat the number: "Rewards ...2222 (2222)".
+    for part in ["(\(digits))", "...\(digits)", "-\(digits)", "- \(digits)"] {
+      short = short.replacingOccurrences(of: part, with: "")
+    }
+    short = short.trimmingCharacters(in: .whitespaces)
+    return (short.isEmpty ? account.bankName : short) + " ·" + digits
+  }
+
   // After disconnecting, a purchase leaves the balance by itself. The starting balance adds
   // back what the bank had already taken for it. Editing or removing the purchase can't
   // return that money.
@@ -95,6 +111,7 @@ extension Plan {
       }
       && ids.isSuperset(of: cardBalances.keys) && ids.isSuperset(of: manualOpening.keys)
       && ids.isSuperset(of: paymentDay.keys) && ids.isSuperset(of: manualSchedules)
+      && ids.isSuperset(of: (cardPayoffs ?? [:]).keys)
       && ids.isSuperset(of: cardSplits.keys) && ids.isSuperset(of: feed.linkedCards)
       && feed.statementCard.map(ids.contains) != false
       && charges.allSatisfy { ids.contains($0.card) || !$0.card.isCredit }

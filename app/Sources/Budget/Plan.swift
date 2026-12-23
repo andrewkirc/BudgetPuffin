@@ -99,6 +99,7 @@ struct Flow: Identifiable {
   // With `schedule`, identifies one payment even after its date moves.
   var due: Date?
   var origin = FlowOrigin.other
+  var note: String?  // How an estimate was made.
 }
 // Where a row comes from, so the ledger can explain it and open the right place.
 enum FlowOrigin: Equatable {
@@ -109,6 +110,8 @@ enum FlowOrigin: Equatable {
   case planned(UUID, String)
   case purchase(UUID)
   case card(Card)
+  // A payment the card already has and checking doesn't show yet.
+  case paying(Card, UUID?)
   case share(Int)
   case payback(UUID)
   // Spending inside the budget period, and the estimate that continues after it.
@@ -128,6 +131,8 @@ struct CardPayment: Identifiable, Codable, Equatable {
   var date: Date
   var fromChecking = false
   var source: String?
+  // True once you say it came from an account that isn't in this budget.
+  var elsewhere: Bool?
 }
 
 struct Plan: Codable, Equatable {
@@ -141,6 +146,8 @@ struct Plan: Codable, Equatable {
   var payments = [CardPayment]()
   var paymentDay: [Card: Int] = [:]
   var manualSchedules = Set<Card>()
+  // Your own choice for each card's next payment. Without one the app estimates it.
+  var cardPayoffs: [Card: CardPayoff]?
   var useAvailable = false
   var cashHistory = [ClearedCash]()
   var limit: Date { isDemo ? horizon : cal.date(byAdding: .year, value: 5, to: today)! }

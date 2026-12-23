@@ -132,18 +132,17 @@ struct CardPayer {
     masks = Set(issuers.compactMap(\.digits))
   }
 
-  // 0 names the card by number, 1 names its bank, 2 is a card payment and 3 doesn't say.
-  // Nil names another card or another bank.
+  // 0 names the card by number, 1 is a card payment to its bank, 2 is one or the other and
+  // 3 doesn't say. Nil names another card or another card's bank.
   func rank(_ row: BankTransaction, for card: Card) -> Int? {
-    guard let issuer = issuers.first(where: { $0.card == card }) else {
-      return Self.paysSomeCard(row) ? 2 : 3
-    }
+    let pays = Self.paysSomeCard(row)
+    guard let issuer = issuers.first(where: { $0.card == card }) else { return pays ? 2 : 3 }
     if let mask = BankName.mask(in: row.name), masks.contains(mask) {
       return mask == issuer.digits ? 0 : nil
     }
-    guard Self.paysSomeCard(row) else { return 3 }
-    if names(issuer, in: row) { return 1 }
-    return issuers.contains { names($0, in: row) } ? nil : 2
+    if names(issuer, in: row) { return pays ? 1 : 2 }
+    if issuers.contains(where: { names($0, in: row) }) { return nil }
+    return pays ? 2 : 3
   }
 
   // Linked cards this entry clearly pays: the one it names, or every card at that bank.
@@ -180,4 +179,5 @@ struct EarlierRow: Codable, Equatable {
   let amount: Int
   var card: Card?  // Nil for money that left checking to pay a card.
   var payment = false
+  var pays: [Card]?  // The linked cards that checking entry could be for.
 }

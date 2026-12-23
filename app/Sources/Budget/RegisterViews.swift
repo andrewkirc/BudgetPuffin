@@ -3,7 +3,7 @@ import SwiftUI
 
 // One entry. The date, amount and balance keep the same place on every row.
 struct RegisterRow: View {
-  enum Action { case open, clear, skip, restore, undoClear, record, expand }
+  enum Action { case open, clear, skip, restore, undoClear, record, elsewhere, expand }
   let entry: LedgerEntry
   var showsDate = true
   var expanded = false
@@ -149,6 +149,8 @@ struct RegisterRow: View {
     case .transfer: "Change what-if"
     case .person: "Open tab"
     case .payback: "Edit payment"
+    case .paying: "See why it’s held"
+    case .cards: "Card payments"
     default: entry.amount > 0 ? "Edit income" : "Edit bill"
     }
   }
@@ -169,6 +171,7 @@ struct RegisterRow: View {
     case (.cleared, _): [("Mark as not cleared", .undoClear)]
     case (.planned, _) where entry.amount < 0: [("Record purchase", .record)]
     case (.transfer, .simulated): [("Undo what-if", .undoClear)]
+    case (.paying, _): [("Paid from somewhere else", .elsewhere)]
     default: []
     }
   }

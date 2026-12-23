@@ -101,6 +101,8 @@ enum Editor: Identifiable {
   case schedule(CashSchedule, income: Bool = false)
   // One payment, by its schedule and original date.
   case occurrence(UUID, Date)
+  // A card payment that checking doesn't show yet.
+  case paying(UUID)
   case receipt(UUID?)
   case account(Account)
   case goal(Account)
@@ -130,6 +132,7 @@ enum Editor: Identifiable {
     case .erase: 19
     case .occurrence: 20
     case .goal: 21
+    case .paying: 22
     case .expense: 40
     case .person: 41
     case .message: 42
@@ -631,6 +634,7 @@ struct Workspace: View {
     case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
     case .cardPayments: CardPaymentsEditor(model: $p)
+    case .paying(let id): CardOnItsWay(plan: $p, id: id)
     case .household:
       HouseholdEditor(
         model: $p, people: p.members, book: tabBook, opening: p.includeOpening,

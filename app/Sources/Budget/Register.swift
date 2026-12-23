@@ -16,6 +16,8 @@ struct LedgerEntry: Identifiable, Equatable {
     case charge(UUID)
     case person(Int)
     case payback(UUID)
+    // A card payment that checking doesn't show yet.
+    case paying(UUID)
     case schedule(UUID, Date)
     case cleared(String)
     case planned(UUID, String)
@@ -247,9 +249,15 @@ extension Register {
             ? "Paid from checking"
             : flow.name.hasPrefix("Pending · ") ? "Pending at your bank" : "Waiting for your bank")
       case .card(let card):
+        // A card can be due twice in view. Each row needs its own id.
+        let id = "card-" + card.id.uuidString
         add(
-          "card-" + card.id.uuidString, .estimated, .bill, .cards,
-          as: plan.cardName(card) + " payment", note: "Estimate from today’s card balance")
+          rows.contains { $0.id == id } ? id + "-\(Int(flow.date.timeIntervalSince1970))" : id,
+          .estimated, .bill, .cards, as: plan.cardName(card) + " payment", note: flow.note)
+      case .paying(_, let id):
+        add(
+          id.map { "paying-" + $0.uuidString } ?? index, .expected, .bill, id.map { .paying($0) } ?? .cards,
+          note: "The card has it. Waiting for checking")
       case .cards:
         add(index, .estimated, .bill, .cards, note: "Estimate")
       case .share(let member):
