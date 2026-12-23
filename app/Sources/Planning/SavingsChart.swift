@@ -242,7 +242,7 @@ struct SavingsChart: View {
   }
 }
 
-// A few choices in one row, large enough to tap. Very large text gets a menu.
+// A few choices in one row, large enough to tap. A menu takes over when they don't all fit.
 struct ChoiceStrip<Choice: Hashable>: View {
   let title: String
   let choices: [(value: Choice, name: String)]
@@ -253,10 +253,9 @@ struct ChoiceStrip<Choice: Hashable>: View {
     if type.isAccessibilitySize {
       menu
     } else {
-      // A menu beats words that are cut off or shrink one by one.
       ViewThatFits(in: .horizontal) {
-        strip(10)
-        strip(5)
+        strip(padding: 10, font: .callout)
+        strip(padding: 4, font: .subheadline)
         menu
       }
     }
@@ -268,15 +267,14 @@ struct ChoiceStrip<Choice: Hashable>: View {
     }.pickerStyle(.menu).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func strip(_ padding: CGFloat) -> some View {
-    HStack(spacing: 2) {
+  private func strip(padding: CGFloat, font: Font) -> some View {
+    EvenRow(spacing: 2) {
       ForEach(choices, id: \.value) { choice in
         let on = selection == choice.value
         Button {
           selection = choice.value
         } label: {
-          Text(choice.name).font(.callout.weight(on ? .semibold : .regular))
-            .fixedSize()
+          Text(choice.name).font(font.weight(on ? .semibold : .regular)).lineLimit(1)
             .foregroundStyle(on ? Color.paper : Color.primary)
             .padding(.horizontal, padding)
             #if os(iOS)

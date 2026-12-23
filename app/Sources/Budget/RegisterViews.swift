@@ -172,7 +172,7 @@ struct RegisterRow: View {
       [
         (
           linked
-            ? "Already in my bank balance" : entry.amount > 0 ? "Mark as received" : "Mark as paid",
+            ? "Already in my bank" : entry.amount > 0 ? "Mark as received" : "Mark as paid",
           .clear
         ), ("Skip this one", .skip),
       ]
@@ -371,7 +371,14 @@ struct ChoiceRow<Value: Hashable>: View {
         choice(wide: true, padding: 8)
       }
     } else {
-      HStack(spacing: fills ? 6 : 8) { choice(wide: fills, padding: fills ? 4 : 14) }
+      ViewThatFits(in: .horizontal) {
+        if fills {
+          EvenRow(spacing: 6) { choice(wide: true, padding: 4) }
+        } else {
+          HStack(spacing: 8) { choice(wide: false, padding: 14) }
+        }
+        Wrap { choice(wide: false, padding: 14) }
+      }
     }
   }
 
@@ -380,7 +387,7 @@ struct ChoiceRow<Value: Hashable>: View {
       let on = selection == choice.value
       Button { selection = choice.value } label: {
         Text(choice.title).font(.callout.weight(on ? .semibold : .medium)).lineLimit(1)
-          .minimumScaleFactor(0.8).foregroundStyle(on ? Color.paper : Color.primary)
+          .minimumScaleFactor(0.9).foregroundStyle(on ? Color.paper : Color.primary)
           .padding(.horizontal, padding).padding(.vertical, 4)
           .frame(minWidth: 40, maxWidth: wide ? .infinity : nil, minHeight: 32)
           .background(on ? Color.inkAccent : Color.rail, in: Capsule())

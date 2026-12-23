@@ -42,12 +42,15 @@ struct SaveIntoPicker: View {
   var body: some View {
     if schedule != nil && !income && !choices.isEmpty {
       VStack(alignment: .leading, spacing: 5) {
-        Picker(
-          "Save into",
-          selection: Binding(get: { schedule?.saveTo }, set: { schedule?.saveTo = $0 })
-        ) {
-          Text("Not savings").tag(nil as UUID?)
-          ForEach(choices) { Text(name($0)).tag(Optional($0.id)) }
+        LabeledContent("Save into") {
+          NamePicker(
+            "Save into",
+            selection: Binding(get: { schedule?.saveTo }, set: { schedule?.saveTo = $0 }),
+            shows: choices.first { $0.id == schedule?.saveTo }.map(name) ?? "Not savings"
+          ) {
+            Text("Not savings").tag(nil as UUID?)
+            ForEach(choices) { Text(name($0)).tag(Optional($0.id)) }
+          }.labelsHidden()
         }
         Text(note).font(.callout).foregroundStyle(Color.subtle)
           .fixedSize(horizontal: false, vertical: true)

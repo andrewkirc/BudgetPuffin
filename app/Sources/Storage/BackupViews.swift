@@ -61,7 +61,7 @@ struct BackupExportView: View {
               board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
               copied = board.setString(backup.code, forType: .string)
             #endif
-          }.buttonStyle(.bordered)
+          }.buttonStyle(.secondary)
           Text("Copying puts the code on your clipboard.").font(.callout).foregroundStyle(
             Color.subtle)
           Toggle("I saved the code separately", isOn: $confirmed)
@@ -168,7 +168,7 @@ private struct BackupImportView: View {
           }
         } else {
           Button("Choose encrypted file", systemImage: "folder") { choosing = true }
-            .buttonStyle(.bordered).disabled(busy)
+            .buttonStyle(.secondary).disabled(busy)
           if let file {
             Text(verbatim: name).font(.callout).lineLimit(2)
             SecureField("Recovery code", text: $code).textFieldStyle(.paper)

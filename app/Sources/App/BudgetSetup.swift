@@ -92,7 +92,7 @@ struct BudgetSetup: View {
   private var manual: some View {
     SetupPage(gutter: 24, centered: false, typing: balanceFocused) { room in
       Button("Back", systemImage: "chevron.left") { leave() }
-        .buttonStyle(.borderless).keyboardShortcut(.cancelAction).clearsWindowButtons()
+        .buttonStyle(.quiet).keyboardShortcut(.cancelAction).clearsWindowButtons()
       if !room.tight {
         Coast().frame(height: 128).background(Color.tide)
           .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
@@ -119,14 +119,14 @@ struct BudgetSetup: View {
         Text("Enter a dollar amount such as 1250.50.").font(.callout).foregroundStyle(Color.coral)
       }
       Button(action: prepareManualReview) {
-        Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
-      }.buttonStyle(.primary).controlSize(.large)
+        Text("Add income and bills").frame(minHeight: 32)
+      }.buttonStyle(.primary).fullWidth().controlSize(.large)
         .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
         .staysInView(whileTyping: balanceFocused, anchor: .bottom)
       Button(pending.exists ? "Continue bank setup" : "Connect my banks instead") {
         draft = original
         path = .banks
-      }.buttonStyle(.borderless)
+      }.buttonStyle(.quiet)
     }
   }
 

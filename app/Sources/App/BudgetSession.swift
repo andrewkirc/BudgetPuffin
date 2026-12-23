@@ -226,13 +226,13 @@ struct StartBudget: View {
       start = .banks
     } label: {
       Label(session.pendingSetup.exists ? "Continue bank setup" : "Connect my banks", systemImage: "building.columns")
-        .frame(maxWidth: .infinity, minHeight: 32)
-    }.buttonStyle(.primary).controlSize(.large).keyboardShortcut(.defaultAction)
+        .frame(minHeight: 32)
+    }.buttonStyle(.primary).fullWidth().controlSize(.large).keyboardShortcut(.defaultAction)
     Button {
       start = .manual
     } label: {
-      Text("Set up manually").frame(maxWidth: .infinity, minHeight: 32)
-    }.buttonStyle(.bordered).controlSize(.large)
+      Text("Set up manually").frame(minHeight: 32)
+    }.buttonStyle(.secondary).fullWidth().controlSize(.large)
     Label(
       "Read-only access through SimpleFIN. Your budget is saved on this device.",
       systemImage: "lock"
@@ -244,7 +244,7 @@ struct StartBudget: View {
         Label("Explore a sample household", systemImage: "play.circle").tappable()
       }
       BackupImportButton(session: session)
-    }.buttonStyle(.borderless).font(.callout)
+    }.buttonStyle(.quiet).font(.callout)
   }
 
   @ViewBuilder private var locked: some View {

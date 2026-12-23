@@ -24,11 +24,11 @@ struct SpendingSheet: View {
       Section {
         MoneyField("Each month", text: $amount)
         if register.suggested > 0 && cents != register.suggested {
-          Button(
-            "Use \(register.suggested.usd)"
-              + (register.fromPlan ? " from your plan" : ", from this period’s spending")
-          ) {
+          Button {
             amount = raw(register.suggested)
+          } label: {
+            LabeledContent(
+              "Use \(register.suggested.usd)", value: register.fromPlan ? "From your plan" : "From this period")
           }
         }
       } footer: {
@@ -82,8 +82,11 @@ struct WhatIfSheet: View {
               }
             }
           if register.coverAll > 0 {
-            Button("Cover everything, \(register.coverAll.usd)\(plan.buffer > 0 ? " more" : "")") {
+            Button {
               amount = raw(plan.buffer + register.coverAll)
+            } label: {
+              LabeledContent(
+                "Cover everything", value: register.coverAll.usd + (plan.buffer > 0 ? " more" : ""))
             }
           }
           if plan.isDemo {
@@ -152,8 +155,8 @@ struct DateSheet: View {
           dismiss()
           show(day)
         } label: {
-          Text("Show in list").frame(maxWidth: .infinity)
-        }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
+          Text("Show in list")
+        }.buttonStyle(.primary).fullWidth().keyboardShortcut(.defaultAction)
       }.controlSize(.large).padding(20)
     }.onAppear {
       date = min(register.end, max(register.start, start))
@@ -245,9 +248,9 @@ struct BankEntrySheet: View {
           // The app would only match it again, so say what it was instead.
           matches(row, income ? "Match to other income" : "Match to another bill", besides: match.key)
           if !income {
-            button("Count as a purchase instead", "cart") {
+            button("Count as a purchase", "cart") {
               open(.charge(plan.purchase(for: row)))
-            }
+            }.accessibilityLabel("Count as a purchase instead")
           }
         }
       case .card(let card):
@@ -255,12 +258,12 @@ struct BankEntrySheet: View {
           .fixedSize(horizontal: false, vertical: true)
         button("See card payments", "creditcard") { open(.cardPayments(card)) }
       case .free where !row.pending:
-        button(income ? "Make this repeating income" : "Make this a bill", "repeat") {
+        button(income ? "Make this income" : "Make this a bill", "repeat") {
           open(.schedule(repeating(row), income: income))
         }
-        matches(row, income ? "Match to expected income" : "Match to a bill")
+        matches(row, income ? "Match to income" : "Match to a bill")
         if !income {
-          button("Add to someone’s tab", "person.2") {
+          button("Add to a tab", "person.2") {
             open(.expense(ExpenseDraft(plan, splitting: row)))
           }
         } else if !plan.isSolo {
@@ -273,7 +276,7 @@ struct BankEntrySheet: View {
               }
             }
           } label: {
-            label("Someone paid you back", "person.2")
+            label("They paid you back", "person.2")
           }
         }
       case .free, .other: EmptyView()
