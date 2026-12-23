@@ -182,11 +182,12 @@ struct PaymentReview: View {
     suggestions[index].reviewedTransfer = item.account != nil
   }
 
-  // Card payments follow each card's balance. One total is enough unless a date is missing.
+  // Card payments follow each card's balance. One total is enough, unless a date is missing or
+  // a card is paid a set amount instead.
   @ViewBuilder private var payoffs: some View {
     let items = settled(.payoff)
-    let folded = items.filter { $0.included && !$0.uncertain }
-    let open = items.filter { !$0.included || $0.uncertain }
+    let folded = items.filter { $0.included && !$0.uncertain && $0.balance == nil }
+    let open = items.filter { !$0.included || $0.uncertain || $0.balance != nil }
     if !items.isEmpty {
       VStack(alignment: .leading, spacing: 10) {
         Text("Card payments").font(.editorial(sectionSize)).accessibilityAddTraits(.isHeader)
@@ -323,8 +324,10 @@ struct PaymentReview: View {
         symbol: waiting ? "questionmark" : excluded ? "minus" : item.kind.reviewSymbol,
         name: item.name, detail: item.reviewDetail(in: plan),
         account: named ? account?.label : nil,
-        // Say why it waits, or what a bill was matched to.
-        note: waiting || (item.kind == .bill && item.account == nil && !excluded) ? item.note : nil,
+        // Say why it waits, what a bill was matched to, or why a card isn't paid in full.
+        note: waiting
+          || (!excluded && (item.balance != nil || (item.kind == .bill && item.account == nil)))
+          ? item.note : nil,
         amount: item.amount, highlighted: income && item.included, excluded: excluded
       ) {
         Image(systemName: "chevron.right")
@@ -507,8 +510,8 @@ private struct PaymentEditor: View {
         } footer: {
           if draft.linkedPayoff {
             Text(
-              "Your card balance sets the amount. Choose the day it leaves checking. You don’t need to add a separate bill."
-            )
+              (draft.balance == nil ? "Your card balance sets the amount." : draft.note ?? "")
+                + " Choose the day it leaves checking. You don’t need to add a separate bill.")
           } else if draft.uncertain {
             Text(
               draft.kind == .income

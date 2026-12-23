@@ -1002,7 +1002,8 @@ extension CashSchedule {
   fileprivate func alone(_ item: Occurrence) -> CashSchedule {
     var one = self
     one.rule = Rule(
-      name: item.name, amount: item.amount, start: item.date, until: Rule.never, ends: false)
+      name: item.name, amount: item.amount, start: item.date, until: Rule.never, ends: false,
+      merchant: rule.merchant)
     one.exceptions = []
     one.overrides = nil
     one.beforeWeekend = nil

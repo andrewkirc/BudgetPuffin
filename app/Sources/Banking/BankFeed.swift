@@ -494,11 +494,14 @@ extension Plan {
 
   private func hasBankReserve(_ record: BankRecord, in planned: [Booking]) -> Bool {
     let row = record.transaction
-    return planned.contains {
-      abs($0.date.timeIntervalSince(row.date)) < 8 * 86400
-        && ($0.amount == -row.amount
-          || $0.name.localizedCaseInsensitiveCompare(row.name) == .orderedSame
-          || $0.name.localizedCaseInsensitiveCompare(row.title) == .orderedSame)
+    return planned.contains { item in
+      guard abs(item.date.timeIntervalSince(row.date)) < 8 * 86400 else { return false }
+      if item.amount == -row.amount { return true }
+      // The same shop can also sell something else that day, for a very different amount.
+      guard isSimilar(item.amount, row.amount) else { return false }
+      return item.name.localizedCaseInsensitiveCompare(row.name) == .orderedSame
+        || item.name.localizedCaseInsensitiveCompare(row.title) == .orderedSame
+        || item.merchant == row.merchant
     }
   }
 
@@ -961,7 +964,7 @@ extension Plan {
   func paysSchedule(_ row: BankTransaction) -> Bool {
     schedules.contains { schedule in
       guard schedule.rule.active, (schedule.rule.amount < 0) == (row.amount < 0),
-        row.isFrom(schedule.rule.name)
+        row.isFrom(schedule.rule)
       else { return false }
       return schedule.rule.amount == row.amount
         || schedule.dates(through: row.date.plus(7)).last.map { near($0, row) } == true

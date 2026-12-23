@@ -48,6 +48,14 @@ import Foundation
     expect(title("DELI 90210"), "Deli")
     expect(title("A 12345"), "A 12345")
     expect(title("Groceries"), "Groceries")
+    expect(title("PIXEL * VAULT"), "Pixel Vault")
+    // Payees that kept the end of the bank's text, or only say how the money moved.
+    expect(title("OAKFIN LOAN WEB ID: 2000000001", "Oakfin Loan Web"), "Oakfin Loan")
+    expect(title("BLUE HERON COFFEE OAKRIDGE CA", "Blue Heron Coffee Ca"), "Blue Heron Coffee")
+    expect(title("BLUE HERON BLUEHERON.EXAMPLE", "Blue Heron Blueheron"), "Blue Heron")
+    expect(title("SPIDER WEB DESIGN", "Spider Web"), "Spider Web")
+    expect(title("BLUE HERON CO", "Blue Heron Co"), "Blue Heron Co")
+    expect(title("LUMEN WORKS DIR DEP", "Direct Deposit"), "Lumen Works Dir Dep")
     expect(title(""), "")
 
     // Changing codes belong together, and different accounts don't.
@@ -59,6 +67,12 @@ import Foundation
       key("CITY BANK WEB PYMT ****1111", "City Bank Payment")
         != key("CITY BANK WEB PYMT ****2222", "City Bank Payment"))
     precondition(key("AplPay TST* NOODLE BAR", "Aplpay") != key("AplPay TST* SOUP BAR", "Aplpay"))
+    precondition(key("LUMEN WORKS", "Direct Deposit") != key("ELM STREET", "Direct Deposit"))
+    // The month a bill is for doesn't matter, unless it's someone's name.
+    precondition(key("HILL HOA NOV DUES", nil) == key("HILL HOA DEC DUES", nil))
+    precondition(key("HILL HOA", "Hill Dues May") == key("HILL HOA", "Hill Dues June"))
+    precondition(key("ZELLE TO MAY CHEN", nil) != key("ZELLE TO JUNE CHEN", nil))
+    precondition(key("X", "June Vale") != key("X", "April Vale"))
 
     // A renamed or older bill still matches.
     let row = BankTransaction(
@@ -66,6 +80,17 @@ import Foundation
       amount: -123_400, pending: false, payee: "Mortgage Payment to LND")
     precondition(row.isFrom("Online Payment XXXXXXX0004 To LND 0000"))
     precondition(row.isFrom("Mortgage Payment to LND") && !row.isFrom("Corner"))
+    func rule(_ name: String, _ merchant: String?) -> Rule {
+      Rule(
+        name: name, amount: -100, start: snapshot, frequency: .monthly, until: Rule.never,
+        merchant: merchant)
+    }
+    precondition(row.isFrom(rule("Our house", row.merchant)) && !row.isFrom(rule("Our house", nil)))
+    // One payee's name inside another's is a different payee.
+    let wallet = BankTransaction(
+      id: "2", account: "a", date: snapshot, name: "PIXEL CASH SENT", amount: -100, pending: false,
+      payee: "Pixel Cash")
+    precondition(!wallet.isFrom(rule("Pixel", "pixel")) && wallet.isFrom(rule("Pixel Cash", "old")))
 
     // Saved entries from before this version still open.
     let old = #"{"id":"1","account":"a","date":0,"name":"DELI","amount":-100,"pending":false,"payment":false}"#

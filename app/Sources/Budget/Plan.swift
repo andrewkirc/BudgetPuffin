@@ -53,6 +53,7 @@ struct Booking: Identifiable {
   let id: UUID, date: Date, name: String, amount: Int
   // The date a schedule first gave this payment. It differs from `date` once it's moved.
   var original: Date?
+  var merchant: String?
   var due: Date { original ?? date }
   var key: String { id.uuidString + "-" + String(Int(due.timeIntervalSince1970)) }
 }
@@ -213,7 +214,7 @@ struct Plan: Codable, Equatable {
     let taken = Set(charges.compactMap { $0.match })
     return rules.flatMap { r in
       r.dates(from: periodStart, through: end).map {
-        Booking(id: r.id, date: $0, name: r.name, amount: r.amount)
+        Booking(id: r.id, date: $0, name: r.name, amount: r.amount, merchant: r.merchant)
       }
     }
     .filter { $0.date >= periodStart && !taken.contains($0.key) }.sorted { $0.date < $1.date }
@@ -648,8 +649,34 @@ extension Plan {
     var month = cal.dateInterval(of: .month, for: today)!
     let day = min(31, max(1, paymentDay[card, default: 21]))
     func due() -> Date { min(month.start.plus(day - 1), month.end.plus(-1)) }
-    if due() < today { month = cal.dateInterval(of: .month, for: month.end)! }
+    if due() < today || isPaid(card, due: due()) {
+      month = cal.dateInterval(of: .month, for: month.end)!
+    }
     return due()
+  }
+
+  // This month's payment has already reached the card, so nothing more is due yet.
+  private func isPaid(_ card: Card, due: Date) -> Bool {
+    let first = due.plus(-15)
+    let end = today.plus(1)
+    guard !isDemo, first < end else { return false }
+    var last: (date: Date, amount: Int)?
+    func add(_ date: Date, _ amount: Int) {
+      guard date >= first, date < end else { return }
+      if let last, (last.date, last.amount) >= (date, amount) { return }
+      last = (date, amount)
+    }
+    for payment in payments where payment.card == card { add(payment.date, payment.amount) }
+    for record in feed.records.values
+    where record.transaction.amount > 0 && !record.transaction.pending
+      && record.transaction.date >= first && record.destination == .card(card)
+      && isCardAccountPayment(record.transaction)
+    {
+      add(record.transaction.date, record.transaction.amount)
+    }
+    guard let last else { return false }
+    return coversCard(
+      due: due, paid: last.date, amount: last.amount, left: max(0, posted(card) + pending(card)))
   }
 
   // `date` is the payment's original date, even if it was moved.

@@ -16,6 +16,18 @@ extension BankTransaction {
     BankName.same(saved, name) || BankName.same(saved, title)
   }
 
+  // A planned payment remembers its payee, so a new name here still matches.
+  func isFrom(_ rule: Rule) -> Bool {
+    if let merchant = rule.merchant {
+      if merchant == self.merchant { return true }
+      // The bank names both. "Apple" isn't "Apple Cash".
+      if payee != nil {
+        return normalizedRecurringName(title) == normalizedRecurringName(rule.name)
+      }
+    }
+    return isFrom(rule.name)
+  }
+
   func isFrom(_ other: BankTransaction) -> Bool {
     merchant == other.merchant || BankName.same(name, other.name)
   }
@@ -45,7 +57,7 @@ enum BankName {
       if let memo = memo.map(tidySpaces), words(memo).count > 1 { return calmed(memo) }
       return tidied(text)
     }
-    var name = calmed(payee)
+    var name = calmed(withoutTail(payee, in: text))
     if let mask = mask(in: text), !name.contains(mask) { name += " ·" + mask }
     return name
   }
@@ -58,7 +70,8 @@ enum BankName {
       text = pattern.stringByReplacingMatches(
         in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
     }
-    text = tidySpaces(text).trimmingCharacters(in: CharacterSet(charactersIn: " -*#/.:,"))
+    text = tidySpaces(text.replacingOccurrences(of: "*", with: " "))
+      .trimmingCharacters(in: CharacterSet(charactersIn: " -#/.:,"))
     // Too little left to recognize. The bank's own words are better.
     guard text.filter(\.isLetter).count >= 3 else { return original }
     return calmed(text)
@@ -76,14 +89,31 @@ enum BankName {
 
   private static func makeKey(_ raw: String, payee: String?) -> String {
     let payee = withoutWallet(tidySpaces(payee ?? ""))
-    guard !isGeneric(payee), !isBareTransfer(payee, in: raw) else {
-      return normalizedRecurringName(tidied(raw))
-    }
-    let base = words(payee).filter { !isCode($0) }.joined(separator: " ")
-    guard !base.isEmpty else { return normalizedRecurringName(tidied(raw)) }
+    guard !isGeneric(payee), !isBareTransfer(payee, in: raw) else { return rawKey(raw) }
+    let base = withoutMonth(words(payee).filter { !isCode($0) }).joined(separator: " ")
+    guard !base.isEmpty else { return rawKey(raw) }
     // Two loans or cards at one bank share a payee. Their account numbers tell them apart.
     guard let mask = mask(in: raw), !base.contains(mask) else { return base }
     return base + " " + mask
+  }
+
+  private static func rawKey(_ raw: String) -> String {
+    withoutMonth(normalizedRecurringName(tidied(raw)).split(separator: " ").map(String.init))
+      .joined(separator: " ")
+  }
+
+  // "RENT MAY" and "RENT JUNE" are one bill. "June Vale" and "to May Chen" are people.
+  private static func withoutMonth(_ words: [String]) -> [String] {
+    let months: Set<String> = [
+      "jan", "january", "feb", "february", "mar", "apr", "jun", "jul", "july", "aug", "sep",
+      "sept", "september", "oct", "october", "nov", "november", "dec", "december",
+    ]
+    let names: Set<String> = ["march", "april", "may", "june", "august"]
+    let rest = words.enumerated().filter { i, word in
+      if names.contains(word) { return i == 0 || ["to", "from"].contains(words[i - 1]) }
+      return !months.contains(word)
+    }.map(\.element)
+    return rest.contains { $0.count >= 3 } ? rest : words
   }
 
   static func same(_ a: String, _ b: String) -> Bool {
@@ -152,11 +182,35 @@ enum BankName {
 
   private static func isGeneric(_ payee: String) -> Bool {
     let generic: Set<String> = [
-      "ach", "bank", "bill", "card", "cash", "credit", "debit", "deposit", "fee", "in", "inflow",
-      "internet", "mobile", "of", "online", "outflow", "outlet", "payment", "purchase", "received",
-      "shop", "store", "the", "to", "transaction", "transfer", "web", "withdrawal", "from",
+      "ach", "automatic", "autopay", "bank", "bill", "card", "cash", "check", "credit", "debit",
+      "deposit", "direct", "electronic", "external", "fee", "from", "in", "inflow", "internet",
+      "mobile", "of", "online", "outflow", "outlet", "pay", "payment", "pos", "preauthorized",
+      "purchase", "received", "recurring", "sale", "shop", "store", "the", "to", "transaction",
+      "transfer", "web", "withdrawal",
     ]
     return words(payee).allSatisfy { generic.contains($0) }
+  }
+
+  // Some payees keep the end of the bank's text: the "WEB" of "WEB ID", the state, or the
+  // website, which is the same name again.
+  private static func withoutTail(_ payee: String, in raw: String) -> String {
+    let parts = payee.split(separator: " ")
+    let text = words(raw)
+    guard parts.count > 1, let tail = parts.last?.lowercased() else { return payee }
+    if parts.dropLast().joined().lowercased() == tail {
+      return parts.dropLast().joined(separator: " ")
+    }
+    let code = ["web", "ppd", "ccd"].contains(tail)
+      && zip(text, text.dropFirst()).contains { $0 == tail && $1 == "id" }
+    // Not "CO", which is as often a company.
+    let states: Set<String> = [
+      "al", "ak", "az", "ar", "ca", "ct", "de", "fl", "ga", "hi", "id", "il", "in", "ia", "ks",
+      "ky", "la", "me", "md", "ma", "mi", "mn", "ms", "mo", "mt", "ne", "nv", "nh", "nj", "nm",
+      "ny", "nc", "nd", "oh", "ok", "or", "pa", "ri", "sc", "sd", "tn", "tx", "ut", "vt", "va",
+      "wa", "wv", "wi", "wy",
+    ]
+    let state = parts.count > 2 && states.contains(tail) && text.last == tail
+    return code || state ? parts.dropLast().joined(separator: " ") : payee
   }
 
   // Some feeds call every payment to a bank a transfer. The bank's own text says which it was.
