@@ -603,9 +603,15 @@ extension Workspace {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 11) {
           if !p.isSolo { PersonBadge(name: person(a.owner), id: a.owner, size: 30) }
-          Text(a.name).font(.headline)
-          Spacer()
-          GoalStatus(outlook: outlook)
+          // Very large text needs the whole line for each.
+          let line =
+            type.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout(spacing: 11))
+          line {
+            Text(a.name).font(.headline)
+            if !type.isAccessibilitySize { Spacer() }
+            GoalStatus(outlook: outlook)
+          }.frame(maxWidth: .infinity, alignment: .leading)
           Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)
             .accessibilityHidden(true)
         }

@@ -340,17 +340,20 @@ extension Workspace {
   // A picker with one person in it is only noise.
   // Without a title it is only the picker, for pages whose name already says it.
   func scope(_ title: String? = nil) -> some View {
-    HStack {
+    // Very large text puts the name on a line of its own, where it fits.
+    let large = type.isAccessibilitySize
+    let line = large ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
+    return line {
       if let title {
         Text(title).font(compact ? .headline : .editorial(21)).accessibilityAddTraits(.isHeader)
       }
-      Spacer()
+      if !large { Spacer() }
       if !p.isSolo {
         NamePicker("View", selection: $owner, shows: owner.map(person) ?? "Everyone") {
           Text("Everyone").tag(nil as Int?)
           ForEach(p.members) { Text($0.name).tag(Optional($0.id)) }
         }.labelsHidden()
-          .frame(maxWidth: compact ? 155 : 220, alignment: .trailing)
+          .frame(maxWidth: large ? nil : compact ? 155 : 220, alignment: .trailing)
       }
     }
   }
