@@ -87,10 +87,12 @@ The date control opens the budget editor. The allowance strip distinguishes a tw
 
 A button’s words stay on one line. When space is short the buttons move, never the words. [Buttons.swift](../app/Sources/App/Buttons.swift) does this for you:
 
-- Style a button with `.primary`, `.secondary` or `.quiet`, not the system’s `.borderedProminent`, `.bordered` or `.borderless`. Use `MenuButton` for a menu that looks like a button.
-- Put buttons that belong together in a `ButtonRow`, most important first. They share a line when they all fit. Otherwise every line is full: one wide button, or two equal halves. Use `ButtonRow(.edges)` at the bottom of a sheet.
+- Style a button with `.primary`, `.secondary` or `.quiet`, not the system’s `.borderedProminent`, `.bordered` or `.borderless`. Use `MenuButton` for a menu that looks like a button, and `NamePicker` for a menu that chooses between people, cards or accounts.
+- Put buttons that belong together in a `ButtonRow`, most important first. They share a line when they all fit. Otherwise every line is full: one wide button, or two equal halves. Icons go before words do. Use `ButtonRow(.edges)` at the bottom of a sheet, and `.fullWidth()` for a button on its own that should span the page.
 - Use `SideAction` for words with one button beside them, and `HeadingRow` for a heading with a small action. A heading’s action shows only its icon when space is short, so give it an icon and a tooltip.
-- Keep labels to two or three words. Put amounts, dates and long names in the text beside the button. When a name has to be inside, use `ShortName`, which drops its last words instead of ending in dots. Chips do this already and flow onto more rows in a `Wrap`.
+- Keep labels to two or three words. Put amounts, dates and long names in the text beside the button. When the name is the choice, such as a purchase to link, use a `PickButton` row, where it may wrap. When a name has to be inside a button, use `ShortName`, which drops its last words instead of ending in dots. Chips do this already and flow onto more rows in a `Wrap`.
 - Only the accessibility text sizes may use a second line, and only in a full-width button.
+
+`ButtonChecks` fails when a page uses a system style or lines up buttons in a plain `HStack`. After moving buttons around, also run the button check. It lays out every page, sheet and setup screen in nine widths and lists each button whose words wrap, get cut or run off the page. Build the review app with `REVIEW=1 sh app/scripts/build.sh sim`, install it, launch it with the argument `button-check` and read `Documents/button-check.txt`. [ButtonCheck.swift](../app/Tests/ButtonCheck.swift) lists its options.
 
 Shared pieces live in [Kit.swift](../app/Sources/App/Kit.swift). Use `MoneyField` for every dollar amount, the `.row` toggle style for settings, `PersonBadge` for people and `PuffinEmptyState` instead of a page of zeros. Editors don’t close on a stray swipe. After an edit, a message at the bottom offers Undo. Call `change(_:_:)` for quick edits made from a list.
