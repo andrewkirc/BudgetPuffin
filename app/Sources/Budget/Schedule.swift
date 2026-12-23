@@ -661,6 +661,11 @@ extension Plan {
   // Give payments a new identity in one pass, so none picks up its neighbor's marks.
   private mutating func rename(_ moved: [String: CheckingMatch]) {
     guard !moved.isEmpty else { return }
+    let keys = moved.filter { cleared.contains($0.key) && $0.key != $0.value.key }.mapValues(\.key)
+    if !keys.isEmpty {
+      renamedPayments = (renamedPayments ?? [:]).mapValues { keys[$0] ?? $0 }
+        .merging(keys) { earlier, _ in earlier }
+    }
     skipped = Set(skipped.map { moved[$0]?.key ?? $0 })
     cleared = Set(cleared.map { moved[$0]?.key ?? $0 })
     for i in cashHistory.indices {

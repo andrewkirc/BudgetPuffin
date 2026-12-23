@@ -53,27 +53,28 @@ extension Workspace {
     VStack(alignment: .leading, spacing: 14) {
       Label("Match your bank accounts", systemImage: "building.columns").font(.headline)
       hint(
-        "These may already be on this page. They aren’t counted until you choose, so nothing counts twice."
+        "They may already be on this page. They aren’t counted until you choose, so nothing counts twice."
       )
       ForEach(offers) { offer in
         Divider()
         VStack(alignment: .leading, spacing: 10) {
           line(offer.bank.name, offer.bank.balance.usd, true)
           let actions = Group {
-            if let match = offer.matches.first {
+            if let match = offer.likely {
               Button("It’s my \(match.name)") { link(offer, to: match) }
                 .buttonStyle(.borderedProminent)
             }
-            if offer.matches.count > 1 {
-              Menu("Another account") {
-                ForEach(offer.matches.dropFirst()) { row in
+            let others = offer.matches.filter { $0.id != offer.likely?.id }
+            if !others.isEmpty {
+              Menu(offer.likely == nil ? "It’s an account I have" : "Another account") {
+                ForEach(others) { row in
                   Button("\(row.name) · \(row.value.usd)") { link(offer, to: row) }
                 }
               }.fixedSize()
             }
             Button("Add as new") {
               change("\(offer.bank.shortName) added.") {
-                finances.track(offer.bank, as: offer.role)
+                finances.track(offer.bank, as: offer.role, p.feed)
               }
             }
             Button("Leave out") {
@@ -94,7 +95,7 @@ extension Workspace {
 
   private func link(_ offer: BankOffer, to account: Account) {
     change("\(account.name) now updates from your bank.") {
-      finances.track(offer.bank, as: offer.role, linking: account.id)
+      finances.track(offer.bank, as: offer.role, linking: account.id, p.feed)
     }
   }
 
@@ -152,9 +153,7 @@ extension Workspace {
             Text(offer.bank.name)
             Spacer()
             Button("Show") {
-              change("\(offer.bank.shortName) added.") {
-                finances.track(offer.bank, as: offer.role)
-              }
+              change("\(offer.bank.shortName) is back.") { finances.bringBack(offer.id) }
             }.accessibilityLabel("Show \(offer.bank.name)")
           }
         }
@@ -288,11 +287,7 @@ private struct SavingsOverview: View {
   var body: some View {
     let outlook = finances.outlook(plan, owner: owner, scope: scope, months: months)
     // Another return only means something when there is something to invest.
-    let invests =
-      scope != .savings
-      && (finances.accounts.contains {
-        $0.kind.invested && (owner == nil || $0.owner == owner)
-      } || finances.unassignedDeposit(plan, owner: owner) > 0)
+    let invests = finances.invests(plan, owner: owner, scope: scope)
     let compares = comparing && invests
     let other =
       compares
@@ -333,8 +328,10 @@ private struct SavingsOverview: View {
           Text("These amounts are too large to show. Lower the return or the range.")
             .foregroundStyle(Color.coral)
         }
-        Text(assumption).font(.callout).foregroundStyle(Color.subtle)
-          .fixedSize(horizontal: false, vertical: true)
+        Text(finances.assumption(plan, owner: owner, scope: scope)).font(.callout).foregroundStyle(
+          Color.subtle
+        )
+        .fixedSize(horizontal: false, vertical: true)
       }
       if invests {
         VStack(alignment: .leading, spacing: 10) {
@@ -358,26 +355,6 @@ private struct SavingsOverview: View {
         ForEach(plan.members) { Text($0.name).tag(Optional($0.id)) }
       }.pickerStyle(.menu).labelsHidden().fixedSize()
     }
-  }
-
-  // Name only the assumptions behind the accounts on screen.
-  private var assumption: String {
-    let mine = finances.accounts.filter { owner == nil || $0.owner == owner }
-    let funds = mine.filter { $0.kind.invested && scope.includes($0.kind) }
-    let cash = mine.filter { $0.kind == .cash && scope.includes($0.kind) }
-    var parts = [String]()
-    if !funds.isEmpty {
-      parts.append(
-        funds.allSatisfy { $0.yearlyReturn == nil }
-          ? "Assumes investments return \(rateText(finances.rate)) a year."
-          : "Uses the return you set for each investment, or \(rateText(finances.rate)) a year.")
-    }
-    if !cash.isEmpty {
-      parts.append(
-        cash.contains { ($0.yearlyReturn ?? 0) != 0 }
-          ? "Savings earn the interest you set." : "Savings earn no interest until you set a rate.")
-    }
-    return (parts + ["This is an estimate, not a promise."]).joined(separator: " ")
   }
 
   @ViewBuilder private func figures(_ total: Int) -> some View {

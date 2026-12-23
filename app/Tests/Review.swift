@@ -118,7 +118,7 @@ extension Workspace {
       test.book = linked
       guard holds(15_000) else { throw StoreError.invalidData }
       (before, start) = (test.book, test.revision)
-      test.book.finances.track(bank, as: .savings)
+      test.book.finances.track(bank, as: .savings, test.book.plan.feed)
       guard holds(15_000, 2), test.offerUndo(to: before, from: start) else {
         throw StoreError.invalidData
       }

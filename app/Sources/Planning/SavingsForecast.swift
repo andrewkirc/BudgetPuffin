@@ -7,6 +7,17 @@ import Foundation
 // 8.5% a year means 8.5% after twelve months, not 8.5% split in twelve and compounded.
 func monthlyGrowth(_ yearly: Int) -> Double { pow(1 + Double(yearly) / 10000, 1.0 / 12) }
 
+// 8.5%, 8.25% or 4%, without padding zeros.
+func rateText(_ points: Int) -> String {
+  (Double(points) / 100).formatted(
+    .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))) + "%"
+}
+
+// An empty amount means none. Nil means it can't be read.
+func centsOrZero(_ text: String) -> Int? {
+  text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0 : parse(text)
+}
+
 enum SavingsScope: String, CaseIterable {
   case everything = "Everything"
   case savings = "Savings"
@@ -20,7 +31,9 @@ enum SavingsScope: String, CaseIterable {
   }
 }
 
-// What goes into one account from today. Month 1 is the first month ahead.
+// What goes into one account from today. Month 1 is the first month ahead. Repeating
+// payments set the pace while they run. The amount someone typed covers every other
+// month, and one-time payments come on top.
 struct Contributions {
   struct Stream {
     var monthly: Int
@@ -29,11 +42,22 @@ struct Contributions {
   }
   var streams = [Stream]()
   var once = [Int: Int]()
-  var scheduled = false
+  var typed = 0
+  var scheduled: Bool { !streams.isEmpty }
   func regular(in month: Int) -> Int {
-    streams.reduce(0) { $0 + ($1.from <= month && month <= $1.through ? $1.monthly : 0) }
+    var sum: Int?
+    for row in streams where row.from <= month && month <= row.through {
+      sum = (sum ?? 0) + row.monthly
+    }
+    return sum ?? typed
   }
-  var monthly: Int { streams.reduce(0) { $0 + $1.monthly } }
+  // The pace to show: the payments running now, or the first ones to start.
+  var monthly: Int { regular(in: streams.map(\.from).min() ?? 1) }
+  var note: String {
+    let resumes = typed > 0 && streams.allSatisfy { $0.through < .max }
+    return "From the payments that save into this account."
+      + (resumes ? " When they end, your \(typed.wholeUSD) a month counts again." : "")
+  }
 }
 
 struct SavingsOutlook {
@@ -43,6 +67,11 @@ struct SavingsOutlook {
   var oneTime: [Int]
   var overflow: Int?
   var start: Int { balances[0] }
+  // Enough months to draw a smooth line. Always the first and the last.
+  var plotted: [Int] {
+    let last = balances.count - 1
+    return Array(stride(from: 0, to: last, by: max(1, (last + 119) / 120))) + [last]
+  }
   func growth(at month: Int) -> Int {
     balances[month] - start - added[month] - oneTime[month]
   }
@@ -50,8 +79,11 @@ struct SavingsOutlook {
 
 extension Rule {
   var monthlyAmount: Int { frequency.perMonth(amount) }
-  // Older saves filled in a date five years out. That isn't a plan to stop.
-  var openEnded: Bool { ends.map { !$0 } ?? (until >= start.plus(1640)) }
+  // Older saves filled in a last date about five years out. That isn't a plan to stop
+  // until it's near.
+  func openEnded(today: Date) -> Bool {
+    ends.map { !$0 } ?? (until >= start.plus(1640) && until >= today.plus(365))
+  }
 }
 
 // Whole months from one date to the next, and the same thing by calendar month.
@@ -65,32 +97,68 @@ func calendarMonths(from start: Date, to end: Date) -> Int {
 }
 
 extension Finances {
-  // Schedules that save into the account win. Otherwise use the amount someone entered.
   func contributions(to account: Account, _ p: Plan?) -> Contributions {
-    var result = Contributions()
+    var result = Contributions(typed: account.kind.saved ? max(0, account.contribution ?? 0) : 0)
     for schedule in p?.schedules ?? [] where schedule.saveTo == account.id {
       let rule = schedule.rule
       guard let p, rule.active, rule.amount < 0 else { continue }
-      result.scheduled = true
       let today = cal.startOfDay(for: p.today)
+      let from = months(from: today, to: rule.start) + 1
       // The sample's schedules all stop at its last day.
-      let ongoing = rule.openEnded || (p.isDemo && rule.until >= horizon)
+      if rule.frequency != .once,
+        rule.openEnded(today: today) || (p.isDemo && rule.until >= horizon)
+      {
+        result.streams.append(.init(monthly: -rule.monthlyAmount, from: from))
+        continue
+      }
+      let left = schedule.dates(through: rule.until).filter {
+        let key = schedule.key($0)
+        return $0 >= today && !p.cleared.contains(key) && !p.skipped.contains(key)
+      }
+      guard let last = left.last else { continue }
       if rule.frequency == .once {
-        guard rule.start >= today, let date = schedule.dates(through: rule.start).first,
-          !p.cleared.contains(schedule.key(date)), !p.skipped.contains(schedule.key(date))
-        else { continue }
-        result.once[months(from: today, to: date) + 1, default: 0] -= rule.amount
-      } else if ongoing || rule.until >= today {
-        result.streams.append(
-          .init(
-            monthly: -rule.monthlyAmount, from: months(from: today, to: rule.start) + 1,
-            through: ongoing ? .max : months(from: today, to: rule.until) + 1))
+        result.once[months(from: today, to: last) + 1, default: 0] -= rule.amount
+        continue
+      }
+      // It ends when the payment after the last real one would have been due. A new part
+      // that takes over that day starts counting in the next month, so none counts twice.
+      var longer = rule
+      longer.until = last.plus(400)
+      guard let next = longer.dates(through: longer.until).first(where: { $0 > last }) else {
+        continue
+      }
+      let through = months(from: left[0] == today ? today : today.plus(1), to: next)
+      if through >= from {
+        result.streams.append(.init(monthly: -rule.monthlyAmount, from: from, through: through))
       }
     }
-    if !result.scheduled, let amount = account.contribution, amount > 0 {
-      result.streams = [.init(monthly: amount)]
-    }
     return result
+  }
+
+  // Investments, or Retirement deposits that will become investments.
+  func invests(_ p: Plan?, owner: Int?, scope: SavingsScope = .everything) -> Bool {
+    scope != .savings
+      && (accounts.contains { $0.kind.invested && (owner == nil || $0.owner == owner) }
+        || unassignedDeposit(p, owner: owner) > 0)
+  }
+
+  // Name only the assumptions behind the accounts on screen.
+  func assumption(_ p: Plan?, owner: Int?, scope: SavingsScope) -> String {
+    let mine = accounts.filter { (owner == nil || $0.owner == owner) && scope.includes($0.kind) }
+    let cash = mine.filter { $0.kind == .cash }
+    var parts = [String]()
+    if invests(p, owner: owner, scope: scope) {
+      parts.append(
+        mine.allSatisfy { !$0.kind.invested || $0.yearlyReturn == nil }
+          ? "Assumes investments return \(rateText(rate)) a year."
+          : "Uses the return you set for each investment, or \(rateText(rate)) a year.")
+    }
+    if !cash.isEmpty {
+      parts.append(
+        cash.contains { ($0.yearlyReturn ?? 0) != 0 }
+          ? "Savings earn the interest you set." : "Savings earn no interest until you set a rate.")
+    }
+    return (parts + ["This is an estimate, not a promise."]).joined(separator: " ")
   }
 
   // Cash earns nothing until someone enters a rate. Investments follow the assumption.
@@ -153,11 +221,17 @@ extension Finances {
           pool += Double(rest)
           added += rest
         }
-        let portfolio = mine.indices.reduce(pool) { $0 + (mine[$1].kind.invested ? values[$1] : 0) }
-        for i in mine.indices where mine[i].kind.invested ? portfolio > 0 : values[i] > 0 {
-          values[i] *= growth[i]
+        // A one-time cost comes out of the investments themselves, so what's left grows
+        // at its own return. Any shortfall waits, without interest, for the next deposits.
+        if pool < 0 {
+          let held = mine.indices.filter { mine[$0].kind.invested && values[$0] > 0 }
+          let total = held.reduce(0) { $0 + values[$1] }
+          let kept = max(0, 1 + pool / max(total, 1e-9))
+          for i in held { values[i] *= kept }
+          pool = min(0, pool + total)
         }
-        if portfolio > 0 { pool *= poolGrowth }
+        for i in mine.indices where values[i] > 0 { values[i] *= growth[i] }
+        if pool > 0 { pool *= poolGrowth }
         // Money expected in five years arrives after five full years, before it can grow.
         if profile != nil && month == eventYear * 12 {
           pool += Double(events[person, default: 0])
@@ -221,25 +295,32 @@ extension Finances {
       return result
     }
     let growth = monthlyGrowth(yearlyReturn(account))
-    func grow(_ value: Double) -> Double { value > 0 ? value * growth : value }
-    var value = Double(account.value)
-    for month in 1...1200 {
-      value = grow(value + Double(plan.regular(in: month) + plan.once[month, default: 0]))
-      if value.rounded() >= Double(account.target) {
-        result.arrival = month
-        break
+    func arrival(within limit: Int, _ regular: (Int) -> Int) -> Int? {
+      var value = Double(account.value)
+      for month in 1...limit {
+        value += Double(regular(month) + plan.once[month, default: 0])
+        if value > 0 { value *= growth }
+        if value.rounded() >= Double(account.target) { return month }
       }
+      return nil
     }
+    result.arrival = arrival(within: 1200, plan.regular)
     if let due = result.due {
-      // This month or a date in the past needs the whole gap now.
-      let count = min(1200, max(1, due))
-      var base = Double(account.value)
-      var each = 0.0
-      for month in 1...count {
-        base = grow(base + Double(plan.once[month, default: 0]))
-        each = (each + 1) * growth
+      if due < 1 {
+        // This month, or a date in the past, needs the whole gap now.
+        result.needed = account.gap
+      } else {
+        // The smallest amount that gets there in time, by the same steps as above.
+        func enough(_ cents: Int) -> Bool { arrival(within: min(1200, due)) { _ in cents } != nil }
+        var low = 0
+        var high = account.gap
+        while !enough(high) { high *= 2 }
+        while low < high {
+          let middle = (low + high) / 2
+          if enough(middle) { high = middle } else { low = middle + 1 }
+        }
+        result.needed = high
       }
-      result.needed = max(0, Int(((Double(account.target) - base) / each - 1e-6).rounded(.up)))
       result.status = result.arrival.map { $0 <= due } == true ? .onTrack : .behind
     } else if result.arrival != nil {
       result.status = .going

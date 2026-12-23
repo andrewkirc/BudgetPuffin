@@ -4,11 +4,6 @@ import SwiftUI
 func decimalText(_ n: Int, _ places: Int = 2) -> String {
   String(format: "%.*f", places, Double(n) / pow(10, Double(places)))
 }
-// 8.5%, 8.25% or 4%, without padding zeros.
-func rateText(_ points: Int) -> String {
-  (Double(points) / 100).formatted(
-    .number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US"))) + "%"
-}
 struct Input: View {
   let title: String
   @Binding var n: Int
@@ -606,11 +601,14 @@ extension Workspace {
   }
 
   @ViewBuilder var retirementPage: some View {
+    let months = finances.years * 12
+    let base = finances.outlook(p, owner: owner, scope: .investments, months: months)
+    let other = finances.outlook(
+      p, owner: owner, scope: .investments, months: months, rate: finances.alternative)
+    let yearly = finances.projection(from: base, owner: owner)
     let empty =
-      statement.invested == 0 && finances.windfall == 0
+      base.start == 0 && base.added[12] == 0 && finances.windfall == 0
       && selectedPeople.allSatisfy { profile($0.id).wrappedValue.monthly == 0 }
-      && finances.unassignedDeposit(p, owner: owner) == 0
-      && finances.outlook(p, owner: owner, scope: .investments, months: 12).added[12] == 0
     wealthColumns {
       if empty {
         if !p.isSolo { scope() }
@@ -624,22 +622,20 @@ extension Workspace {
           }.buttonStyle(.borderedProminent)
         }
       } else {
-        retirementOutlook
+        retirementOutlook(base, other, yearly[finances.years])
       }
       retirementDeposits
     } aside: {
       retirementAssumptions
     }
-    if !empty { retirementTable }
+    if !empty { retirementTable(yearly, other) }
     related([.worth, .goals, .reserves])
   }
 
-  @ViewBuilder private var retirementOutlook: some View {
+  @ViewBuilder private func retirementOutlook(
+    _ base: SavingsOutlook, _ other: SavingsOutlook, _ last: FuturePoint
+  ) -> some View {
     let months = finances.years * 12
-    let base = finances.outlook(p, owner: owner, scope: .investments, months: months)
-    let other = finances.outlook(
-      p, owner: owner, scope: .investments, months: months, rate: finances.alternative)
-    let last = finances.projection(p, owner: owner)[finances.years]
     let own = finances.accounts.contains {
       $0.kind.invested && $0.yearlyReturn != nil && (owner == nil || $0.owner == owner)
     }
@@ -738,9 +734,9 @@ extension Workspace {
     }.folio()
   }
 
-  @ViewBuilder private var retirementTable: some View {
-    let main = finances.projection(p, owner: owner)
-    let alt = finances.projection(p, owner: owner, rate: finances.alternative)
+  @ViewBuilder private func retirementTable(_ main: [FuturePoint], _ other: SavingsOutlook)
+    -> some View
+  {
     let last = main[finances.years]
     let home = main.contains { $0.equity != 0 }
     VStack(alignment: .leading, spacing: 14) {
@@ -755,7 +751,7 @@ extension Workspace {
         headings: ["Year", "Investments", "At \(rateText(finances.alternative))"]
           + (home ? ["Home equity", "With home"] : ["In today’s dollars"]),
         rows: main.map { pt in
-          [String(p.year + pt.id), pt.portfolio.wholeUSD, alt[pt.id].portfolio.wholeUSD]
+          [String(p.year + pt.id), pt.portfolio.wholeUSD, other.balances[pt.id * 12].wholeUSD]
             + (home
               ? [pt.equity.wholeUSD, (pt.portfolio + pt.equity).wholeUSD] : [pt.real.wholeUSD])
         })

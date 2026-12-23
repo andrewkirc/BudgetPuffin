@@ -160,6 +160,8 @@ struct Plan: Codable {
   var carryDecember = false
   var schedules = CashSchedule.samples
   var cleared = Set<String>()
+  // Payments an edit just gave new keys, old to new. Savings catches up and clears it.
+  var renamedPayments: [String: String]?
   var skipped = Set<String>()
   var members = Member.sample
   var includeOpening = true

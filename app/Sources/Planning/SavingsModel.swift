@@ -21,7 +21,9 @@ struct SavingsTransfer: Identifiable, Codable, Equatable {
   var account: UUID
   var amount: Int
   var transaction: String?  // The posted bank entry, when there is one.
-  var automatic: Bool?  // The bank entry settled it. Nobody marked it cleared.
+  // Someone undid it while checking was typed by hand, so the money is back there. If
+  // checking is linked again, the bank's entry stands and the money moves once more.
+  var returned: Bool?
 }
 
 // MARK: - Balance history
@@ -39,6 +41,16 @@ struct BalanceChange: Equatable {
 struct DayTotal: Equatable {
   var day: Date
   var cents: Int
+}
+extension [DayTotal] {
+  // The totals from one day on, opening with the balance carried into that day.
+  func since(_ start: Date) -> [DayTotal] {
+    let later = filter { $0.day >= start }
+    guard later.first?.day != start, let carried = last(where: { $0.day < start }) else {
+      return later
+    }
+    return [DayTotal(day: start, cents: carried.cents)] + later
+  }
 }
 
 extension Finances {
@@ -122,9 +134,15 @@ struct BankOffer: Identifiable {
   // Accounts already on the page that could be the same money. Same name first.
   let matches: [Account]
   var id: String { bank.id }
+  // Only a shared name is a good enough reason to suggest one.
+  var likely: Account? {
+    matches.first.flatMap { bank.names.contains($0.name.lowercased()) ? $0 : nil }
+  }
 }
 
 extension BankAccount {
+  fileprivate var names: [String] { [name.lowercased(), shortName.lowercased()] }
+
   // "Chase · Savings" reads as "Savings" under its bank.
   var shortName: String {
     guard let institution, name.hasPrefix(institution + " · ") else { return name }
@@ -150,17 +168,19 @@ extension BankFeed {
     guard linked, let id = account.bankAccount, let role = preferences[id] else { return false }
     return role != .skip
   }
+
+  // The same, and the bank still lists it. Only then is the account taken.
+  func updates(_ account: Account) -> Bool {
+    supplies(account) && accounts.contains { $0.id == account.bankAccount }
+  }
 }
 
 extension Finances {
   private func matches(for bank: BankAccount, role: BankPreference, _ feed: BankFeed) -> [Account] {
-    let present = Set(feed.savings.map(\.bank.id))
-    let names = [bank.name.lowercased(), bank.shortName.lowercased()]
     let open = accounts.filter {
-      (role == .savings ? $0.kind == .cash : $0.kind.invested)
-        && $0.bankAccount.map(present.contains) != true
+      (role == .savings ? $0.kind == .cash : $0.kind.invested) && !feed.updates($0)
     }
-    let same = open.filter { names.contains($0.name.lowercased()) }
+    let same = open.filter { bank.names.contains($0.name.lowercased()) }
     return same + open.filter { row in !same.contains { $0.id == row.id } }
   }
 
@@ -179,15 +199,26 @@ extension Finances {
       .map { BankOffer(bank: $0.bank, role: $0.role, matches: []) }
   }
 
-  mutating func track(_ bank: BankAccount, as role: BankPreference, linking id: UUID? = nil) {
-    leftOut?.remove(bank.id)
-    guard role != .skip, !accounts.contains(where: { $0.bankAccount == bank.id }) else { return }
-    if let i = accounts.firstIndex(where: { $0.id == id }) {
+  // Add a bank account, or let it update one that's here. An account follows one bank
+  // account at a time, so a second one is refused and nothing changes.
+  @discardableResult
+  mutating func track(
+    _ bank: BankAccount, as role: BankPreference, linking id: UUID? = nil, _ feed: BankFeed
+  ) -> Bool {
+    guard role != .skip, !accounts.contains(where: { $0.bankAccount == bank.id }) else {
+      return false
+    }
+    if let id {
+      guard let i = accounts.firstIndex(where: { $0.id == id }), !feed.updates(accounts[i]) else {
+        return false
+      }
+      leftOut?.remove(bank.id)
       accounts[i].bankAccount = bank.id
       accounts[i].balance = bank.balance
       accounts[i].bankUpdated = bank.updated
-      return
+      return true
     }
+    leftOut?.remove(bank.id)
     let taken = Set(accounts.map { $0.name.lowercased() })
     let short = bank.shortName
     let words = Set(bank.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
@@ -199,9 +230,13 @@ extension Finances {
         name: String((taken.contains(short.lowercased()) ? bank.name : short).prefix(80)),
         owner: Member.owner, kind: role == .savings ? .cash : retirement ? .retirement : .market,
         balance: bank.balance, bankAccount: bank.id, bankUpdated: bank.updated))
+    return true
   }
 
   mutating func leaveOut(_ id: String) { leftOut = (leftOut ?? []).union([id]) }
+
+  // Consider it again. It's added if it can't be here already, and offered if it could.
+  mutating func bringBack(_ id: String) { leftOut?.remove(id) }
 }
 
 extension Account {
@@ -223,7 +258,8 @@ extension BudgetBook {
   @discardableResult
   mutating func settleSavings(after before: BudgetBook?) -> Bool {
     let before = before.flatMap { $0.plan.isDemo == plan.isDemo ? $0 : nil }
-    let start = (finances, plan.schedules)
+    let start = (finances, plan.schedules, plan.cashHistory)
+    let renamed = plan.renamedPayments != nil
     var sources = [UUID: BalancePoint.Source]()
     if !plan.isDemo {
       refreshLinkedAccounts(after: before, &sources)
@@ -231,6 +267,7 @@ extension BudgetBook {
       moveTransfers(after: before, &sources)
     } else {
       forgetRemovedAccounts()
+      plan.renamedPayments = nil
     }
 
     let today = cal.startOfDay(for: plan.today)
@@ -250,12 +287,12 @@ extension BudgetBook {
         // The first entry stays marked as the start, even when it changes that day.
         keep: last[account.id].map { $0.source == .start && $0.day == today } == true)
     }
-    return finances.history != start.0.history || finances.transfers != start.0.transfers
+    return renamed || finances.history != start.0.history || finances.transfers != start.0.transfers
       || finances.leftOut != start.0.leftOut
       || !finances.accounts.elementsEqual(start.0.accounts, by: { $0.isSame(as: $1) })
       || !plan.schedules.elementsEqual(start.1) {
         $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank
-      }
+      } || !plan.cashHistory.elementsEqual(start.2) { $0.amount == $1.amount }
   }
 
   // Deleting an account takes its history and its place in schedules with it.
@@ -314,6 +351,8 @@ extension BudgetBook {
     }
     let roles = feed.preferences
     let earlier = before?.plan.feed.preferences ?? roles
+    let seen = Set(before?.plan.feed.savings.map(\.bank.id) ?? [])
+    let first = before?.finances.history == nil
     for (bank, role) in feed.savings {
       // Choosing the type again is a clear request to see the account.
       let chosen = earlier[bank.id] != role
@@ -332,10 +371,14 @@ extension BudgetBook {
           sources[finances.accounts[i].id] = .bank
         }
         finances.accounts[i].bankUpdated = bank.updated
-      } else if let offer = finances.bankOffers(feed).first(where: { $0.id == bank.id }),
+      } else if first || chosen || !seen.contains(bank.id)
+        || before?.finances.leftOut?.contains(bank.id) == true,
+        let offer = finances.bankOffers(feed).first(where: { $0.id == bank.id }),
         offer.matches.isEmpty
       {
-        finances.track(bank, as: role)
+        // New here, and nothing on the page could be the same money. An account still
+        // waiting for an answer keeps waiting, whatever else changes.
+        finances.track(bank, as: role, feed)
       }
     }
   }
@@ -362,31 +405,61 @@ extension BudgetBook {
       sources[id] = .transfer
     }
     var transfers = finances.transfers ?? []
+    // Editing a series can give payments new keys. Nobody undid or cleared anything, so
+    // their transfers only take the new names.
+    let names = plan.renamedPayments ?? [:]
+    plan.renamedPayments = nil
+    func renamed(_ key: String) -> String { names[key] ?? key }
+    for i in transfers.indices { transfers[i].id = renamed(transfers[i].id) }
+    let paid = Set((before?.plan.cleared ?? []).map(renamed))
+    let undone = before == nil ? [] : paid.subtracting(plan.cleared)
+    let cleared = before == nil ? [] : plan.cleared.subtracting(paid)
     let recorded = Set(transfers.map(\.id))
-    let undone = before?.plan.cleared.subtracting(plan.cleared) ?? []
-    // On a manual balance, undo puts the payment back into checking.
-    func returned(_ key: String) -> Bool {
-      undone.contains(key) && !feed.checkingLinked
-        && before?.plan.cashHistory.contains { $0.id == key && $0.date >= plan.checkingDate }
-          == true
-    }
 
-    // Take back anything that is no longer cleared.
-    transfers.removeAll { row in
-      guard let account = finances.accounts.first(where: { $0.id == row.account }) else {
-        return true
+    // Money only moves back when someone undoes it. A posted bank entry is proof that it
+    // left checking, so then it stays, unless checking got it back or the entry turned
+    // out to be something else. Later edits to a schedule change nothing here.
+    transfers = transfers.compactMap { row in
+      guard let account = finances.accounts.first(where: { $0.id == row.account }),
+        // The bank balance has it now, so there is nothing left for us to undo.
+        !feed.supplies(account)
+      else { return nil }
+      var row = row
+      let entry = row.transaction.flatMap { feed.records[$0]?.transaction }
+      if row.returned == true {
+        guard feed.checkingLinked, let entry else { return row }
+        row.returned = nil
+        row.amount = -entry.amount
+        add(row.amount, to: row.account)
+        return row
       }
-      // The bank balance has it now, so there is nothing left for us to undo.
-      if feed.supplies(account) { return true }
-      if plan.cleared.contains(row.id) || row.amount == 0 { return false }
-      if !returned(row.id), let entry = row.transaction, feed.records[entry] != nil {
-        if row.automatic == true { return false }
-        if settled().contains(where: { $0.key == row.id && $0.transaction == entry }) {
-          return false
+      guard row.amount != 0 else { return row }
+      if !undone.contains(row.id) {
+        // Correcting a one-time payment that's already paid changes what left checking.
+        if row.transaction == nil, let made = plan.cashHistory.last(where: { $0.id == row.id }) {
+          let cents = max(0, -made.amount)
+          add(cents - row.amount, to: row.account)
+          row.amount = cents
+        }
+        return row
+      }
+      if let entry, let before {
+        let unmatched =
+          before.plan.feed.checkingMatches[entry.id] != nil && feed.checkingMatches[entry.id] == nil
+        if !unmatched
+          || settled().contains(where: { $0.key == row.id && $0.transaction == entry.id })
+        {
+          // On a balance someone types, undo puts the payment back into checking.
+          guard !feed.checkingLinked,
+            before.plan.cashHistory.contains(where: {
+              renamed($0.id) == row.id && $0.date >= plan.checkingDate
+            })
+          else { return row }
+          row.returned = true
         }
       }
       add(-row.amount, to: row.account)
-      return true
+      return row.returned == true ? row : nil
     }
 
     // Credit a payment when it clears. An account chosen later doesn't get old ones,
@@ -394,31 +467,55 @@ extension BudgetBook {
     if let before {
       let earlier = Dictionary(
         before.plan.schedules.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+      // The same schedule before this change, or the part it continues.
+      func prior(_ schedule: CashSchedule) -> CashSchedule? {
+        earlier[schedule.id] ?? schedule.continues.flatMap { earlier[$0] }
+      }
+      // Entries that had already paid for something. An edit can write that down as a
+      // match, which moves no money.
+      var knownBefore: Set<String>?
+      func known() -> Set<String> {
+        if let knownBefore { return knownBefore }
+        let rows = Set(settled(before.plan).map(\.transaction))
+        knownBefore = rows
+        return rows
+      }
       var targets = [UUID: (schedule: CashSchedule, account: Account)]()
       for schedule in plan.schedules where schedule.rule.amount < 0 {
-        guard let id = schedule.saveTo, earlier[schedule.id].map({ $0.saveTo == id }) != false,
+        guard let id = schedule.saveTo, prior(schedule).map({ $0.saveTo == id }) != false,
           let account = finances.accounts.first(where: { $0.id == id }), !feed.supplies(account)
         else { continue }
         targets[schedule.id] = (schedule, account)
       }
-      if !targets.isEmpty {
+      if !targets.isEmpty || !transfers.isEmpty {
+        func target(_ key: String) -> (schedule: CashSchedule, account: Account)? {
+          UUID(uuidString: String(key.prefix(36))).flatMap { targets[$0] }
+        }
         for key in undone.subtracting(recorded).sorted() {
-          guard let id = UUID(uuidString: String(key.prefix(36))), let target = targets[id]
-          else { continue }
+          guard let target = target(key) else { continue }
           transfers.append(SavingsTransfer(id: key, account: target.account.id, amount: 0))
         }
-        for key in plan.cleared.subtracting(before.plan.cleared).sorted() {
-          guard let id = UUID(uuidString: String(key.prefix(36))), let target = targets[id],
-            !transfers.contains(where: { $0.id == key })
+        for key in cleared.sorted() {
+          let old = transfers.firstIndex { $0.id == key }
+          guard let target = target(key), old.map({ transfers[$0].returned == true }) != false
           else { continue }
-          let entry = feed.checkingMatches.first { $0.value.key == key }.flatMap {
-            feed.records[$0.key]?.transaction
+          let entry =
+            feed.checkingMatches.first { $0.value.key == key }.flatMap {
+              feed.records[$0.key]?.transaction
+            }
+          if let entry, known().contains(entry.id) { continue }
+          let proof =
+            entry?.id ?? old.flatMap { transfers[$0].transaction }
+            ?? (transfers.isEmpty ? nil : settled().first { $0.key == key }?.transaction)
+          if transfers.contains(where: { $0.id != key && $0.transaction == proof && proof != nil })
+          {
+            continue
           }
-          if let entry, transfers.contains(where: { $0.transaction == entry.id }) { continue }
           let amount =
             entry?.amount ?? plan.cashHistory.last { $0.id == key }?.amount
             ?? target.schedule.rule.amount
           guard amount < 0 else { continue }
+          if let old { transfers.remove(at: old) }
           // Made before this balance was entered, so it's in there already.
           if entry == nil, let made = plan.cashHistory.last(where: { $0.id == key })?.date,
             made < finances.lastEntered(target.account.id)
@@ -428,7 +525,8 @@ extension BudgetBook {
           }
           transfers.append(
             SavingsTransfer(
-              id: key, account: target.account.id, amount: -amount, transaction: entry?.id))
+              id: key, account: target.account.id, amount: -amount,
+              transaction: entry?.id ?? (old == nil ? nil : proof)))
           add(-amount, to: target.account.id)
         }
 
@@ -446,27 +544,33 @@ extension BudgetBook {
         if revised || old.today != plan.today || old.feed.lastSync != feed.lastSync
           || old.cleared != plan.cleared || posted(old) != posted(plan)
         {
-          let known = Set(settled(old).map(\.transaction))
           for row in settled() where row.amount < 0 {
-            if let i = transfers.firstIndex(where: { $0.id == row.key }) {
-              // The posted amount replaces the scheduled one.
-              if transfers[i].transaction == nil && transfers[i].amount != 0 {
-                add(-row.amount - transfers[i].amount, to: transfers[i].account)
-                transfers[i].amount = -row.amount
-                transfers[i].transaction = row.transaction
+            let i = transfers.firstIndex { $0.id == row.key }
+            if let i, transfers[i].amount != 0 {
+              // The posted amount replaces the scheduled one, on both sides.
+              guard transfers[i].transaction ?? row.transaction == row.transaction,
+                transfers[i].returned != true,
+                !transfers.contains(where: { $0.id != row.key && $0.transaction == row.transaction }
+                )
+              else { continue }
+              add(-row.amount - transfers[i].amount, to: transfers[i].account)
+              transfers[i].amount = -row.amount
+              transfers[i].transaction = row.transaction
+              for j in plan.cashHistory.indices where plan.cashHistory[j].id == row.key {
+                plan.cashHistory[j].amount = row.amount
               }
               continue
             }
-            guard let target = targets[row.schedule], earlier[row.schedule] != nil,
-              !known.contains(row.transaction),
+            guard let target = targets[row.schedule], prior(target.schedule) != nil,
+              !known().contains(row.transaction),
               !transfers.contains(where: { $0.transaction == row.transaction }),
               row.date >= finances.lastEntered(target.account.id)
             else { continue }
+            if let i { transfers.remove(at: i) }
             transfers.append(
               SavingsTransfer(
                 id: row.key, account: target.account.id, amount: -row.amount,
-                transaction: row.transaction,
-                automatic: plan.cleared.contains(row.key) ? nil : true))
+                transaction: row.transaction))
             add(-row.amount, to: target.account.id)
           }
         }
