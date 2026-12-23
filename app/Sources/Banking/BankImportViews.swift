@@ -546,7 +546,7 @@ struct BankReview: View {
     }.folio().onAppear {
       guard reserve == nil && row.amount < 0 else { return }
       let likely = plan.bookings.filter {
-        $0.amount > 0 && row.isFrom($0.name)
+        $0.amount > 0 && (row.isFrom($0.name) || $0.merchant == row.merchant)
           && abs(cal.dateComponents([.day], from: $0.date, to: row.date).day ?? 99) <= 7
       }
       if likely.count == 1 { reserve = likely[0].key }
