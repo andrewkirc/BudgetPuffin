@@ -64,7 +64,7 @@ struct AddPersonForm: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       Text("Add someone").font(.editorial(27)).accessibilityAddTraits(.isHeader)
-      TextField("Name", text: $name).textFieldStyle(.roundedBorder).font(.title3)
+      TextField("Name", text: $name).textFieldStyle(.paper).font(.title3)
         .focused($focused).onSubmit(save)
         #if os(iOS)
           .textContentType(.givenName).textInputAutocapitalization(.words).submitLabel(.done)

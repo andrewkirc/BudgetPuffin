@@ -195,7 +195,7 @@ struct ExpenseForm: View {
     let taken = roster.contains { $0.name.lowercased() == name.lowercased() }
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
-        TextField("Their name", text: $newName).textFieldStyle(.roundedBorder)
+        TextField("Their name", text: $newName).textFieldStyle(.paper)
           .focused($focus, equals: .person)
           .onSubmit { addPerson(name, taken) }
           #if os(iOS)
@@ -257,7 +257,7 @@ struct ExpenseForm: View {
                 Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
               }
               TextField(partName(person), text: part(person.id), prompt: Text("0"))
-                .multilineTextAlignment(.trailing).textFieldStyle(.roundedBorder)
+                .multilineTextAlignment(.trailing).textFieldStyle(.paper)
                 .monospacedDigit().frame(width: 96).focused($focus, equals: .share(person.id))
                 #if os(iOS)
                   .keyboardType(.decimalPad)
@@ -320,7 +320,7 @@ struct ExpenseForm: View {
         }
         LabeledContent("Currency") {
           TextField("USD", text: $draft.currency).multilineTextAlignment(.trailing)
-            .frame(width: 80).autocorrectionDisabled().textFieldStyle(.roundedBorder)
+            .frame(width: 80).autocorrectionDisabled().textFieldStyle(.paper)
             #if os(iOS)
               .textInputAutocapitalization(.characters)
             #endif
@@ -328,14 +328,14 @@ struct ExpenseForm: View {
         if draft.foreign != nil {
           LabeledContent("1 \(draft.currency.uppercased()) in dollars") {
             TextField("1.0000", text: $rate).multilineTextAlignment(.trailing)
-              .frame(width: 100).textFieldStyle(.roundedBorder).monospacedDigit()
+              .frame(width: 100).textFieldStyle(.paper).monospacedDigit()
               #if os(iOS)
                 .keyboardType(.decimalPad)
               #endif
           }
         }
         TextField("Note, only for you", text: $draft.note, axis: .vertical)
-          .textFieldStyle(.roundedBorder)
+          .textFieldStyle(.paper)
       }.padding(.top, 12)
     } label: {
       VStack(alignment: .leading, spacing: 3) {
