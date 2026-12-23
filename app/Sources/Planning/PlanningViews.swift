@@ -95,10 +95,10 @@ struct Input: View {
             // On Mac, this would keep Return from reaching Save.
             .onSubmit { draft = nil }
           #endif
-          // "Not set" needs a little more room than a short number.
+          // "Not set" needs more room than a short number.
           .frame(
             width: places == 0 && range.upperBound < 10000
-              ? (clear == nil ? 74 : 88) : (places > 2 ? 145 : 120))
+              ? (clear == nil ? 74 : 92) : (places > 2 ? 145 : 120))
           .onChange(of: focused) { _, v in
             if v && !blank {
               let text = decimalText(n, places)
@@ -359,8 +359,11 @@ extension Workspace {
         NamePicker("View", selection: $owner, shows: owner.map(person) ?? "Everyone") {
           Text("Everyone").tag(nil as Int?)
           ForEach(p.members) { Text($0.name).tag(Optional($0.id)) }
-        }.labelsHidden()
-          .frame(maxWidth: large ? nil : compact ? 155 : 220, alignment: .trailing)
+        }
+        #if os(macOS)
+          .labelsHidden()
+        #endif
+        .frame(maxWidth: large ? nil : compact ? 155 : 220, alignment: .trailing)
       }
     }
   }
@@ -377,7 +380,11 @@ extension Workspace {
     let debts = finances.payoffDebts(p, owner: owner)
     let mine = owner == nil || owner == 0
     let shown = Set(debts.compactMap(\.card))
-    let paid = mine ? p.cards.filter { p.posted($0) > 0 && !shown.contains($0) } : []
+    let others = mine ? p.cards.filter { !shown.contains($0) } : []
+    let paid = others.filter { p.posted($0) > 0 }
+    // Activity counts purchases that aren't final. Say how much, so both totals add up.
+    let held = others.reduce(0) { $0 + p.pending($1) }
+    let carried = shown.reduce(0) { $0 + p.pending($1) }
     bankOffers(.debts)
     if debts.isEmpty {
       if !p.isSolo { scope().part(.first) }
@@ -388,9 +395,9 @@ extension Workspace {
       ) {
         Button("Add debt") { newDebt() }.buttonStyle(.primary)
       }.part(.first)
-      if !paid.isEmpty { paidCards(paid).folio().part(.rest) }
+      if !paid.isEmpty { paidCards(paid, held: held).folio().part(.rest) }
     } else {
-      debtPlan(debts, cards: mine ? s.cards : 0, paid: paid)
+      debtPlan(debts, cards: mine ? s.cards : 0, paid: paid, held: held, carried: carried)
     }
     let hidden = finances.hiddenLoans(p.feed)
     if !hidden.isEmpty {
@@ -405,10 +412,11 @@ extension Workspace {
   }
 
   // Cards planned to be paid in full aren't a debt to work off. One that carries a balance is.
-  private func paidCards(_ cards: [Card]) -> some View {
+  private func paidCards(_ cards: [Card], held: Int) -> some View {
     VStack(alignment: .leading, spacing: 10) {
       hint(
-        "Cards you pay in full aren’t included. You have \(plural(cards.count, "card")) with \(cards.reduce(0) { $0 + p.posted($1) }.usd)."
+        "Cards you pay in full aren’t included. You have \(plural(cards.count, "card")) with \(cards.reduce(0) { $0 + p.posted($1) }.usd)"
+          + (held == 0 ? "." : ", \(held > 0 ? "plus" : "less") \(abs(held).usd) that isn’t final yet.")
       )
       Menu {
         ForEach(cards) { card in
@@ -430,7 +438,9 @@ extension Workspace {
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  @ViewBuilder private func debtPlan(_ debts: [Debt], cards: Int, paid: [Card]) -> some View {
+  @ViewBuilder private func debtPlan(_ debts: [Debt], cards: Int, paid: [Card], held: Int, carried: Int)
+    -> some View
+  {
     let results = debts.map { debt -> (months: Int, interest: Int)? in
       switch debt.outlook {
       case .paidOff: (0, 0)
@@ -475,7 +485,10 @@ extension Workspace {
           Toggle("Include card balances (\(cards.usd))", isOn: $finances.modelCards)
             .toggleStyle(.row)
         } else if !paid.isEmpty {
-          paidCards(paid)
+          paidCards(paid, held: held)
+        }
+        if carried > 0 {
+          hint("Card balances here leave out \(carried.usd) in purchases that aren’t final yet.")
         }
         hint(
           "Assumes the rate stays the same and you borrow nothing new."
@@ -618,6 +631,7 @@ extension Workspace {
           Divider()
           line("Checking and cash accounts", s.cash.usd)
           line("Kept out of the emergency fund", (s.cash - s.available).usd)
+          if s.moving != 0 { line(s.movingTitle, s.moving.usd) }
           Toggle(
             "Pay off cards first (\((s.cards + s.pending).usd))", isOn: $finances.holdCards
           ).toggleStyle(.row)
@@ -783,8 +797,8 @@ extension Workspace {
                   : "Add the property value"
               ),
               (
-                (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Monthly payment",
-                "Principal and interest"
+                (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Principal and interest",
+                "Each month"
               ),
               (total.usd, "Total interest", "\(rows.count) payments left"),
               warning: h.value > 0 && h.equity < 0)
@@ -936,7 +950,9 @@ extension Workspace {
   // How Emergency fund counts the payment.
   private func paymentNote(_ h: Home) -> String {
     switch finances.mortgageBill(p) {
-    case .paid: "One of your bills pays this, so Emergency fund counts it once."
+    case .paid:
+      "One of your bills pays this, so Emergency fund counts it once."
+        + (h.ready && h.loan.payment > h.payment ? " It can include taxes and insurance." : "")
     case .unsure where h.loan.payment > 0 || h.ready:
       "One of your bills may already pay this. Choose it here or on Emergency fund."
     default:

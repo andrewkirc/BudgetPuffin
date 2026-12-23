@@ -720,10 +720,16 @@ extension Account {
 extension CashSchedule {
   // A payment whose name says it moves money into savings.
   var soundsLikeSaving: Bool {
-    let words = Set(
-      rule.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
-    return !words.isDisjoint(with: [
-      "savings", "saving", "save", "autosave", "invest", "investing", "investment", "investments",
+    let words = rule.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    // "Save for a trip" and "Auto save" are savings. Save the Bay and Save Mart aren't.
+    let saves = words.indices.contains { i in
+      guard words[i] == "save" else { return false }
+      let next = i + 1 < words.count ? words[i + 1] : "for"
+      return ["for", "to", "into", "toward", "towards", "up"].contains(next)
+        || next.allSatisfy(\.isNumber)
+    }
+    return saves || !Set(words).isDisjoint(with: [
+      "savings", "saving", "autosave", "invest", "investing", "investment", "investments",
       "brokerage", "ira", "roth", "401k",
     ])
   }

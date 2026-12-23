@@ -23,6 +23,7 @@ import Foundation
     laterScans()
     secondPayments()
     typedByHand()
+    typedThenConnected()
     cardPayoffs()
     setAmounts()
     shortMonths()
@@ -558,7 +559,7 @@ import Foundation
     plan.applyReviewedPayments(found)
     found = find(payRows, in: plan)
     check(found.count == 1 && found[0].uncertain && !found[0].included, found)
-    check(found[0].note?.contains("already has this amount") == true, found)
+    check(found[0].note?.contains("already have a paycheck like this") == true, found)
     plan.applyReviewedPayments(found)
     check(income(plan) == 210_000)
 
@@ -589,7 +590,7 @@ import Foundation
   }
 
   static func typedByHand() {
-    // "Rent" typed before the bank was connected is probably the same payment.
+    // "Rent" typed before the bank was connected is the same payment, so it follows the bank.
     let rent = rows("chk", "ELM STREET HOMES", -140_000, [day(4, 2), day(5, 2), day(6, 2)])
     var plan = home(history: rent).plan
     plan.schedules = [
@@ -599,12 +600,153 @@ import Foundation
           ends: false))
     ]
     var found = find(rent, in: plan)
-    check(found.count == 1 && found[0].uncertain && !found[0].included, found)
-    check(found[0].note?.contains("already has a payment of this amount") == true, found)
+    check(found.count == 1 && found[0].included && found[0].follows, found)
+    check(found[0].name == "Rent" && found[0].twin?.id == plan.schedules[0].id, found)
+    check(found[0].note?.contains("Follows Elm Street Homes") == true, found)
     // A different amount is a different bill.
     plan.schedules[0].rule.amount = -90_000
     found = find(rent, in: plan)
     check(found.count == 1 && found[0].included && found[0].note == nil, found)
+    // Two of them could be this one, so neither replaces it without asking.
+    plan.schedules = [typed("Rent", -140_000, day(7, 1), .monthly)]
+    let garage = rows("chk", "OAK GARAGES", -140_000, [day(4, 3), day(5, 3), day(6, 3)])
+    found = find(rent + garage, in: plan)
+    check(found.count == 2 && found.filter(\.included).count == 1, found)
+    check(!found.contains { $0.follows } && found.filter { $0.twin != nil }.count == 1, found)
+  }
+
+  static func typed(_ name: String, _ amount: Int, _ start: Date, _ frequency: Frequency)
+    -> CashSchedule
+  {
+    CashSchedule(
+      rule: Rule(
+        name: name, amount: amount, start: start, frequency: frequency, until: Rule.never,
+        ends: false))
+  }
+
+  // Someone types their pay and bills, then connects a bank. Accepting the review as it
+  // comes must leave one of each.
+  static func typedThenConnected() {
+    let pay = rows(
+      "chk", "ACME CORP PAYROLL", 241_266, [day(5, 1), day(5, 15), day(5, 29), day(6, 12)])
+    let rent = rows("chk", "ELM STREET HOMES", -140_000, [day(4, 2), day(5, 2), day(6, 2)])
+    let moves = [day(4, 10), day(5, 10), day(6, 10)]
+    let saved = rows("chk", "ONLINE TRANSFER", -20_000, moves) + rows("sav", "Deposit", 20_000, moves)
+    let cases: [(String, [BankTransaction], CashSchedule, sure: Bool)] = [
+      ("pay", pay, typed("Paycheck", 240_000, day(6, 27), .biweekly), true),
+      ("one paycheck", [pay[3]], typed("Paycheck", 240_000, day(6, 27), .biweekly), true),
+      ("pay, another week", pay, typed("Paycheck", 240_000, day(6, 19), .biweekly), false),
+      ("pay by the month", pay, typed("Salary", 500_000, day(7, 1), .monthly), false),
+      ("pay before taxes", pay, typed("Acme job", 330_000, day(6, 26), .biweekly), false),
+      ("rent", rent, typed("Rent", -140_000, day(7, 1), .monthly), true),
+      ("rent, rounded", rent, typed("Rent", -145_000, day(7, 1), .monthly), false),
+      ("rent, another day", rent, typed("Rent", -140_000, day(6, 20), .monthly), false),
+      ("savings", saved, typed("Savings", -20_000, day(7, 9), .monthly), true),
+      ("savings, vague name", saved, typed("Set aside", -20_000, day(7, 9), .monthly), false),
+    ]
+    func series(_ plan: Plan) -> [Rule] {
+      plan.schedules.map(\.rule).filter { $0.frequency != .once && $0.until >= plan.today }
+    }
+    for (label, history, planned, sure) in cases {
+      let before = {
+        var plan = home(history: history).plan
+        plan.schedules = [planned]
+        return plan
+      }()
+      func expect(_ passed: Bool, _ what: String, _ plan: Plan) {
+        guard !passed else { return }
+        failures.append(
+          "\(label), \(what): \(series(plan).map { "\($0.name) \($0.amount) \($0.frequency) \($0.start)" })")
+      }
+      let found = find(history, in: before)
+      check(found.count == 1 && found[0].twin?.id == planned.id, found)
+      check(found[0].included == sure && found[0].follows == sure && !found[0].needsDates, found)
+
+      // As the review comes: the one they typed, and never two.
+      var plan = before
+      plan.applyReviewedPayments(found)
+      expect(series(plan).map(\.name) == [planned.rule.name], "as it comes", plan)
+
+      // One tap for the bank's version. It keeps its name and gets the bank's amount and dates.
+      var bank = found[0].following(true)
+      bank.included = true
+      bank.uncertain = false
+      plan = before
+      plan.applyReviewedPayments([bank])
+      var now = series(plan)
+      let sign = planned.rule.amount.signum()
+      expect(
+        now.count == 1 && now[0].name == planned.rule.name && now[0].amount == bank.amount * sign
+          && now[0].merchant == history[0].merchant && now[0].start == bank.date, "bank", plan)
+      check(bank.note?.hasPrefix("Already planned") == true, [bank])
+      check(find(history, in: plan).isEmpty, find(history, in: plan))
+
+      // One tap to keep what they typed. The bank's payments still count as that one.
+      var mine = found[0].following(false)
+      mine.included = false
+      mine.uncertain = false
+      plan = before
+      plan.applyReviewedPayments([mine])
+      now = series(plan)
+      expect(
+        now.count == 1 && now[0].amount == planned.rule.amount && now[0].start == planned.rule.start
+          && now[0].merchant == history[0].merchant, "mine", plan)
+
+      // It really is another one.
+      var other = found[0].following(false)
+      other.included = true
+      other.uncertain = false
+      plan = before
+      plan.applyReviewedPayments([other])
+      expect(series(plan).count == 2, "both", plan)
+    }
+
+    // The next payday settles the paycheck they named, with the bank's amount.
+    var plan = home(history: pay).plan
+    plan.schedules = [typed("Paycheck", 240_000, day(6, 27), .biweekly)]
+    plan.applyReviewedPayments(find(pay, in: plan))
+    plan.today = day(6, 27)
+    receive(pay + [row("chk", "ACME CORP PAYROLL", 241_266, day(6, 26))], into: &plan)
+    let paydays = AutomaticBudget.flows(for: plan).filter { $0.name == "Paycheck" }
+    if paydays.first?.date != day(7, 10) || paydays.first?.amount != 241_266 {
+      failures.append("payday: \(paydays.prefix(2).map { "\($0.amount) \($0.date)" })")
+    }
+
+    // Paid on the 1st and the 15th. The bank shows two monthly deposits.
+    let halves = rows(
+      "chk", "ACME CORP PAYROLL", 241_266,
+      [day(4, 1), day(4, 15), day(5, 1), day(5, 15), day(6, 1), day(6, 15)])
+    plan = home(history: halves).plan
+    plan.schedules = [typed("Paycheck", 240_000, day(7, 1), .twice)]
+    let joined = find(halves, in: plan)
+    check(joined.count == 1 && joined[0].follows && joined[0].frequency == .twice, joined)
+    plan.applyReviewedPayments(joined)
+    let twice = series(plan)
+    check(twice.count == 1 && twice[0].amount == 241_266 && twice[0].landingDays == [1, 15], joined)
+    check(find(halves, in: plan).isEmpty, find(halves, in: plan))
+
+    // A subscription typed as a checking bill that a card pays, and the other way around.
+    let video = [day(4, 7), day(5, 7), day(6, 7)].map { row("card", "PIXELVAULT", -1_599, $0) }
+    plan = home(history: video).plan
+    plan.schedules = [typed("Pixelvault", -1_599, day(7, 7), .monthly)]
+    var card = find(video, in: plan)
+    check(card.count == 1 && !card[0].included && card[0].twin != nil, card)
+    card[0] = card[0].following(true)
+    card[0].included = true
+    card[0].uncertain = false
+    plan.applyReviewedPayments(card)
+    check(series(plan).isEmpty && plan.rules.map(\.name) == ["Pixelvault"], card)
+    plan = home(history: rent).plan
+    plan.rules = [
+      Rule(name: "Rent", amount: 140_000, start: day(7, 1), frequency: .monthly, until: Rule.never)
+    ]
+    card = find(rent, in: plan)
+    check(card.count == 1 && !card[0].included && card[0].twin != nil, card)
+    card[0] = card[0].following(true)
+    card[0].included = true
+    card[0].uncertain = false
+    plan.applyReviewedPayments(card)
+    check(series(plan).map(\.name) == ["Rent"] && plan.rules.isEmpty, card)
   }
 
   // MARK: Cards

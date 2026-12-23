@@ -34,6 +34,7 @@ struct BankSetup: View {
   @State private var awaitingReturn = false
   @State private var work: Task<Void, Never>?
   @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 34
+  @ScaledMetric(relativeTo: .headline) private var iconWidth = 24.0
 
   private var feed: BankFeed { model.draft.feed }
   private var busy: Bool { model.progress != nil }
@@ -168,7 +169,8 @@ struct BankSetup: View {
         Text(text).font(.callout).foregroundStyle(Color.subtle)
       }
     } icon: {
-      Image(systemName: icon).foregroundStyle(Color.inkAccent)
+      // One width, so both explanations line up.
+      Image(systemName: icon).foregroundStyle(Color.inkAccent).frame(width: iconWidth)
     }.accessibilityElement(children: .combine)
   }
 

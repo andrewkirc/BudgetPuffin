@@ -187,7 +187,7 @@ enum Editor: Identifiable {
   var heights: Set<PresentationDetent> {
     switch self {
     case .reset: [.medium]
-    case .person: [.medium, .large]
+    case .person, .paying: [.medium, .large]
     default: [.large]
     }
   }
@@ -483,7 +483,13 @@ struct Workspace: View {
         ViewThatFits(in: .vertical) {
           pageList(full: full)
           pageList(full: full, tight: true)
-          ScrollView { pageList(full: full, tight: true) }.scrollIndicatorsFlash(onAppear: true)
+          ScrollViewReader { proxy in
+            ScrollView { pageList(full: full, tight: true) }.scrollIndicatorsFlash(onAppear: true)
+              // The page you're on may be one of those below, such as after a link to it.
+              .onChange(of: current, initial: true) {
+                proxy.scrollTo(current.id, anchor: .center)
+              }
+          }
         }.frame(maxHeight: .infinity, alignment: .top)
       #else
         ScrollView { pageList(full: full) }.scrollIndicators(.hidden)
@@ -812,7 +818,8 @@ struct Workspace: View {
         }
         edit = nil
       } onSave: { plan in
-        let added = plan.schedules.count + plan.rules.count > p.schedules.count + p.rules.count
+        // A payment already planned can follow the bank without adding one.
+        let payments = plan.schedules != p.schedules || plan.rules != p.rules
         // Types can be saved without reaching the bank.
         let checked =
           plan.feed.accounts.compactMap(\.through).max() != p.feed.accounts.compactMap(\.through).max()
@@ -822,7 +829,7 @@ struct Workspace: View {
         edit = nil
         page = .today
         note =
-          added
+          payments
           ? "Accounts and payments saved."
           : checked ? "Accounts saved. No new payments found." : "Accounts saved."
         if !finances.bankOffers(p.feed).isEmpty || !finances.loanOffers(p.feed).isEmpty {
@@ -837,7 +844,8 @@ struct Workspace: View {
       #endif
     case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
-    case .paying(let id): CardOnItsWay(plan: $p, id: id)
+    case .paying(let id):
+      CardOnItsWay(plan: $p, id: id).environment(\.change, ChangeAction { change($0, $1) })
     case .period(let part): PeriodItems(plan: p, part: part)
     case .cardPayments(let card): CardPaymentsEditor(model: $p, card: card)
     case .bankEntry(let id):

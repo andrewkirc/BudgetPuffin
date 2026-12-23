@@ -194,7 +194,10 @@ struct ExpenseForm: View {
             Section("Cards") {
               ForEach(plan.cards) { Text(plan.shortCardName($0)).tag($0) }
             }
-          }.labelsHidden()
+          }
+          #if os(macOS)
+            .labelsHidden()
+          #endif
         }
         .onChange(of: draft.card) { _, card in
           if !dueEdited { draft.due = ExpenseDraft.usualDue(plan, card: card, date: draft.date) }

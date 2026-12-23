@@ -406,7 +406,8 @@ private struct ActivityJournal: View {
       Text(
         plan.isDemo
           ? "Sample balances plus new purchases. Purchases that aren’t final count toward the total."
-          : "Linked balances come from your bank. The total adds purchases that aren’t final yet."
+          : (plan.feed.linked ? "Linked balances come from your bank. " : "")
+            + "The total adds purchases that aren’t final yet."
       )
       .font(.callout).foregroundStyle(Color.subtle)
       if compact {
@@ -976,7 +977,7 @@ struct ChargeForm: View {
               Text("Keep original match").tag(Optional(key))
             }
             ForEach(model.bookings.filter { $0.amount > 0 }, id: \.key) { booking in
-              Text("\(booking.name) · \(booking.date.brief) · \(booking.amount.usd)").tag(
+              Text("\(booking.name) · \(booking.date.unbroken) · \(booking.amount.usd)").tag(
                 Optional(booking.key))
             }
           }.labelsHidden()
@@ -1094,7 +1095,7 @@ struct BankEntryPicker: View {
           ) {
             Text("Not there yet").tag("")
             ForEach(choices) { row in
-              Text("\(row.title) · \((-row.amount).usd) · \(row.date.brief)").tag(row.id)
+              Text("\(row.title) · \((-row.amount).usd) · \(row.date.unbroken)").tag(row.id)
             }
           }.labelsHidden()
         }

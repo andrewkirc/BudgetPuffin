@@ -50,10 +50,7 @@ struct CardPaymentsEditor: View {
       })
   }
 
-  private var nextPayment: CardForecast.Due? {
-    let early = AutomaticBudget.cardCash(for: model).early
-    return CardForecast.all(model, early: early)[card]?.dues(through: model.today.plus(70)).first
-  }
+  private var nextPayment: CardForecast.Due? { model.likelyDues()[card] }
 
   private var explanation: String {
     switch plan.wrappedValue {
@@ -108,7 +105,7 @@ struct CardPaymentsEditor: View {
         } footer: {
           Text(
             linked
-              ? "SimpleFIN provides this balance. Refresh after a payment posts."
+              ? "Your bank sends this balance. Refresh after a payment posts."
               : "The opening amount is debt carried in before recorded activity. Payments lower debt without increasing your spending allowance."
           )
         }
@@ -219,8 +216,18 @@ struct CardOnItsWay: View {
   @Binding var plan: Plan
   let id: UUID
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.change) private var change
 
   var body: some View {
+    #if os(macOS)
+      page.background(Color.paper).frame(width: 420)
+    #else
+      // Very large text needs more than the sheet's height.
+      ScrollView { page }.scrollBounceBehavior(.basedOnSize)
+    #endif
+  }
+
+  private var page: some View {
     VStack(alignment: .leading, spacing: 16) {
       if let payment = plan.payments.first(where: { $0.id == id }) {
         Text("On its way to \(plan.shortCardName(payment.card))").font(.editorial(26))
@@ -231,7 +238,7 @@ struct CardOnItsWay: View {
         Text("It goes away once checking shows it, or after a week.")
           .foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
         Button("Paid from somewhere else") {
-          plan.paidElsewhere(id)
+          change("This payment no longer counts against checking.") { plan.paidElsewhere(id) }
           dismiss()
         }.buttonStyle(.secondary)
         Text("Use this if the money came from an account that isn’t in this budget.")
@@ -241,12 +248,7 @@ struct CardOnItsWay: View {
         Spacer()
         Button("Done") { dismiss() }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
       }
-    }.padding(20).controlSize(.large).background(Color.paper)
-      #if os(macOS)
-        .frame(width: 420)
-      #else
-        .presentationDetents([.medium, .large])
-      #endif
+    }.padding(20).controlSize(.large)
   }
 }
 

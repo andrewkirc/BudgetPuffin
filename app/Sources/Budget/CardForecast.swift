@@ -153,6 +153,17 @@ struct CardForecast {
 }
 
 extension Plan {
+  // What each card will likely take from checking next. The review passes the days it's about
+  // to save, so it shows the amounts the forecast uses once it's confirmed.
+  func likelyDues(on days: [Card: Int] = [:]) -> [Card: CardForecast.Due] {
+    var draft = self
+    draft.paymentDay.merge(days) { $1 }
+    let early = AutomaticBudget.cardCash(for: draft).early
+    return CardForecast.all(draft, early: early).compactMapValues {
+      $0.dues(through: today.plus(70)).first
+    }
+  }
+
   // The payment day in another month. The 29th to 31st move to the last day of a shorter one.
   func payment(for card: Card, monthsLater: Int, from date: Date) -> Date {
     let month = cal.dateInterval(of: .month, for: date)!.start

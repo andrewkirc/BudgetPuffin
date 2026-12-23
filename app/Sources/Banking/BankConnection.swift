@@ -118,7 +118,7 @@ actor BankKeychain: BankCredentials {
         guard !plan.wrappedValue.isDemo, plan.wrappedValue.feed.id == id else { return }
         plan.wrappedValue.unlinkBank()
         notice.wrappedValue =
-          "Disconnected. Saved balances and activity kept. Revoke access in SimpleFIN Bridge."
+          "Disconnected. Your balances and activity stay. You can end access at SimpleFIN Bridge."
       } catch {
         guard !plan.wrappedValue.isDemo, plan.wrappedValue.feed.id == id else { return }
         plan.wrappedValue.feed.issue =
@@ -172,10 +172,10 @@ actor BankKeychain: BankCredentials {
           let count = plan.wrappedValue.feed.reviewCount
           notice.wrappedValue =
             plan.wrappedValue.feed.issue != nil
-            ? "Check SimpleFIN in Activity."
+            ? "We couldn’t update everything. See Activity."
             : mapping.isEmpty
               ? "Choose the accounts to import in Activity."
-              : count > 0 ? "Updated. Review \(count) entries in Activity." : "SimpleFIN refreshed."
+              : count > 0 ? "Updated. Review \(plural(count, "entry", "entries")) in Activity." : "Your accounts are up to date."
         }
       } catch is CancellationError {
         return

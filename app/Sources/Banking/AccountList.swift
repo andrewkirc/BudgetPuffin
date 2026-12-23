@@ -111,7 +111,7 @@ struct AccountList: View {
       Button("Disconnect", role: .destructive) { connection?.disconnect() }
     } message: {
       Text(
-        "Refreshes stop. Your saved activity and balances stay. To revoke the token too, disable it at SimpleFIN Bridge."
+        "Refreshes stop. Your saved activity and balances stay. To end access for good, also turn it off at SimpleFIN Bridge."
       )
     }
   }
@@ -186,8 +186,9 @@ struct AccountList: View {
       }
       if left > 1 {
         Divider()
-        Button { model.skipRemaining() } label: { Text("Skip the other \(left)").tappable() }
-          .buttonStyle(.quiet)
+        Button { model.skipRemaining() } label: {
+          Text(left == questions.count ? "Skip all \(left)" : "Skip the other \(left)").tappable()
+        }.buttonStyle(.quiet)
           .accessibilityHint("Leaves them out. You can change each one.")
       }
     }

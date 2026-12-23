@@ -258,7 +258,7 @@ struct BankDecided: View {
               .font(.callout).foregroundStyle(Color.subtle)
             Button("Change") {
               change("\(row.title) is back in the review list.") { plan.reopenBank(record.id) }
-            }.accessibilityLabel("Change \(row.title)")
+            }.accessibilityLabel("Change \(row.title), \(abs(row.amount).usd)")
               .disabled(!plan.canReopen(record))
           }
         }.padding(.top, 12)
@@ -305,7 +305,7 @@ struct CheckingActivity: View {
               if !options.isEmpty {
                 Menu {
                   ForEach(options, id: \.key) { item in
-                    Button("\(item.name) · \(item.date.brief) · \(item.amount.usd)") {
+                    Button("\(item.name) · \(item.date.unbroken) · \(abs(item.amount).usd)") {
                       change("Matched to \(item.name).") {
                         plan.matchChecking(row.id, occurrence: item)
                       }
@@ -326,7 +326,12 @@ struct CheckingActivity: View {
 }
 
 func bankSource(_ plan: Plan, target: BankDestination) -> String {
-  let checking = plan.feed.linkedChecking
+  // An empty account nobody uses adds nothing to the balance, so it isn't counted here either.
+  let used = plan.feed.linkedChecking.filter { account in
+    account.balance != 0
+      || plan.feed.records.values.contains { $0.transaction.account == account.id }
+  }
+  let checking = used.isEmpty ? plan.feed.linkedChecking : used
   if target == .checking && checking.count > 1 {
     // The checking balance adds up every linked checking account.
     let oldest = checking.map(\.updated).min() ?? plan.checkingDate
@@ -336,7 +341,8 @@ func bankSource(_ plan: Plan, target: BankDestination) -> String {
     let count = "\(checking.count) checking accounts combined"
     return "\(count) · Oldest update \(time)\(available)\(issue)"
   }
-  guard let account = plan.feed.account(for: target) else {
+  let only = target == .checking ? checking.first : nil
+  guard let account = only ?? plan.feed.account(for: target) else {
     if let card = plan.feed.statementCard, target == .card(card), let last = plan.feed.statementDate
     {
       return "CSV imported \(last.formatted(date: .abbreviated, time: .shortened)) · Other purchases entered by hand"
@@ -350,5 +356,10 @@ func bankSource(_ plan: Plan, target: BankDestination) -> String {
   let pending = account.observedPending ? "Includes purchases that aren’t final" : "May not show purchases that aren’t final"
   let available =
     target == .checking ? account.available.map { " · Available \($0.usd)" } ?? "" : ""
-  return "\(account.name) · \(time)\(available) · \(account.issue ?? pending)"
+  // A card's own name is already above this.
+  var name = "\(account.bankLabel) · \(account.label)"
+  if case .card(let card) = target, plan.cardName(card).hasSuffix(account.label) {
+    name = account.bankLabel
+  }
+  return "\(name) · \(time)\(available) · \(account.issue ?? pending)"
 }

@@ -210,11 +210,11 @@ struct BankEntrySheet: View {
       Text(row.amount.signedUSD).font(.editorial(38)).monospacedDigit()
         .foregroundStyle(row.amount > 0 ? Color.inkAccent : Color.primary)
         .lineLimit(1).minimumScaleFactor(0.6)
-      let account = plan.feed.accounts.first { $0.id == row.account }?.fullLabel
+      let account = plan.feed.accounts.first { $0.id == row.account }
       Text(
         [
-          row.date.formatted(date: .abbreviated, time: .omitted), account,
-          row.pending ? "Not final yet" : nil,
+          row.date.formatted(date: .abbreviated, time: .omitted), account?.label,
+          account?.bankLabel, row.pending ? "Not final yet" : nil,
         ].compactMap { $0 }.joined(separator: " · ")
       ).font(.callout).foregroundStyle(Color.subtle)
         .fixedSize(horizontal: false, vertical: true)
@@ -292,7 +292,8 @@ struct BankEntrySheet: View {
     if !options.isEmpty {
       Menu {
         ForEach(options, id: \.key) { item in
-          Button("\(item.name) · \(item.date.brief) · \(item.amount.usd)") {
+          // Every choice goes the same way as the entry, so a minus sign says nothing here.
+          Button("\(item.name) · \(item.date.unbroken) · \(abs(item.amount).usd)") {
             change("Matched to \(item.name).") {
               plan.matchChecking(row.id, occurrence: item)
             }

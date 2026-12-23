@@ -164,10 +164,14 @@ struct PaymentReview: View {
           VStack(alignment: .leading, spacing: 10) {
             row(item)
             ButtonRow {
-              Button { settle(item, included: true) } label: { choice("Include") }
-                .accessibilityLabel("Include \(item.name)")
-              Button { settle(item, included: false) } label: { choice("Leave out") }
-                .accessibilityLabel("Leave out \(item.name)")
+              Button { settle(item, included: true) } label: {
+                choice(item.twin == nil ? "Include" : "Use bank version")
+              }.accessibilityLabel(
+                item.twin.map { "Use the bank version of \($0.name)" } ?? "Include \(item.name)")
+              Button { settle(item, included: false) } label: {
+                choice(item.twin == nil ? "Leave out" : "Keep mine")
+              }.accessibilityLabel(
+                item.twin.map { "Keep \($0.name) as I planned it" } ?? "Leave out \(item.name)")
             }.buttonStyle(.secondary).padding(.leading, type.isAccessibilitySize ? 0 : 44)
           }
         }
@@ -189,6 +193,7 @@ struct PaymentReview: View {
       return
     }
     guard let index = suggestions.firstIndex(where: { $0.id == item.id }) else { return }
+    suggestions[index] = item.following(included)
     suggestions[index].included = included
     suggestions[index].uncertain = false
     suggestions[index].reviewedTransfer = item.account != nil
@@ -198,6 +203,7 @@ struct PaymentReview: View {
   // a card is paid a set amount instead.
   @ViewBuilder private var payoffs: some View {
     let items = settled(.payoff)
+    let dues = plan.likelyDues(for: items)
     let folded = items.filter { $0.included && !$0.uncertain && $0.balance == nil }
     let open = items.filter { !$0.included || $0.uncertain || $0.balance != nil }
     if !items.isEmpty {
@@ -208,15 +214,15 @@ struct PaymentReview: View {
             if item.id != (folded.count > 2 ? open : items).first?.id {
               Divider().padding(.vertical, 10)
             }
-            row(item)
+            row(item, due: dues[item.id])
           }
           if folded.count > 2 {
             if !open.isEmpty { Divider().padding(.vertical, 10) }
-            payoffTotal(folded)
+            payoffTotal(folded, dues)
             if showPayoffs {
               ForEach(folded) { item in
                 Divider().padding(.vertical, 10)
-                row(item)
+                row(item, due: dues[item.id])
               }
             }
           }
@@ -225,15 +231,17 @@ struct PaymentReview: View {
     }
   }
 
-  private func payoffTotal(_ items: [PaymentSuggestion]) -> some View {
-    let next = items.map { $0.paymentDate(in: plan) }.min()
+  private func payoffTotal(_ items: [PaymentSuggestion], _ dues: [UUID: CardForecast.Due])
+    -> some View
+  {
+    let next = items.map { dues[$0.id]?.date ?? $0.paymentDate(in: plan) }.min()
     return Button {
       showPayoffs.toggle()
     } label: {
       line(
         symbol: PaymentKind.payoff.reviewSymbol, name: "\(items.count) card payments",
         detail: next.map { "Paid from checking · Next \($0.brief)" } ?? "Paid from checking",
-        amount: items.reduce(0) { $0 + $1.amount }
+        amount: items.reduce(0) { $0 + (dues[$1.id]?.amount ?? $1.amount) }
       ) {
         Image(systemName: "chevron.down").rotationEffect(.degrees(showPayoffs ? 180 : 0))
       }
@@ -329,7 +337,8 @@ struct PaymentReview: View {
     }
   }
 
-  private func row(_ item: PaymentSuggestion) -> some View {
+  // `due` is what a card will likely ask for. That can be less than all of what's owed.
+  private func row(_ item: PaymentSuggestion, due: CardForecast.Due? = nil) -> some View {
     let income = item.kind == .income
     let excluded = !item.included && !item.uncertain
     let waiting = !item.included && item.uncertain
@@ -341,13 +350,14 @@ struct PaymentReview: View {
     } label: {
       line(
         symbol: waiting ? "questionmark" : excluded ? "minus" : item.kind.reviewSymbol,
-        name: item.name, detail: item.reviewDetail(in: plan),
+        name: item.name, detail: item.reviewDetail(in: plan, due: due?.date),
         account: named ? account?.label : nil,
         // Say why it waits, what a bill was matched to, or why a card isn't paid in full.
         note: waiting
-          || (!excluded && (item.balance != nil || (item.kind == .bill && item.account == nil)))
-          ? item.note : nil,
-        amount: item.amount, highlighted: income && item.included, excluded: excluded
+          || (!excluded
+            && (item.balance != nil || item.follows || (item.kind == .bill && item.account == nil)))
+          ? item.note : due.flatMap { item.statementNote($0) },
+        amount: due?.amount ?? item.amount, highlighted: income && item.included, excluded: excluded
       ) {
         Image(systemName: "chevron.right")
       }
@@ -435,11 +445,18 @@ extension PaymentKind {
 extension PaymentSuggestion {
   fileprivate var linkedPayoff: Bool { kind == .payoff && card != nil }
 
-  fileprivate func reviewDetail(in plan: Plan) -> String {
-    if !included && !uncertain { return "Left out" }
+  // Says why a card's next payment is less than its balance.
+  fileprivate func statementNote(_ due: CardForecast.Due) -> String? {
+    due.amount < amount ? "Your last statement. You owe \(amount.usd) in all." : nil
+  }
+
+  fileprivate func reviewDetail(in plan: Plan, due: Date? = nil) -> String {
+    if !included && !uncertain {
+      return twin.map { "Kept your \($0.name)" } ?? "Left out"
+    }
     if linkedPayoff {
       if uncertain { return "Pick the day it’s due" }
-      let date = paymentDate(in: plan).brief
+      let date = (due ?? paymentDate(in: plan)).brief
       return frequency == .monthly ? "Monthly · \(date)" : "Due \(date)"
     }
     let first =
@@ -458,6 +475,33 @@ extension PaymentSuggestion {
   }
 }
 
+extension Plan {
+  // A card left out of the plan keeps what the review says.
+  fileprivate func likelyDues(for items: [PaymentSuggestion]) -> [UUID: CardForecast.Due] {
+    let open = items.filter { $0.linkedPayoff && $0.included }
+    guard !open.isEmpty else { return [:] }
+    var draft = self
+    for item in open {
+      draft.manualSchedules.remove(item.card!)
+      if let choice = item.cardChoice {
+        draft.cardPayoffs = (draft.cardPayoffs ?? [:]).merging([item.card!: choice]) { $1 }
+      }
+    }
+    // A day nobody picked isn't saved either.
+    let days = open.filter { !$0.uncertain }.map { ($0.card!, cal.component(.day, from: $0.date)) }
+    let dues = draft.likelyDues(on: Dictionary(days, uniquingKeysWith: { $1 }))
+    return open.reduce(into: [:]) { $0[$1.id] = dues[$1.card!] }
+  }
+
+  // For the day being picked, even before it's included.
+  fileprivate func likelyDue(for item: PaymentSuggestion) -> CardForecast.Due? {
+    var item = item
+    item.included = true
+    item.uncertain = false
+    return likelyDues(for: [item])[item.id]
+  }
+}
+
 struct PaymentEditor: View {
   let plan: Plan
   let original: PaymentSuggestion
@@ -469,6 +513,8 @@ struct PaymentEditor: View {
   @State private var amount: String
   // A card is paid in full, or by the same amount each month.
   @State private var paysSet: Bool
+  // Nobody chose, and the last statement asks for less than what's owed.
+  private let likely: Bool
   @FocusState private var focus: Field?
   private enum Field { case name, amount }
 
@@ -482,9 +528,11 @@ struct PaymentEditor: View {
     self.save = save
     var draft = original
     if isNew && !plan.feed.checkingLinked && original.kind != .reserve { draft.countsEarlier = true }
+    if !original.included { draft = draft.following(true) }
     _draft = State(initialValue: draft)
     let paysSet = original.balance != nil
     _paysSet = State(initialValue: paysSet)
+    likely = !paysSet && plan.likelyDue(for: original).map { $0.amount < original.amount } == true
     // For a set amount, start from what was paid last time.
     let start =
       original.linkedPayoff && !paysSet
@@ -502,7 +550,8 @@ struct PaymentEditor: View {
 
   private var title: String {
     switch draft.kind {
-    case .income: isNew ? "Add income" : draft.uncertain ? "Confirm pay dates" : "Edit income"
+    case .income:
+      isNew ? "Add income" : draft.uncertain && draft.twin == nil ? "Confirm pay dates" : "Edit income"
     case .bill: isNew ? "Add a bill" : "Edit bill"
     case .savings: isNew ? "Add savings" : "Edit savings"
     case .reserve: isNew ? "Plan a purchase" : "Edit purchase"
@@ -512,11 +561,21 @@ struct PaymentEditor: View {
 
   private var action: String {
     if isNew { return "Add to plan" }
+    if draft.follows && !original.included { return "Use bank version" }
     if draft.uncertain && draft.kind == .income { return "Confirm income" }
     return !draft.included || draft.uncertain ? "Include in plan" : "Save changes"
   }
 
   private var owed: Int { original.balance ?? original.amount }
+  // What saving would do to a card, so the next payment shown is the one the forecast uses.
+  private var chosen: PaymentSuggestion {
+    guard draft.linkedPayoff, let cents,
+      paysSet != (original.balance != nil) || (paysSet && cents != original.amount)
+    else { return draft }
+    return draft.paying(paysSet ? .fixed(cents) : .full)
+  }
+  private var due: CardForecast.Due? { plan.likelyDue(for: chosen) }
+
   private var name: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
   private var cents: Int? {
     if draft.linkedPayoff && !paysSet { return owed }
@@ -533,12 +592,17 @@ struct PaymentEditor: View {
               draft.card.map { plan.cardName($0) } ?? draft.name, value: "\(owed.usd) owed"
             ).monospacedDigit()
             Picker("Pay", selection: $paysSet) {
-              Text("Full balance").tag(false)
+              // The same words as in Card payments.
+              Text(likely ? "What’s likely due" : "Full balance").tag(false)
               Text("Set amount").tag(true)
             }.pickerStyle(.menu)
             if paysSet { amountField("Each month ($)") }
             cardDay
-            LabeledContent("Next payment", value: draft.paymentDate(in: plan).brief)
+            LabeledContent(
+              "Next payment",
+              value: due.map { "\($0.amount.usd) on \($0.date.brief)" }
+                ?? draft.paymentDate(in: plan).brief
+            ).monospacedDigit()
           } else {
             fields
           }
@@ -548,9 +612,17 @@ struct PaymentEditor: View {
         } footer: {
           if draft.linkedPayoff {
             Text(
-              (paysSet ? draft.note ?? "This leaves checking until the card is paid off."
-                : "Your card balance sets the amount.")
+              (paysSet
+                ? chosen.note ?? "This leaves checking until the card is paid off."
+                : due.map { $0.amount < owed } == true
+                  ? "The next payment is about what your last statement asks for. Newer purchases wait a month."
+                  : "Your card balance sets the amount.")
                 + " Choose the day it leaves checking. You don’t need to add a separate bill.")
+          } else if let twin = draft.twin {
+            Text(
+              draft.follows
+                ? "\(twin.name) in your plan gets this amount and these dates. It keeps its name and history."
+                : "This counts on top of the \(twin.name) you already planned.")
           } else if draft.uncertain {
             Text(
               draft.kind == .income
@@ -574,8 +646,11 @@ struct PaymentEditor: View {
         }
         if !isNew && (original.included || original.uncertain) {
           Section {
-            Button("Leave out of my plan", role: .destructive) {
-              var excluded = original
+            Button(
+              draft.twin == nil ? "Leave out of my plan" : "Keep mine as planned",
+              role: draft.twin == nil ? .destructive : nil
+            ) {
+              var excluded = original.following(false)
               excluded.included = false
               excluded.uncertain = false
               excluded.reviewedTransfer = excluded.account != nil
@@ -621,6 +696,11 @@ struct PaymentEditor: View {
       // The whole row starts typing, not only the words.
       .contentShape(Rectangle()).onTapGesture { focus = .name }
     #endif
+    if let twin = draft.twin {
+      Toggle(
+        "Same as my \(twin.name)",
+        isOn: Binding(get: { draft.follows }, set: { draft = draft.following($0) }))
+    }
     amountField(draft.kind == .income ? "Take-home pay ($)" : "Amount ($)")
     DatePicker(
       draft.kind == .income
@@ -692,7 +772,9 @@ struct PaymentEditor: View {
             Text(account.label)
           }
           // The bank's own words, for checking against a statement.
-          if transaction.title != transaction.name { Text(transaction.name) }
+          if transaction.title != transaction.name {
+            Text(transaction.name).foregroundStyle(Color.subtle)
+          }
           if transaction.pending { Text("Pending") }
         }
       }
@@ -707,9 +789,7 @@ struct PaymentEditor: View {
     Button(action) {
       guard let cents, cents > 0, !name.isEmpty else { return }
       if draft.linkedPayoff {
-        if paysSet != (original.balance != nil) || (paysSet && cents != original.amount) {
-          draft = draft.paying(paysSet ? .fixed(cents) : .full)
-        }
+        draft = chosen
       } else {
         draft.name = name
         if cents != original.amount { draft.variable = false }

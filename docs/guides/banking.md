@@ -19,10 +19,10 @@ Payments you record under **Tabs → Settle up** are matched the same way, so pa
 ## Connect checking and cards
 
 1. Choose **Connect my banks** at startup or **Connect accounts** in Activity. Select **Continue with SimpleFIN**. Sign in at [SimpleFIN Bridge](https://bridge.simplefin.org/simplefin/create), check coverage and subscription terms, and choose your institutions. Authenticate in your browser.
-2. Copy one setup token for this device, return to BudgetPuffin and choose **Paste & Connect**, or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access, reads your balances and up to 89 days of history in three requests, and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
+2. Copy one setup token for this device, return to BudgetPuffin and choose **Paste & Connect** (**Paste** on iPhone and iPad), or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access, reads your balances and up to 89 days of history in three requests, and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
 3. Answer the accounts under **What are these?** Every other account already has a type. Select one to see why, or to change it. Choose at least one USD checking account. Accounts with no money and no recent activity fold into one line. They keep their types.
 4. **Find income and bills** looks for patterns in the history that was already read. The amount of history varies by institution. Only activity in the current budget period is imported during setup. The reported checking balance replaces the manual balance.
-5. Start with **Not included yet**. These items don’t count until you choose **Include**. Then check the income, bills, savings, card payments and planned purchases. Select a row for history and edits. Add income manually if it’s missing. If your pay lands in an account you skipped, the review says so and can use it as checking. Confirm to see your estimate. Later, use **Ledger → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
+5. Start with **Not included yet**. These items don’t count until you choose **Include**. Then check the income, bills, savings, card payments and planned purchases. Select a row for history and edits. Add income manually if it’s missing. If your pay lands in an account you skipped, the review says so and can use it as checking. Confirm to see your estimate. If you typed in your pay or bills before connecting, they aren’t counted twice. A clear match says **Already planned**. Your payment keeps its name and history, and follows the bank’s amount and dates. If it only might be the same one, it waits under **Not included yet**. Choose **Use bank version** or **Keep mine**. If it’s really a different payment, select it and turn off **Same as my …**. Later, use **Ledger → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
 
 ### Reviewing accounts
 
@@ -35,7 +35,7 @@ A weaker clue is only offered. For example, an account with a personal name unde
 - **Savings** and **Investment** show the bank’s balance on the **Savings** page and help identify transfers. They never add to spending money.
 - **Loan** helps detect recurring repayments from checking as bills and keeps loan draws out of income. What you owe shows on **Debt payoff** or **Mortgage** and never counts as spending.
 - **Skip** excludes an account. The app remembers confirmed roles, including Skip, for the same connection. Previously imported activity stays tied to its original destination.
-- The bar at the bottom counts the accounts that still need an answer. **Show** takes you to the next one. When several are left, **Skip the other** leaves them all out.
+- The bar at the bottom counts the accounts that still need an answer. **Show** takes you to the next one. When several are left, **Skip all** or **Skip the other** leaves them out.
 
 ### Changing accounts later
 
@@ -73,7 +73,7 @@ Limits:
 - **Emergency fund** counts your mortgage even if you typed it in or stopped its bank updates. Until its payment is known, it uses the principal and interest from the rate and months left. If one of your bills could already be the payment, it asks before counting both.
 - A loan’s payment follows the one your bank shows, even after you reconnect. A payment you type or clear stays as you left it.
 - If a loan is on the wrong page, open it and choose **This is my home’s mortgage**, or on **Mortgage** choose **Change this loan → Not for this home. Move it to Debt payoff**.
-- In a new budget, credit cards count as paid in full. To plan a payoff for one, choose **Include a card that carries a balance** on **Debt payoff**.
+- In a new budget, credit cards count as paid in full. To plan a payoff for one, choose **Include a card balance** on **Debt payoff**. That page uses final balances. It says how much isn’t final yet, which **Activity** already counts.
 
 ## Bank balances on the Savings page
 
@@ -106,8 +106,8 @@ Search **Activity** or **Ledger** by name, amount, date or the bank’s own word
 
 Paying a card lowers what you owe. It isn’t spending, because the purchases already count.
 
-- A card often shows a payment before checking does. Until checking shows it too, the amount is held out of what you can spend as **On its way**. The hold ends when checking lists the payment, or after seven days. If the money came from an account outside this budget, select the row and choose **Paid from somewhere else**.
-- The next payment is an estimate. When there is enough card history, it’s the balance about 25 days before the due date, less what you paid since. Newer purchases wait for the month after. Two equal payments in a row are treated as a monthly installment. Without enough history, it’s the full balance. A card you already paid this month is next due the month after.
+- A card often shows a payment before checking does. Until checking shows it too, the amount is held out of what you can spend as **On its way**. The hold ends when checking lists the payment, or after seven days. **Net worth** and **Emergency fund** leave the money out too. If the money came from an account outside this budget, select the row and choose **Paid from somewhere else**.
+- The next payment is an estimate. When there is enough card history, it’s the balance about 25 days before the due date, less what you paid since. Newer purchases wait for the month after. Two equal payments in a row are treated as a monthly installment. Without enough history, it’s the full balance. The review during setup shows this same amount, and says when you owe more in all. A card you already paid this month is next due the month after.
 - To choose the amount yourself, open **Activity → Card payments**, select the card and set **Plan to pay**.
 
 **This period** on Today shows loans and transfers, and money in that you didn’t schedule, on their own lines. Select a line to see what adds up to it.

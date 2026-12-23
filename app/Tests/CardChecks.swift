@@ -16,6 +16,7 @@ import Foundation
     checkCheckingFirst()
     checkScheduledPayoff()
     checkForecast()
+    checkReviewAmounts()
     checkInstallments()
     try checkChosenPayoff()
     checkPeriodLines()
@@ -125,6 +126,16 @@ import Foundation
       guard case .add = question.main.decision else { fatalError("Money back comes first") }
       precondition(question.safe && !question.why.isEmpty)
     }
+    // A store's refund isn't called a reward, even when no purchase here has its price.
+    var store = linked()
+    refresh(
+      &store,
+      [
+        row("o", "trv", day(12, 14), "HARBOR OUTFITTERS REFUND", 3_100),
+        row("k", "trv", day(12, 14), "Statement credit", 2_500),
+      ])
+    func why(_ id: String) -> String { store.question(for: store.feed.records[id]!).why }
+    precondition(why("o").contains("gave some money back") && why("k").contains("reward"))
 
     // The bank says nothing useful, but this checking account paid that bank the same amount.
     var vague = linked()
@@ -325,6 +336,15 @@ import Foundation
   static func total(_ plan: Plan) -> Int {
     plan.flows.filter { !$0.isAllowance }.reduce(0) { $0 + $1.amount }
   }
+  static let finances: Finances = {
+    var finances = Finances()
+    finances.accounts = []
+    finances.debts = []
+    finances.home.value = 0
+    finances.home.loan.amount = 0
+    return finances
+  }()
+  static func worth(_ plan: Plan) -> Int { finances.summary(plan, owner: nil).worth }
   static func held(_ plan: Plan) -> [Flow] {
     plan.flows.filter { if case .paying = $0.origin { true } else { false } }
   }
@@ -346,6 +366,12 @@ import Foundation
     long.saveCard(rewards, name: "Birch Bank · Rewards (2222)")
     precondition(held(long)[0].name == "On its way to Birch Bank Rewards ·2222")
     precondition(total(plan) == before && plan.currentChecking == 500_000)
+    // Net worth and the emergency fund count the money once too, before and after disconnecting.
+    precondition(worth(plan) == 370_000 && plan.cardMoneyMoving == 30_000)
+    precondition(finances.safety(finances.summary(plan, owner: nil), owner: nil).cash == 370_000)
+    var apart = plan
+    apart.unlinkBank()
+    precondition(worth(apart) == 370_000 && apart.cardMoneyMoving == 0)
     let row = Register(plan).ahead.first { $0.note?.hasPrefix("On its way") == true }!
     precondition(row.source == .paying(plan.payments[0].id) && row.counts)
     // When it empties checking, the warning reads as a sentence.
@@ -431,8 +457,11 @@ import Foundation
     let left = row("c", "chk", day(12, 16), "BIRCH BANK CARD PAYMENT", -30_000)
     refresh(&plan, old + [left], on: day(12, 16), balances: ["chk": 470_000])
     precondition(total(plan) == before && plan.automaticBudget!.spending == 0)
+    let owned = worth(plan)
+    precondition(plan.cardMoneyMoving == -30_000)
     var gone = plan
     gone.unlinkBank()
+    precondition(worth(gone) == owned)
     precondition(gone.currentChecking == 470_000 && gone.posted(rewards) == 60_000)
     refresh(
       &plan, old + [left, row("p", "rew", day(12, 17), "Payment Thank You - Web", 30_000)],
@@ -492,6 +521,32 @@ import Foundation
   }
 
   // The balance on the last statement is due. What you bought since waits a month.
+  // Setup's review and the forecast name the same amount and day for every due day.
+  static func checkReviewAmounts() {
+    let rows = [
+      row("o", "rew", now.plus(-40), "Fern Grocer", -50_000),
+      row("n", "rew", day(12, 10), "Harbor Outfitters", -20_000),
+    ]
+    var partial = 0
+    for dueDay in 1...31 {
+      var plan = linked(owed: 70_000)
+      plan.manualSchedules = [travel]
+      refresh(&plan, rows, on: now, since: now.plus(-95))
+      let shown = plan.likelyDues(on: [rewards: dueDay])[rewards]!
+      precondition(plan.paymentDay[rewards] == nil)
+      plan.applyReviewedPayments([
+        PaymentSuggestion(
+          kind: .payoff, name: "Rewards payoff", amount: 70_000,
+          date: day(1, dueDay), frequency: .once, card: rewards)
+      ])
+      let first = Register(plan).ahead.first { $0.source == .cards }!
+      precondition(plan.paymentDay[rewards] == dueDay)
+      precondition(first.amount == -shown.amount && first.date == shown.date)
+      if shown.amount < 70_000 { partial += 1 }
+    }
+    precondition(partial > 10)
+  }
+
   static func checkForecast() {
     func ago(_ days: Int) -> Date { now.plus(-days) }
     // Due on the 28th, so the statement closed on Dec 3.

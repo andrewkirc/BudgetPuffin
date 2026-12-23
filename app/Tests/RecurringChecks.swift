@@ -2071,7 +2071,8 @@ import Foundation
         && describedReport.message!.hasPrefix("We couldn’t link the transfer above"))
 
     // A schedule with another name and the same amount and dates may already cover the
-    // transfer, or may be a different payment. Either way the transfer is shown, left out.
+    // transfer, or may be a different payment. Either way it never counts twice: savings
+    // someone planned follows the bank, and anything less sure is shown, left out.
     for (label, existing) in [("savings", "Rainy day fund"), ("rent", "Rent")] {
       let manual = CashSchedule(
         rule: Rule(name: existing, amount: -40_000, start: d(4, 15), frequency: .monthly))
@@ -2081,9 +2082,20 @@ import Foundation
       ] {
         let covered = analyze(rows, plan: savingsPlan([manual]))
         let item = savingsItems(covered).first
+        precondition(covered.suggestions.count == 1 && item?.twin?.id == manual.id, label)
+        var applied = savingsPlan([manual])
+        applied.applyReviewedPayments(covered.suggestions)
         precondition(
-          covered.suggestions.count == 1 && item != nil && !item!.included && item!.uncertain
-            && item!.note!.hasPrefix("Your plan already has") && outcome(covered, "s1") == .needsReview,
+          applied.schedules.filter { $0.rule.frequency != .once }.map(\.rule.name) == [existing], label)
+        if label == "savings" {
+          precondition(
+            item!.included && item!.follows && item!.name == existing
+              && outcome(covered, "s1") == .scheduled, label)
+          continue
+        }
+        precondition(
+          !item!.included && item!.uncertain && item!.note!.hasPrefix("You already have a payment like this")
+            && outcome(covered, "s1") == .needsReview,
           label)
       }
     }
@@ -2107,6 +2119,11 @@ import Foundation
     precondition(
       sameNamed.map(\.name) == ["Ally · Savings", "Chase · Savings"]
         && Set(sameNamed.compactMap(\.message)).count == 2)
+    // The bank's capitals and brackets are tidied, as in the account list.
+    var raw = savingsPlan()
+    raw.feed.accounts = [account("chk", "Checking"), account("ally", "SHARE SAVINGS (0001)")]
+    precondition(
+      raw.analyzePayments(from: [], savings: ["ally"]).savings.map(\.name) == ["Share Savings ·0001"])
 
     // Applying, then analyzing the same history again, adds nothing twice.
     var applied = savingsPlan()

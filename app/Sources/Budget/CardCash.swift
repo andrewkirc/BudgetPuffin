@@ -212,6 +212,13 @@ struct CardCash {
 }
 
 extension Plan {
+  // What the checking and card balances count twice right now, less what neither counts.
+  var cardMoneyMoving: Int {
+    guard !isDemo, feed.checkingLinked else { return 0 }
+    let cards = AutomaticBudget.cardCash(for: self)
+    return cards.onTheWay.reduce(0) { $0 + $1.amount } - cards.early.values.reduce(0, +)
+  }
+
   // Nothing in this checking account will match it, so stop holding the money. The card's
   // next payments aren't held either, until one shows up in checking.
   mutating func paidElsewhere(_ id: UUID) {

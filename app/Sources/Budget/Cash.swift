@@ -70,6 +70,14 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   // A phone has no room to keep the figures in view. Very large text needs the whole screen.
   private var pins: Bool { !type.isAccessibilitySize && !phone }
 
+  // Room to keep the search at the top while a short list of results sits above the keyboard.
+  private var room: CGFloat {
+    #if os(iOS)
+      if searching { return 450 }
+    #endif
+    return 0
+  }
+
   private var isEmpty: Bool {
     !plan.isDemo && plan.schedules.isEmpty && plan.rules.isEmpty && register.past.isEmpty
       && register.ahead.isEmpty && register.current == 0
@@ -99,7 +107,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
               start.part(.first)
             } else {
               outlook.part(.first)
-              list.part(.rest)
+              list.padding(.bottom, room).part(.rest)
             }
           }
         }
@@ -321,7 +329,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             ? "Nothing matches between \(register.name(register.start)) and \(register.name(register.end))."
             : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total"
         ).font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Color.subtle)
-      } else if type.isAccessibilitySize {
+      } else if type.stacksRows(compact) {
         // Stacked rows have no columns to name.
         Text("Each entry shows its amount, then your balance after it.")
           .font(.caption).foregroundStyle(Color.subtle)

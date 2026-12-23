@@ -312,10 +312,12 @@ struct SelectionIssue: Equatable {
     return nil
   }
 
-  // Every chosen checking account counts toward one checking balance.
+  // Every chosen checking account counts toward one checking balance. An empty one that's
+  // folded away adds nothing, so counting it would only puzzle.
   var checkingTotal: (count: Int, balance: Int) {
     let rows = draft.feed.accounts.filter { $0.selectable && choices[$0.id] == .checking }
-    return (rows.count, rows.reduce(0) { $0 + $1.balance })
+    let used = rows.filter { !isQuiet($0) }
+    return (used.isEmpty ? rows.count : used.count, rows.reduce(0) { $0 + $1.balance })
   }
 
   func choose(_ use: BankUse, for account: BankAccount) {

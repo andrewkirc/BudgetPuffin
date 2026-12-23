@@ -39,11 +39,41 @@ struct PaymentSuggestion: Identifiable {
   // What a card owes in all, when `amount` is a smaller payment made every month.
   var balance: Int? = nil
 
+  // The payment already in the plan that this looks like, often typed in before a bank was
+  // connected. `follows` puts the bank's amount and dates on that one instead of adding this.
+  struct Twin: Equatable {
+    let id: UUID
+    let name: String
+    let amount: Int
+    // What the bank calls it, and what to ask when nobody can be sure.
+    let found: String
+    let question: String
+  }
+  fileprivate(set) var twin: Twin? = nil
+  fileprivate(set) var follows = false
+
+  func following(_ on: Bool) -> PaymentSuggestion {
+    guard let twin else { return self }
+    var item = self
+    item.follows = on
+    if on && name == twin.found { item.name = twin.name }
+    if !on && name == twin.name { item.name = twin.found }
+    let planned = twin.amount == amount ? "" : " at \(twin.amount.usd)"
+    item.note = on ? "Already planned\(planned). Follows \(twin.found) at your bank." : twin.question
+    return item
+  }
+
   // One paycheck doesn't say when the next one comes, so a yes isn't enough.
-  var needsDates: Bool { kind == .income && uncertain && history.count == 1 }
+  var needsDates: Bool { kind == .income && uncertain && history.count == 1 && twin == nil }
 
   // How someone chose to pay a card in review. Nil keeps our estimate.
   fileprivate(set) var payoff: CardPayoff? = nil
+
+  // What saving the review keeps for the card. A set amount each month stays with the card, so
+  // it stops once the card is paid off and is never a bill on top of the purchases it pays for.
+  var cardChoice: CardPayoff? {
+    payoff ?? (frequency == .monthly && amount > 0 ? .fixed(amount) : nil)
+  }
 
   func paying(_ choice: CardPayoff) -> PaymentSuggestion {
     var item = self
@@ -217,6 +247,7 @@ extension Plan {
 
     var result = [PaymentSuggestion]()
     var savingsProgress = SavingsProgress()
+    var fromChecking = [BankTransaction]()
 
     // 1. Checking patterns: income, savings set-asides, bills, and uncertain items.
     if !checkingIDs.isEmpty {
@@ -227,6 +258,7 @@ extension Plan {
           && loanPairings.inflows[row.id] == nil
           && !transfers.contains(row.id)
       }
+      fromChecking = checkingRows
       let matchedCardCheckingPayments = cardPairings.checkingPaymentsByCard.values.flatMap { $0 }
       var planned = Set<String>()
       var checking = detectCheckingSuggestions(
@@ -281,6 +313,10 @@ extension Plan {
         today: currentDay)
     }
 
+    matchPlanned(
+      &result, checking: fromChecking,
+      cards: activePosted.filter { cardByAccount[$0.account] != nil && $0.amount < 0 && !$0.payment })
+
     // 3. Mapped card payoff estimates (posted issuer balance + pending holds).
     let mappedCards = cards.filter { cardByAccount.values.contains($0) }
     let forecasts = mappedCards.isEmpty ? [:] : CardForecast.all(self)
@@ -315,7 +351,7 @@ extension Plan {
     }
     let reports = savingsIDs.sorted().map { id in
       SavingsTransferReport(
-        account: id, name: matchedAccountName(id),
+        account: id, name: accountLabel(id),
         outcome: savingsOutcome(
           for: id, suggestions: sorted, links: savingsPairings.links, progress: savingsProgress,
           rows: sanitized.filter { $0.account == id }),
@@ -395,6 +431,7 @@ extension Plan {
     // A row that belongs to one suggestion never counts for another from the same payee.
     var owner = [String: UUID]()
     for item in suggestions { for row in item.history { owner[row.id] = item.id } }
+    var followed = Set<UUID>()
     for suggestion in suggestions {
       let taken = Set(owner.filter { $0.value != suggestion.id }.keys)
       switch suggestion.kind {
@@ -406,10 +443,7 @@ extension Plan {
             paymentDay[card] = min(31, max(1, dayOfMonth(cal.startOfDay(for: suggestion.date))))
           }
           manualSchedules.remove(card)
-          // A set amount each month stays with the card, so it stops once the card is paid off
-          // and is never a bill on top of the purchases it pays for.
-          let set = suggestion.frequency == .monthly && suggestion.amount > 0
-          if let choice = suggestion.payoff ?? (set ? .fixed(suggestion.amount) : nil) {
+          if let choice = suggestion.cardChoice {
             cardPayoffs = (cardPayoffs ?? [:]).merging([card: choice]) { $1 }
           }
         } else {
@@ -417,6 +451,12 @@ extension Plan {
         }
 
       case .income, .bill, .savings:
+        // The planned one stays as it is, but the bank's payments are still this one.
+        if !suggestion.included, !suggestion.uncertain, let twin = suggestion.twin,
+          let i = schedules.firstIndex(where: { $0.id == twin.id })
+        {
+          schedules[i].rule.merchant = suggestion.merchant
+        }
         guard suggestion.included && !(suggestion.kind == .income && suggestion.uncertain) else {
           continue
         }
@@ -451,6 +491,11 @@ extension Plan {
             start = next
           }
 
+          if suggestion.follows, let twin = suggestion.twin, followed.insert(twin.id).inserted,
+            follow(suggestion, amount: signedAmount, start: start)
+          {
+            continue
+          }
           guard
             !hasEquivalentSchedule(
               as: suggestion, named: name, in: priorSchedules, account: account,
@@ -555,6 +600,11 @@ extension Plan {
           start = next
         }
 
+        if suggestion.follows, let twin = suggestion.twin, followed.insert(twin.id).inserted,
+          follow(suggestion, amount: suggestion.amount, start: start)
+        {
+          continue
+        }
         guard
           !hasEquivalentRule(as: suggestion, named: name, in: priorRules, start: start)
         else { continue }
@@ -576,8 +626,62 @@ extension Plan {
 
 // MARK: - Savings Transfers
 
-private let sameAmountNote =
-  "Your plan already has a payment of this amount on these dates. Include this only if it’s a different transfer."
+private struct PlannedPayment {
+  let rule: Rule
+  var account: String? = nil
+  // Money set aside, not a bill.
+  var saves = false
+  // A planned purchase, paid with a card.
+  var onCard = false
+}
+
+extension CashSchedule {
+  fileprivate var saves: Bool {
+    saveTo != nil || saveToBank != nil || (rule.amount < 0 && isSavingsDescription(rule.name))
+  }
+}
+
+extension PaymentSuggestion {
+  private mutating func pair(with rule: Rule) {
+    let what =
+      switch kind {
+      case .income: ownRows.contains { isPayrollDescription($0.wording) } ? "a paycheck" : "income"
+      case .bill: "a bill"
+      default: "a payment"
+      }
+    let amount = safeMagnitude(rule.amount) ?? 0
+    let planned = "\(rule.name), \(amount.usd) \(rule.frequency.rawValue.lowercased())"
+    // Keep any other reason to ask.
+    let doubt = included || needsDates ? nil : note
+    twin = Twin(
+      id: rule.id, name: rule.name, amount: amount, found: name,
+      question: ["You already have \(what) like this: \(planned).", doubt].compactMap { $0 }
+        .joined(separator: " "))
+  }
+
+  // Surely the planned payment, so the plan's one follows the bank.
+  fileprivate mutating func follow(_ rule: Rule, today: Date) {
+    pair(with: rule)
+    self = following(true)
+    included = true
+    uncertain = false
+    // One payment, or two halves of a month, say less about the dates than the plan does.
+    if ownRows.count == 1 || rule.frequency == .twice,
+      let next = rule.first(after: today, inclusive: true)
+    {
+      frequency = rule.frequency
+      date = next
+    }
+  }
+
+  // Maybe the planned payment. Counting both would be worse than asking.
+  fileprivate mutating func ask(about rule: Rule) {
+    pair(with: rule)
+    self = following(false)
+    included = false
+    uncertain = true
+  }
+}
 
 private enum SavingsSeriesOutcome {
   case suggestion(PaymentSuggestion)
@@ -606,7 +710,7 @@ extension Plan {
       let counts = Dictionary(grouping: linked, by: \.account).mapValues(\.count)
       let account = counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
         .first!.key
-      let name = matchedAccountName(account)
+      let name = accountLabel(account)
       suggestions[index].account = account
       suggestions[index].note =
         income
@@ -687,10 +791,8 @@ extension Plan {
     }
     if planned { return .planned }
     // The live budget matches bank rows to schedules by name. Without a description that
-    // future rows share, include the transfer only after the user confirms it. The same
-    // applies when a schedule with another name has the same amount and dates.
-    let duplicate = hasScheduledAmount(-amount, date: next, frequency: frequency)
-    let matchable = shared != nil && !duplicate
+    // future rows share, include the transfer only after the user confirms it.
+    let matchable = shared != nil
     return .suggestion(
       PaymentSuggestion(
         kind: .savings,
@@ -704,11 +806,9 @@ extension Plan {
         card: nil,
         variable: averaged,
         account: account,
-        note: duplicate
-          ? sameAmountNote
-          : shared == nil
-            ? "Checking describes these transfers differently each time. Use the name on your next statement."
-            : nil
+        note: matchable
+          ? nil
+          : "Checking describes these transfers differently each time. Use the name on your next statement."
       ))
   }
 
@@ -734,9 +834,6 @@ extension Plan {
 
     let kinds = Set(rows.compactMap { links[$0.id]?.evidence })
     var reasons = [String]()
-    if schedules.contains(where: { $0.rule.amount == -amount }) {
-      reasons.append("Your plan already has a payment of this amount.")
-    }
     if kinds.contains(.ambiguous) {
       reasons.append("Another checking payment matches the same deposit.")
     }
@@ -751,7 +848,7 @@ extension Plan {
     }
     if rows.count == 1 && seen > 1 {
       reasons.append(
-        "Checking shows \(seen) payments like this. Only one appears in \(matchedAccountName(account)).")
+        "Checking shows \(seen) payments like this. Only one appears in \(accountLabel(account)).")
     } else if rows.count == 1 {
       reasons.append("We found only one transfer.")
     } else if frequency == .once {
@@ -772,11 +869,12 @@ extension Plan {
       note: reasons.prefix(2).joined(separator: " "))
   }
 
-  private func hasScheduledAmount(_ signedAmount: Int, date: Date, frequency: Frequency) -> Bool {
-    schedules.contains {
-      $0.rule.amount == signedAmount
-        && cadenceAligned(existing: $0.rule, with: date, frequency: frequency)
-    }
+  // For sentences. The names of payments keep the bank's text, so saved ones still match.
+  fileprivate func accountLabel(_ id: String) -> String {
+    guard let account = feed.accounts.first(where: { $0.id == id }) else { return "the selected account" }
+    // Two banks can both call an account "Savings". Say which bank then.
+    let clash = feed.accounts.contains { $0.id != id && $0.label == account.label }
+    return clash ? "\(account.bankLabel) · \(account.label)" : account.label
   }
 
   fileprivate func matchedAccountName(_ id: String) -> String {
@@ -897,6 +995,7 @@ extension PaymentSuggestion {
     kind == other.kind && name == other.name && amount == other.amount && date == other.date
       && frequency == other.frequency && included == other.included
       && uncertain == other.uncertain && variable == other.variable && card == other.card
+      && follows == other.follows
       && reviewedTransfer == other.reviewedTransfer && payoff == other.payoff
   }
 
@@ -1059,6 +1158,9 @@ extension Plan {
         // The new scan decides which savings account the activity reached.
         merged.account = found.account
         merged.note = found.note
+        merged.twin = found.twin
+        if found.twin == nil { merged.follows = false }
+        merged = merged.following(merged.follows)
         // A decision made before the bank evidence became ambiguous cannot
         // confirm it. Keep edits, but ask again when uncertainty first appears.
         // A card's balance is owed either way, so only its day can be in doubt.
@@ -1278,50 +1380,167 @@ extension Plan {
         $0.amount == left[i].amount && $0.frequency == left[i].frequency
       }.count
       // Someone can plan biweekly pay by the month. Don't add it twice without asking.
-      let odd = mine.indices.contains {
+      let odd = mine.indices.first {
         room[$0] > 0 && mine[$0].frequency != .once
           && safeMagnitude(mine[$0].amount) == left[i].amount
       }
-      if odd && left[i].included {
-        left[i].included = false
-        left[i].uncertain = true
-        left[i].note =
-          "Your plan already has this amount from the same place, on other dates. Include this only if it’s a different one."
-      }
+      if let odd, left[i].included { left[i].ask(about: mine[odd]) }
     }
     return left
   }
 
-  // A person can type "Rent" long before the bank calls it "Oak Street Homes". When a planned
-  // payment nobody has seen at the bank has the same amount and dates, ask before adding both.
-  private func flagLikelyRepeats(
-    _ found: inout [PaymentSuggestion], of plans: [(rule: Rule, account: String?)],
-    rows: [BankTransaction]
+  // A person can type "Rent" long before the bank calls it "Oak Street Homes". Compare what was
+  // found with planned payments nobody has seen at the bank. When only one can be the same, it
+  // follows the bank. When it only may be, ask, so a payment never counts twice by itself.
+  private func matchPlanned(
+    _ found: inout [PaymentSuggestion], checking: [BankTransaction], cards: [BankTransaction]
   ) {
-    let unseen = plans.filter { plan in
-      plan.rule.merchant == nil && plan.rule.frequency != .once
-        && !rows.contains { isPlanned(plan.rule, as: [$0], named: "") }
+    func unseen(_ rule: Rule, in rows: [BankTransaction]) -> Bool {
+      rule.merchant == nil && rule.frequency != .once && rule.active && rule.until >= today
+        && !rows.contains { isPlanned(rule, as: [$0], named: "") }
     }
-    guard !unseen.isEmpty else { return }
-    for i in found.indices where found[i].included && found[i].frequency != .once {
-      let item = found[i]
-      guard
-        unseen.contains(where: { plan in
-          safeMagnitude(plan.rule.amount) == item.amount
-            && isSameAccount(plan.account, item.incomeAccount)
-            && cadenceAligned(existing: plan.rule, with: item.date, frequency: item.frequency)
-        })
+    let plans =
+      schedules.filter { $0.rule.amount != 0 && unseen($0.rule, in: checking) }
+      .map { PlannedPayment(rule: $0.rule, account: $0.incomeAccount, saves: $0.saves) }
+      + rules.filter { $0.amount > 0 && unseen($0, in: cards) }
+      .map { PlannedPayment(rule: $0, onCard: true) }
+    guard !plans.isEmpty else { return }
+    joinHalves(&found, of: plans)
+
+    struct Pair {
+      let item: Int
+      let plan: Int
+      let clear: Bool
+      let gap: Double
+    }
+    var pairs = [Pair]()
+    for i in found.indices where found[i].twin == nil && found[i].kind != .payoff {
+      for (j, plan) in plans.enumerated() {
+        guard let clear = isSame(plan, found[i]) else { continue }
+        let amount = Double(safeMagnitude(plan.rule.amount) ?? 0)
+        pairs.append(
+          Pair(item: i, plan: j, clear: clear, gap: abs(amount - Double(found[i].amount)) / amount))
+      }
+    }
+    let clear = pairs.filter { pair in
+      pair.clear && pairs.filter { $0.clear && ($0.item == pair.item || $0.plan == pair.plan) }.count == 1
+    }
+    for pair in clear { found[pair.item].follow(plans[pair.plan].rule, today: today) }
+    let done = (Set(clear.map(\.item)), Set(clear.map(\.plan)))
+    var open = pairs.filter { !done.0.contains($0.item) && !done.1.contains($0.plan) }
+      .sorted { ($0.clear ? 0 : 1, $0.gap) < ($1.clear ? 0 : 1, $1.gap) }
+    while let pair = open.first {
+      found[pair.item].ask(about: plans[pair.plan].rule)
+      open.removeAll { $0.item == pair.item || $0.plan == pair.plan }
+    }
+  }
+
+  // Whether a planned payment is surely (true) or maybe (false) the one found at the bank.
+  private func isSame(_ plan: PlannedPayment, _ item: PaymentSuggestion) -> Bool? {
+    let rule = plan.rule
+    let income = item.kind == .income
+    guard let amount = safeMagnitude(rule.amount), amount > 0, (rule.amount > 0) == (income || plan.onCard),
+      !(income && plan.onCard), isSameAccount(plan.account, item.incomeAccount)
+    else { return nil }
+    let exact = amount == item.amount
+    if plan.onCard != (item.kind == .reserve) {
+      // Someone can expect a card subscription to come out of checking.
+      guard item.kind != .savings else { return nil }
+      return isPlanned(rule, as: item.ownRows, named: item.name)
+        || (exact && cadenceAligned(existing: rule, with: item.date, frequency: item.frequency))
+        ? false : nil
+    }
+    func isNear(_ a: Int, _ b: Int, _ percent: Int) -> Bool {
+      abs(a - b) <= max(a, b) / 100 * percent
+    }
+    // One payment has no rhythm yet, so see if it came on a day the plan expects.
+    guard let last = item.ownRows.last else { return nil }
+    let single = item.ownRows.count == 1 || item.frequency == .once
+    let timed =
+      single
+      ? cadenceAligned(existing: rule, with: last.date, frequency: rule.frequency)
+      : cadenceAligned(existing: rule, with: item.date, frequency: item.frequency)
+    if timed, single || rule.frequency == item.frequency,
+      exact || (income && isNear(amount, item.amount, 5)),
+      item.included || item.needsDates, plan.saves == (item.kind == .savings)
+    {
+      return true
+    }
+    let rhythm = single || isSameRhythm(rule.frequency, found: item.frequency)
+    if rhythm && (exact || (timed && isNear(amount, item.amount, 10))) { return false }
+    // Few people have two paychecks, and many know theirs by the month or before taxes.
+    let monthly = (rule.frequency.perMonth(amount), item.frequency.perMonth(item.amount))
+    return income && ((rhythm && isSimilar(amount, item.amount)) || isNear(monthly.0, monthly.1, 25))
+      ? false : nil
+  }
+
+  // Pay on the 1st and the 15th looks like two monthly deposits. Planned as twice a month,
+  // it's one paycheck.
+  private func joinHalves(_ found: inout [PaymentSuggestion], of plans: [PlannedPayment]) {
+    for plan in plans where plan.rule.frequency == .twice {
+      let halves = found.filter {
+        $0.included && $0.frequency == .monthly && $0.merchant != nil && isSame(plan, $0) != nil
+      }
+      guard halves.count == 2, halves[0].merchant == halves[1].merchant,
+        halves[0].kind == halves[1].kind, halves[0].amount == halves[1].amount,
+        let i = found.firstIndex(where: { $0.id == halves[0].id })
       else { continue }
-      found[i].included = false
-      found[i].uncertain = true
-      found[i].note =
-        "Your plan already has \(item.kind == .income ? "income" : "a payment") of this amount on these dates. Include this only if it’s a different one."
+      found[i].history = (halves[0].history + halves[1].history).sorted(by: chronological)
+      found[i].frequency = .twice
+      found[i].date = min(halves[0].date, halves[1].date)
+      found.removeAll { $0.id == halves[1].id }
     }
   }
 
   private func isSameAccount(_ planned: String?, _ account: String?) -> Bool {
     guard let account, let planned, feed.checkingIDs.contains(planned) else { return true }
     return planned == account
+  }
+
+  // Give a planned payment the bank's name for it, amount and dates. It keeps its own name,
+  // and what was already paid stays as it was. False when it's no longer in the plan.
+  private mutating func follow(_ item: PaymentSuggestion, amount: Int, start: Date) -> Bool {
+    guard let twin = item.twin else { return false }
+    func updated(_ old: Rule) -> Rule {
+      var rule = old
+      // The same days, so keep a second payday or the 31st.
+      if old.frequency != item.frequency || !old.lands(near: start, within: 0) {
+        rule.frequency = item.frequency
+        rule.start = cal.startOfDay(for: item.date)
+        rule.monthDays = nil
+      }
+      rule = rule.starting(on: start)
+      rule.name = cleanDisplayName(item.name)
+      rule.amount = amount
+      rule.merchant = item.merchant
+      rule.until = max(rule.until, start)
+      return rule
+    }
+    if item.kind == .reserve, let i = rules.firstIndex(where: { $0.id == twin.id }) {
+      rules[i] = updated(rules[i])
+      return true
+    }
+    if item.kind != .reserve, let i = schedules.firstIndex(where: { $0.id == twin.id }) {
+      // The part that's over needs the bank's name too, so entries it already has still match.
+      schedules[i].rule.merchant = item.merchant
+      var edited = schedules[i]
+      edited.rule = updated(edited.rule)
+      edited.incomeAccount = item.incomeAccount ?? edited.incomeAccount
+      if item.kind == .savings && edited.saveTo == nil { edited.saveToBank = item.account }
+      if item.kind == .bill { edited.paysLoan = item.loan ?? edited.paysLoan }
+      saveSchedule(edited)
+      return true
+    }
+    // It's paid another way than planned, by card or from checking. The new one takes over.
+    if rules.contains(where: { $0.id == twin.id }) {
+      rules.removeAll { $0.id == twin.id }
+      for i in charges.indices where charges[i].match?.hasPrefix(twin.id.uuidString) == true {
+        charges[i].match = nil
+      }
+    } else {
+      removeSchedule(twin.id)
+    }
+    return false
   }
 
   private func hasEquivalentSchedule(
@@ -1405,12 +1624,6 @@ extension Plan {
           matchedCardPayments: matchedCardPayments, posted: posted, today: today)
       suggestions += unplanned(
         found, in: plans.filter { ($0.0.amount > 0) == key.inflow }, planned: &planned)
-    }
-    for income in [true, false] {
-      var part = suggestions.filter { ($0.kind == .income) == income }
-      flagLikelyRepeats(&part, of: plans.filter { ($0.0.amount > 0) == income }, rows: rows)
-      suggestions.removeAll { ($0.kind == .income) == income }
-      suggestions += part
     }
     return suggestions
   }
@@ -1623,8 +1836,7 @@ extension Plan {
       // Money confirmed to land in a chosen loan is a required bill from checking,
       // not a savings set-aside, an uncertain transfer or a card payment.
       item.loan = id
-      let account = feed.accounts.first { $0.id == id }?.label ?? matchedAccountName(id)
-      item.note = "Matched to payments into \(account)."
+      item.note = "Matched to payments into \(accountLabel(id))."
       if series.wanders { item.note! += " The day changes, so check the next date." }
       return item
     case .unknown where !isSavingsDescription(last.wording):
@@ -1639,12 +1851,6 @@ extension Plan {
     let exact = rows.filter { savings.outflowToSavingsIDs.contains($0.id) }
     let linked = Set((exact.isEmpty ? rows : exact).compactMap { savings.links[$0.id]?.account })
     item.account = linked.count == 1 ? linked.first : nil
-    // A schedule with another name may already cover this transfer. Show it left out.
-    if hasScheduledAmount(-amount, date: next, frequency: frequency) {
-      item.included = false
-      item.uncertain = true
-      item.note = sameAmountNote
-    }
     return item
   }
 
@@ -1706,7 +1912,6 @@ extension Plan {
       }
       suggestions += unplanned(found, in: plans, planned: &planned)
     }
-    flagLikelyRepeats(&suggestions, of: plans, rows: purchases)
     return suggestions
   }
 }
