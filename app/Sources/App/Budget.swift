@@ -586,24 +586,37 @@ struct Workspace: View {
   }
 
   func topBar(_ item: Page) -> some View {
+    // Between three buttons, a very large title would break in the middle of a word.
+    let apart = phone && type.isAccessibilitySize && width < 420 && !tabs.contains(item)
+    return VStack(alignment: .leading, spacing: 10) {
+      barButtons(item, apart: apart)
+      if apart { pageTitle(item) }
+    }
+  }
+
+  private func pageTitle(_ item: Page) -> some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Text(item.rawValue).font(.editorial(phone ? 34 : 38)).tracking(-0.9)
+        // The back button leaves less room. A slightly smaller title beats a second line.
+        .lineLimit(phone && type <= .large ? 1 : 2).minimumScaleFactor(0.68)
+        .accessibilityAddTraits(.isHeader)
+      if item == .today {
+        Text(
+          p.isDemo
+            ? (phone ? "Fri, Dec 18 · Demo" : "Friday, December 18, 2026 · Demo")
+            : p.today.formatted(date: phone ? .abbreviated : .complete, time: .omitted)
+        )
+        .font(.callout).foregroundStyle(Color.subtle)
+      }
+    }
+  }
+
+  private func barButtons(_ item: Page, apart: Bool) -> some View {
     HStack(spacing: 12) {
       if phone && !tabs.contains(item) {
         Button("Back", systemImage: "chevron.left") { showMore = true }.labelStyle(.iconOnly)
       }
-      VStack(alignment: .leading, spacing: 2) {
-        Text(item.rawValue).font(.editorial(phone ? 34 : 38)).tracking(-0.9)
-          // The back button leaves less room. A slightly smaller title beats a second line.
-          .lineLimit(phone && type <= .large ? 1 : 2).minimumScaleFactor(0.68)
-          .accessibilityAddTraits(.isHeader)
-        if item == .today {
-          Text(
-            p.isDemo
-              ? (phone ? "Fri, Dec 18 · Demo" : "Friday, December 18, 2026 · Demo")
-              : p.today.formatted(date: phone ? .abbreviated : .complete, time: .omitted)
-          )
-          .font(.callout).foregroundStyle(Color.subtle)
-        }
-      }
+      if !apart { pageTitle(item) }
       Spacer(minLength: 0)
       if phone {
         Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }

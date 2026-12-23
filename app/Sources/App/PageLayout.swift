@@ -22,7 +22,10 @@ struct PageLayout: Equatable {
     rail = phone ? 0 : (room < 1050 ? 82 : 224)
     gutter = phone ? 16 : (room < 1100 ? 22 : 34)
     width = room - rail - gutter * 2
-    split = FoldSplit(from: rail + gutter, to: room - gutter, fold: fold)
+    // Very large text needs a whole flat screen for one column. A bend still has to be avoided.
+    split =
+      largeText && fold?.bent != true
+      ? nil : FoldSplit(from: rail + gutter, to: room - gutter, fold: fold)
     compact = split != nil || width < (phone ? 620 : 660) || largeText
   }
 }

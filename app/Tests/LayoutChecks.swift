@@ -52,9 +52,11 @@ import CoreGraphics
     // The page keeps its tabs, so a search or a half-filled form isn't lost.
     precondition(PageLayout(width: 867, fold: upright(false)) == flat)
     precondition(PageLayout(width: 951, fold: across(true)).phone)
-    // Large text keeps the columns. Each is as wide as the closed screen.
+    // Very large text gets one wide column, and two only where the screen is bent.
     let large = PageLayout(width: 867, largeText: true, barsAtSide: true, fold: upright(false))
-    precondition(large.split == split)
+    precondition(large.split == nil && large.compact && large.width == flat.width)
+    let largeBent = PageLayout(width: 867, largeText: true, barsAtSide: true, fold: upright(true))
+    precondition(largeBent.split == bent)
   }
 
   // Open and tall, there's room for the roomier type, still with tabs.

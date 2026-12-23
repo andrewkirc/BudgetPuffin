@@ -415,7 +415,9 @@ extension Workspace {
             change("Card balances included.") { finances.modelCards = true }
           }
         }
-      }.fixedSize()
+      }
+      // On one line, very large text would push the page past both edges of a phone.
+      .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true).multilineTextAlignment(.leading)
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
