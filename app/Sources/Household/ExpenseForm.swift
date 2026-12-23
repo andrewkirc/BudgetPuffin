@@ -417,7 +417,11 @@ struct ExpenseForm: View {
   private func save() {
     guard draft.problem == nil else { return }
     // Say what happened before the save changes who is on the list.
-    let message = draft.sentence(book)
+    var message = draft.sentence(book)
+    // The page shows the whole balance, which can go the other way.
+    if message.contains("$") {
+      message = "For this, " + (message.hasPrefix("You ") ? "y" + message.dropFirst() : message)
+    }
     var next = (plan, ledgers)
     draft.save(to: &next.0, &next.1)
     plan = next.0
