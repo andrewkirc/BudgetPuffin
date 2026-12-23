@@ -251,32 +251,45 @@ struct ChoiceStrip<Choice: Hashable>: View {
 
   var body: some View {
     if type.isAccessibilitySize {
-      Picker(title, selection: $selection) {
-        ForEach(choices, id: \.value) { Text($0.name).tag($0.value) }
-      }.pickerStyle(.menu).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+      menu
     } else {
-      HStack(spacing: 2) {
-        ForEach(choices, id: \.value) { choice in
-          let on = selection == choice.value
-          Button {
-            selection = choice.value
-          } label: {
-            Text(choice.name).font(.callout.weight(on ? .semibold : .regular)).lineLimit(1)
-              .minimumScaleFactor(0.75)
-              .foregroundStyle(on ? Color.paper : Color.primary)
-              .padding(.horizontal, 10)
-              #if os(iOS)
-                .frame(maxWidth: .infinity, minHeight: 44)
-              #else
-                .frame(maxWidth: .infinity, minHeight: 28)
-              #endif
-              .background(on ? Color.inkAccent : .clear, in: Capsule())
-              .contentShape(Capsule())
-          }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-        }
+      // A menu beats words that are cut off or shrink one by one.
+      ViewThatFits(in: .horizontal) {
+        strip(10)
+        strip(5)
+        menu
       }
-      .padding(3).background(Color.rail, in: Capsule())
-      .accessibilityElement(children: .contain).accessibilityLabel(title)
     }
+  }
+
+  private var menu: some View {
+    Picker(title, selection: $selection) {
+      ForEach(choices, id: \.value) { Text($0.name).tag($0.value) }
+    }.pickerStyle(.menu).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func strip(_ padding: CGFloat) -> some View {
+    HStack(spacing: 2) {
+      ForEach(choices, id: \.value) { choice in
+        let on = selection == choice.value
+        Button {
+          selection = choice.value
+        } label: {
+          Text(choice.name).font(.callout.weight(on ? .semibold : .regular))
+            .fixedSize()
+            .foregroundStyle(on ? Color.paper : Color.primary)
+            .padding(.horizontal, padding)
+            #if os(iOS)
+              .frame(maxWidth: .infinity, minHeight: 44)
+            #else
+              .frame(maxWidth: .infinity, minHeight: 28)
+            #endif
+            .background(on ? Color.inkAccent : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+      }
+    }
+    .padding(3).background(Color.rail, in: Capsule())
+    .accessibilityElement(children: .contain).accessibilityLabel(title)
   }
 }

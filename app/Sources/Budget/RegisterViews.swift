@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
+extension DynamicTypeSize {
+  // On a phone, a name and its amounts stop fitting side by side before the accessibility sizes.
+  func stacksRows(_ compact: Bool) -> Bool { isAccessibilitySize || (compact && self > .xLarge) }
+}
+
 // One entry. The date, amount and balance keep the same place on every row.
 struct RegisterRow: View {
   enum Action { case open, clear, skip, restore, undoClear, record, elsewhere, expand }
@@ -20,7 +25,7 @@ struct RegisterRow: View {
 
   var body: some View {
     Group {
-      if type.isAccessibilitySize { stacked } else { columns }
+      if type.stacksRows(compact) { stacked } else { columns }
     }
     .monospacedDigit()
     .background(
@@ -223,11 +228,11 @@ struct RegisterList: View {
 
   // Very large text stacks what normally sits side by side.
   private func across(_ alignment: VerticalAlignment) -> AnyLayout {
-    type.isAccessibilitySize
+    type.stacksRows(compact)
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
       : AnyLayout(HStackLayout(alignment: alignment, spacing: 8))
   }
-  private var edge: CGFloat { type.isAccessibilitySize ? 0 : RegisterRow.menuWidth }
+  private var edge: CGFloat { type.stacksRows(compact) ? 0 : RegisterRow.menuWidth }
 
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
@@ -255,7 +260,7 @@ struct RegisterList: View {
     let line = across(.firstTextBaseline)
     return line {
       Text(month.id.formatted(.dateTime.month(.wide).year())).font(.editorial(20))
-      if !type.isAccessibilitySize { Spacer(minLength: 0) }
+      if !type.stacksRows(compact) { Spacer(minLength: 0) }
       HStack(spacing: 8) {
         Text(whole ? "Ends at" : "On \(month.closing.date.brief)").foregroundStyle(Color.subtle)
         Text(month.closing.balance.usd).fontWeight(.semibold).monospacedDigit()
@@ -310,7 +315,7 @@ struct RegisterList: View {
           }
         }
       }
-      if !type.isAccessibilitySize { Spacer(minLength: 0) }
+      if !type.stacksRows(compact) { Spacer(minLength: 0) }
       if !compact {
         Text(stale.map { "In checking as of \($0.brief)" } ?? "In checking now")
           .foregroundStyle(Color.subtle)
@@ -318,7 +323,7 @@ struct RegisterList: View {
       Text(register.current.usd).fontWeight(.bold).monospacedDigit()
         .foregroundStyle(register.current < 0 ? Color.coral : Color.deep)
     }.lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 12).padding(.trailing, edge)
-      .padding(.vertical, type.isAccessibilitySize ? 8 : 0)
+      .padding(.vertical, type.stacksRows(compact) ? 8 : 0)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .foregroundStyle(Color.deep).background(Color.tide, in: RoundedRectangle(cornerRadius: 10))
       .overlay {
@@ -340,7 +345,7 @@ struct RegisterList: View {
         Text(register.start.formatted(date: .long, time: .omitted)).font(.caption)
           .foregroundStyle(Color.subtle)
       }
-      if !type.isAccessibilitySize { Spacer(minLength: 0) }
+      if !type.stacksRows(compact) { Spacer(minLength: 0) }
       Text(register.opening.usd).monospacedDigit().foregroundStyle(Color.subtle)
     }.padding(.vertical, 8).padding(.trailing, edge)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

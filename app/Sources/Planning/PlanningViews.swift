@@ -412,7 +412,7 @@ extension Workspace {
         Text("Include a card that carries a balance").tappable().multilineTextAlignment(.leading)
       }
       // On one line, very large text would push the page past both edges of a phone.
-      .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true).closeTargetGap()
+      .fixedSize(horizontal: type < .xxLarge, vertical: true).closeTargetGap()
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 

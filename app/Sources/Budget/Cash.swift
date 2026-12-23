@@ -333,7 +333,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             ? "Nothing matches between \(register.name(register.start)) and \(register.name(register.end))."
             : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total"
         ).font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Color.subtle)
-      } else if type.isAccessibilitySize {
+      } else if type.stacksRows(compact) {
         // Stacked rows have no columns to name.
         Text("Each entry shows its amount, then your balance after it.")
           .font(.caption).foregroundStyle(Color.subtle)
