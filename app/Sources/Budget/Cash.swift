@@ -8,7 +8,9 @@ extension Workspace {
     LedgerPage(
       register: register, plan: $p, mode: $cashMode, showLow: $focusLow, page: $page,
       edit: $edit, animation: animation, gutter: gutter, phone: phone, change: change,
-      openCharge: openCharge, openPayment: openPayment, openPerson: openPerson
+      openCharge: openCharge, openPayment: openPayment, openPerson: openPerson,
+      pull: PullToRefresh(connection: connection, on: canPull, refresh: sync),
+      scroller: scrollerWidth
     ) {
       topBar(.cash)
     } schedules: {
@@ -39,6 +41,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   let openCharge: (UUID) -> Void
   let openPayment: (UUID) -> Void
   let openPerson: (Int) -> Void
+  let pull: PullToRefresh
+  let scroller: CGFloat
   @ViewBuilder let bar: () -> Bar
   @ViewBuilder let schedules: () -> Schedules
 
@@ -62,6 +66,9 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   @Environment(\.compactCanvas) private var compact
   @Environment(\.dynamicTypeSize) private var type
 
+  // A phone has no room to keep the figures in view. Very large text needs the whole screen.
+  private var pins: Bool { !type.isAccessibilitySize && !phone }
+
   private var isEmpty: Bool {
     !plan.isDemo && plan.schedules.isEmpty && plan.rules.isEmpty && register.past.isEmpty
       && register.ahead.isEmpty && register.current == 0
@@ -74,17 +81,21 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     ScrollViewReader { proxy in
       ScrollView {
         VStack(alignment: .leading, spacing: compact ? 16 : 20) {
-          // Very large text needs the whole screen, so nothing stays pinned there.
+          if type.isAccessibilitySize { bar() }
+          if !pins && showsFigures { pinned }
           if type.isAccessibilitySize {
-            bar()
-            if showsFigures { pinned }
+            // A segmented control doesn't grow with the text.
+            ChoiceRow(
+              choices: [(0, "Day by day", "Day by day"), (2, "Monthly", "Monthly"), (1, "Schedules", "Schedules")],
+              selection: $mode)
+          } else {
+            Picker("View", selection: $mode) {
+              Text("Day by day").tag(0)
+              Text("Monthly").tag(2)
+              Text("Schedules").tag(1)
+            }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+              .frame(maxWidth: compact ? .infinity : 420, alignment: .leading)
           }
-          Picker("View", selection: $mode) {
-            Text("Day by day").tag(0)
-            Text("Monthly").tag(2)
-            Text("Schedules").tag(1)
-          }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
-            .frame(maxWidth: compact ? .infinity : 420, alignment: .leading)
           switch mode {
           case 1: schedules()
           case 2:
@@ -101,13 +112,14 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
           .frame(maxWidth: .infinity, alignment: .leading)
       }.scrollDismissesKeyboard(.interactively)
+        .modifier(pull)
         .safeAreaInset(edge: .top, spacing: 0) {
           if !type.isAccessibilitySize {
             VStack(alignment: .leading, spacing: phone ? 8 : 12) {
               bar()
-              if showsFigures { pinned }
+              if pins && showsFigures { pinned }
             }.padding(.horizontal, gutter).padding(.top, phone ? 4 : 18).padding(.bottom, 10)
-              .background(Color.paper.ignoresSafeArea(edges: .top))
+              .padding(.trailing, scroller).background(Color.paper.ignoresSafeArea(edges: .top))
           }
         }
         .background(Color.paper.ignoresSafeArea())
@@ -143,7 +155,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
         : AnyLayout(HStackLayout(alignment: .top, spacing: compact ? 10 : 28))
       layout {
-        figure("In checking now", register.current, nil)
+        figure(
+          "In checking now", register.current, plan.checkingStale.map { "As of \($0.brief)" })
         figure(
           "Lowest ahead", register.low.balance,
           register.name(register.low.date) + (register.low.cause.map { ", after \($0)" } ?? ""))
@@ -227,6 +240,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
       if type.isAccessibilitySize {
         VStack(alignment: .leading, spacing: 8) { adjustments }
+      } else if phone {
+        Wrap { adjustments }
       } else {
         ScrollView(.horizontal) { HStack(spacing: 8) { adjustments } }
           .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
@@ -255,7 +270,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       if plan.isDemo {
         Button("Edit budget", systemImage: "slider.horizontal.3") { edit = .budget }
       } else {
-        Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
+        Button("Card payments", systemImage: "creditcard") { edit = .cardPayments() }
       }
     }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color.inkAccent)
       .controlSize(phone ? .large : .regular)
@@ -310,7 +325,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       } else {
         HStack(spacing: 0) {
           if register.ahead.contains(where: \.isEveryday) {
-            Text("Balances include everyday spending day by day.")
+            Text("Balances also count everyday spending, shown at the end of its week or month.")
               .fixedSize(horizontal: false, vertical: true)
           }
           Spacer(minLength: 12)
@@ -327,7 +342,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
       RegisterList(
         register: register, months: months, filtered: filtered, earlier: earlier, marked: marked,
-        linked: plan.feed.checkingLinked, expanded: $expanded,
+        linked: plan.feed.checkingLinked, stale: plan.checkingStale, expanded: $expanded,
         showEarlier: {
           // Stay where you are. The older rows appear above.
           earlier = true
@@ -339,7 +354,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   private var searchField: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
-      TextField("Search name or amount", text: $search).textFieldStyle(.plain)
+      TextField("Name, amount or date", text: $search).textFieldStyle(.plain)
         .autocorrectionDisabled()
       if !search.isEmpty {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
@@ -370,7 +385,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
 
   private func act(_ action: RegisterRow.Action, _ entry: LedgerEntry) {
     switch (action, entry.source) {
-    case (.open, let source): open(source)
+    case (.open, let source): open(source, card: entry.card)
     case (.expand, _):
       withAnimation(animation) {
         if expanded.remove(entry.id) == nil { expanded.insert(entry.id) }
@@ -412,7 +427,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     if schedule(id) != nil { edit = .occurrence(id, date) }
   }
 
-  private func open(_ source: LedgerEntry.Source) {
+  private func open(_ source: LedgerEntry.Source, card: Card?) {
     switch source {
     case .schedule(let id, let date): openScheduled(id, on: date)
     case .cleared(let key):
@@ -422,12 +437,12 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     case .charge(let id): openCharge(id)
     case .planned(let id, _):
       if let rule = plan.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
-    case .cards: edit = plan.isDemo ? .budget : .cardPayments
+    case .cards: edit = plan.isDemo ? .budget : .cardPayments(card)
     case .rate: sheet = .spending
     case .allowance: edit = .budget
     case .person(let member): openPerson(member)
     case .payback(let id): openPayment(id)
-    case .bank: page = .bank
+    case .bank(let id): edit = .bankEntry(id)
     case .transfer: sheet = .whatIf
     case .none: break
     }
@@ -525,24 +540,30 @@ struct CoverButtons: View {
 
   var body: some View {
     if register.coverAll > 0 {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 10) { buttons }
-        VStack(alignment: .leading, spacing: 8) { buttons }
-      }.buttonStyle(.bordered).tint(Color.inkAccent).monospacedDigit()
-        .help("See the forecast with a transfer from savings today. No money moves.")
-        #if os(iOS)
-          .controlSize(.large)
-        #endif
+      VStack(alignment: .leading, spacing: 8) {
+        // Say what they're for, since the headline shows a different amount.
+        Text("See it with money from savings. Nothing really moves.")
+          .font(.callout).foregroundStyle(Color.subtle)
+          .fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 10) { buttons }
+          VStack(alignment: .leading, spacing: 8) { buttons }
+        }.buttonStyle(.bordered).tint(Color.inkAccent).monospacedDigit()
+          #if os(iOS)
+            .controlSize(.large)
+          #endif
+      }
     }
   }
 
   @ViewBuilder private var buttons: some View {
     if let first = register.coverFirst {
-      Button("Cover through \(first.month.formatted(.dateTime.month(.wide))), \(first.amount.usd)") {
-        cover(first.amount)
-      }
+      Button(
+        "Try \(first.amount.usd), through \(first.month.formatted(.dateTime.month(.wide)))",
+        systemImage: "wand.and.stars"
+      ) { cover(first.amount) }
     }
-    Button("Cover everything, \(register.coverAll.usd)", systemImage: "arrow.left.arrow.right") {
+    Button("Try \(register.coverAll.usd), all of it", systemImage: "wand.and.stars") {
       cover(register.coverAll)
     }
   }

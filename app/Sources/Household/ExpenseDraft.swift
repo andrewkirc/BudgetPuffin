@@ -112,7 +112,7 @@ struct ExpenseDraft {
     }
     add(book.people)
     if let ledger = book.ledgers.first(where: { $0.id == event }) {
-      add(ledger.people.map { TabPerson(id: $0.sharingID, name: $0.name) })
+      add(ledger.people.map { book.person($0.sharingID) ?? TabPerson(id: $0.sharingID, name: $0.name) })
     }
     add(added)
     add(people.union([payer]).compactMap(book.person))
@@ -159,21 +159,40 @@ struct ExpenseDraft {
       .formatted(.list(type: .and)) + "."
   }
 
-  // The same bill typed twice is the usual way a tab goes wrong.
-  func duplicate(_ plan: Plan) -> String? {
-    guard !existing, total > 0 else { return nil }
-    let day = cal.startOfDay(for: date)
+  // The same bill entered twice is the usual way a tab goes wrong. Banks date a purchase
+  // days apart from when you remember it, so look two weeks each way. Nearest first.
+  struct Twin: Equatable {
+    let name: String
+    let date: Date
+    // A purchase that isn't shared yet, so it can be split instead.
+    var charge: Charge?
+  }
+
+  func twin(_ plan: Plan) -> Twin? {
+    guard !existing, original == nil, total > 0 else { return nil }
+    func apart(_ other: Date) -> Int {
+      abs(
+        cal.dateComponents(
+          [.day], from: cal.startOfDay(for: other), to: cal.startOfDay(for: date)
+        ).day ?? .max)
+    }
     if payerIsYou {
-      return plan.charges.first {
-        $0.amount == total && $0.owed != 0 && cal.startOfDay(for: $0.purchaseDate) == day
-          && !plan.hasRefund($0)
-      }?.name
+      return plan.charges.filter {
+        $0.amount == total && apart($0.purchaseDate) <= 14 && !plan.hasRefund($0)
+      }.min { apart($0.purchaseDate) < apart($1.purchaseDate) }.map {
+        Twin(name: $0.name, date: $0.purchaseDate, charge: plan.canSplit($0) ? $0 : nil)
+      }
     }
     let member = plan.members.first { $0.sharingID == payer }?.id
-    return plan.expenses.first {
-      $0.amount == total && $0.payer == member && cal.startOfDay(for: $0.date) == day
-    }?.name
+    return plan.expenses.filter {
+      $0.amount == total && $0.payer == member && apart($0.date) <= 14
+    }.min { apart($0.date) < apart($1.date) }.map { Twin(name: $0.name, date: $0.date) }
   }
+
+  func duplicate(_ plan: Plan) -> String? { twin(plan)?.name }
+
+  // Already from the bank, so who paid, how and how much are settled.
+  var fromBank: Bool { original?.source != nil || (!existing && bankEntry?.isEmpty == false) }
 
   enum Problem: Equatable { case amount, currency, people, left, shares, name, nobody }
   var problem: Problem? {
@@ -337,6 +356,34 @@ struct ExpenseDraft {
       })
   }
 
+  // MARK: Splitting what the bank already has
+
+  // A purchase nobody shares yet. Saving shares that purchase, so nothing is added twice.
+  init(_ plan: Plan, splitting charge: Charge, with person: UUID? = nil) {
+    self.init(plan, with: person)
+    original = charge
+    id = charge.id
+    name = charge.name
+    amount = charge.amount
+    card = charge.card
+    date = charge.purchaseDate
+    due = max(charge.purchaseDate, Self.usualDue(plan, card: charge.card, date: charge.purchaseDate))
+    event = charge.event
+    note = charge.note ?? ""
+    bankEntry = charge.bankEntry
+  }
+
+  // A checking entry that isn't listed as a purchase yet.
+  init(_ plan: Plan, splitting row: BankTransaction, with person: UUID? = nil) {
+    self.init(plan, with: person)
+    name = row.purchaseName
+    amount = -row.amount
+    card = .checking
+    date = min(plan.today, cal.startOfDay(for: row.date))
+    due = Self.usualDue(plan, card: .checking, date: date)
+    bankEntry = row.id
+  }
+
   // MARK: Editing
 
   init(_ plan: Plan, editing charge: Charge) {
@@ -430,6 +477,35 @@ extension Ledger {
 }
 
 extension Plan {
+  // A purchase that can still be shared with someone without typing it again.
+  func canSplit(_ charge: Charge) -> Bool {
+    charge.amount > 0 && charge.owed == 0 && charge.event == nil && charge.items.isEmpty
+      && charge.reversalOf == nil && !hasRefund(charge) && charge.id != meal
+  }
+
+  // What the bank brought in lately that you might want to share, newest first.
+  struct Splittable: Identifiable {
+    let id: String
+    let name: String
+    let amount: Int
+    let date: Date
+    var charge: Charge?
+    var row: BankTransaction?
+  }
+
+  func splittable(_ limit: Int) -> [Splittable] {
+    let since = today.plus(-30)
+    var found = charges.filter { $0.source != nil && $0.purchaseDate >= since && canSplit($0) }.map {
+      Splittable(
+        id: $0.id.uuidString, name: $0.name, amount: $0.amount, date: $0.purchaseDate, charge: $0)
+    }
+    // Bills and card payments aren't things you split at the table.
+    found += openEntries().filter {
+      $0.amount < 0 && !$0.pending && $0.date >= since && !paysSchedule($0) && !paysCard($0)
+    }.map { Splittable(id: $0.id, name: $0.title, amount: -$0.amount, date: $0.date, row: $0) }
+    return Array(found.sorted { ($0.date, $1.id) > ($1.date, $0.id) }.prefix(limit))
+  }
+
   // A purchase you typed and shared opens in the same form that made it. Personal
   // purchases, bank entries, holds, receipts and refunds keep the full purchase editor.
   func canEditAsSplit(_ charge: Charge) -> Bool {

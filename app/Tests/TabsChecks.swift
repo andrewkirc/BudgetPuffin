@@ -22,6 +22,7 @@ import Foundation
     editing()
     editingPayments()
     names()
+    guestColors()
     messages()
     try statements()
     try backups()
@@ -1334,6 +1335,45 @@ import Foundation
     }
   }
 
+  // What the bank brought in can be shared as it is, before anyone else exists.
+  static func splittingImports() {
+    var p = Plan.personal(on: day(1, 20))
+    var ledgers = [Ledger]()
+    var bought = p.newCharge(on: .primary, name: "Trattoria", amount: 8_000)
+    bought.source = "SimpleFIN"
+    bought.purchaseDate = day(1, 12)
+    p.record(bought)
+    precondition(p.splittable(5).map(\.name) == ["Trattoria"])
+    // Typing the same amount days later is probably the same dinner.
+    var typed = ExpenseDraft(p)
+    typed.name = "Dinner out"
+    typed.amount = 8_000
+    precondition(typed.twin(p)?.charge?.id == bought.id)
+    typed.date = day(2, 20)
+    precondition(typed.twin(p) == nil)
+
+    var split = ExpenseDraft(p, splitting: bought)
+    precondition(split.fromBank && !split.existing && split.twin(p) == nil)
+    let friend = TabPerson(id: UUID(), name: "Lee")
+    split.added = [friend]
+    split.people.insert(friend.id)
+    split.save(to: &p, &ledgers)
+    precondition(p.charges.count == 1 && p.charges[0].source == "SimpleFIN")
+    precondition(p.charges[0].mine == 4_000 && p.charges[0].owed == 4_000)
+    precondition(p.splittable(5).isEmpty && !p.canSplit(p.charges[0]))
+  }
+
+  // A guest's badge color doesn't come from their random id.
+  static func guestColors() {
+    var p = plan()
+    let guest = Member(id: 9, name: "Noor", sharingID: UUID())
+    let ledger = Ledger(name: "Trip", kind: .travel, people: [p.members[0], guest])
+    let color = TabBook(p, [ledger]).guests.first?.tint
+    precondition(color == 3, "You, Priya and Sam have the first three")
+    p.setHousehold([p.members[0], priya])
+    precondition(TabBook(p, [ledger]).guests.first?.tint == 2)
+  }
+
   static func editing() {
     var p = plan()
     var ledgers = [Ledger]()
@@ -1348,6 +1388,7 @@ import Foundation
     precondition(!p.canEditAsSplit(own) && ExpenseDraft(p, editing: own).problem == .nobody)
 
     precondition(d.duplicate(p) == "Dinner" && ExpenseDraft(p, editing: p.charges[0]).duplicate(p) == nil)
+    splittingImports()
 
     // Change who paid. Checking gets its money back and nothing is counted twice.
     var edit = ExpenseDraft(p, editing: p.charges[0])

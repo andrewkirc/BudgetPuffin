@@ -21,6 +21,7 @@ import Foundation
     closesMatchTheBudget()
     remembersTheLastAnswer()
     anyOrderAddsUp()
+    onTheWayAndWhichCard()
     try saving()
     staysQuick()
     print("Register, look-ahead, history, shortfall and monthly checks passed")
@@ -113,6 +114,24 @@ import Foundation
   ) -> BankTransaction {
     BankTransaction(
       id: id, account: account, date: date, name: name, amount: amount, pending: pending)
+  }
+
+  // A pending deposit is listed but not counted, and a card payment row knows its card.
+  static func onTheWayAndWhichCard() {
+    var p = plan()
+    bank(&p, [("a", 400_000)], since: day(1, 1))
+    let other = p.saveCard(name: "Second")!
+    p.record(p.newCharge(on: other, name: "Shoes", amount: 6_000))
+    let before = Register(p)
+    precondition(before.ahead.contains { $0.source == .cards && $0.card == other })
+    p.feed.records["in"] = BankRecord(
+      transaction: row("in", day(1, 4), "MOBILE DEPOSIT 88", 12_345, pending: true),
+      destination: .checking, status: .checking)
+    let after = Register(p)
+    let waiting = after.ahead.first { $0.id == "pending-in" }
+    precondition(waiting?.counts == false && waiting?.source == .bank("in"))
+    precondition(after.ending == before.ending && after.low == before.low)
+    precondition(Register.matches(waiting!, "deposit 88") && Register.matches(waiting!, "Jan 4"))
   }
 
   static func sample() {

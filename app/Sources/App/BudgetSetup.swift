@@ -104,13 +104,24 @@ struct BudgetSetup: View {
     }
   }
 
+  private var typingOnPhone: Bool {
+    #if os(iOS)
+      balanceFocused && UIDevice.current.userInterfaceIdiom == .phone
+    #else
+      false
+    #endif
+  }
+
   private var manual: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         Button("Back", systemImage: "chevron.left") { leave() }
           .buttonStyle(.borderless).keyboardShortcut(.cancelAction)
-        Coast().frame(height: 128).background(Color.tide)
-          .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
+        // While typing on a phone, the picture would push Back off the screen.
+        if !typingOnPhone {
+          Coast().frame(height: 128).background(Color.tide)
+            .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
+        }
         Text("Start with checking").font(.editorial(34)).accessibilityAddTraits(.isHeader)
         Text(
           "Use the balance before anything that comes in or goes out today. Leave out savings you don’t plan to spend."
@@ -118,13 +129,16 @@ struct BudgetSetup: View {
         .foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
         Text("How much is in checking today?").font(.headline)
           .fixedSize(horizontal: false, vertical: true)
-        TextField("How much is in checking today?", text: $checking, prompt: Text("0.00"))
-          .labelsHidden().textFieldStyle(.paper).controlSize(.large).font(.title2)
-          .focused($balanceFocused).onAppear { balanceFocused = true }
-          #if os(iOS)
-            .keyboardType(.numbersAndPunctuation).submitLabel(.next)
-            .onSubmit(prepareManualReview)
-          #endif
+        HStack(spacing: 8) {
+          Text("$").font(.title2).foregroundStyle(Color.subtle).accessibilityHidden(true)
+          TextField("How much is in checking today?", text: $checking, prompt: Text("0.00"))
+            .labelsHidden().textFieldStyle(.paper).controlSize(.large).font(.title2)
+            .focused($balanceFocused).onAppear { balanceFocused = true }
+            #if os(iOS)
+              .keyboardType(.numbersAndPunctuation).submitLabel(.next)
+              .onSubmit(prepareManualReview)
+            #endif
+        }
         if !checking.isEmpty && parse(checking) == nil {
           Text("Enter a dollar amount such as 1250.50.").font(.callout).foregroundStyle(Color.coral)
         }

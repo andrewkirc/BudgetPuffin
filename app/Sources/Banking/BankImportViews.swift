@@ -54,7 +54,7 @@ struct BankPanel: View {
       Button(reading ? "Reading file…" : "Import Apple Card CSV", systemImage: "doc.badge.plus") {
         filePicker = true
       }.disabled(reading || connection.busy).font(.callout).buttonStyle(.borderless)
-      Button("Card payments", systemImage: "creditcard") { open(.cardPayments) }
+      Button("Card payments", systemImage: "creditcard") { open(.cardPayments()) }
         .font(.callout).buttonStyle(.borderless)
     }
     .fileImporter(isPresented: $filePicker, allowedContentTypes: [.commaSeparatedText, .plainText])
@@ -575,6 +575,7 @@ struct BankReview: View {
 
 struct CheckingActivity: View {
   @Binding var plan: Plan
+  let show: (String) -> Void
   @Environment(\.change) private var change
   @State private var expanded = false
 
@@ -589,7 +590,12 @@ struct CheckingActivity: View {
           .font(.callout).foregroundStyle(Color.subtle)
           ForEach(rows) { row in
             Divider()
-            LabeledContent(row.title, value: row.amount.usd).font(.headline).monospacedDigit()
+            Button {
+              show(row.id)
+            } label: {
+              LabeledContent(row.title, value: row.amount.usd).font(.headline).monospacedDigit()
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint("Opens this entry")
             Text(
               "\(row.date.formatted(date: .abbreviated, time: .omitted)) · \(row.pending ? "Not final yet" : "Final")"
             )
@@ -644,6 +650,7 @@ func bankSource(_ plan: Plan, target: BankDestination) -> String {
   }
   let time = account.updated.formatted(date: .abbreviated, time: .shortened)
   let pending = account.observedPending ? "Includes purchases that aren’t final" : "May not show purchases that aren’t final"
-  let available = account.available.map { " · Available \($0.usd)" } ?? ""
+  let available =
+    target == .checking ? account.available.map { " · Available \($0.usd)" } ?? "" : ""
   return "\(account.name) · \(time)\(available) · \(account.issue ?? pending)"
 }
