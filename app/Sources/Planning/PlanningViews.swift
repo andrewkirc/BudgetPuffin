@@ -39,7 +39,8 @@ struct Input: View {
   var body: some View {
     HStack {
       if !title.isEmpty {
-        Text(title)
+        // Take a second line rather than cut the words in a tight card.
+        Text(title).fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 6)
       }
       VStack(alignment: .trailing, spacing: 4) {
