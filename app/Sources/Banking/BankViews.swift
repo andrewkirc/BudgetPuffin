@@ -782,7 +782,7 @@ struct ChargeForm: View {
     VStack(alignment: .leading, spacing: 8) {
       Text("What was it?").font(.headline)
       TextField("What was it?", text: $charge.name, prompt: Text("Groceries, coffee, gas…"))
-        .labelsHidden().textFieldStyle(.roundedBorder).focused($focus, equals: .name)
+        .labelsHidden().textFieldStyle(.paper).focused($focus, equals: .name)
         .submitLabel(.done).onSubmit { focus = nil }
       let recent = current == nil ? model.recentPurchases(5) : []
       if !recent.isEmpty {

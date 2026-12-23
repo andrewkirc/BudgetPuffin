@@ -120,7 +120,7 @@ struct PaymentReview: View {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
           TextField("Amount to keep in checking", text: text, prompt: Text("0"))
-            .labelsHidden().textFieldStyle(.roundedBorder).monospacedDigit().frame(width: 110)
+            .labelsHidden().textFieldStyle(.paper).monospacedDigit().frame(width: 110)
             #if os(iOS)
               .keyboardType(.decimalPad)
             #endif
