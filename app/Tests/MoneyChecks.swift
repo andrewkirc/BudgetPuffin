@@ -153,6 +153,22 @@ import Foundation
       precondition(back.refund(back.charges[0].id) && back.automaticBudget!.spending == 0)
     }
 
+    // The refund belongs to this period's purchase, whichever day the bank posted each.
+    var turn = Plan.personal(on: day(1, 1).plus(-1))
+    link(&turn, balance: 200_000)
+    debit(&turn, "new", "BLUE BOTTLE", 1_200, turn.today)
+    turn.advance(to: day(1, 15))
+    debit(&turn, "old", "BLUE BOTTLE", 1_200, day(1, 2))
+    for (id, bought) in [("old", day(1, 1).plus(-2)), ("new", day(1, 1))] {
+      var charge = turn.newCharge(on: .checking, name: "Coffee", amount: 1_200)
+      charge.purchaseDate = bought
+      charge.bankEntry = id
+      turn.charges.append(charge)
+    }
+    precondition(turn.periodCharges.count == 1 && turn.automaticBudget!.spending == 1_200)
+    debit(&turn, "back", "BLUE BOTTLE", -1_200, day(1, 5))
+    precondition(turn.automaticBudget!.spending == 0)
+
     // A purchase dated tomorrow leaves checking tomorrow, linked or not.
     for linked in [true, false] {
       var later = plan()
