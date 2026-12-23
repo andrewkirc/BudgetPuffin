@@ -62,7 +62,7 @@ struct BudgetBackup {
     book.plan.members = book.plan.members.map(fresh)
     // Preserve the identity of each split captured at import, including a stale
     // reference to someone who has since left the household.
-    let replacements = Dictionary(
+    var replacements = Dictionary(
       zip(previous, book.plan.members).map {
         ($0.sharingID, $1.sharingID)
       }, uniquingKeysWith: { first, _ in first })
@@ -73,7 +73,15 @@ struct BudgetBackup {
         }
       }
     }
-    for i in book.ledgers.indices { book.ledgers[i].people = book.ledgers[i].people.map(fresh) }
+    // Someone in your household is the same person in every event, and a guest is the
+    // same guest in each one. Joined people have to stay joined or balances split up.
+    for i in book.ledgers.indices {
+      book.ledgers[i].people = book.ledgers[i].people.map { person in
+        let identity = replacements[person.sharingID] ?? UUID()
+        replacements[person.sharingID] = identity
+        return Member(id: person.id, name: person.name, sharingID: identity)
+      }
+    }
     book.plan.sharedMembers = []
     book.plan.householdSync = false
     book.plan.buffer = 0
@@ -102,6 +110,14 @@ extension BudgetBackup {
       && !names.contains("") && Set(names).count == names.count
   }
 
+  // Weights are exact cents or percentages. Bound them before any split adds them.
+  fileprivate static func custom(_ split: Split) -> Bool {
+    guard let weights = split.custom else { return true }
+    return split.people.isSuperset(of: weights.keys)
+      && weights.values.allSatisfy { (0...100_000_000_000).contains($0) }
+      && weights.values.contains { $0 > 0 }
+  }
+
   fileprivate static let amount = -100_000_000_000...100_000_000_000
   fileprivate static let input = 0...999_999_999
 
@@ -110,7 +126,13 @@ extension BudgetBackup {
     let ids = Set(p.members.map(\.id))
     func valid(_ split: Split) -> Bool {
       !split.people.isEmpty && split.people.isSubset(of: ids)
-        && (1...100).contains(split.otherPercent ?? 100)
+        && (1...100).contains(split.otherPercent ?? 100) && custom(split)
+    }
+    func label(_ note: String?, _ foreign: ForeignAmount?) -> Bool {
+      (note?.utf8.count ?? 0) <= 4096 && foreign?.valid != false
+    }
+    func covered(_ parts: [UUID: Int]?) -> Bool {
+      (parts?.count ?? 0) <= 10_000 && (parts ?? [:]).values.allSatisfy(amount.contains)
     }
     guard book.version == 1, !p.isDemo, !p.includeOpening, p.members.first?.id == Member.owner,
       people(p.members), Set(p.members.map(\.sharingID)).count == ids.count,
@@ -128,7 +150,13 @@ extension BudgetBackup {
       distinct(p.settlements),
       p.settlements.allSatisfy({
         date($0.date) && ids.contains($0.member) && $0.member != Member.owner
-          && amount.contains($0.amount) && $0.amount != 0
+          && amount.contains($0.amount) && label($0.note, nil)
+          && ($0.amount != 0 || $0.entries?.isEmpty == false || $0.events?.isEmpty == false)
+          && covered($0.events) && covered($0.entries)
+      }),
+      distinct(p.expenses),
+      p.expenses.allSatisfy({
+        $0.valid(ids) && date($0.date) && $0.due.map(date) != false && label($0.note, $0.foreign)
       }),
       distinct(p.cashHistory),
       p.cashHistory.allSatisfy({ date($0.date) && amount.contains($0.amount) }),
@@ -147,6 +175,7 @@ extension BudgetBackup {
     for c in p.charges {
       guard amount.contains(c.amount), c.amount != 0, date(c.purchaseDate), date(c.dueDate),
         [c.cardShare, c.overrideShare].compactMap({ $0 }).allSatisfy(valid),
+        label(c.note, c.foreign),
         distinct(c.items),
         c.items.allSatisfy({ item in
           guard amount.contains(item.cents) else { return false }
@@ -179,7 +208,7 @@ extension BudgetBackup {
       let row = record.transaction
       if let split = record.splitAtArrival {
         guard !split.people.isEmpty, split.people.count <= 512,
-          (1...100).contains(split.otherPercent ?? 100),
+          (1...100).contains(split.otherPercent ?? 100), custom(split),
           Set((record.splitIdentities ?? [:]).keys) == split.people
         else { throw Problem.invalid }
       }
@@ -216,6 +245,7 @@ extension BudgetBackup {
         date($0.date) && input.contains($0.amount) && input.contains($0.treat)
           && (1...9_999_999).contains($0.exchange)
           && $0.weights.values.allSatisfy { (0...100_000).contains($0) }
+          && ($0.exact ?? [:]).values.allSatisfy(amount.contains)
       } && ledger.valid
   }
 

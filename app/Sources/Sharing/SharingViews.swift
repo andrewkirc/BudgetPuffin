@@ -24,6 +24,7 @@ private struct StatementDocument: FileDocument {
 
 struct StatementCenter: View {
   let plan: Plan?
+  var ledgers = [Ledger]()
   @Environment(\.dismiss) private var dismiss
   @State private var selected: Int?
   @State private var document: StatementDocument?
@@ -69,8 +70,17 @@ struct StatementCenter: View {
                   }
                 }
                 StatementPreview(statement: statement).id(member.sharingID)
+                let outside = plan.map {
+                  MemberStatement.outside(TabBook($0, ledgers), for: member)
+                } ?? 0
+                if outside != 0 {
+                  Label(
+                    "This file leaves out \(abs(outside).usd) that \(outside > 0 ? "\(member.name) owes you" : "you owe \(member.name)") from entries kept only in an event. Send a summary from their tab to include everything.",
+                    systemImage: "info.circle"
+                  ).font(.callout).fixedSize(horizontal: false, vertical: true)
+                }
                 Text(
-                  "Review purchase names before sharing. Includes this member’s shares, dates and payments. Account details and receipt items stay private."
+                  "Review purchase names before sharing. Includes this person’s shares, bills they paid, dates and payments. Account details and receipt items stay private."
                 )
                 .font(.callout).foregroundStyle(Color.subtle)
                 Button("Export statement", systemImage: "square.and.arrow.up") {
@@ -145,7 +155,10 @@ struct StatementPreview: View {
             VStack(alignment: .leading, spacing: 4) {
               Divider()
               LabeledContent(row.name, value: row.share.usd)
-              Text("\(row.purchased) · \(row.pending ? "Pending" : "Posted") · Due \(row.due)")
+              Text(
+                row.paidByMember == true
+                  ? "\(row.purchased) · \(statement.member) paid · Due \(row.due)"
+                  : "\(row.purchased) · \(row.pending ? "Pending" : "Posted") · Due \(row.due)")
                 .font(.footnote).foregroundStyle(Color.subtle)
             }
           }

@@ -2,63 +2,137 @@
 import SwiftUI
 
 struct LedgerEditor: View {
+  @Binding var plan: Plan
   @Binding var events: [Ledger]
-  @Binding var selected: UUID?
+  @Binding var focus: TabFocus?
   @State var l: Ledger
+  @State private var deleting = false
+  @FocusState private var naming: Int?
 
+  private var me: UUID { plan.members[0].sharingID }
+  private var linked: Bool { l.people.contains { $0.sharingID == me } }
+  private func known(_ person: Member) -> Member? {
+    plan.members.first { $0.sharingID == person.sharingID }
+  }
+
+  // Purchases from the plan count as entries here too.
   private func canRemove(_ id: Int) -> Bool {
-    l.people.count > 2
-      && !l.entries.contains {
-        $0.payer == id || ($0.kind == .transfer && $0.recipient == id)
-          || ($0.kind != .transfer && $0.weights[id, default: 0] > 0)
-      }
+    guard l.people.count > 2, l.people.first(where: { $0.id == id })?.sharingID != me else {
+      return false
+    }
+    return !TabBook(plan, [l]).view(l).entries.contains {
+      $0.payer == id || ($0.kind == .transfer && $0.recipient == id)
+        || ($0.kind != .transfer
+          && ($0.exact?[id, default: 0] ?? $0.weights[id, default: 0]) != 0)
+    }
   }
 
   var body: some View {
     let exists = events.contains { $0.id == l.id }
     let footer = EditFooter(
-      exists: exists, valid: l.valid,
-      remove: {
-        events.removeAll { $0.id == l.id }
-        selected = events.first?.id
-      },
+      exists: false, valid: l.valid && linked, remove: {},
       save: {
         if let i = events.firstIndex(where: { $0.id == l.id }) {
           events[i] = l
         } else {
           events.append(l)
         }
-        selected = l.id
+        focus = .event(l.id)
       })
-    WealthSheet(title: exists ? "Event details" : "New group ledger", footer: footer) {
-      TextField("Event name", text: $l.name)
-      Picker("Type", selection: $l.kind) {
-        ForEach(EventKind.allCases, id: \.self) { k in Text(k.rawValue).tag(k) }
-      }.pickerStyle(.segmented).labelsHidden()
+    WealthSheet(title: exists ? "Event details" : "New event", footer: footer) {
+      TextField("Event name", text: $l.name, prompt: Text("Lake weekend, kitchen remodel"))
+      LabeledContent("Type") {
+        Picker("Type", selection: $l.kind) {
+          ForEach(EventKind.allCases, id: \.self) { kind in
+            Label(kind.rawValue, systemImage: kind.icon).tag(kind)
+          }
+        }.labelsHidden().pickerStyle(.menu)
+      }
       Input("Budget ($) · optional", $l.budget)
       if l.kind == .wedding { Input("Guest count", $l.guests, 0, 0...9999) }
       Divider()
-      HStack {
-        Text("Split between").font(.headline)
-        Spacer()
-        Button("Add person", systemImage: "person.badge.plus") {
+      Text("Who’s in").font(.headline)
+      if !linked {
+        Label(
+          "Choose which person is you. Then this event counts in Tabs.",
+          systemImage: "person.crop.circle.badge.questionmark"
+        ).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
+      }
+      ForEach($l.people) { $m in
+        row($m)
+      }
+      Menu("Add person", systemImage: "person.badge.plus") {
+        ForEach(plan.members.filter { member in
+          !l.people.contains { $0.sharingID == member.sharingID }
+        }) { member in
+          Button(member.name) { l.join(member) }
+        }
+        Button("Someone new") {
           let id = (l.people.map(\.id).max() ?? 0) + 1
-          l.people.append(Member(id: id, name: "Guest \(id + 1)"))
+          l.people.append(Member(id: id, name: ""))
+          naming = id
+        }
+      }.fixedSize()
+      if l.people.count < 2 {
+        Text("Add at least one more person.").font(.callout).foregroundStyle(Color.subtle)
+      } else if l.people.count > 2
+        && l.people.contains(where: { $0.sharingID != me && !canRemove($0.id) })
+      {
+        Text("People who are on a bill or a payment here have to stay.")
+          .font(.callout).foregroundStyle(Color.subtle)
+      }
+      if exists {
+        Divider()
+        Button("Delete event…", role: .destructive) { deleting = true }.frame(minHeight: 44)
+          .confirmationDialog(
+            "Delete \(l.name)?", isPresented: $deleting, titleVisibility: .visible
+          ) {
+            Button("Delete event", role: .destructive) {
+              plan.forgetEvent(l.id)
+              events.removeAll { $0.id == l.id }
+              focus = nil
+              dismiss()
+            }
+          } message: {
+            Text(
+              "Entries kept only in this event are deleted. Purchases and bills that also count in your budget move to Home."
+            )
+          }
+      }
+    }
+  }
+  @Environment(\.dismiss) private var dismiss
+
+  // People you already know keep the name from your list. Anyone else can be named
+  // here, or matched to someone you know so their balance stays in one place.
+  @ViewBuilder private func row(_ person: Binding<Member>) -> some View {
+    let m = person.wrappedValue
+    let match = known(m)
+    HStack(spacing: 10) {
+      PersonBadge(name: match?.name ?? m.name, id: match?.id ?? Int(m.sharingID.uuid.0), size: 30)
+      if let match {
+        Text(match.id == Member.owner ? "You" : match.name)
+        Spacer()
+      } else {
+        TextField("Name", text: person.name).focused($naming, equals: m.id)
+        let open = plan.members.filter { member in
+          !l.people.contains { $0.sharingID == member.sharingID }
+        }
+        if !open.isEmpty && l.people.contains(where: { $0.id == m.id && !m.name.isEmpty }) {
+          Menu("This is…") {
+            ForEach(open) { member in
+              Button(member.id == Member.owner ? "This is me" : "Same as \(member.name)") {
+                person.wrappedValue.sharingID = member.sharingID
+              }
+            }
+          }.fixedSize()
         }
       }
-      Text(
-        "Use distinct names. Editing this group leaves your other tabs unchanged. People with entries must stay on the ledger."
-      )
-      .font(.callout).foregroundStyle(Color.subtle)
-      ForEach($l.people) { $m in
-        let id = m.id
-        HStack {
-          TextField("Name", text: $m.name)
-          Button("Remove \(m.name)", systemImage: "minus.circle", role: .destructive) {
-            for i in l.entries.indices { l.entries[i].weights[id] = nil }
-            l.people.removeAll { $0.id == id }
-          }.labelStyle(.iconOnly).disabled(!canRemove(id))
-        }
+      if match?.id != Member.owner {
+        Button("Remove \(match?.name ?? m.name)", systemImage: "minus.circle", role: .destructive) {
+          for i in l.entries.indices { l.entries[i].weights[m.id] = nil }
+          l.people.removeAll { $0.id == m.id }
+        }.labelStyle(.iconOnly).disabled(!canRemove(m.id)).frame(minWidth: 44, minHeight: 44)
       }
     }
   }
@@ -66,12 +140,13 @@ struct LedgerEditor: View {
 
 struct EntryEditor: View {
   @Binding var l: Ledger
+  let names: Ledger  // The same people, under the names you use for them now.
   @State var e: Entry
   @State private var splitRevision = 0
 
   private func memberPicker(_ title: String, _ id: Binding<Int>) -> some View {
     LabeledContent(title) {
-      Picker(title, selection: id) { ForEach(l.people) { Text($0.name).tag($0.id) } }
+      Picker(title, selection: id) { ForEach(l.people) { Text(names.person($0.id)).tag($0.id) } }
         .labelsHidden().pickerStyle(.menu)
     }
   }
@@ -93,7 +168,7 @@ struct EntryEditor: View {
       if e.currency.uppercased() != "USD" {
         Input("USD per unit", $e.exchange, 4, 0...9_999_999)
       }
-      LabeledContent("Ledger amount", value: e.total.usd)
+      LabeledContent("In US dollars", value: e.total.usd)
         .font(.headline).monospacedDigit()
     }
   }
@@ -121,7 +196,7 @@ struct EntryEditor: View {
       ForEach(l.people) { m in
         HStack(spacing: 12) {
           VStack(alignment: .leading, spacing: 3) {
-            Text(m.name)
+            Text(names.person(m.id))
             Text(e.valid(l.ids) ? split[m.id, default: 0].usd : "—")
               .monospacedDigit().foregroundStyle(Color.inkAccent)
           }
@@ -129,7 +204,7 @@ struct EntryEditor: View {
           Input(
             "", Binding(get: { e.weights[m.id, default: 0] }, set: { e.weights[m.id] = $0 }), 2,
             0...100000
-          ).id(splitRevision).accessibilityLabel("\(m.name) share weight")
+          ).id(splitRevision).accessibilityLabel("\(names.person(m.id)) share weight")
         }
       }
     }
@@ -159,11 +234,14 @@ struct EntryEditor: View {
         shares
       }
       Divider()
-      Toggle("Include in ledger", isOn: $e.included)
+      Toggle("Count this entry", isOn: $e.included).toggleStyle(.row)
       if !valid {
         Text(guidance).font(.callout).foregroundStyle(Color.subtle)
       } else if e.kind == .estimate {
-        Text("Planned costs count toward budget only. Change to Expense when paid.")
+        Text("A planned cost counts toward the event budget only. Choose Mark paid when it’s real.")
+          .font(.callout).foregroundStyle(Color.subtle)
+      } else {
+        Text("Kept in this event only. Checking, cards and your daily spending stay the same.")
           .font(.callout).foregroundStyle(Color.subtle)
       }
     }
@@ -195,61 +273,66 @@ struct EntryEditor: View {
 }
 
 extension Workspace {
-  private var newLedgerButton: some View {
-    Button("New ledger", systemImage: "plus") {
-      var people = p.members
-      if people.count == 1 { people.append(Member(id: 1, name: "Guest")) }
-      edit = .ledger(Ledger(name: "", kind: .travel, people: people))
+  // One event: its budget, everything on it and who owes whom.
+  @ViewBuilder func eventPage(_ stored: Ledger, _ book: TabBook) -> some View {
+    let l = book.view(stored)
+    backToTabs()
+    eventHeader(stored, l, book)
+    VStack(alignment: .leading, spacing: 16) { ledgerBudget(l) }.folio()
+    wealthColumns {
+      VStack(alignment: .leading, spacing: 10) {
+        Text("Costs and payments").font(.editorial(23)).accessibilityAddTraits(.isHeader)
+        if l.entries.isEmpty { hint("Add the first cost, or plan one to see it in the budget.") }
+        ForEach(l.entries) { e in
+          if e.id != l.entries.first?.id { Divider() }
+          ledgerRow(stored, l, e, book.you(in: l))
+        }
+      }.frame(maxWidth: .infinity, alignment: .leading).folio()
+    } aside: {
+      settlementPanel(stored, l, book)
     }
   }
 
-  @ViewBuilder var groupsPage: some View {
-    if let l = ledgers.first(where: { $0.id == eventID }) ?? ledgers.first {
-      VStack(alignment: .leading, spacing: 16) {
-        WealthPair {
-          Picker("Event", selection: Binding(get: { l.id }, set: { eventID = $0 })) {
-            ForEach(ledgers) { ledger in
-              Label(ledger.name, systemImage: ledger.kind.icon).tag(ledger.id)
-            }
-          }.labelsHidden().pickerStyle(.menu).font(.headline)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          HStack(spacing: 12) {
-            Button("Details") { edit = .ledger(l) }
-            Button("Reuse") { edit = .ledger(l.reuse()) }
-              .help("Copy people and budget without entries")
-            if compact { Spacer() }
-            newLedgerButton
-          }
+  private func eventHeader(_ stored: Ledger, _ l: Ledger, _ book: TabBook) -> some View {
+    let position = book.position(stored)
+    return VStack(alignment: .leading, spacing: 16) {
+      HStack(spacing: 14) {
+        Image(systemName: l.kind.icon).font(.title2).foregroundStyle(Color.inkAccent)
+          .frame(width: 56, height: 56).background(Color.tide, in: Circle())
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(l.name).font(.title3.weight(.semibold))
+          Text(eventStanding(position)).font(.editorial(compact ? 26 : 32)).monospacedDigit()
+            .foregroundStyle((position ?? 0).tabColor).lineLimit(2).minimumScaleFactor(0.7)
         }
-        Divider()
-        ledgerBudget(l)
-      }.folio()
-      hint(
-        "Event entries stay separate from daily spending, household tabs and bank balances. Repayments are local records only."
-      )
-      wealthColumns {
-        heading("Entries", "Add entry") {
-          var entry = l.newEntry()
-          entry.date = p.today
-          edit = .entry(l.id, entry)
+      }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
+      FlowLayout(spacing: 10) {
+        if position == nil {
+          Button("Choose yourself", systemImage: "person.crop.circle") { edit = .ledger(stored) }
+            .buttonStyle(.primary)
+        } else {
+          Button("Add expense", systemImage: "plus") { splitExpense(in: stored) }
+            .buttonStyle(.primary)
         }
-        VStack(alignment: .leading, spacing: 10) {
-          if l.entries.isEmpty { hint("Add a purchase, estimate, refund or repayment to begin.") }
-          ForEach(l.entries) { e in
-            if e.id != l.entries.first?.id { Divider() }
-            ledgerRow(l, e)
+        Menu("Add other", systemImage: "ellipsis.circle") {
+          Button("Planned cost", systemImage: "calendar") { newEntry(.estimate, in: stored) }
+          Button("Refund", systemImage: "arrow.uturn.left") { newEntry(.refund, in: stored) }
+          Button("Payment between others", systemImage: "arrow.left.arrow.right") {
+            newEntry(.transfer, in: stored)
           }
-        }.folio()
-      } aside: {
-        settlementPanel(l)
-      }
-    } else {
-      VStack(alignment: .leading, spacing: 14) {
-        Text("Start a shared event").font(.editorial(23))
-        hint("Set a budget, share costs and track who owes whom.")
-        newLedgerButton.buttonStyle(.borderedProminent)
-      }.folio()
-    }
+        }.fixedSize()
+        Button("Details", systemImage: "slider.horizontal.3") { edit = .ledger(stored) }
+        Button("Use again", systemImage: "doc.on.doc") { edit = .ledger(stored.reuse()) }
+          .help("Copy the people and budget without the costs")
+      }.buttonStyle(.bordered).controlSize(.large)
+    }.folio()
+  }
+
+  private func newEntry(_ kind: EntryKind, in ledger: Ledger) {
+    var entry = ledger.newEntry()
+    entry.kind = kind
+    entry.date = p.today
+    edit = .entry(ledger.id, entry)
   }
 
   @ViewBuilder private func ledgerBudget(_ l: Ledger) -> some View {
@@ -260,7 +343,7 @@ extension Workspace {
       (
         l.budget == 0 ? expected.usd : abs(remaining).usd,
         l.budget == 0 ? "Expected cost" : over ? "Over budget" : "Remaining",
-        l.budget > 0 ? "Of \(l.budget.usd)" : "Set budget in Details"
+        l.budget > 0 ? "Of \(l.budget.usd)" : "Set a budget in Details"
       ),
       (l.spent.usd, "Spent", "After refunds"),
       (l.planned.usd, "Planned", "Unpaid estimates"),
@@ -282,80 +365,97 @@ extension Workspace {
     }
   }
 
-  private func ledgerRow(_ l: Ledger, _ e: Entry) -> some View {
-    let who = l.person(e.payer) + (e.kind == .transfer ? " → \(l.person(e.recipient))" : "")
-    return HStack(spacing: 12) {
-      Toggle(
-        "Include \(e.name)",
-        isOn: Binding(
-          get: { e.included },
-          set: { flag in
-            if let i = ledgers.firstIndex(where: { $0.id == l.id }),
-              let j = ledgers[i].entries.firstIndex(where: { $0.id == e.id })
-            {
-              ledgers[i].entries[j].included = flag
-            }
-          })
-      ).labelsHidden().help("Include in ledger")
+  private func ledgerRow(_ stored: Ledger, _ l: Ledger, _ e: Entry, _ you: Int?) -> some View {
+    func name(_ id: Int, start: Bool = true) -> String {
+      id == you ? (start ? "You" : "you") : l.person(id)
+    }
+    let who =
+      e.kind == .transfer
+      ? "\(name(e.payer)) paid \(name(e.recipient, start: false))"
+      : e.kind == .refund
+        ? "Refund to \(name(e.payer, start: false))"
+        : e.kind == .estimate ? "Planned" : "\(name(e.payer)) paid"
+    let mine = you.flatMap { e.kind == .transfer ? nil : e.allocation[$0] } ?? 0
+    let details = [
+      e.date.brief, who, mine > 0 ? "Your share \(mine.usd)" : nil,
+      e.included ? nil : "Not counted",
+    ].compactMap { $0 }
+    let own = stored.entries.contains { $0.id == e.id }
+    return HStack(spacing: 10) {
       Button {
-        edit = .entry(l.id, e)
+        openEntry(e.id, in: l.id)
       } label: {
-        HStack(spacing: 8) {
-          VStack(alignment: .leading, spacing: 5) {
-            HStack {
-              Text(e.name).font(.headline)
-              Spacer(minLength: 0)
-              Text(e.total.usd).monospacedDigit().strikethrough(!e.included).fontWeight(.semibold)
-                .lineLimit(1).minimumScaleFactor(0.7)
-                .foregroundStyle(e.kind == .refund ? Color.inkAccent : Color.primary)
-            }
-            hint(
-              "\(e.date.formatted(date:.abbreviated,time:.omitted)) · \(e.kind.rawValue) · \(who)")
-            if e.currency.uppercased() != "USD" {
-              hint(
-                "\(decimalText(e.amount)) \(e.currency.uppercased()) × \(decimalText(e.exchange,4))"
-              )
-            }
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(alignment: .firstTextBaseline) {
+            Text(e.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Text(e.total.usd).monospacedDigit().strikethrough(!e.included).fontWeight(.semibold)
+              .fixedSize()
+              .foregroundStyle(
+                e.kind == .refund ? Color.inkAccent : e.kind == .estimate ? .amber : .primary)
           }
-          Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)
-        }
-        .frame(minHeight: 44).contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityHint("Edit entry").help("Edit \(e.name)")
+          hint(details.joined(separator: " · "))
+          if e.currency.uppercased() != "USD" {
+            hint("\(decimalText(e.amount)) \(e.currency.uppercased()) × \(decimalText(e.exchange,4))")
+          }
+        }.multilineTextAlignment(.leading).frame(minHeight: 44).contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityElement(children: .combine)
+        .accessibilityHint("Opens \(e.name)")
+      if own && e.kind == .estimate && e.included && you != nil {
+        Button("Mark paid") { edit = .expense(ExpenseDraft(p, paying: e, in: stored)) }
+          .buttonStyle(.bordered).accessibilityLabel("Mark \(e.name) paid")
+      }
     }
   }
 
-  private func settlementPanel(_ l: Ledger) -> some View {
-    let balances = l.balances
-    let suggestions = l.suggestions
+  // Each pair settles directly, so this list and every person's tab always agree.
+  private func settlementPanel(_ stored: Ledger, _ l: Ledger, _ book: TabBook) -> some View {
+    let you = book.you(in: l)
+    let even = l.balances.values.allSatisfy { $0 == 0 }
+    let suggestions = even ? [] : l.suggestions
+    let yours = suggestions.filter { $0.payer == you || $0.recipient == you }
+    let others = suggestions.filter { $0.payer != you && $0.recipient != you }
     return VStack(alignment: .leading, spacing: 14) {
-      Text("Settle up").font(.editorial(22))
-      ForEach(l.people) { m in
-        let b = balances[m.id, default: 0]
-        HStack {
-          Text(m.name)
-          Spacer()
-          Text(b == 0 ? "Settled" : b > 0 ? "Gets back \(b.usd)" : "Owes \((-b).usd)")
-            .foregroundStyle(b > 0 ? Color.inkAccent : .primary)
-            .fontWeight(.medium).monospacedDigit()
-        }
-      }
-      Divider()
+      Text("Who owes whom").font(.editorial(22)).accessibilityAddTraits(.isHeader)
       if suggestions.isEmpty {
-        Label("All balances settled", systemImage: "checkmark.circle").foregroundStyle(
+        Label("Everyone is even", systemImage: "checkmark.circle").foregroundStyle(
           Color.inkAccent)
-      } else {
-        Text("Suggested repayments").font(.headline)
-        ForEach(suggestions) { t in
-          WealthPair {
-            line("\(l.person(t.payer)) → \(l.person(t.recipient))", t.amount.usd, true)
-            Button("Record repayment") {
-              var payment = t
-              payment.date = p.today
-              edit = .entry(l.id, payment)
-            }
+      }
+      ForEach(yours) { t in
+        let them = t.payer == you ? t.recipient : t.payer
+        WealthPair {
+          Text(
+            t.payer == you
+              ? "You owe \(l.person(them)) \(t.amount.usd)"
+              : "\(l.person(them)) owes you \(t.amount.usd)"
+          ).fontWeight(.semibold).monospacedDigit()
+            .foregroundStyle((t.payer == you ? -1 : 1).tabColor)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          if let person = l.people.first(where: { $0.id == them })
+            .flatMap({ book.person($0.sharingID) })
+          {
+            Button("Settle up") { edit = .settlement(person, .event(stored.id), nil) }
+              .buttonStyle(.primary)
+              .accessibilityLabel("Settle up with \(person.name)")
           }
         }
       }
-    }.folio()
+      if !others.isEmpty {
+        if !yours.isEmpty { Divider() }
+        Text("Between others").font(.headline)
+        ForEach(others) { t in
+          WealthPair {
+            Text("\(l.person(t.payer)) owes \(l.person(t.recipient)) \(t.amount.usd)")
+              .monospacedDigit().frame(maxWidth: .infinity, alignment: .leading)
+            Button("Mark paid") {
+              var payment = t
+              payment.date = p.today
+              payment.name = "Payment"
+              edit = .entry(stored.id, payment)
+            }.buttonStyle(.bordered)
+          }
+        }
+      }
+    }.frame(maxWidth: .infinity, alignment: .leading).folio()
   }
 }

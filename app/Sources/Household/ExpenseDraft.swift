@@ -1,0 +1,445 @@
+// SPDX-License-Identifier: MPL-2.0
+import Foundation
+
+// What "Split an expense" collects before anything is saved. People are identified
+// by who they are, not by number, so an event guest works like anyone else.
+struct ExpenseDraft {
+  enum Mode: String, CaseIterable, Identifiable {
+    case equal = "Equal"
+    case amounts = "Amounts"
+    case percent = "Percent"
+    case shares = "Shares"
+    var id: String { rawValue }
+  }
+
+  var id = UUID()
+  var name = ""
+  var amount = 0
+  var currency = "USD"
+  var rate = 10000
+  var date: Date
+  var due: Date
+  var payer: UUID
+  var card: Card
+  var people: Set<UUID>
+  var mode = Mode.equal
+  // Cents, hundredths of a percent, or whole shares, depending on the mode.
+  var values = [UUID: Int]()
+  var event: UUID?
+  var note = ""
+  // The bank's own copy of a purchase paid from linked checking.
+  var bankEntry: String?
+  // A planned event cost that this expense takes the place of.
+  var planned: UUID?
+  // Names typed into the form. They join your people when the expense is saved.
+  var added = [TabPerson]()
+  private(set) var original: Charge?
+  private(set) var existing = false
+  let you: UUID
+
+  init(_ plan: Plan, with person: UUID? = nil, event: Ledger? = nil) {
+    you = plan.members[0].sharingID
+    payer = you
+    card = plan.usualSource
+    date = plan.today
+    due = Self.usualDue(plan, card: plan.usualSource, date: plan.today)
+    self.event = event?.id
+    let others = plan.members.dropFirst().map(\.sharingID)
+    people = [you]
+    if let event {
+      people = Set(event.people.map(\.sharingID))
+    } else if let person {
+      people.insert(person)
+    } else if others.count == 1 {
+      people.formUnion(others)
+    } else if let last = Self.recentGroup(plan) {
+      people.formUnion(last)
+    } else {
+      people.formUnion(others)
+    }
+  }
+
+  // Start with whoever shared the last bill. A household of four may only split
+  // most things two ways.
+  private static func recentGroup(_ plan: Plan) -> Set<UUID>? {
+    let charge = plan.charges.first { $0.owed != 0 && $0.reversalOf == nil }
+    let bill = plan.expenses.first
+    var ids = Set<Int>()
+    if let bill, bill.date >= charge?.purchaseDate ?? .distantPast {
+      ids = Set(bill.shares.keys).union([bill.payer])
+    } else if let charge {
+      ids = Set(charge.allocations.filter { $0.value != 0 }.keys)
+    }
+    ids.remove(Member.owner)
+    guard !ids.isEmpty else { return nil }
+    return Set(plan.members.filter { ids.contains($0.id) }.map(\.sharingID))
+  }
+
+  static func usualDue(_ plan: Plan, card: Card, date: Date) -> Date {
+    max(date, plan.isDemo ? day(1, 21) : plan.nextPayment(for: card))
+  }
+
+  var foreign: ForeignAmount? {
+    currency.uppercased() == "USD"
+      ? nil : ForeignAmount(currency: currency.uppercased(), amount: amount, rate: rate)
+  }
+  var total: Int { foreign?.usd ?? amount }
+
+  // What's still unassigned, in cents of the bill's currency or hundredths of a percent.
+  var left: Int {
+    let given = people.reduce(0) { $0 + values[$1, default: 0] }
+    switch mode {
+    case .amounts: return amount - given
+    case .percent: return 10_000 - given
+    case .equal, .shares: return 0
+    }
+  }
+
+  func weight(_ person: UUID) -> Int {
+    guard people.contains(person) else { return 0 }
+    return mode == .equal ? 1 : values[person, default: 0]
+  }
+
+  var payerIsYou: Bool { payer == you }
+
+  // Everyone the form can offer, starting with you.
+  func roster(_ plan: Plan, _ ledgers: [Ledger]) -> [TabPerson] {
+    let book = TabBook(plan, ledgers)
+    var result = [TabPerson(id: you, name: "You", member: Member.owner)]
+    func add(_ people: [TabPerson]) {
+      for person in people where !result.contains(where: { $0.id == person.id }) {
+        result.append(person)
+      }
+    }
+    add(book.people)
+    if let ledger = ledgers.first(where: { $0.id == event }) {
+      add(ledger.people.map { TabPerson(id: $0.sharingID, name: $0.name) })
+    }
+    add(added)
+    add(people.union([payer]).compactMap(book.person))
+    return result
+  }
+
+  // One plain sentence about what saving will do.
+  func sentence(_ plan: Plan, _ ledgers: [Ledger]) -> String {
+    let roster = roster(plan, ledgers)
+    func called(_ id: UUID) -> String { roster.first { $0.id == id }?.name ?? "Someone" }
+    switch problem {
+    case .amount: return "Enter the amount."
+    case .currency: return "Enter a three-letter currency code and its value in dollars."
+    case .people: return "Choose who shares this."
+    case .shares: return "Give at least one person a share."
+    case .nobody:
+      return payerIsYou
+        ? "Choose someone to share this with."
+        : "You’re not part of this bill, so nothing changes between you and \(called(payer))."
+    case .left:
+      let size = abs(left)
+      let text =
+        mode == .percent
+        ? String(format: size % 100 == 0 ? "%.0f%%" : "%.2f%%", Double(size) / 100)
+        : foreign.map { "\($0.currency) " + String(format: "%.2f", Double(size) / 100) } ?? size.usd
+      return left > 0 ? "\(text) left to assign" : "\(text) too much assigned"
+    case .name, nil: break
+    }
+    let shares = shares(in: plan, ledgers)
+    if !payerIsYou {
+      let mine = shares[you] ?? 0
+      return mine > 0
+        ? "You owe \(called(payer)) \(mine.usd)."
+        : "The others settle this one. You don’t owe anything."
+    }
+    let owing = roster.filter { $0.id != you && (shares[$0.id] ?? 0) > 0 }
+    guard let first = owing.first else { return "Your own cost. Nobody owes you for it." }
+    let amounts = Set(owing.map { shares[$0.id]! })
+    if owing.count == 1 { return "\(first.name) owes you \(shares[first.id]!.usd)." }
+    if amounts.count == 1 {
+      return "\(owing.map(\.name).formatted(.list(type: .and))) each owe you \(amounts.first!.usd)."
+    }
+    return owing.map { "\($0.name) owes you \(shares[$0.id]!.usd)" }
+      .formatted(.list(type: .and)) + "."
+  }
+
+  // The same bill typed twice is the usual way a tab goes wrong.
+  func duplicate(_ plan: Plan) -> String? {
+    guard !existing, total > 0 else { return nil }
+    let day = cal.startOfDay(for: date)
+    if payerIsYou {
+      return plan.charges.first {
+        $0.amount == total && $0.owed != 0 && cal.startOfDay(for: $0.purchaseDate) == day
+          && !plan.hasRefund($0)
+      }?.name
+    }
+    let member = plan.members.first { $0.sharingID == payer }?.id
+    return plan.expenses.first {
+      $0.amount == total && $0.payer == member && cal.startOfDay(for: $0.date) == day
+    }?.name
+  }
+
+  enum Problem: Equatable { case amount, currency, people, left, shares, name, nobody }
+  var problem: Problem? {
+    if amount <= 0 || amount > 999_999_999 { return .amount }
+    if foreign?.valid == false || total <= 0 { return .currency }
+    if people.isEmpty { return .people }
+    if left != 0 { return .left }
+    if !people.contains(where: { weight($0) > 0 }) { return .shares }
+    let sharing = people.filter { weight($0) > 0 }
+    // Outside an event, a bill has to change something between you and someone else.
+    if event == nil && (payerIsYou ? sharing == [you] : !sharing.contains(you)) { return .nobody }
+    if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .name }
+    return nil
+  }
+
+  // Split the unassigned part between people with nothing yet, or everyone.
+  mutating func assignRest() {
+    guard left != 0 else { return }
+    let blank = people.filter { values[$0, default: 0] == 0 }
+    let targets = (blank.isEmpty ? people : blank).sorted { $0.uuidString < $1.uuidString }
+    let parts = apportion(
+      left, weights: Dictionary(uniqueKeysWithValues: targets.indices.map { ($0, 1) }))
+    for (i, person) in targets.enumerated() {
+      values[person] = max(0, values[person, default: 0] + parts[i, default: 0])
+    }
+  }
+
+  // Keep the same split when switching between ways of typing it.
+  mutating func change(to next: Mode) {
+    guard next != mode else { return }
+    let ids = people.sorted { $0.uuidString < $1.uuidString }
+    let current = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0, weight($1)) })
+    let even = Dictionary(uniqueKeysWithValues: ids.indices.map { ($0, 1) })
+    let weights = left == 0 && current.values.contains { $0 > 0 } ? current : even
+    switch next {
+    case .equal: values = [:]
+    case .shares: values = Dictionary(uniqueKeysWithValues: ids.map { ($0, 1) })
+    case .amounts, .percent:
+      let parts = apportion(next == .amounts ? amount : 10_000, weights: weights)
+      values = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($1, parts[$0] ?? 0) })
+    }
+    mode = next
+  }
+
+  mutating func splitEqually() {
+    people.insert(you)
+    if !payerIsYou { people.insert(payer) }
+    mode = .equal
+    values = [:]
+  }
+  // You paid for them, or they paid for you.
+  mutating func theyOweAll() {
+    payer = you
+    people.remove(you)
+    mode = .equal
+    values = [:]
+  }
+  mutating func youOweAll(_ person: UUID) {
+    if payerIsYou { payer = person }
+    people = [you]
+    mode = .equal
+    values = [:]
+  }
+  enum Quick: Equatable { case equal, they, you, other }
+  var quick: Quick {
+    guard mode == .equal else { return .other }
+    if payerIsYou && !people.isEmpty && !people.contains(you) { return .they }
+    if !payerIsYou && people == [you] { return .you }
+    return people.contains(you) && (payerIsYou || people.contains(payer)) && people.count > 1
+      ? .equal : .other
+  }
+
+  // Save into a copy first and the preview can't disagree with the result.
+  func save(to plan: inout Plan, _ ledgers: inout [Ledger]) {
+    guard problem == nil || problem == .name else { return }
+    let known = TabBook(plan, ledgers)
+    func number(_ person: UUID) -> Int {
+      plan.join(
+        person,
+        name: added.first { $0.id == person }?.name ?? known.person(person)?.name
+          ?? eventName(person, ledgers))
+    }
+    let order = people.sorted { $0.uuidString < $1.uuidString }
+    let weights = Amounts(
+      uniqueKeysWithValues: order.map { (number($0), weight($0)) }.filter { $0.1 > 0 })
+    let from = number(payer)
+    let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    let memo = note.trimmingCharacters(in: .whitespacesAndNewlines)
+    if payerIsYou {
+      var charge = original ?? plan.newCharge(on: card, id: id)
+      charge.name = title
+      charge.amount = total
+      charge.card = card
+      charge.overrideShare = Split(
+        people: Set(weights.keys), custom: mode == .equal ? nil : weights)
+      charge.purchaseDate = date
+      charge.dueDate = max(date, due)
+      charge.event = event
+      charge.note = memo.isEmpty ? nil : memo
+      charge.foreign = foreign
+      charge.bankEntry = bankEntry
+      plan.expenses.removeAll { $0.id == id }
+      plan.record(charge)
+    } else {
+      let bill = SharedExpense(
+        id: id, date: date, name: title, payer: from, amount: total,
+        shares: apportion(total, weights: weights), due: max(date, due), event: event,
+        note: memo.isEmpty ? nil : memo, foreign: foreign)
+      if original != nil { plan.removeActivity(id) }
+      if let i = plan.expenses.firstIndex(where: { $0.id == id }) {
+        plan.expenses[i] = bill
+      } else {
+        plan.expenses.insert(bill, at: 0)
+      }
+    }
+    if let i = ledgers.firstIndex(where: { $0.id == event }) {
+      // Everyone on the bill belongs to the event it's part of.
+      for member in plan.members
+      where (weights[member.id] != nil || member.id == from)
+        && !ledgers[i].people.contains(where: { $0.sharingID == member.sharingID })
+      {
+        ledgers[i].join(member)
+      }
+      if let planned { ledgers[i].entries.removeAll { $0.id == planned } }
+    }
+  }
+
+  private func eventName(_ person: UUID, _ ledgers: [Ledger]) -> String {
+    ledgers.lazy.flatMap(\.people).first { $0.sharingID == person }?.name ?? "Guest"
+  }
+
+  // Enough of the purchase to look for its bank entry before it's saved.
+  var purchase: Charge {
+    var charge =
+      original ?? Charge(name: name, amount: total, card: card)
+    charge.id = id
+    charge.name = name
+    charge.amount = total
+    charge.card = card
+    charge.purchaseDate = date
+    charge.bankEntry = bankEntry
+    return charge
+  }
+
+  // The bill's exact shares once saved, by person.
+  func shares(in plan: Plan, _ ledgers: [Ledger]) -> [UUID: Int] {
+    var plan = plan
+    var ledgers = ledgers
+    save(to: &plan, &ledgers)
+    let amounts =
+      payerIsYou
+      ? plan.charges.first { $0.id == id }?.allocations
+      : plan.expenses.first { $0.id == id }?.shares
+    return Dictionary(
+      uniqueKeysWithValues: plan.members.compactMap { member in
+        amounts?[member.id].map { (member.sharingID, $0) }
+      })
+  }
+
+  // MARK: Editing
+
+  init(_ plan: Plan, editing charge: Charge) {
+    self.init(plan)
+    original = charge
+    existing = true
+    id = charge.id
+    name = charge.name
+    card = charge.card
+    date = charge.purchaseDate
+    due = charge.dueDate
+    event = charge.event
+    note = charge.note ?? ""
+    bankEntry = charge.bankEntry
+    if charge.foreign?.usd == charge.amount { restore(charge.foreign) }
+    if currency == "USD" { amount = charge.amount }
+    if let percents = charge.overrideShare?.percents, charge.amount != 10_000 {
+      load(percents, plan, as: .percent)
+    } else {
+      load(charge.allocations, plan, as: .amounts)
+    }
+  }
+
+  init(_ plan: Plan, editing bill: SharedExpense) {
+    self.init(plan)
+    existing = true
+    id = bill.id
+    name = bill.name
+    payer = plan.members.first { $0.id == bill.payer }?.sharingID ?? you
+    date = bill.date
+    due = bill.due ?? bill.date
+    event = bill.event
+    note = bill.note ?? ""
+    if bill.foreign?.usd == bill.amount { restore(bill.foreign) }
+    if currency == "USD" { amount = bill.amount }
+    load(bill.shares, plan, as: .amounts)
+  }
+
+  // Record a planned event cost now that it has been paid.
+  init(_ plan: Plan, paying entry: Entry, in ledger: Ledger) {
+    self.init(plan, event: ledger)
+    planned = entry.id
+    name = entry.name
+    if entry.currency.uppercased() != "USD" {
+      restore(
+        ForeignAmount(
+          currency: entry.currency.uppercased(), amount: entry.amount, rate: entry.exchange))
+    }
+    amount = entry.amount
+    func identity(_ id: Int) -> UUID? { ledger.people.first { $0.id == id }?.sharingID }
+    payer = identity(entry.payer) ?? you
+    let shares = apportion(amount, weights: entry.allocation)
+    people = Set(shares.keys.compactMap(identity))
+    values = Dictionary(
+      uniqueKeysWithValues: shares.compactMap { id, cents in identity(id).map { ($0, cents) } })
+    mode = .amounts
+    simplify(shares)
+  }
+
+  private mutating func restore(_ foreign: ForeignAmount?) {
+    guard let foreign else { return }
+    currency = foreign.currency
+    rate = foreign.rate
+    amount = foreign.amount
+  }
+
+  private mutating func load(_ shares: Amounts, _ plan: Plan, as kind: Mode) {
+    let parts = kind == .percent ? shares : apportion(amount, weights: shares)
+    let used = parts.filter { $0.value != 0 }
+    let ids = Dictionary(uniqueKeysWithValues: plan.members.map { ($0.id, $0.sharingID) })
+    people = Set(used.keys.compactMap { ids[$0] })
+    values = Dictionary(
+      uniqueKeysWithValues: used.compactMap { id, value in ids[id].map { ($0, value) } })
+    mode = kind
+    if kind == .amounts { simplify(used) }
+  }
+
+  // Show an even split as "Equal" instead of a list of amounts.
+  private mutating func simplify(_ shares: Amounts) {
+    let used = shares.filter { $0.value != 0 }
+    guard used == apportion(amount, weights: used.mapValues { _ in 1 }) else { return }
+    mode = .equal
+    values = [:]
+  }
+}
+
+extension Ledger {
+  // Add someone to an event under their own identity, with a name nobody else has.
+  mutating func join(_ person: Member) {
+    guard !people.contains(where: { $0.sharingID == person.sharingID }) else { return }
+    let taken = Set(people.map { $0.name.lowercased() })
+    let name =
+      ([person.name] + (2...600).map { "\(person.name) \($0)" }).first {
+        !taken.contains($0.lowercased())
+      } ?? person.name
+    people.append(
+      Member(id: (people.map(\.id).max() ?? 0) + 1, name: name, sharingID: person.sharingID))
+  }
+}
+
+extension Plan {
+  // A purchase you typed yourself opens in the same form that made it. Bank entries,
+  // holds, receipts and refunds keep the full purchase editor.
+  func canEditAsSplit(_ charge: Charge) -> Bool {
+    charge.source == nil && charge.items.isEmpty && !charge.pending && charge.amount > 0
+      && charge.reversalOf == nil && !hasRefund(charge) && charge.id != meal
+      && !feed.records.values.contains { $0.chargeID == charge.id }
+  }
+}

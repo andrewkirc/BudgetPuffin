@@ -41,7 +41,10 @@ extension Plan {
     }
     charges.removeAll { $0.id == id }
     // Its bank entry can belong to another purchase, and a removed refund reopens one.
-    if charge.card == .checking { matchCheckingPurchases() }
+    if charge.card == .checking {
+      matchCheckingPurchases()
+      matchSettlements()
+    }
     // The next scripted event settles this hold. Don't re-create a released hold.
     if phase == 1 && id == meal { phase = 2 }
   }

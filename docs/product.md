@@ -8,7 +8,7 @@ BudgetPuffin uses native SwiftUI on iPhone, iPad and macOS. It builds a Mac app 
 SwiftUI, Swift Charts, Foundation and Vision. A local Swift model holds cents, split snapshots, household tabs, cash schedules and long-term scenarios in a device-local encrypted store.
 
 ## Users
-One cardholder manages a spending plan alone, with a partner or in a family. Household display names and permissions are editable. People in a group ledger are independent of household membership.
+One cardholder manages a spending plan alone, with a partner or in a family. Household display names and permissions are editable. Roommates and friends share tabs the same way. A guest in an event can be linked to someone the cardholder already shares a tab with, so each person has one balance.
 
 ## Product Purpose
 Answer two daily questions together. How much can I spend today? Will my checking account cover the bills? Use upcoming checking balances and a user-adjustable cushion to limit daily spending. Let people trace the answer, match actual charges against reserves and model a transfer before taking action.

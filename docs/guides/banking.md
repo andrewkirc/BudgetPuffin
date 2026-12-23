@@ -6,13 +6,15 @@ The personal budget supports read-only SimpleFIN Bridge connections and local Ap
 
 A new manual budget starts with **Card 1**. During first-time bank setup, the first new credit card takes the place of that empty starter card. Open **Activity → Card payments** to rename it or add more cards. Use a distinct nickname for each card. Renaming a card keeps its transactions, payment settings, bank connection and split rules together.
 
-Adding household members leaves purchases personal. To share future purchases, choose a card in **Tabs → Card defaults** before importing. To stop sharing new charges, select the card and choose **Turn off auto-split**.
+Adding household members leaves purchases personal. To share future purchases, choose a card under **Tabs → Set up → Cards you always split** before importing. To stop sharing new charges, open the card there and choose **Stop splitting this card**.
 
 ## Purchases from checking or cash
 
 Choose **Checking** or **Cash** under **Paid with** when a purchase didn’t go on a card. Without a connected bank, a checking purchase lowers your balance on its date. With linked checking, the bank’s balance is used. The purchase shows as **Waiting for bank** for up to five days and is held back from your forecast until the bank reports it.
 
 BudgetPuffin matches the bank’s entry when the amount is the same and the date or name fits. If a tip changed the total or it posted late, open the purchase and choose the entry under **In your bank as**. Both count once.
+
+Payments you record under **Tabs → Settle up** are matched the same way, so paying someone back or being paid back is never counted as spending or income. Money you’re waiting to receive isn’t counted until the bank reports it. Choose **Cash** when the money didn’t go through checking.
 
 ## Connect checking and cards
 
