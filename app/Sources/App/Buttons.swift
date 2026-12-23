@@ -187,9 +187,11 @@ struct NamePicker<Value: Hashable, Choices: View>: View {
       let menu = Menu {
         picker.pickerStyle(.inline).labelsHidden()
       } label: {
-        HStack(spacing: 5) {
-          ShortName(shows)
-          Image(systemName: "chevron.up.chevron.down").font(.footnote)
+        SpareRoom {
+          HStack(spacing: 5) {
+            ShortName(shows)
+            Image(systemName: "chevron.up.chevron.down").font(.footnote)
+          }
         }.frame(minHeight: 34).contentShape(Rectangle().inset(by: -5))
       }
       if labels == .hidden {
@@ -200,6 +202,25 @@ struct NamePicker<Value: Hashable, Choices: View>: View {
     #endif
   }
 }
+
+#if os(iOS)
+  // A menu gives its label a hair less than the width it asked for. A name that fit exactly
+  // would lose a word, so ask for a little more.
+  private struct SpareRoom: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+      let size = subviews[0].sizeThatFits(proposal)
+      return CGSize(width: size.width.rounded(.up) + 1, height: size.height)
+    }
+
+    func placeSubviews(
+      in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) {
+      subviews[0].place(
+        at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing,
+        proposal: ProposedViewSize(bounds.size))
+    }
+  }
+#endif
 
 // MARK: Buttons together
 
