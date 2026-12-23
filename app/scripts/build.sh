@@ -8,7 +8,7 @@ platform=${1:-mac}
 base="${BUDGETPUFFIN_BUILD_DIR:-$REPO_ROOT/.build/budgetpuffin}/$platform"
 set -- "$APP_DIR"/Sources/*/*.swift
 if [ "${REVIEW:-0}" = 1 ]; then
-  set -- "$@" -D BUDGETPUFFIN_REVIEW "$APP_DIR/Tests/Review.swift"
+  set -- "$@" -D BUDGETPUFFIN_REVIEW "$APP_DIR/Tests/Review.swift" "$APP_DIR/Tests/ButtonCheck.swift"
   base="$base-review"
 fi
 if [ "${BUDGETPUFFIN_CLOUD:-0}" = 1 ]; then

@@ -6,7 +6,7 @@ import Foundation
 struct ExpenseDraft {
   enum Mode: String, CaseIterable, Identifiable {
     case equal = "Equal"
-    case amounts = "Amounts"
+    case amounts = "Amount"
     case percent = "Percent"
     case shares = "Shares"
     var id: String { rawValue }

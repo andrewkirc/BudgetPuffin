@@ -47,7 +47,7 @@ extension Workspace {
             .foregroundStyle(balance.tabColor).lineLimit(2).minimumScaleFactor(0.7)
         }
       }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-      FlowLayout(spacing: 10) {
+      ButtonRow {
         if balance != 0 {
           Button("Settle up", systemImage: "checkmark.circle") {
             edit = .settlement(person, nil, nil)
@@ -55,7 +55,7 @@ extension Workspace {
         }
         Button("Add expense", systemImage: "plus") { splitExpense(with: person.id) }
         Button("Send summary", systemImage: "square.and.arrow.up") { edit = .message(person) }
-      }.buttonStyle(.bordered).controlSize(.large)
+      }.buttonStyle(.secondary).controlSize(.large)
       if book.offsets(person) {
         Divider()
         VStack(alignment: .leading, spacing: 8) {
@@ -68,7 +68,7 @@ extension Workspace {
                 Settlement(date: p.today, toChecking: false, member: 0, amount: 0), to: &p)
               finances.reconcile(p.members.map(\.id))
             }
-          }.buttonStyle(.bordered)
+          }.buttonStyle(.secondary)
         }
       }
     }.folio()
@@ -95,16 +95,17 @@ extension Workspace {
         }
         if days.count > 6 { hint("And \(plural(days.count - 6, "later date"))") }
         if late {
-          Button("Move late shares to next month") {
+          Button("Move to next month") {
             change("Late shares moved to next month.") { p.carry(person.member!) }
-          }.buttonStyle(.bordered)
+          }.buttonStyle(.secondary)
+            .accessibilityLabel("Move late shares to next month")
             .help("Moves each late bill, including what other people on it owe you.")
         }
         if !bills.isEmpty {
           Button("See it in your Ledger", systemImage: "chart.xyaxis.line") {
             cashMode = 0
             page = .cash
-          }.buttonStyle(.borderless)
+          }.buttonStyle(.quiet)
         }
         if inEvents != 0 {
           hint(
@@ -196,7 +197,7 @@ struct PersonHistory: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("History").font(.editorial(23)).accessibilityAddTraits(.isHeader)
       if !events.isEmpty {
-        FlowLayout {
+        Wrap {
           Chip(title: "All", selected: filter == nil) { filter = nil }
           Chip(title: "Home", selected: filter == .home) { filter = .home }
           ForEach(events, id: \.id) { event in
@@ -316,9 +317,8 @@ struct MessageForm: View {
       Text(
         "Check the purchase names before you send it. It leaves out your cards, your notes and what anyone else owes."
       ).font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
-      HStack {
+      ButtonRow(.edges) {
         Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
         ShareLink(item: message) { Label("Send", systemImage: "square.and.arrow.up") }
           .buttonStyle(.primary)
           .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
