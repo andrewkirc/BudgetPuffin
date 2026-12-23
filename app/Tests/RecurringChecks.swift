@@ -1628,7 +1628,8 @@ import Foundation
         tx("tgt-buy", account: "chk", date: makeDate(2026, 7, 4), name: "Target", amount: -4_500),
         tx("tgt-ref", account: "chk", date: makeDate(2026, 7, 6), name: "Target", amount: 4_500),
       ])
-    precondition(refundCtrl.automaticBudget!.spending == 60_000)
+    let control = refundCtrl.automaticBudget!
+    precondition(control.transfers == 50_000 && control.spending == 10_000)
 
     // Anti-match controls: 1-char, numeric-only, ref-only, empty, short substring, numbered, transfer.
     var guardCtrl = checkingPlan(
@@ -1652,7 +1653,7 @@ import Foundation
     }
     let guardBudget = guardCtrl.automaticBudget!
     precondition(
-      guardBudget.bills == 50_000 && guardBudget.spending == 62_000
+      guardBudget.bills == 50_000 && guardBudget.spending == 30_000 && guardBudget.transfers == 32_000
         && guardBudget.income == 210_000)
     precondition(guardCtrl.flows.contains { $0.name == "ACME PAYROLL" && $0.date == jul10 })
   }

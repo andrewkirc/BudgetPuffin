@@ -104,6 +104,7 @@ struct Flow: Identifiable {
 // Where a row comes from, so the ledger can explain it and open the right place.
 enum FlowOrigin: Equatable {
   case other, opening, savings, transfer, pending, cards
+  case bank(String)
   // Dates here are the ones on the schedule. A late bill is counted today.
   case schedule(UUID, Date)
   case overdue(UUID, Date)

@@ -103,6 +103,8 @@ enum Editor: Identifiable {
   case occurrence(UUID, Date)
   // A card payment that checking doesn't show yet.
   case paying(UUID)
+  // The entries behind one figure in This period.
+  case period(PeriodItem.Part)
   case receipt(UUID?)
   case account(Account)
   case goal(Account)
@@ -133,6 +135,7 @@ enum Editor: Identifiable {
     case .occurrence: 20
     case .goal: 21
     case .paying: 22
+    case .period: 23
     case .expense: 40
     case .person: 41
     case .message: 42
@@ -635,6 +638,7 @@ struct Workspace: View {
     case .backup: BackupExportView(book: session.book)
     case .cardPayments: CardPaymentsEditor(model: $p)
     case .paying(let id): CardOnItsWay(plan: $p, id: id)
+    case .period(let part): PeriodItems(plan: p, part: part)
     case .household:
       HouseholdEditor(
         model: $p, people: p.members, book: tabBook, opening: p.includeOpening,

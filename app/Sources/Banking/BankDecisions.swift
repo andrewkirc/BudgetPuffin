@@ -118,11 +118,11 @@ extension Plan {
       return Answer(decision: .add, reserve: plan.booking.key)
     }
     // The hold is gone from the bank's list and the same shop posted the same amount.
-    let posted = matches.filter { charge in
-      charge.amount == -row.amount && hold(behind: charge.id, for: row)?.missingSince != nil
+    let same = matches.filter { $0.amount == -row.amount }
+    guard !row.pending, same.count == 1, hold(behind: same[0].id, for: row)?.missingSince != nil else {
+      return nil
     }
-    return posted.count == 1 && !row.pending && matches.count == 1
-      ? Answer(decision: .link(posted[0].id)) : nil
+    return Answer(decision: .link(same[0].id))
   }
 
   private func hold(behind charge: UUID, for row: BankTransaction) -> BankRecord? {

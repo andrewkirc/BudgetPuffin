@@ -18,6 +18,8 @@ import Foundation
     checkForecast()
     checkInstallments()
     try checkChosenPayoff()
+    checkPeriodLines()
+    checkRandomMonths()
     print("Card payments, refunds and automatic decisions passed")
   }
 
@@ -588,5 +590,219 @@ import Foundation
     precondition(estimates(plan).map(\.amount) == [-40_000])
     let copy = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
     precondition(copy == plan)
+  }
+
+  // Each line in This period is the sum of its entries, and the lines add up to what's left.
+  static func checkPeriodLines() {
+    var plan = linked()
+    plan.schedules = [
+      CashSchedule(
+        rule: Rule(
+          name: "Fernway payroll", amount: 300_000, start: day(12, 22), frequency: .monthly,
+          until: plan.limit))
+    ]
+    let nov30 = day(12, 1).plus(-1)
+    refresh(
+      &plan,
+      [
+        // The card had this payment the day before the period began.
+        row("p", "rew", nov30, "Payment Thank You - Web", 30_000),
+        row("c", "chk", day(12, 1), "BIRCH BANK CARD PAYMENT", -30_000),
+        row("b", "rew", nov30, "Harbor Outfitters", -9_000),
+        row("m", "chk", day(12, 3), "HOLLOW HILL MORTGAGE", -120_000),
+        row("s", "chk", day(12, 4), "ONLINE TRANSFER TO SAVINGS", -20_000),
+        row("u", "chk", day(12, 4), "EPAY CREDITCARD 88", -7_000),
+        row("r", "chk", day(12, 4), "Rent transfer", -11_000),
+        row("z", "chk", day(12, 5), "Zelle to Robin", -2_500),
+        row("g", "rew", day(12, 6), "Fern Grocer", -6_000),
+        row("d", "chk", day(12, 7), "Mobile deposit", 15_000),
+        row("t", "chk", day(12, 8), "Transfer from savings", 40_000),
+        row("e", "chk", now, "Mobile deposit", 800, pending: true),
+        row("y", "chk", day(12, 9), "Fernway payroll", 50_000),
+      ], on: now, since: day(12, 1).plus(-60))
+    // What came before the period is only there to match with.
+    precondition(plan.charges.map(\.name) == ["Fern Grocer"] && plan.payments.isEmpty)
+    let budget = plan.automaticBudget!
+    precondition(budget.transfers == 147_000 && budget.spending == 11_000 + 2_500 + 6_000)
+    precondition(budget.income == 300_000 && budget.otherIncome == 15_000)
+    precondition(budget.leftOut == 40_000 + 800 + 50_000)
+    precondition(
+      budget.remaining
+        == budget.income + budget.otherIncome - budget.bills - budget.spending - budget.transfers
+        - budget.planned)
+    for part in budget.parts {
+      let total = AutomaticBudget.items(for: plan, part).reduce(0) { $0 + $1.amount }
+      precondition(abs(total) == budget.amount(part))
+    }
+    precondition(budget.parts == [.income, .otherIncome, .bills, .transfers, .spending, .planned])
+    let left = AutomaticBudget.items(for: plan, .leftOut)
+    precondition(left.allSatisfy { $0.note != nil } && left.count == 3)
+    // A loan payment today isn't part of today's spending. It lowers every day that's left.
+    var today = plan
+    refresh(&today, [row("l", "chk", now, "Hollow Hill auto loan", -30_000)], on: now)
+    precondition(today.automaticBudget!.spentToday == 0 && today.automaticBudget!.transfers == 177_000)
+    // With nothing to show, the extra lines stay away.
+    precondition(linked().automaticBudget!.parts == [.income, .bills, .spending, .planned])
+  }
+
+  // MARK: Random months
+
+  private struct Random: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+      state &+= 0x9E37_79B9_7F4A_7C15
+      var z = state
+      z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+      z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+      return z ^ (z >> 31)
+    }
+  }
+
+  // One entry as the bank tells it: maybe pending first, then posted, maybe under a new id.
+  private struct Entry {
+    let id: String
+    let account: String
+    let name: String
+    let amount: Int
+    let date: Date
+    let shown: Date  // The first day the bank lists it.
+    let posts: Date
+    let newID: Bool
+    func row(on day: Date) -> BankTransaction? {
+      guard shown <= day else { return nil }
+      let pending = posts > day
+      return CardChecks.row(
+        pending || !newID ? id : id + "-final", account, date, name, amount, pending: pending)
+    }
+  }
+
+  // Weeks of made-up banking, one refresh at a time. A payment changes nothing, whichever side
+  // the bank shows first. Everything else changes the total once, by its own amount.
+  static func checkRandomMonths() {
+    for seed in 1...80 {
+      var random = Random(state: UInt64(seed))
+      func roll(_ range: ClosedRange<Int>) -> Int { Int.random(in: range, using: &random) }
+      func chance(_ percent: Int) -> Bool { roll(1...100) <= percent }
+      let first = day(12, 3), last = day(1, 14), end = day(3, 25)
+      let owed = ["rew": roll(300_000...500_000), "trv": roll(300_000...500_000)]
+      let texts = ["rew": "BIRCH BANK CARD PAYMENT", "trv": "CEDAR CARD AUTOPAY"]
+      let opening = roll(100_000...900_000)
+      var entries = [Entry]()
+      var number = 0
+      func add(
+        _ account: String, _ name: String, _ amount: Int, _ date: Date, wait: Int = 0,
+        newID: Bool = false
+      ) {
+        number += 1
+        entries.append(
+          Entry(
+            id: "e\(number)", account: account, name: name, amount: amount, date: date, shown: date,
+            posts: date.plus(wait), newID: newID))
+      }
+      var paid = Set<Int>()
+      var repeats = false
+      for card in ["rew", "trv"] {
+        var own = Set<Int>()
+        // One payment both sides already show, so the app knows where this card is paid from.
+        add(card, "Payment Thank You - Web", 10_000 + number, first)
+        add("chk", texts[card]!, -(10_000 + number - 1), first)
+        for _ in 0..<roll(1...4) {
+          var amount = roll(2_000...40_000)
+          // Now and then both cards get the same amount.
+          if card == "trv", chance(30), let same = paid.sorted().first {
+            amount = same
+          } else {
+            while !paid.insert(amount).inserted { amount += 1 }
+          }
+          if !own.insert(amount).inserted { repeats = true }
+          let date = first.plus(roll(1...32))
+          let gap = roll(-4...5)
+          add(card, chance(80) ? "Payment Thank You - Web" : "AUTOPAY PAYMENT RECEIVED", amount,
+            date.plus(max(0, -gap)), wait: roll(0...1))
+          add("chk", texts[card]!, -amount, date.plus(max(0, gap)), wait: roll(0...1))
+        }
+        for i in 0..<roll(3...12) {
+          let amount = roll(300...20_000), date = first.plus(roll(1...40))
+          let shop = ["Fern Grocer", "Juniper Cafe", "Harbor Outfitters", "Tidewater Books"][roll(0...3)]
+          add(card, shop, -amount, date, wait: roll(0...3), newID: i % 3 == 0)
+          if chance(25) { add(card, shop, chance(50) ? amount : amount / 2, date.plus(roll(4...9))) }
+        }
+      }
+      for _ in 0..<roll(0...5) {
+        // Sometimes a purchase from checking costs the same as a card payment.
+        let amount = chance(30) ? paid.sorted()[0] : roll(500...9_000)
+        add("chk", "Quarry Hardware", -amount, first.plus(roll(1...40)), wait: roll(0...2))
+      }
+
+      var plan = linked(on: first, checking: opening, owed: owed["rew"]!)
+      plan.paymentDay = [rewards: roll(1...31), travel: roll(1...31)]
+      // Equal payments can be an installment, which plans for less than what's owed.
+      if chance(25) || repeats { plan.cardPayoffs = [travel: .full] }
+      let bill = CashSchedule(
+        rule: Rule(
+          name: "Orchard Electric", amount: -roll(5_000...20_000), start: day(12, roll(8...20)),
+          frequency: .monthly, until: plan.limit))
+      let pay = CashSchedule(
+        rule: Rule(
+          name: "Fernway payroll", amount: roll(100_000...300_000), start: day(12, roll(5...9)),
+          frequency: .biweekly, until: plan.limit))
+      plan.schedules = [bill, pay]
+      var scheduled = 0
+      for item in bill.occurrences(through: end) + pay.occurrences(through: end) where item.date <= end {
+        scheduled += item.amount
+        if item.date <= last {
+          add("chk", item.name, item.amount, item.date, wait: 0)
+        }
+      }
+
+      var today = first
+      while today <= last {
+        let rows = entries.compactMap { $0.row(on: today) }
+        func balance(_ account: String, _ start: Int) -> Int {
+          start + rows.filter { $0.account == account && !$0.pending }.reduce(0) { $0 + $1.amount }
+        }
+        let recent = today.plus(-12)
+        refresh(
+          &plan, rows.filter { $0.date >= recent }, on: today,
+          balances: [
+            "chk": balance("chk", opening), "rew": balance("rew", -owed["rew"]!),
+            "trv": balance("trv", -owed["trv"]!),
+          ], since: today == first ? day(12, 1).plus(-60) : recent)
+        plan.acceptSafeReviews()
+        if chance(10) {
+          plan = try! JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(plan))
+        }
+
+        // By hand: what you had, less what you owed, the schedule, and every purchase and refund.
+        let changes = rows.filter { row in
+          !texts.values.contains(row.name) && row.cardCredit() != .payment
+            && ![bill.rule.name, pay.rule.name].contains(row.name)
+            && !(row.amount > 0 && row.pending)
+        }
+        let expected =
+          opening - owed["rew"]! - owed["trv"]! + scheduled + changes.reduce(0) { $0 + $1.amount }
+        let flows = AutomaticBudget.lookAhead(for: plan, through: end).flows
+        let known = flows.filter { $0.origin != .allowance && $0.origin != .later }
+          .reduce(0) { $0 + $1.amount }
+        precondition(known == expected, "Seed \(seed), \(today.brief): \(known) isn’t \(expected)")
+
+        // Spending is every purchase in this period, less refunds, and never a payment.
+        let budget = plan.automaticBudget!
+        let spent = changes.filter { $0.date >= plan.periodStart && $0.date <= plan.end }
+          .reduce(0) { $0 - $1.amount }
+        if plan.feed.reviewCount == 0 {
+          precondition(budget.spending == spent, "Seed \(seed), \(today.brief): \(budget.spending) spent, not \(spent)")
+        }
+        for part in budget.parts {
+          let total = AutomaticBudget.items(for: plan, part).reduce(0) { $0 + $1.amount }
+          precondition(abs(total) == abs(budget.amount(part)))
+        }
+        precondition(
+          budget.remaining
+            == budget.income + budget.otherIncome - budget.bills - budget.spending
+            - budget.transfers - budget.planned)
+        today = today.plus(roll(1...3))
+      }
+    }
   }
 }

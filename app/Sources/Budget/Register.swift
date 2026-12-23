@@ -279,7 +279,7 @@ extension Register {
           as: "Everyday spending")
       case .later:
         add("day-\(Int(flow.date.timeIntervalSince1970))", .estimated, .spending, .rate)
-      case .other:
+      case .other, .bank:
         add(
           index, flow.cleared ? .cleared : .expected, flow.amount > 0 ? .income : .spending, .none)
       }

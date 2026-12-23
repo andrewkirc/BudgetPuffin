@@ -68,20 +68,18 @@ struct CardCash {
       default: return fit > 2 && (payment.elsewhere || payment.past) ? nil : fit
       }
     }
-    var pairs = [(payment: Int, debit: Int, rank: Int, gap: Int)]()
+    var pairs = [(payment: Int, debit: Int, rank: Int)]()
     let amounts = Dictionary(grouping: debits.indices) { debits[$0].amount }
     for (i, payment) in payments.enumerated() {
-      for j in amounts[payment.amount] ?? [] {
-        let gap = abs(Self.days(payment.day, debits[j].day))
-        guard gap <= (payment.id == nil && !payment.past ? 5 : 7),
-          let rank = rank(debits[j], payment)
-        else { continue }
-        pairs.append((i, j, rank, gap))
+      let reach = payment.id == nil && !payment.past ? 5 : 7
+      for j in amounts[payment.amount] ?? [] where abs(Self.days(payment.day, debits[j].day)) <= reach {
+        if let rank = rank(debits[j], payment) { pairs.append((i, j, rank)) }
       }
     }
+    // Best text first. Of equal payments the older one arrives first, so a newer one still waits.
     pairs.sort {
-      ($0.rank, $0.gap, payments[$0.payment].day, debits[$0.debit].id, $0.payment)
-        < ($1.rank, $1.gap, payments[$1.payment].day, debits[$1.debit].id, $1.payment)
+      ($0.rank, payments[$0.payment].day, debits[$0.debit].day, debits[$0.debit].id, $0.payment)
+        < ($1.rank, payments[$1.payment].day, debits[$1.debit].day, debits[$1.debit].id, $1.payment)
     }
     var partner = [Int: Int]()
     var taken = Set<Int>()
@@ -95,10 +93,10 @@ struct CardCash {
       }
       partner[pair.payment] = pair.debit
       taken.insert(pair.debit)
-      let debit = debits[pair.debit]
-      guard debit.row != nil else { continue }
-      if let id = payments[pair.payment].id { paid[id] = debit.id }
-      if debit.use == .open { moved.insert(debit.id) }
+    }
+    for (i, j) in partner where debits[j].row != nil {
+      if let id = payments[i].id { paid[id] = debits[j].id }
+      if debits[j].use == .open { moved.insert(debits[j].id) }
     }
 
     func updated(_ card: Card) -> Date {

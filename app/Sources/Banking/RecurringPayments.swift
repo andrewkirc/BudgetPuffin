@@ -2459,7 +2459,7 @@ private func isCheckingCardPayment(_ tx: BankTransaction) -> Bool {
   return phrases.contains { containsPhrase(text, $0) }
 }
 
-private func isSavingsDescription(_ name: String) -> Bool {
+func isSavingsDescription(_ name: String) -> Bool {
   let (text, tokens) = normalizedWords(name)
   let exactTokens: Set<String> = [
     "savings", "saving", "hysa", "ira", "roth",
