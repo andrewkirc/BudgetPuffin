@@ -120,17 +120,30 @@ struct PersonBadge: View {
 // A one-tap choice. The check mark, not only the color, shows which is picked.
 struct Chip: View {
   let title: String
+  var person: TabPerson?
   var selected = false
   let action: () -> Void
   var body: some View {
     Button(action: action) {
-      HStack(spacing: 5) {
+      HStack(spacing: 7) {
+        if let person {
+          PersonBadge(name: person.name, id: person.tint, size: 24)
+        }
+        Text(title).font(.callout.weight(selected ? .semibold : .regular)).lineLimit(2)
         if selected { Image(systemName: "checkmark").font(.caption.bold()) }
-        Text(title).lineLimit(1)
-      }.padding(.horizontal, 14).frame(minHeight: 44)
-        .foregroundStyle(selected ? Color.paper : Color.primary)
-        .background(selected ? Color.inkAccent : Color.rail, in: Capsule())
-        .contentShape(Capsule())
+      }
+      .padding(.leading, person == nil ? 14 : 8).padding(.trailing, 14)
+      #if os(iOS)
+        .frame(minHeight: 44)
+      #else
+        .frame(minHeight: 34)
+      #endif
+      .foregroundStyle(selected ? Color.deep : Color.primary)
+      .background(selected ? Color.tide : Color.panel, in: Capsule(style: .circular))
+      .overlay(
+        Capsule(style: .circular).strokeBorder(
+          selected ? Color.inkAccent : .primary.opacity(0.18), lineWidth: selected ? 1.5 : 1))
+      .contentShape(Capsule(style: .circular))
     }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
   }
 }

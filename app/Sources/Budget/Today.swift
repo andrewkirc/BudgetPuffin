@@ -263,11 +263,15 @@ extension Workspace {
   var sharedPreview: some View {
     VStack(alignment: .leading, spacing: 12) {
       jump("Tabs", .shared)
-      line(p.tab < 0 ? "You owe" : "Owed to you", abs(p.tab).usd, true)
+      let totals = tabBook.totals
+      line("You’re owed", totals.owed.usd, true)
+      line("You owe", totals.owing.usd, true)
       if let due = p.receivables.first {
-        line("Next due \(due.date.brief)", due.amount.usd)
+        line("\(due.date.brief) · \(due.name)", due.amount.signedUSD)
       }
-      Button("Manage sharing") { edit = .household }
+      Button(p.isSolo ? "Add someone" : "Split an expense") {
+        if p.isSolo { edit = .person } else { splitExpense() }
+      }
     }.folio()
   }
 
@@ -276,7 +280,7 @@ extension Workspace {
       jump("Activity", .bank)
       if let c = p.charges.first {
         Button {
-          edit = .charge(c)
+          openCharge(c.id)
         } label: {
           VStack(alignment: .leading, spacing: 6) {
             line(c.name, c.amount.usd, true)
@@ -341,7 +345,7 @@ extension Workspace {
     VStack(alignment: .leading, spacing: 20) {
       Text("Try a scenario").font(.editorial(30))
       Text(
-        "Start fresh with your current household and card rules. This resets spending and checking. Planning and group ledgers stay as they are."
+        "Start fresh with your current household and card rules. This resets spending and checking. Planning and events stay as they are."
       ).foregroundStyle(Color.subtle)
       ForEach(0..<3, id: \.self) { i in
         Button {

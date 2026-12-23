@@ -5,8 +5,12 @@ enum EventKind: String, CaseIterable, Codable {
   case travel = "Travel"
   case wedding = "Wedding"
   case family = "Family"
+  case home = "Home"
+  case other = "Other"
   var icon: String {
     switch self {
+    case .home: "house"
+    case .other: "square.grid.2x2"
     case .travel: "airplane"
     case .wedding: "heart"
     case .family: "person.3"
@@ -32,16 +36,27 @@ struct Entry: Identifiable, Codable {
   var treat = 0
   var weights: Amounts = [:]  // hundredths of a share
   var included = true
+  // Exact cents by person, for an item shown here but stored in the plan. A receipt
+  // can leave one person with a credit, which share weights can't express.
+  var exact: Amounts?
   func usd(_ value: Int) -> Int {
     Int((Double(value) * Double(exchange) / 10000).rounded())
   }
   var total: Int { usd(amount) * (kind == .refund ? -1 : 1) }
   var allocation: Amounts {
     if kind == .transfer { return [recipient: total] }
+    if let exact { return exact }
     let gift = kind == .refund ? 0 : usd(treat)
     var split = apportion(total - gift, weights: weights)
     split[payer, default: 0] += gift
     return split
+  }
+  // How this entry changes what `other` owes `person`. Someone else's payment is
+  // between them and whoever they covered.
+  func effect(on other: Int, with person: Int) -> Int {
+    guard included, kind != .estimate, person != other else { return 0 }
+    if payer == person { return allocation[other] ?? 0 }
+    return payer == other ? -(allocation[person] ?? 0) : 0
   }
   func valid(_ ids: Set<Int>) -> Bool {
     guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -50,6 +65,7 @@ struct Entry: Identifiable, Codable {
       currency.uppercased() != "USD" || exchange == 10000
     else { return false }
     if kind == .transfer { return payer != recipient && ids.contains(recipient) }
+    if let exact { return ids.isSuperset(of: exact.keys) && exact.values.reduce(0, +) == total }
     return (kind == .refund || (0...amount).contains(treat))
       && weights.keys.allSatisfy(ids.contains) && weights.values.contains(where: { $0 > 0 })
   }
@@ -91,17 +107,23 @@ struct Ledger: Identifiable, Codable {
     }
     return result
   }
+  // What `other` owes `person` directly. Costs and repayments between other
+  // people don't change what stands between these two.
+  func owed(to person: Int, by other: Int) -> Int {
+    entries.reduce(0) { $0 + $1.effect(on: other, with: person) }
+  }
+  // One payment per pair, so an event always agrees with each person's balance.
   var suggestions: [Entry] {
-    var b = balances
+    let ids = people.map(\.id)
     var transfers: [Entry] = []
-    for from in people.map(\.id) where b[from, default: 0] < 0 {
-      for to in people.map(\.id) where b[to, default: 0] > 0 {
-        let value = min(-b[from, default: 0], b[to, default: 0])
-        if value <= 0 { break }
+    for (i, a) in ids.enumerated() {
+      for b in ids[(i + 1)...] {
+        let value = owed(to: a, by: b)
+        guard value != 0 else { continue }
         transfers.append(
-          Entry(name: "Settlement", kind: .transfer, payer: from, recipient: to, amount: value))
-        b[from, default: 0] += value
-        b[to, default: 0] -= value
+          Entry(
+            name: "Settlement", kind: .transfer, payer: value > 0 ? b : a,
+            recipient: value > 0 ? a : b, amount: abs(value)))
       }
     }
     return transfers

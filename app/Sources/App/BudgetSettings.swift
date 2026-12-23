@@ -58,7 +58,7 @@ struct BudgetSettings: View {
         Group {
           Section(plan.isDemo ? "Sample household" : "My budget") {
             action("Edit budget", "slider.horizontal.3", .budget)
-            action("Manage household", "person.2", .household)
+            action("People you share with", "person.2", .household)
             if !plan.isDemo {
               action("Card payments", "creditcard", .cardPayments)
               action(
@@ -152,7 +152,7 @@ struct EraseBudget: View {
       VStack(alignment: .leading, spacing: 16) {
         Text("Erase this budget?").font(.editorial(28)).accessibilityAddTraits(.isHeader)
         Text(
-          "This permanently deletes your budget, transactions, household, ledgers and recovery copies from this device. It also removes bank credentials, stops automatic sharing and restores default settings."
+          "This permanently deletes your budget, transactions, tabs, events and recovery copies from this device. It also removes bank credentials, stops automatic sharing and restores default settings."
         )
         Text(
           "You’ll return to the welcome screen. Exported backups, statements shared in iCloud and access granted in SimpleFIN Bridge stay in place."

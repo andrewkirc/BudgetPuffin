@@ -5,7 +5,8 @@ extension Workspace {
   var ledger: some View {
     LedgerPage(
       register: Register(p), plan: $p, mode: $cashMode, showLow: $focusLow, page: $page,
-      edit: $edit, animation: animation, gutter: gutter, phone: phone, change: change
+      edit: $edit, animation: animation, gutter: gutter, phone: phone, change: change,
+      openCharge: openCharge, openPayment: openPayment, openPerson: openPerson
     ) {
       topBar(.cash)
     } schedules: {
@@ -33,6 +34,9 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   let gutter: CGFloat
   let phone: Bool
   let change: (String, () -> Void) -> Void
+  let openCharge: (UUID) -> Void
+  let openPayment: (UUID) -> Void
+  let openPerson: (Int) -> Void
   @ViewBuilder let bar: () -> Bar
   @ViewBuilder let schedules: () -> Schedules
 
@@ -426,14 +430,14 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       if let payment = CashSchedule.payment(for: key) {
         openScheduled(payment.schedule, on: payment.original)
       }
-    case .charge(let id):
-      if let charge = plan.charges.first(where: { $0.id == id }) { edit = .charge(charge) }
+    case .charge(let id): openCharge(id)
     case .planned(let id, _):
       if let rule = plan.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
     case .cards: edit = plan.isDemo ? .budget : .cardPayments
     case .rate: sheet = .spending
     case .allowance: edit = .budget
-    case .tabs: page = .shared
+    case .person(let member): openPerson(member)
+    case .payback(let id): openPayment(id)
     case .bank: page = .bank
     case .transfer: sheet = .whatIf
     case .none: break

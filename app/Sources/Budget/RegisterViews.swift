@@ -146,6 +146,8 @@ struct RegisterRow: View {
     switch entry.source {
     case .planned: "Edit planned purchase"
     case .transfer: "Change what-if"
+    case .person: "Open tab"
+    case .payback: "Edit payment"
     default: entry.amount > 0 ? "Edit income" : "Edit bill"
     }
   }

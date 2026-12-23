@@ -9,11 +9,13 @@ struct LedgerEntry: Identifiable, Equatable {
   }
   enum Kind: Equatable { case income, bill, spending, transfer }
   enum Source: Equatable {
-    case none, cards, tabs, transfer
+    case none, cards, transfer
     // The day the budget sets, and the monthly estimate that follows it.
     case allowance, rate
     case bank(String)
     case charge(UUID)
+    case person(Int)
+    case payback(UUID)
     case schedule(UUID, Date)
     case cleared(String)
     case planned(UUID, String)
@@ -237,11 +239,18 @@ extension Register {
       case .cards:
         add(index, .estimated, .bill, .cards, note: "Estimate")
       case .share(let member):
-        let person = plan.members.first { $0.id == member }?.name ?? "Member"
-        let name = flow.name.replacingOccurrences(of: "Share · ", with: "")
+        let person = plan.memberName(member)
         add(
-          index, flow.cleared ? .cleared : .expected, direction, .tabs, as: name,
+          index, flow.cleared ? .cleared : .expected, direction, .person(member),
           note: flow.cleared ? nil : flow.amount > 0 ? "\(person) owes you" : "You owe \(person)")
+      case .payback(let id):
+        add(
+          "settled-" + id.uuidString, flow.cleared ? .cleared : .expected, direction, .payback(id),
+          as: flow.name.hasPrefix("Pending · ")
+            ? after("Pending · ") : after("Waiting for bank · "),
+          note: flow.cleared
+            ? nil
+            : flow.name.hasPrefix("Pending · ") ? "Pending at your bank" : "Waiting for your bank")
       case .allowance:
         add(
           "day-\(Int(flow.date.timeIntervalSince1970))", .estimated, .spending, .allowance,
@@ -381,14 +390,14 @@ private struct CheckingHistory {
           guard !used.contains(i) else { return false }
           switch entry.source {
           case .cleared: return Self.same(earlier[i].entry, entry)
-          case .charge: return earlier[i].entry.source == entry.source
+          case .charge, .payback: return earlier[i].entry.source == entry.source
           default: return false
           }
         })
       else { return false }
       used.insert(twin)
       balance += entry.amount
-      if case .charge = entry.source { earlier[twin].entry.amount = entry.amount }
+      if entry.source == earlier[twin].entry.source { earlier[twin].entry.amount = entry.amount }
       return true
     }
     let accounts = Dictionary(grouping: earlier, by: \.account)
@@ -421,21 +430,28 @@ private struct CheckingHistory {
     for charge in plan.charges where charge.amount > 0 {
       if let row = plan.bankEntry(for: charge) { purchases[row.id] = charge }
     }
+    // So are a payment between you and someone else, and the bank's entry for it.
+    var paybacks = [String: Settlement]()
+    for payment in plan.settlements {
+      if let row = plan.bankEntry(for: payment) { paybacks[row.id] = payment }
+    }
     return records.filter { !$0.pending && !moved.contains($0.id) }.map { row in
       let match = plan.feed.checkingMatches[row.id].flatMap {
         known.contains($0.scheduleID) ? $0 : nil
       }
       let purchase = purchases[row.id]
+      let payback = paybacks[row.id]
       let bill =
         purchase == nil
-        && (match != nil || row.payment || bills.contains(normalizedRecurringName(row.name)))
+        && (payback != nil || match != nil || row.payment || bills.contains(normalizedRecurringName(row.name)))
       return (
         row.account,
         LedgerEntry(
           id: "bank-" + row.id, date: min(today, cal.startOfDay(for: row.date)),
-          name: purchase?.name ?? row.name, amount: row.amount, state: .posted,
+          name: purchase?.name ?? payback.map { plan.memberName($0.member) } ?? row.name,
+          amount: row.amount, state: .posted,
           kind: row.amount > 0 ? .income : bill ? .bill : .spending,
-          source: purchase.map { .charge($0.id) }
+          source: purchase.map { .charge($0.id) } ?? payback.map { .payback($0.id) }
             ?? match.map { .schedule($0.scheduleID, $0.date) } ?? .bank(row.id))
       )
     }
@@ -466,10 +482,10 @@ private struct CheckingHistory {
         -payment.amount, .bill, .cards, "Card payment")
     }
     for settlement in plan.settlements where settlement.toChecking {
-      let person = plan.members.first { $0.id == settlement.member }?.name ?? "Member"
+      let person = plan.memberName(settlement.member)
       add(
-        "settled-" + settlement.id.uuidString, settlement.date, person, settlement.amount,
-        settlement.amount > 0 ? .income : .bill, .tabs,
+        "settled-" + settlement.id.uuidString, settlement.leaves, person, settlement.amount,
+        settlement.amount > 0 ? .income : .bill, .payback(settlement.id),
         settlement.amount > 0 ? "\(person) paid you" : "You paid \(person)")
     }
     for entry in plan.cashHistory {
@@ -486,8 +502,8 @@ private struct CheckingHistory {
     return rows
   }
 
-  // Cleared by hand on a linked account. The bank decides when it counts, so keep
-  // the row in view until its entry arrives.
+  // Cleared by hand on a linked account, or money someone sent you. The bank decides
+  // when it counts, so keep the row in view until its entry arrives.
   private static func waiting(_ plan: Plan, posted: [LedgerEntry], today: Date) -> [LedgerEntry] {
     var used = Set<String>()
     return plan.cashHistory.compactMap { item in
@@ -501,6 +517,16 @@ private struct CheckingHistory {
       }
       return entry.date >= today.plus(-14) ? entry : nil
     }
+      + plan.settlements.filter {
+        $0.amount > 0 && $0.method == .checking && $0.toChecking && plan.bankEntry(for: $0) == nil
+          && $0.date >= today.plus(-14) && $0.date < today.plus(1)
+      }.map {
+        let person = plan.memberName($0.member)
+        return LedgerEntry(
+          id: "settled-" + $0.id.uuidString, date: min(today, cal.startOfDay(for: $0.date)),
+          name: person, amount: $0.amount, state: .cleared, kind: .income, source: .payback($0.id),
+          note: "\(person) paid you. Waiting for your bank.", counts: false)
+      }
   }
 }
 

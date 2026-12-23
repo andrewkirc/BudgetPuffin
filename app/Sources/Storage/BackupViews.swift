@@ -38,7 +38,7 @@ struct BackupExportView: View {
           Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         }
         Text(
-          "This copy includes balances, transactions, receipt items, household names and group ledgers. Bank access and sharing stay on this device."
+          "This copy includes balances, transactions, receipt items, people’s names, tabs and events. Bank access and sharing stay on this device."
         )
         if let backup {
           Divider()
@@ -141,7 +141,7 @@ private struct BackupImportView: View {
           LabeledContent("Cardholder", value: preview.plan.members.first?.name ?? "")
           LabeledContent("Minimum checking", value: preview.plan.minimumChecking.usd)
           LabeledContent("Purchases", value: String(preview.plan.charges.count))
-          LabeledContent("Group ledgers", value: String(preview.ledgers.count))
+          LabeledContent("Events", value: String(preview.ledgers.count))
           Button("Import this budget") {
             if session.pendingSetup.exists { confirmDiscard = true } else { install(preview) }
           }.buttonStyle(.borderedProminent).disabled(busy)

@@ -745,7 +745,7 @@ import Foundation
       })
     precondition(
       p.flows.contains {
-        $0.name == "Share · Dinner" && $0.amount == 4_000 && $0.date == date(2026, 6, 21)
+        $0.name == "Alex · Dinner" && $0.amount == 4_000 && $0.date == date(2026, 6, 21)
       })
     assertFlowInvariants(p, label: "split-charge")
 

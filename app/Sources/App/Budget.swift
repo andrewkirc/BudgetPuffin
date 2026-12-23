@@ -73,6 +73,8 @@ enum Page: String, CaseIterable, Identifiable {
   case debt = "Debt payoff"
   case mortgage = "Mortgage"
   case retire = "Retirement"
+  // Group ledgers live in Tabs. Anything that still points here opens Tabs.
+  static let destinations = allCases.filter { $0 != .groups }
   var everyday: Bool { [.today, .bank, .plan, .shared, .cash].contains(self) }
   var id: String { rawValue }
   var icon: String {
@@ -97,7 +99,9 @@ enum Editor: Identifiable {
   case split(Card)
   case rule(Rule)
   case budget, reset, household, examples, cardPayments, backup, bridge, bankSetup, erase
-  case settlement(Member)
+  case settlement(TabPerson, TabScope?, Settlement?)
+  case expense(ExpenseDraft)
+  case person, message(TabPerson), statements
   case schedule(CashSchedule, income: Bool = false)
   // One payment, by its schedule and original date.
   case occurrence(UUID, Date)
@@ -130,13 +134,19 @@ enum Editor: Identifiable {
     case .erase: 19
     case .occurrence: 20
     case .goal: 21
+    case .expense: 40
+    case .person: 41
+    case .message: 42
+    case .statements: 43
     }
   }
   // Bank access, backups and erasing have their own confirmations.
   var canUndo: Bool {
     switch self {
     // Renaming or removing someone also pauses sharing, which Undo can't restart.
-    case .bridge, .bankSetup, .backup, .erase, .reset, .examples, .household: false
+    case .bridge, .bankSetup, .backup, .erase, .reset, .examples, .household, .statements,
+      .message:
+      false
     default: true
     }
   }
@@ -150,7 +160,7 @@ struct Workspace: View {
   @ObservedObject var session: BudgetSession
   @Environment(\.scenePhase) var scenePhase
   @ObservedObject var connection: BankConnection
-  @State var eventID: UUID?
+  @State var tabFocus: TabFocus?
   @State var page: Page? = .today
   @Binding var edit: Editor?
   @State private var showSettings = false
@@ -170,7 +180,7 @@ struct Workspace: View {
   let rail: CGFloat
   let gutter: CGFloat
   let width: CGFloat
-  var current: Page { page ?? .today }
+  var current: Page { page == .groups ? .shared : page ?? .today }
   var phone: Bool { rail == 0 }
   let tabs: [Page] = [.today, .cash, .shared, .worth]
   var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
@@ -218,10 +228,15 @@ struct Workspace: View {
       }
     }
     .onChange(of: p.members.map(\.id)) { _, ids in
-      finances.reconcile(ids)
+      // Leave the book alone when nothing changes, or Undo would think it's stale.
+      if Set(finances.profiles.keys) != Set(ids) { finances.reconcile(ids) }
       if let owner, !ids.contains(owner) { self.owner = nil }
     }
-    .onChange(of: page) { _, _ in showMore = false }
+    .onChange(of: page) { _, new in
+      showMore = false
+      // Leaving Tabs closes the person or event that was open there.
+      if new != .shared { tabFocus = nil }
+    }
     .onChange(of: edit?.id) { _, id in
       if id != nil {
         if beforeEdit == nil, edit?.canUndo == true {
@@ -331,7 +346,7 @@ struct Workspace: View {
       }.padding(.horizontal, 6).padding(.top, 22).padding(.bottom, 26)
       ScrollView {
         VStack(alignment: .leading, spacing: 4) {
-          ForEach(Page.allCases) { item in
+          ForEach(Page.destinations) { item in
             if item == .worth || item == .shared {
               if full {
                 Text(item == .worth ? "Planning" : "Together")
@@ -367,8 +382,8 @@ struct Workspace: View {
             }.buttonStyle(.plain).help(item.rawValue).accessibilityLabel(item.rawValue)
               .accessibilityAddTraits(current == item ? .isSelected : [])
               .keyboardShortcut(
-                KeyEquivalent(Character(String((Page.allCases.firstIndex(of: item)! + 1) % 10))),
-                modifiers: item == .mortgage || item == .retire ? [.shift, .command] : .command)
+                KeyEquivalent(Character(String((Page.destinations.firstIndex(of: item)! + 1) % 10))),
+                modifiers: item == .retire ? [.shift, .command] : .command)
           }
         }
       }.scrollIndicators(.hidden)
@@ -435,7 +450,7 @@ struct Workspace: View {
         Spacer()
         settingsButton.frame(minHeight: 44)
       }
-      ForEach(Page.allCases.filter { !tabs.contains($0) }) { item in
+      ForEach(Page.destinations.filter { !tabs.contains($0) }) { item in
         Button {
           page = item
           showMore = false
@@ -472,7 +487,7 @@ struct Workspace: View {
         switch item {
         case .today: today
         case .plan: plans
-        case .shared: shared
+        case .shared, .groups: tabsPage
         case .bank: activity
         case .cash: EmptyView()
         case .worth: worthPage
@@ -481,7 +496,6 @@ struct Workspace: View {
         case .reserves: reservePage
         case .mortgage: mortgagePage
         case .retire: retirementPage
-        case .groups: groupsPage
         }
       }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -495,7 +509,9 @@ struct Workspace: View {
             .background(Color.paper.opacity(0.97).ignoresSafeArea(edges: .top))
         }
       }
-      .background(Color.paper.ignoresSafeArea()).id(item)
+      // Open a person or an event at the top, not where the last page was scrolled.
+      .background(Color.paper.ignoresSafeArea())
+      .id(item == .shared ? "\(item.id)\(tabFocus.map { "\($0)" } ?? "")" : item.id)
   }
 
   func topBar(_ item: Page) -> some View {
@@ -552,6 +568,7 @@ struct Workspace: View {
 
   @ViewBuilder var addActions: some View {
     Button("Purchase", systemImage: "cart") { newPurchase() }
+    Button("Split an expense", systemImage: "person.2") { splitExpense() }
     Button("Bill or income", systemImage: "banknote") { newSchedule() }
     Button("Plan a purchase", systemImage: "calendar.badge.plus") { newRule() }
   }
@@ -570,10 +587,10 @@ struct Workspace: View {
     case .account(let a): AccountEditor(f: $finances, plan: p, a: a)
     case .goal(let a): GoalEditor(f: $finances, plan: p, a: a)
     case .loan(let d): DebtEditor(f: $finances, people: p.members, d: d)
-    case .ledger(let l): LedgerEditor(events: $ledgers, selected: $eventID, l: l)
+    case .ledger(let l): LedgerEditor(plan: $p, events: $ledgers, focus: $tabFocus, l: l)
     case .entry(let id, let e):
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
-        EntryEditor(l: $ledgers[index], e: e)
+        EntryEditor(l: $ledgers[index], names: tabBook.view(ledgers[index]), e: e)
       }
     case .bankSetup:
       BudgetSetup(plan: p, path: .banks, updating: true, pending: session.pendingSetup) { feed in
@@ -609,7 +626,18 @@ struct Workspace: View {
       SplitForm(model: $p, card: card, split: p.cardSplits[card] ?? p.everyone)
     case .rule(let r): RuleForm(model: $p, rule: r, notice: $note)
     case .budget: BudgetForm(model: $p)
-    case .settlement(let member): SettleForm(p: $p, member: member)
+    case .settlement(let person, let scope, let payment):
+      SettleForm(
+        plan: $p, notice: $note, ledgers: ledgers, person: person, scope: scope, existing: payment)
+    case .expense(let draft):
+      ExpenseForm(plan: $p, ledgers: $ledgers, notice: $note, draft: draft)
+    case .person:
+      AddPersonForm(plan: $p) { member in
+        note = "\(member.name) added."
+        tabFocus = .person(member.sharingID)
+      }
+    case .message(let person): MessageForm(person: person, message: tabBook.summary(person))
+    case .statements: StatementCenter(plan: p, ledgers: ledgers)
     case .schedule(let s, let income):
       ScheduleEditor(model: $p, notice: $note, schedule: s, income: income)
     case .occurrence(let id, let date):
@@ -625,7 +653,7 @@ struct Workspace: View {
           Button("Reset demo", role: .destructive) {
             finances = .sample
             ledgers = Ledger.samples()
-            eventID = nil
+            tabFocus = nil
             owner = nil
             secondHome = false
             p = .demo

@@ -422,6 +422,22 @@ extension AutomaticBudget {
             origin: .purchase(purchase.id)))
       }
     }
+    // A payment between you and someone else is neither income, a bill nor spending.
+    for payment in plan.settlements {
+      guard let row = plan.bankEntry(for: payment), consumedTxIDs.insert(row.id).inserted,
+        row.pending, row.amount < 0, !useAvailableBalance
+      else { continue }
+      events.append(
+        CashEvent(
+          date: today, name: "Pending · " + plan.memberName(payment.member), amount: row.amount,
+          schedule: nil, origin: .payback(payment.id)))
+    }
+    for payment in plan.unreportedSettlements {
+      events.append(
+        CashEvent(
+          date: today, name: "Waiting for bank · " + plan.memberName(payment.member),
+          amount: payment.amount, schedule: nil, origin: .payback(payment.id)))
+    }
     for purchase in plan.unreportedCheckingPurchases {
       events.append(
         CashEvent(
@@ -723,12 +739,13 @@ extension AutomaticBudget {
       }
     }
 
-    // 6b: Match 1-to-1 against negative household settlements (repaying a member credit).
+    // 6b: Match 1-to-1 against older paybacks, saved before they remembered their bank entry.
     var usedSettlementIDs = Set<UUID>()
     for entry in checkingEntries where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 {
       if let settlement = plan.settlements
         .filter({
           !usedSettlementIDs.contains($0.id) && $0.amount == entry.tx.amount
+            && $0.method == nil && plan.bankEntry(for: $0) == nil
             && abs(daysBetween(entry.day, cal.startOfDay(for: $0.date))) <= 7
         })
         .min(by: {
@@ -865,18 +882,24 @@ extension AutomaticBudget {
           amount: -payoff.amount, schedule: nil, origin: .card(card)))
     }
 
-    // Emit household receivables (same semantics as liveFlows).
-    var later = laterOccurrences.filter { !plan.cleared.contains($0.key) }.map {
-      CashEvent(
-        date: $0.day, name: $0.schedule.rule.name, amount: $0.amount, schedule: $0.schedule.id,
-        due: $0.original, origin: .schedule($0.schedule.id, $0.original))
+    // Emit what is open with each person. Late money coming in stays out until it
+    // arrives, but anything you owe is held back from today.
+    func tabEvents(_ plan: Plan) -> [CashEvent] {
+      plan.receivables.compactMap { bill in
+        guard bill.date >= today || bill.amount < 0 else { return nil }
+        return CashEvent(
+          date: max(today, cal.startOfDay(for: bill.date)), name: bill.name, amount: bill.amount,
+          schedule: nil, origin: .share(bill.member))
+      }
     }
-    for bill in plan.receivables where bill.date >= today || bill.amount < 0 {
-      let day = max(today, cal.startOfDay(for: bill.date))
-      let event = CashEvent(
-        date: day, name: bill.name, amount: bill.amount, schedule: nil, origin: .share(bill.member))
-      if day <= horizonEnd { events.append(event) } else { later.append(event) }
-    }
+    let openTabs = tabEvents(plan)
+    events += openTabs.filter { $0.date <= horizonEnd }
+    let later =
+      laterOccurrences.filter { !plan.cleared.contains($0.key) }.map {
+        CashEvent(
+          date: $0.day, name: $0.schedule.rule.name, amount: $0.amount, schedule: $0.schedule.id,
+          due: $0.original, origin: .schedule($0.schedule.id, $0.original))
+      } + openTabs.filter { $0.date > horizonEnd }
 
     // Emit unmatched planned purchases (Plan.bookings) when period has not ended.
     let bookings = plan.bookings
@@ -893,8 +916,11 @@ extension AutomaticBudget {
     }
 
     // Personal card spending in the current period, and discretionary card spending today.
+    // Your share of a bill someone else paid is spending too. Paying them back is not.
     let periodCharges = plan.periodCharges
-    let cardSpending = periodCharges.reduce(0) { $0 + $1.mine }
+    let periodExpenses = plan.periodExpenses
+    let cardSpending =
+      periodCharges.reduce(0) { $0 + $1.mine } + periodExpenses.reduce(0) { $0 + $1.mine }
     let chargesByID = Dictionary(
       plan.charges.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -921,9 +947,12 @@ extension AutomaticBudget {
       }
     }
 
+    let tabSpentToday = periodExpenses.filter { cal.startOfDay(for: $0.date) == today }
+      .reduce(0) { $0 + $1.mine }
+
     let spending = checkingSpending + cardSpending
     let remaining = income - bills - planned - spending
-    let spentToday = checkingSpentToday + cardSpentToday
+    let spentToday = checkingSpentToday + cardSpentToday + tabSpentToday
 
     // Build daily timeline for today ... horizonEnd.
     let horizonCount = max(0, daysBetween(today, horizonEnd)) + 1
@@ -961,6 +990,16 @@ extension AutomaticBudget {
           let startIndex = max(0, daysBetween(today, payoff.date))
           for i in startIndex..<beforeBase.count { beforeBase[i] += delta }
         }
+      }
+
+      if tabSpentToday != 0 {
+        // Today's share may cancel older shares, so compare the open tabs directly.
+        var earlier = plan
+        earlier.expenses.removeAll { cal.startOfDay(for: $0.date) == today }
+        let now = buildBaseBalances(timeline: timeline, startingChecking: 0, events: openTabs)
+        let before = buildBaseBalances(
+          timeline: timeline, startingChecking: 0, events: tabEvents(earlier))
+        for i in beforeBase.indices { beforeBase[i] += before[i] - now[i] }
       }
 
       let beforePass = solve(
