@@ -121,7 +121,9 @@ struct BudgetSettings: View {
             LabeledContent {
               Text("MPL 2.0")
             } label: {
+              // Mac links stay blue beside the other rows unless told otherwise.
               Label("Source code", systemImage: "chevron.left.forwardslash.chevron.right")
+                .foregroundStyle(Color.inkAccent)
             }
           }
         }

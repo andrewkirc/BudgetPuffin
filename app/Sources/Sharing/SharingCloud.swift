@@ -22,7 +22,7 @@
       var errorDescription: String? {
         switch self {
         case .changed: "Access or the statement changed. Refresh iCloud before sharing again."
-        case .invalid: "This invitation is unavailable or isn't a private BudgetPuffin statement."
+        case .invalid: "This invitation is unavailable or isn’t a private BudgetPuffin statement."
         case .account: "Use a different Apple Account for the invited member."
         }
       }

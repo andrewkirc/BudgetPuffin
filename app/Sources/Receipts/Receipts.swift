@@ -263,7 +263,7 @@ struct ReceiptEditor: View {
           Color.coral)
       }
       if reading {
-        Text("Reading on this device…")
+        Text("Reading on this device. The first time can take a minute.")
       } else if !message.isEmpty {
         Text(message).font(.callout)
       }

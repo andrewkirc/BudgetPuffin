@@ -17,12 +17,12 @@ enum BankFailure: LocalizedError, Equatable {
       "SimpleFIN access expired or was revoked. Disconnect, then paste a new setup token."
     case .subscription: "Check the status of your SimpleFIN Bridge subscription."
     case .limit: "SimpleFIN request limit reached. Try again later."
-    case .network: "Couldn't reach SimpleFIN. Check your connection and try again."
+    case .network: "Couldn’t reach SimpleFIN. Check your connection and try again."
     case .response:
       "SimpleFIN returned unexpected data. Previous balances and transactions are safe."
     case .missing:
       "This device is missing the SimpleFIN connection. Disconnect and use a new setup token."
-    case .keychain: "Couldn't use Keychain. Unlock the device and check Keychain access."
+    case .keychain: "Couldn’t use Keychain. Unlock the device and check Keychain access."
     case .statement(let reason), .setup(let reason): reason
     }
   }
