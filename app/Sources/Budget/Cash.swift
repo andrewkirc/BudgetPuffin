@@ -85,7 +85,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         VStack(alignment: .leading, spacing: compact ? 16 : 20) {
           if type.isAccessibilitySize { bar().part(.first) }
           if !pins && showsFigures { pinned.part(.first) }
-          views.part(.first)
+          // Under a chart, the choice of view goes with the list it changes.
+          views.part(.first, below: true)
           if mode != 0 && !isEmpty { outlook.part(.first).whenApart(true) }
           switch mode {
           case 1:
@@ -219,7 +220,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       if compact {
         lookAhead
         // The lowest day and its cause are already in view above.
-        ForecastStatus(register: register, brief: true)
+        ForecastStatus(register: register, short: true)
       } else {
         HStack(alignment: .top, spacing: 20) {
           ForecastStatus(register: register)
@@ -501,7 +502,11 @@ private struct DayReadout: View {
 // Answer the question first: does checking cover what's coming?
 struct ForecastStatus: View {
   let register: Register
-  var brief = false
+  var short = false
+  @Environment(\.paneHeight) private var pane
+
+  // Half a screen needs the room for its chart, and the figures above already say the rest.
+  private var brief: Bool { short || pane != nil }
 
   private var lowest: String {
     let low = register.low
@@ -583,7 +588,7 @@ struct ForecastCard<Title: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       title()
-      ForecastStatus(register: register, brief: true)
+      ForecastStatus(register: register, short: true)
       RegisterChart(register: register, height: compact ? 140 : 156, pick: pick)
       RegisterLegend(register: register)
       HStack {

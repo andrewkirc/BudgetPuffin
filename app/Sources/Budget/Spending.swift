@@ -13,16 +13,8 @@ extension Workspace {
       planSummary(estimate)
     }
     if !beside { allowanceNote(estimate).part(.rest) }
-    // A column with nothing in it would still leave a gap.
-    if p.suggestions.isEmpty {
-      plannedPurchases.part(.rest)
-    } else {
-      PageColumns(first: .rest) {
-        repeats
-      } side: {
-        plannedPurchases
-      }
-    }
+    repeats
+    plannedPurchases.part(.rest)
   }
 
   @ViewBuilder private var repeats: some View {
@@ -45,7 +37,7 @@ extension Workspace {
             Button("Review") { edit = .rule(r) }
           }
         }
-      }.folio()
+      }.folio().part(.rest)
     }
   }
 

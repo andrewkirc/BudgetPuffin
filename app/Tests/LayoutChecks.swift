@@ -17,7 +17,9 @@ import CoreGraphics
     tall()
     shared()
     panes()
-    print("Page sizes, columns at a fold and panes around it passed")
+    sideways()
+    charts()
+    print("Page sizes, columns at a fold, panes around it and charts in them passed")
   }
 
   // Nothing changes for screens that don't fold.
@@ -88,5 +90,39 @@ import CoreGraphics
     // With a keyboard over the lower half, one pane is all that fits.
     precondition(FoldPanes(from: 60, to: 480, fold: across(true)) == nil)
     precondition(FoldPanes(from: 250, to: 786, fold: across(true)) == nil)
+  }
+
+  // An ordinary iPhone on its side, 874 by 402 and 956 by 440 points. The camera and the
+  // corners take 62 points off each end, and the home indicator 21 off the bottom.
+  static func sideways() {
+    let pro = PageLayout(width: 874 - 124)
+    precondition(!pro.phone && pro.rail == 82 && pro.width == 624 && pro.compact)
+    let max = PageLayout(width: 956 - 124)
+    precondition(!max.phone && max.rail == 82 && max.width == 706 && !max.compact)
+    // No fold, so no columns, panes or changes to a chart.
+    precondition(pro.split == nil && max.split == nil)
+    precondition(FoldPanes(from: 60, to: 381, fold: nil) == nil)
+    precondition(PageLayout.chart(230, from: 300, in: nil) == 230)
+    precondition(PageLayout(width: 874 - 124, largeText: true).phone)
+    // Setup is too short to stack. Upright, it stacks. A wide iPad keeps both side by side.
+    for (width, height) in [(750, 381), (832, 419)] as [(CGFloat, CGFloat)] {
+      precondition(PageLayout.setupBeside(width: width, height: height, roomy: .infinity))
+      precondition(PageLayout.setupBeside(width: width, height: height, roomy: 810))
+    }
+    precondition(!PageLayout.setupBeside(width: 402, height: 778, roomy: 810))
+    precondition(!PageLayout.setupBeside(width: 820, height: 1136, roomy: .infinity))
+    precondition(PageLayout.setupBeside(width: 1180, height: 776, roomy: 810))
+  }
+
+  static func charts() {
+    // One that fits, or isn't in half a screen, keeps its height.
+    precondition(PageLayout.chart(230, from: 132, in: nil) == 230)
+    precondition(PageLayout.chart(230, from: nil, in: 316) == 230)
+    precondition(PageLayout.chart(156, from: 130, in: 372) == 156)
+    // One that would cross the fold ends just above it.
+    precondition(PageLayout.chart(230, from: 132, in: 316) == 172)
+    // Further down it has to be scrolled to anyway, so it isn't flattened.
+    precondition(PageLayout.chart(230, from: 240, in: 316) == 230)
+    precondition(PageLayout.chart(230, from: 900, in: 316) == 230)
   }
 }

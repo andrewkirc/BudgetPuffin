@@ -169,7 +169,7 @@ struct SavingsChart: View {
           }
         }
       #endif
-      .frame(height: compact ? 210 : 252)
+      .chartHeight(compact ? 210 : 252)
       .padding(.top, labelRoom)
       .accessibilityLabel("Recorded balance and forecast")
       .accessibilityValue(spoken)

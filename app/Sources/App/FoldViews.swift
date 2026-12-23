@@ -33,6 +33,9 @@ extension EnvironmentValues {
   @Entry var foldSplit: FoldSplit?
   @Entry var windowFold: Fold?
   @Entry var pagePart: PagePart?
+  // How tall this half is while a page is in two, one above the other. Nil otherwise, and at
+  // very large text sizes, where every half has to scroll anyway.
+  @Entry var paneHeight: CGFloat?
   @Entry fileprivate var pagePlace: PagePlace?
 }
 
@@ -43,7 +46,10 @@ enum PagePart { case first, rest }
 
 extension View {
   // Put several views in a stack first. This lays them out as one.
-  func part(_ part: PagePart) -> some View { modifier(OnlyInPart(part: part)) }
+  // `below` is for controls that belong in the lower half when one half is above the other.
+  func part(_ part: PagePart, below: Bool = false) -> some View {
+    modifier(OnlyInPart(usual: part, below: below))
+  }
 
   // A sheet as tall as the screen would cross a fold bent across it. Half that height fits
   // below, and a keyboard moves it above. The background also shows beside a keyboard.
@@ -53,13 +59,23 @@ extension View {
 
   // Shown only while a page is in two panes, or only while it isn't.
   func whenApart(_ apart: Bool) -> some View { modifier(WhenApart(apart: apart)) }
+
+  // Shown only while one half is above the other, or only while it isn't.
+  func whenStacked(_ stacked: Bool) -> some View { modifier(WhenStacked(stacked: stacked)) }
+
+  // A chart's usual height. In a half that's shorter, it takes what's left there, so its lowest
+  // point shows without scrolling.
+  func chartHeight(_ usual: CGFloat) -> some View { modifier(ChartHeight(usual: usual)) }
 }
 
 private struct OnlyInPart: ViewModifier {
-  let part: PagePart
+  let usual: PagePart
+  let below: Bool
   @Environment(\.pagePart) private var shown
+  @Environment(\.paneHeight) private var pane
   @Environment(\.pagePlace) private var place
   @State private var id = UUID()
+  private var part: PagePart { below && pane != nil ? .rest : usual }
   func body(content: Content) -> some View {
     if shown == nil || shown == part {
       content.onGeometryChange(for: CGFloat.self) {
@@ -91,6 +107,54 @@ private struct WhenApart: ViewModifier {
   @Environment(\.pagePart) private var shown
   func body(content: Content) -> some View {
     if (shown != nil) == apart { content }
+  }
+}
+
+private struct WhenStacked: ViewModifier {
+  let stacked: Bool
+  @Environment(\.paneHeight) private var pane
+  func body(content: Content) -> some View {
+    if (pane != nil) == stacked { content }
+  }
+}
+
+private struct ChartHeight: ViewModifier {
+  let usual: CGFloat
+  @Environment(\.paneHeight) private var pane
+  // Where the chart starts on its page.
+  @State private var top: CGFloat?
+  func body(content: Content) -> some View {
+    content.frame(height: PageLayout.chart(usual, from: top, in: pane))
+      .onGeometryChange(for: CGFloat.self) {
+        $0.frame(in: .named(PagePlace.space)).minY
+      } action: { new in
+        // The new height can move the chart by a fraction of a pixel. Following that would
+        // never end.
+        if abs(new - (top ?? -.infinity)) > 1 { top = new }
+      }
+  }
+}
+
+// Figures above a chart. Half of a bent screen is wide but short, so there they sit beside it.
+struct ChartStack<Figures: View, Picture: View>: View {
+  @ViewBuilder let figures: () -> Figures
+  @ViewBuilder let chart: () -> Picture
+  @Environment(\.paneHeight) private var pane
+  @Environment(\.compactCanvas) private var compact
+
+  var body: some View {
+    let layout =
+      pane == nil
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
+      : AnyLayout(HStackLayout(alignment: .top, spacing: 24))
+    layout {
+      VStack(alignment: .leading, spacing: 16, content: figures)
+        .frame(width: pane == nil ? nil : 264, alignment: .leading)
+      // Without a chart, nothing is left here to space.
+      Group(subviews: chart()) { parts in
+        if !parts.isEmpty { VStack(alignment: .leading, spacing: 16) { parts } }
+      }
+    }.environment(\.compactCanvas, compact || pane != nil)
   }
 }
 
@@ -138,6 +202,7 @@ struct FoldStack<Page: View>: View {
   @ViewBuilder let page: () -> Page
   @Environment(\.foldSplit) private var split
   @Environment(\.windowFold) private var fold
+  @Environment(\.dynamicTypeSize) private var type
   @State private var place = PagePlace()
   @State private var span: ClosedRange<CGFloat> = 0...0
   // Where the page would end without a keyboard.
@@ -150,16 +215,19 @@ struct FoldStack<Page: View>: View {
     // The keyboard covers most of the lower pane, so while you type there it moves above.
     let raised = typing && panes != nil && span.upperBound < end - 100
     let apart = split != nil || panes != nil
+    let large = type.isAccessibilitySize
     let layout =
       split == nil ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
     layout {
       // Panes side by side have the fold between them in place of a margin.
       scroll(trailing: split == nil ? gutter : 0).environment(\.pagePart, apart ? .first : nil)
+        .environment(\.paneHeight, large ? nil : panes?.top)
         .frame(width: split.map { gutter + $0.main }, height: raised ? 0 : panes?.top)
         .opacity(raised ? 0 : 1)
       if apart {
         Color.clear.frame(width: split?.gap, height: raised ? 0 : panes?.gap)
         scroll(leading: split == nil ? gutter : 0).environment(\.pagePart, .rest)
+          .environment(\.paneHeight, large ? nil : panes?.bottom)
           .focused($typing).frame(height: raised ? panes?.top : nil)
       }
     }
@@ -208,7 +276,9 @@ struct SetupPage<About: View, Steps: View>: View {
     GeometryReader { geo in
       let room = geo.size.width
       let split = FoldSplit(from: gutter, to: room - gutter, fold: geo.fold)
-      let beside = split == nil && type <= .xxLarge && (room > wide || (height < 460 && room > 560))
+      let beside =
+        split == nil && type <= .xxLarge
+        && PageLayout.setupBeside(width: room, height: height, roomy: wide)
       let layout =
         beside
         ? AnyLayout(HStackLayout(alignment: centered ? .center : .top, spacing: room > wide ? 44 : 28))
