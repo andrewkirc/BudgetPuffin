@@ -107,6 +107,11 @@ import Foundation
     smaller.ledgers[0].entries.removeLast()
     precondition(smaller.holdsLess(than: restored) && !restored.holdsLess(than: smaller))
     precondition(!restored.holdsLess(than: restored))
+    var goal = restored
+    goal.finances.accounts.append(Account(name: "Trip", owner: 0, kind: .cash, target: 500))
+    var reached = goal
+    reached.finances.accounts[reached.finances.accounts.count - 1].target = 0
+    precondition(reached.holdsLess(than: goal))
     smaller.plan.rules.append(
       Rule(name: "Trip", amount: 100, start: date, frequency: .once, until: date))
     precondition(!smaller.holdsLess(than: restored))
