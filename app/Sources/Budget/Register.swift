@@ -35,6 +35,8 @@ struct LedgerEntry: Identifiable, Equatable {
   var card: Card?
   // The bank's own words and the bill's name, so search finds either.
   var words = [String]()
+  // The bank's day for an entry that's listed today because it isn't final.
+  var bankDate: Date?
   // False for a row that stays visible without moving the balance.
   var counts = true
   // Everyday spending folds into one row. `from` is its first day.
@@ -201,12 +203,13 @@ extension Register {
       func add(
         _ id: String, _ state: LedgerEntry.State, _ kind: LedgerEntry.Kind,
         _ source: LedgerEntry.Source, as name: String? = nil, note: String? = nil,
-        card: Card? = nil, words: [String] = []
+        card: Card? = nil, bank: BankTransaction? = nil
       ) {
         rows.append(
           LedgerEntry(
             id: id, date: max(today, flow.date), name: name ?? flow.name, amount: flow.amount,
-            state: state, kind: kind, source: source, note: note, card: card, words: words))
+            state: state, kind: kind, source: source, note: note, card: card,
+            words: bank?.words ?? [], bankDate: bank?.date))
       }
       let index = "row-\(flow.id)"
       let direction = flow.amount > 0 ? LedgerEntry.Kind.income : .bill
@@ -235,7 +238,7 @@ extension Register {
         add(
           "pending-" + id, .expected, flow.amount > 0 ? .income : .spending, .bank(id),
           as: after("Pending · "), note: "Pending at your bank",
-          words: plan.feed.records[id]?.transaction.words ?? [])
+          bank: plan.feed.records[id]?.transaction)
       case .schedule(let id, let date):
         add(
           CashSchedule.key(scheduleID: id, date: date), flow.cleared ? .cleared : .expected,
@@ -265,7 +268,8 @@ extension Register {
       case .paying(let card, let id):
         add(
           id.map { "paying-" + $0.uuidString } ?? index, .expected, .bill, id.map { .paying($0) } ?? .cards,
-          note: "The card has it. Waiting for checking", card: card)
+          as: plan.shortCardName(card) + " payment", note: "On its way. Waiting for checking",
+          card: card)
       case .cards:
         add(index, .estimated, .bill, .cards, note: "Estimate")
       case .share(let member):
@@ -324,7 +328,7 @@ extension Register {
         note: included
           ? "Pending. Your bank’s available balance has it."
           : "Pending. Counted once your bank posts it.",
-        words: $0.words, counts: false)
+        words: $0.words, bankDate: $0.date, counts: false)
     }
   }
 
@@ -681,6 +685,8 @@ extension Register {
   // Match a name, the bank's own words, an amount or a date.
   static func matches(_ row: LedgerEntry, _ search: String) -> Bool {
     found(search, in: [row.name] + row.words, amount: row.amount, date: row.date)
+      || row.bankDate.map { foundDate(search.trimmingCharacters(in: .whitespacesAndNewlines), $0) }
+        == true
   }
 
   static let recent = 3

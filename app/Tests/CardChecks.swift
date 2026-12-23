@@ -346,8 +346,12 @@ import Foundation
     long.saveCard(rewards, name: "Birch Bank · Rewards (2222)")
     precondition(held(long)[0].name == "On its way to Birch Bank Rewards ·2222")
     precondition(total(plan) == before && plan.currentChecking == 500_000)
-    let row = Register(plan).ahead.first { $0.name.hasPrefix("On its way") }!
+    let row = Register(plan).ahead.first { $0.note?.hasPrefix("On its way") == true }!
     precondition(row.source == .paying(plan.payments[0].id) && row.counts)
+    // When it empties checking, the warning reads as a sentence.
+    var short = plan
+    short.checking = 10_000
+    precondition(Register(short).short?.cause == "Rewards payment")
     // The bank's available balance can't show a payment it hasn't listed.
     var available = plan
     available.useAvailable = true
