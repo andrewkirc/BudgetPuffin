@@ -388,7 +388,10 @@ extension Plan {
             active: true,
             ends: false
           ).starting(on: start)
-          schedules.append(CashSchedule(rule: rule, incomeAccount: account))
+          schedules.append(
+            CashSchedule(
+              rule: rule, incomeAccount: account,
+              saveToBank: suggestion.kind == .savings ? suggestion.account : nil))
         } else {
           // Unlinked / manual checking: occurrences in periodStart..<today already landed in
           // today's opening checking balance. Record them once in cleared + cashHistory with

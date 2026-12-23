@@ -103,6 +103,7 @@ enum Editor: Identifiable {
   case occurrence(UUID, Date)
   case receipt(UUID?)
   case account(Account)
+  case goal(Account)
   case loan(Debt)
   case ledger(Ledger)
   case entry(UUID, Entry)
@@ -128,6 +129,7 @@ enum Editor: Identifiable {
     case .bankSetup: 18
     case .erase: 19
     case .occurrence: 20
+    case .goal: 21
     }
   }
   // Bank access, backups and erasing have their own confirmations.
@@ -240,7 +242,7 @@ struct Workspace: View {
       }
     }
     .sheet(item: $edit) { e in
-      editor(e).tint(Color.inkAccent)
+      editor(e).tint(Color.inkAccent).environment(\.savingsAccounts, finances.accounts)
     }
     .householdInvitations(plan: session.failure == nil ? p : nil)
     .overlay(alignment: .bottom) {
@@ -564,7 +566,8 @@ struct Workspace: View {
 
   @ViewBuilder func editor(_ e: Editor) -> some View {
     switch e {
-    case .account(let a): AccountEditor(f: $finances, people: p.members, a: a)
+    case .account(let a): AccountEditor(f: $finances, plan: p, a: a)
+    case .goal(let a): GoalEditor(f: $finances, plan: p, a: a)
     case .loan(let d): DebtEditor(f: $finances, people: p.members, d: d)
     case .ledger(let l): LedgerEditor(events: $ledgers, selected: $eventID, l: l)
     case .entry(let id, let e):
@@ -581,13 +584,14 @@ struct Workspace: View {
         p = plan
         edit = nil
         page = .today
+        if !finances.bankOffers(p.feed).isEmpty { note = "Open Savings to match your bank accounts." }
       }
       #if os(macOS)
         .frame(width: 840, height: 610)
       #elseif os(iOS)
         .presentationSizing(.page)
       #endif
-    case .bridge: BridgeSettings(plan: $p, notice: $note, connection: connection)
+    case .bridge: BridgeSettings(plan: $p, finances: $finances, notice: $note, connection: connection)
     case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
     case .cardPayments: CardPaymentsEditor(model: $p)
@@ -618,7 +622,7 @@ struct Workspace: View {
         HStack {
           Button("Cancel") { edit = nil }.keyboardShortcut(.cancelAction)
           Button("Reset demo", role: .destructive) {
-            finances = Finances()
+            finances = .sample
             ledgers = Ledger.samples()
             eventID = nil
             owner = nil

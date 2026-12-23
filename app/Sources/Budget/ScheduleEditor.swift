@@ -86,6 +86,8 @@ struct ScheduleEditor: View {
   @State private var last: Date
   @State private var paid: Bool?
   @State private var changing: Occurrence?
+  // Carries the savings account this pays into.
+  @State private var saving: CashSchedule?
   @State private var confirming = false
   @FocusState private var nameFocused: Bool
   // The payment this edit starts from. Nil once every payment is settled.
@@ -118,6 +120,7 @@ struct ScheduleEditor: View {
     let day =
       over ? own : rule.frequency == .twice
         ? days.min { abs($0 - own) < abs($1 - own) } ?? own : days[0]
+    _saving = State(initialValue: schedule)
     _income = State(initialValue: existing ? schedule.rule.amount > 0 : income)
     _name = State(initialValue: schedule.rule.name)
     _amount = State(initialValue: raw(abs(schedule.rule.amount)))
@@ -166,6 +169,8 @@ struct ScheduleEditor: View {
     schedule.rule.until = stops ? last : Rule.never
     schedule.rule.ends = stops
     schedule.beforeWeekend = lands && beforeWeekend ? true : nil
+    schedule.saveTo = income ? nil : saving?.saveTo
+    if income || schedule.saveTo != nil { schedule.saveToBank = nil }
     return schedule
   }
 
@@ -234,7 +239,7 @@ struct ScheduleEditor: View {
           .labelsHidden().multilineTextAlignment(.trailing).focused($nameFocused)
       }
       MoneyField(income ? "Take-home pay" : "Amount", text: $amount, allowsZero: false)
-      // Room for one more row: where a transfer to savings lands.
+      SaveIntoPicker(schedule: $saving, plan: model, income: income)
     } footer: {
       if existing && model.schedules.first(where: { $0.id == original.id })?.rule.active == false {
         Text("This is paused, so it isn’t in your forecast. Turn it on in Schedules.")

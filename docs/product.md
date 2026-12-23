@@ -21,6 +21,8 @@ The offline household reproduces the repository’s December 18, 2026 sample. It
 
 A personal budget starts with bank discovery or a manual checking balance. Users review suggested income, bills, savings, card payments and planned purchases before the first estimate. The app calculates weekday, two-day weekend and daily average amounts using the local calendar. The user can adjust the weekend share or the amount to keep in checking. Household setup and card splits are optional.
 
+Savings shows recorded balances and a forecast on one timeline. Balances come from the user, from cleared payments that save into an account, or from a linked bank. Goals live on accounts and can have a date. Forecasts are estimates in whole dollars.
+
 The app saves an encrypted budget on this device. Users can enter activity manually, import Apple Card CSV files or connect USD accounts through read-only SimpleFIN Bridge. The Bridge credential stays in Keychain. An encrypted backup can start a separate budget on a new device.
 
 The cardholder can export a read-only statement for one household member. Provisioned builds also support private CloudKit invitations and optional updates. No transfer, trade or repayment moves money.

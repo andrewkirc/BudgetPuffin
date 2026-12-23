@@ -90,6 +90,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     await verifyConnect()
     await verifyCancelledSetup()
     await verifyInvestmentSetup()
+    try await verifySavingsLinks()
     try await verifyLoanSetup()
     await verifySuggestions()
     await verifyCombinedChoices()

@@ -20,7 +20,19 @@ extension Workspace {
 }
 
 // Switch pairs of controls and figures to a vertical stack in a narrow detail pane.
+extension View {
+  // Bordered buttons add their own padding, which brings this to 44 points.
+  @ViewBuilder func tapHeight() -> some View {
+    #if os(iOS)
+      frame(minHeight: 32)
+    #else
+      self
+    #endif
+  }
+}
+
 struct WealthPair<Content: View>: View {
+  var alignment = VerticalAlignment.center
   @Environment(\.compactCanvas) private var compact
   @Environment(\.dynamicTypeSize) private var type
   @ViewBuilder var content: () -> Content
@@ -29,7 +41,7 @@ struct WealthPair<Content: View>: View {
     let layout =
       compact || type.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: 28))
+      : AnyLayout(HStackLayout(alignment: alignment, spacing: 28))
     layout { content() }
   }
 }
@@ -207,8 +219,10 @@ struct WealthChart: View {
 
   @ViewBuilder private func readout(_ index: Int) -> some View {
     Text(label(index)).font(.callout.weight(.semibold))
-    Text((comparison.isEmpty ? "" : "Base  ") + values[index].usd)
-      .monospacedDigit().foregroundStyle(Color.inkAccent)
+    Text(
+      (comparison.isEmpty ? "" : "Base  ") + (monthly ? values[index].usd : values[index].wholeUSD)
+    )
+    .monospacedDigit().foregroundStyle(Color.inkAccent)
     if comparison.indices.contains(index) {
       Text("Alt.  " + comparison[index].usd).monospacedDigit().foregroundStyle(Color.sea)
     }
