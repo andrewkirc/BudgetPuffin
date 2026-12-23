@@ -48,34 +48,43 @@ struct AccountList: View {
   var body: some View {
     GeometryReader { geo in
       let pin = geo.size.height >= 500 && !type.isAccessibilitySize
+      let split = FoldSplit(from: 18, to: geo.size.width - 18, fold: geo.fold)
       ScrollViewReader { proxy in
-        ScrollView {
+        FoldStack(gutter: 18, column: 550, centered: false) {
           VStack(alignment: .leading, spacing: 20) {
-            Button(action: back) {
-              Label("Back", systemImage: "chevron.left").tappable()
-            }.buttonStyle(.borderless).keyboardShortcut(.cancelAction).clearsWindowButtons()
-            if feed.accounts.isEmpty {
-              empty
-            } else {
-              Group {
-                heading
-                if !questions.isEmpty { questionList }
-                banks
-                if !quiet.isEmpty { quietList }
-                if !unavailable.isEmpty { unavailableList }
-              }.disabled(busy || feed.needsToken)
-            }
-            if !busy || !feed.accounts.isEmpty { more.disabled(busy) }
-            if !pin && !feed.accounts.isEmpty { footer }
-          }
-          .controlSize(.large)
-          .frame(maxWidth: 550).padding(.horizontal, 18).padding(.vertical, 14)
-          .frame(maxWidth: .infinity)
+            VStack(alignment: .leading, spacing: 20) {
+              Button(action: back) {
+                Label("Back", systemImage: "chevron.left").tappable()
+              }.buttonStyle(.borderless).keyboardShortcut(.cancelAction).clearsWindowButtons()
+              if feed.accounts.isEmpty {
+                empty
+              } else {
+                Group {
+                  heading
+                  if !questions.isEmpty { questionList }
+                  sections(bankNames.prefix(firstBanks))
+                }.disabled(busy || feed.needsToken)
+              }
+            }.part(.first)
+            VStack(alignment: .leading, spacing: 20) {
+              if !feed.accounts.isEmpty {
+                Group {
+                  sections(bankNames.dropFirst(firstBanks))
+                  if !quiet.isEmpty { quietList }
+                  if !unavailable.isEmpty { unavailableList }
+                }.disabled(busy || feed.needsToken)
+              }
+              if !busy || !feed.accounts.isEmpty { more.disabled(busy) }
+              if !pin && !feed.accounts.isEmpty { footer }
+            }.part(.rest)
+          }.controlSize(.large)
         }
+        .environment(\.foldSplit, split).environment(\.windowFold, geo.windowFold)
         .safeAreaInset(edge: .bottom, spacing: 0) {
           if pin && enabled && !feed.accounts.isEmpty {
-            footer.controlSize(.large).frame(maxWidth: 550)
-              .padding(.horizontal, 18).padding(.vertical, 14).frame(maxWidth: .infinity)
+            footer.controlSize(.large).frame(maxWidth: split?.side ?? 550)
+              .padding(.horizontal, 18).padding(.vertical, 14)
+              .frame(maxWidth: .infinity, alignment: split == nil ? .center : .trailing)
               .background(Color.paper).overlay(alignment: .top) { Divider() }
           }
         }
@@ -209,9 +218,23 @@ struct AccountList: View {
     }.padding(.vertical, 12).privacySensitive().id(account.id)
   }
 
-  private var banks: some View {
+  private var bankNames: [String] { Set(settled.map(\.bank)).sorted() }
+
+  // Where the screen folds, about half of the accounts go on each side.
+  private var firstBanks: Int {
+    let rows = Dictionary(grouping: settled, by: \.bank).mapValues(\.count)
+    var used = questions.count * 2
+    let half = (used + settled.count) / 2
+    return bankNames.prefix { bank in
+      let count = rows[bank] ?? 0
+      defer { used += count }
+      return used + count / 2 <= half
+    }.count
+  }
+
+  private func sections(_ banks: ArraySlice<String>) -> some View {
     let groups = Dictionary(grouping: settled, by: \.bank)
-    return ForEach(groups.keys.sorted(), id: \.self) { bank in
+    return ForEach(banks, id: \.self) { bank in
       let rows = groups[bank] ?? []
       section(rows.first?.bankLabel ?? bank) {
         ForEach(rows) { account in

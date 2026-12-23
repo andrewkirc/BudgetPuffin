@@ -363,21 +363,21 @@ extension Workspace {
     let paid = mine ? p.cards.filter { p.posted($0) > 0 && !shown.contains($0) } : []
     bankOffers(.debts)
     if debts.isEmpty {
-      if !p.isSolo { scope() }
+      if !p.isSolo { scope().part(.first) }
       PuffinEmptyState(
         title: "No debts to pay off",
         message:
           "Add a loan or card balance to see when it will be paid off and what a little extra each month saves."
       ) {
         Button("Add debt") { newDebt() }.buttonStyle(.primary)
-      }
-      if !paid.isEmpty { paidCards(paid).folio() }
+      }.part(.first)
+      if !paid.isEmpty { paidCards(paid).folio().part(.rest) }
     } else {
       debtPlan(debts, cards: mine ? s.cards : 0, paid: paid)
     }
     let hidden = finances.hiddenLoans(p.feed)
     if !hidden.isEmpty {
-      hiddenRows(hidden)
+      hiddenRows(hidden).part(.rest)
     }
     related([.mortgage, .worth])
   }
@@ -406,8 +406,10 @@ extension Workspace {
           }
         }
       } label: {
-        Text("Include a card that carries a balance").tappable()
-      }.fixedSize().closeTargetGap()
+        Text("Include a card that carries a balance").tappable().multilineTextAlignment(.leading)
+      }
+      // On one line, very large text would push the page past both edges of a phone.
+      .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true).closeTargetGap()
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -423,47 +425,50 @@ extension Workspace {
     let open = debts.filter { [.needsRate, .needsPayment].contains($0.outlook) }.count
     let term = results.compactMap { $0?.months }.max() ?? 0
     let total = debts.reduce(0) { $0 + $1.amount }
-    VStack(alignment: .leading, spacing: 16) {
-      scope("Payoff plan")
-      Divider()
-      WealthMetrics(
-        (total.usd, "You owe", "Without the mortgage"),
-        (
-          valid ? plural(term, "month") : open > 0 ? "—" : "Not yet", "Paid off in",
-          valid
-            ? "Paying all of them at once"
-            : open > 0
-              ? "\(plural(open, "debt")) \(open == 1 ? "needs" : "need") details below"
-              : "Raise a payment below"
-        ),
-        (
-          valid ? results.reduce(0) { $0 + ($1?.interest ?? 0) }.usd : "—", "Interest",
-          valid ? "With extra payments" : "Once every debt is complete"
-        ))
-      if valid && term > 0 {
-        let schedules = debts.map { $0.schedule($0.payment + $0.extra) }
-        let balances = (0..<term).map { i in
-          schedules.reduce(0) { $0 + ($1.indices.contains(i) ? $1[i].left : 0) }
+    PageColumns {
+      VStack(alignment: .leading, spacing: 16) {
+        scope("Payoff plan")
+        Divider()
+        WealthMetrics(
+          (total.usd, "You owe", "Without the mortgage"),
+          (
+            valid ? plural(term, "month") : open > 0 ? "—" : "Not yet", "Paid off in",
+            valid
+              ? "Paying all of them at once"
+              : open > 0
+                ? "\(plural(open, "debt")) \(open == 1 ? "needs" : "need") details below"
+                : "Raise a payment below"
+          ),
+          (
+            valid ? results.reduce(0) { $0 + ($1?.interest ?? 0) }.usd : "—", "Interest",
+            valid ? "With extra payments" : "Once every debt is complete"
+          ))
+        if valid && term > 0 {
+          let schedules = debts.map { $0.schedule($0.payment + $0.extra) }
+          let balances = (0..<term).map { i in
+            schedules.reduce(0) { $0 + ($1.indices.contains(i) ? $1[i].left : 0) }
+          }
+          Text("What’s left to pay").font(.headline)
+          WealthChart(values: [total] + balances, monthly: true)
         }
-        Text("What’s left to pay").font(.headline)
-        WealthChart(values: [total] + balances, monthly: true)
+        if finances.modelCards && (cards > 0 || debts.contains { $0.card != nil }) {
+          Toggle("Include card balances (\(cards.usd))", isOn: $finances.modelCards)
+            .toggleStyle(.row)
+        } else if !paid.isEmpty {
+          paidCards(paid)
+        }
+        hint(
+          "Assumes the rate stays the same and you borrow nothing new."
+            + (p.isDemo ? " Sample cards start at 0% and $200 a month." : "")
+            + " This doesn’t change your Ledger.")
+      }.folio()
+    } side: {
+      heading("Loans and cards", "Add debt") { newDebt() }
+      // One debt gets the whole width, not half of an empty row.
+      let columns = twoColumns && debts.count > 1
+      LazyVGrid(columns: columns ? panels : [GridItem(.flexible())], spacing: 18) {
+        ForEach(debts) { d in debtPanel(d, narrow: columns) }
       }
-      if finances.modelCards && (cards > 0 || debts.contains { $0.card != nil }) {
-        Toggle("Include card balances (\(cards.usd))", isOn: $finances.modelCards)
-          .toggleStyle(.row)
-      } else if !paid.isEmpty {
-        paidCards(paid)
-      }
-      hint(
-        "Assumes the rate stays the same and you borrow nothing new."
-          + (p.isDemo ? " Sample cards start at 0% and $200 a month." : "")
-          + " This doesn’t change your Ledger.")
-    }.folio()
-    heading("Loans and cards", "Add debt") { newDebt() }
-    // One debt gets the whole width, not half of an empty row.
-    let columns = twoColumns && debts.count > 1
-    LazyVGrid(columns: columns ? panels : [GridItem(.flexible())], spacing: 18) {
-      ForEach(debts) { d in debtPanel(d, narrow: columns) }
     }
   }
 
@@ -832,7 +837,7 @@ extension Workspace {
               (slice.last?.left ?? 0).usd,
             ] + (h.value > 0 ? [equity[y].wholeUSD] : [])
           })
-      }.folio()
+      }.folio().part(.rest)
     }
     related([.debt, .worth])
   }
@@ -960,7 +965,7 @@ extension Workspace {
     } aside: {
       retirementAssumptions
     }
-    if !empty { retirementTable(yearly, other) }
+    if !empty { retirementTable(yearly, other).part(.rest) }
     related([.worth, .goals, .reserves])
   }
 

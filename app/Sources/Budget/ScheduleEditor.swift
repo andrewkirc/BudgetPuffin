@@ -300,7 +300,7 @@ struct ScheduleEditor: View {
     .sheet(item: $changing, onDismiss: { if replaced { dismiss() } }) { item in
       OccurrenceEditor(
         model: $model, notice: $notice, id: item.schedule, original: item.original,
-        onSeriesChange: { replaced = true })
+        onSeriesChange: { replaced = true }).foldSheet()
     }
   }
 

@@ -52,17 +52,22 @@ struct PaymentReview: View {
 
   var body: some View {
     GeometryReader { geo in
-      let wide = geo.size.width >= 760 && type <= .xxLarge
-      let pin = geo.size.height >= 500 && !type.isAccessibilitySize
+      let split = FoldSplit(from: 22, to: geo.size.width - 22, fold: geo.fold)
+      let wide = split != nil || (geo.size.width >= 760 && type <= .xxLarge)
+      let gutter: CGFloat = split != nil ? 22 : wide ? 28 : 18
+      // Above a keyboard, a pinned button could cover the amount you're typing.
+      let pin = geo.size.height >= 540 && !type.isAccessibilitySize
       let columns =
         wide
         ? AnyLayout(HStackLayout(alignment: .top, spacing: 28))
         : AnyLayout(VStackLayout(alignment: .leading, spacing: 22))
-      ScrollView {
+      FoldStack(gutter: gutter, column: wide ? 920 : 560, centered: false) {
         VStack(alignment: .leading, spacing: 22) {
-          header
-          if let missedPay { payElsewhere(missedPay) }
-          if !waiting.isEmpty { waitingList }
+          VStack(alignment: .leading, spacing: 22) {
+            header
+            if let missedPay { payElsewhere(missedPay) }
+            if !waiting.isEmpty { waitingList }
+          }.part(.first)
           columns {
             VStack(alignment: .leading, spacing: 22) {
               group(.income, "Income", "Add income", "Enter each paycheck after taxes.")
@@ -70,7 +75,7 @@ struct PaymentReview: View {
                 otherPayments
                 if let keep, keepFillsColumn { keepQuestion(keep) }
               }
-            }
+            }.part(.first)
             VStack(alignment: .leading, spacing: 22) {
               group(
                 .bill, "Checking bills", "Add a bill",
@@ -79,19 +84,18 @@ struct PaymentReview: View {
               group(
                 .reserve, "Planned purchases", "Plan a purchase",
                 "Plan money for a purchase you haven’t made yet.")
-            }
+            }.part(.rest)
           }
-          if let keep, !wide || !keepFillsColumn { keepQuestion(keep) }
-          if !pin { confirmation(wide: false) }
+          if let keep, !wide || !keepFillsColumn { keepQuestion(keep).part(.rest) }
+          if !pin { confirmation(wide: false).part(.rest) }
         }
-        .frame(maxWidth: wide ? 920 : 560).padding(wide ? 28 : 18)
-        .frame(maxWidth: .infinity)
       }
+      .environment(\.foldSplit, split).environment(\.windowFold, geo.windowFold)
       .safeAreaInset(edge: .bottom, spacing: 0) {
         if pin {
-          confirmation(wide: wide)
+          confirmation(wide: wide, split: split)
             .frame(maxWidth: wide ? 920 : 560)
-            .padding(.horizontal, wide ? 28 : 18).padding(.vertical, 14)
+            .padding(.horizontal, gutter).padding(.vertical, 14)
             .frame(maxWidth: .infinity)
             .background(Color.paper).overlay(alignment: .top) { Divider() }
         }
@@ -111,7 +115,7 @@ struct PaymentReview: View {
           suggestions.append(payment)
         }
         editing = nil
-      }
+      }.foldSheet()
     }
   }
 
@@ -388,11 +392,14 @@ struct PaymentReview: View {
     return updating ? "Your existing payments stay in place." : "You can edit these payments later."
   }
 
-  private func confirmation(wide: Bool) -> some View {
-    let layout = wide ? AnyLayout(HStackLayout(spacing: 24)) : AnyLayout(VStackLayout(spacing: 10))
+  // Each half of a folding screen gets one: the note, then the button.
+  private func confirmation(wide: Bool, split: FoldSplit? = nil) -> some View {
+    let layout =
+      wide ? AnyLayout(HStackLayout(spacing: split?.gap ?? 24)) : AnyLayout(VStackLayout(spacing: 10))
     return layout {
       Text(note).font(.callout).foregroundStyle(Color.subtle)
-        .frame(maxWidth: .infinity, alignment: wide ? .leading : .center)
+        .frame(maxWidth: split == nil ? .infinity : nil, alignment: wide ? .leading : .center)
+        .frame(width: split?.main, alignment: .leading)
         .multilineTextAlignment(wide ? .leading : .center)
       Button {
         // A suggestion can arrive preselected. Only the editor can confirm uncertain income.
@@ -403,7 +410,7 @@ struct PaymentReview: View {
         onConfirm()
       } label: {
         Text(updating ? "Confirm changes" : "Confirm and see my plan")
-          .fontWeight(.semibold).frame(maxWidth: wide ? nil : .infinity)
+          .fontWeight(.semibold).frame(maxWidth: wide && split == nil ? nil : .infinity)
       }.buttonStyle(.primary).controlSize(.large)
         .keyboardShortcut(.defaultAction).disabled(!ready || keepProblem)
     }

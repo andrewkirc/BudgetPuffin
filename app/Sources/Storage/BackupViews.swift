@@ -110,7 +110,7 @@ struct BackupImportButton: View {
       Button { showing = true } label: {
         Label("Import encrypted backup", systemImage: "square.and.arrow.down").tappable()
       }
-        .sheet(isPresented: $showing) { BackupImportView(session: session) }
+        .sheet(isPresented: $showing) { BackupImportView(session: session).foldSheet() }
     }
   }
 }
