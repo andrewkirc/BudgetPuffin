@@ -208,7 +208,7 @@ private struct ActivityJournal: View {
           managing = true
         }.buttonStyle(.primary).controlSize(.large)
       }
-      Button("Import sample statement", systemImage: "doc.badge.plus") {
+      Button("Import a sample", systemImage: "doc.badge.plus") {
         notice = bank.importApple()
       }.font(.callout).buttonStyle(.quiet).disabled(bank.review != nil)
     }.frame(maxWidth: .infinity, alignment: .leading)
