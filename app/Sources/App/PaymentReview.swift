@@ -527,7 +527,7 @@ struct PaymentEditor: View {
     self.save = save
     var draft = original
     if isNew && !plan.feed.checkingLinked && original.kind != .reserve { draft.countsEarlier = true }
-    if original.uncertain { draft = draft.following(true) }
+    if !original.included { draft = draft.following(true) }
     _draft = State(initialValue: draft)
     let paysSet = original.balance != nil
     _paysSet = State(initialValue: paysSet)
@@ -560,7 +560,7 @@ struct PaymentEditor: View {
 
   private var action: String {
     if isNew { return "Add to plan" }
-    if draft.follows && original.uncertain { return "Use bank version" }
+    if draft.follows && !original.included { return "Use bank version" }
     if draft.uncertain && draft.kind == .income { return "Confirm income" }
     return !draft.included || draft.uncertain ? "Include in plan" : "Save changes"
   }

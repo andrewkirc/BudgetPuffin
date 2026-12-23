@@ -749,7 +749,8 @@ struct Workspace: View {
         }
         edit = nil
       } onSave: { plan in
-        let added = plan.schedules.count + plan.rules.count > p.schedules.count + p.rules.count
+        // A payment already planned can follow the bank without adding one.
+        let payments = plan.schedules != p.schedules || plan.rules != p.rules
         // Types can be saved without reaching the bank.
         let checked =
           plan.feed.accounts.compactMap(\.through).max() != p.feed.accounts.compactMap(\.through).max()
@@ -759,7 +760,7 @@ struct Workspace: View {
         edit = nil
         page = .today
         note =
-          added
+          payments
           ? "Accounts and payments saved."
           : checked ? "Accounts saved. No new payments found." : "Accounts saved."
         if !finances.bankOffers(p.feed).isEmpty || !finances.loanOffers(p.feed).isEmpty {

@@ -45,9 +45,9 @@ struct PaymentSuggestion: Identifiable {
     let id: UUID
     let name: String
     let amount: Int
-    let frequency: Frequency
-    // What the bank calls it.
+    // What the bank calls it, and what to ask when nobody can be sure.
     let found: String
+    let question: String
   }
   fileprivate(set) var twin: Twin? = nil
   fileprivate(set) var follows = false
@@ -58,6 +58,8 @@ struct PaymentSuggestion: Identifiable {
     item.follows = on
     if on && name == twin.found { item.name = twin.name }
     if !on && name == twin.name { item.name = twin.found }
+    let planned = twin.amount == amount ? "" : " at \(twin.amount.usd)"
+    item.note = on ? "Already planned\(planned). Follows \(twin.found) at your bank." : twin.question
     return item
   }
 
@@ -641,14 +643,24 @@ extension CashSchedule {
 
 extension PaymentSuggestion {
   private mutating func pair(with rule: Rule) {
+    let what =
+      switch kind {
+      case .income: ownRows.contains { isPayrollDescription($0.wording) } ? "a paycheck" : "income"
+      case .bill: "a bill"
+      default: "a payment"
+      }
+    let amount = safeMagnitude(rule.amount) ?? 0
+    let planned = "\(rule.name), \(amount.usd) \(rule.frequency.rawValue.lowercased())"
+    // Keep any other reason to ask.
+    let doubt = included || needsDates ? nil : note
     twin = Twin(
-      id: rule.id, name: rule.name, amount: safeMagnitude(rule.amount) ?? 0,
-      frequency: rule.frequency, found: name)
+      id: rule.id, name: rule.name, amount: amount, found: name,
+      question: ["You already have \(what) like this: \(planned).", doubt].compactMap { $0 }
+        .joined(separator: " "))
   }
 
   // Surely the planned payment, so the plan's one follows the bank.
   fileprivate mutating func follow(_ rule: Rule, today: Date) {
-    let bank = name
     pair(with: rule)
     self = following(true)
     included = true
@@ -660,26 +672,14 @@ extension PaymentSuggestion {
       frequency = rule.frequency
       date = next
     }
-    let planned = twin!.amount == amount ? "" : " at \(twin!.amount.usd)"
-    note = "Already planned\(planned). Follows \(bank) at your bank."
   }
 
   // Maybe the planned payment. Counting both would be worse than asking.
   fileprivate mutating func ask(about rule: Rule) {
-    let doubt = included || needsDates ? nil : note
     pair(with: rule)
+    self = following(false)
     included = false
     uncertain = true
-    let what =
-      switch kind {
-      case .income: ownRows.contains { isPayrollDescription($0.wording) } ? "a paycheck" : "income"
-      case .bill: "a bill"
-      default: "a payment"
-      }
-    note = [
-      "You already have \(what) like this: \(rule.name), \(twin!.amount.usd) \(rule.frequency.rawValue.lowercased()).",
-      doubt,
-    ].compactMap { $0 }.joined(separator: " ")
   }
 }
 
@@ -1160,6 +1160,7 @@ extension Plan {
         merged.note = found.note
         merged.twin = found.twin
         if found.twin == nil { merged.follows = false }
+        merged = merged.following(merged.follows)
         // A decision made before the bank evidence became ambiguous cannot
         // confirm it. Keep edits, but ask again when uncertainty first appears.
         // A card's balance is owed either way, so only its day can be in doubt.

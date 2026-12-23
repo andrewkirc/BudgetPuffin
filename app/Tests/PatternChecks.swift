@@ -678,6 +678,7 @@ import Foundation
       expect(
         now.count == 1 && now[0].name == planned.rule.name && now[0].amount == bank.amount * sign
           && now[0].merchant == history[0].merchant && now[0].start == bank.date, "bank", plan)
+      check(bank.note?.hasPrefix("Already planned") == true, [bank])
       check(find(history, in: plan).isEmpty, find(history, in: plan))
 
       // One tap to keep what they typed. The bank's payments still count as that one.
