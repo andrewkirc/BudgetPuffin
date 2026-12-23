@@ -456,5 +456,7 @@ struct GoalStatus: View {
   }
   private func label(_ text: String, _ icon: String, _ color: Color) -> some View {
     Label(text, systemImage: icon).font(.callout.weight(.semibold)).foregroundStyle(color)
+      // A single word never breaks in the middle, even beside a long name.
+      .fixedSize(horizontal: !text.contains(" "), vertical: false)
   }
 }

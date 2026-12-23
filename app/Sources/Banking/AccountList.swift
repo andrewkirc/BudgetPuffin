@@ -465,9 +465,14 @@ struct AccountList: View {
               problem: false)
           }
           Button(action: next) {
-            Text(model.existing ? "Save and check for payments" : "Find income and bills")
-              .fontWeight(.semibold)
+            // The narrowest phones have room for only the first words at larger text sizes.
+            ViewThatFits(in: .horizontal) {
+              Text(model.existing ? "Save and check for payments" : "Find income and bills")
+              Text(model.existing ? "Save and check" : "Find income and bills")
+            }.fontWeight(.semibold)
           }.buttonStyle(.primary).fullWidth().keyboardShortcut(.defaultAction)
+            .accessibilityLabel(
+              model.existing ? "Save and check for payments" : "Find income and bills")
           if model.canSaveTypes {
             Button(action: saveOnly) { Text("Save without checking").tappable() }
               .buttonStyle(.quiet)

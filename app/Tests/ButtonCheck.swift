@@ -155,7 +155,8 @@
               found.append(button)
             }
             if all.isEmpty || found.isEmpty { lines.append("unread\t\(key)\t\(screen.name)") }
-            for button in found {
+            // A list hasn't placed its rows below the window yet. The full height shows them all.
+            for button in found where button.frame.minY < tall {
               seen += 1
               let frame = button.frame.insetBy(dx: -3, dy: -3)
               // Initials and other marks beside the words don't count.
@@ -163,10 +164,11 @@
                 $0.rect.width > 24 && frame.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY))
               }
               // Two texts, or words at the start with room for a mark at the end, make a list
-              // row, such as a name and an amount. Those may wrap.
+              // row, such as a name and an amount. Those may wrap. A sheet is never wider than
+              // about 600 points, however wide the window is.
               let row = inside.count > 1 || inside.contains {
                 $0.rect.minX - button.frame.minX < 5 && button.frame.maxX - $0.rect.maxX > 16
-                  && button.frame.width > width * 0.6
+                  && button.frame.width > min(width, 600) * 0.6
               }
               if row && !args.contains("rows") { continue }
               var problems = [String]()
@@ -177,7 +179,8 @@
                 totals[problem, default: [:]][key, default: 0] += 1
                 lines.append(
                   "\(problem)\t\(key)\t\(screen.name)\(row ? " (row)" : "")\t\(button.name)\t"
-                    + "\(Int(button.frame.width))x\(Int(button.frame.height))")
+                    + "\(Int(button.frame.width))x\(Int(button.frame.height)) at "
+                    + "\(Int(button.frame.minX)),\(Int(button.frame.minY))")
               }
             }
             for (problem, name) in systemWords(window) {
