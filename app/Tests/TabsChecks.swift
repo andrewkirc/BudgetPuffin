@@ -130,6 +130,14 @@ import Foundation
     post(&p, "z", -2_000, pending: true)
     precondition(waiting(p).isEmpty && p.settlements[0].bankEntry == "z")
     precondition(p.flows.contains { $0.name == "Pending · Priya" && $0.amount == -2_000 })
+    // With only a hold, disconnecting takes it out once and leaves nothing pending.
+    var onHold = p
+    onHold.unlinkBank()
+    precondition(onHold.currentChecking == 196_000)
+    precondition(!onHold.flows.contains { $0.name.hasPrefix("Pending") })
+    precondition(onHold.automaticBudget!.spending == 2_000)
+    onHold.advance(to: onHold.today.plus(6))
+    precondition(onHold.currentChecking == 196_000 && onHold.flows.first?.amount == 196_000)
     post(&p, "z", -2_000)
     precondition(p.automaticBudget!.spending == 2_000 && p.flows.first?.amount == 198_000)
     // Disconnecting afterwards leaves the balance alone.
