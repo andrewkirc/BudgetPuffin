@@ -9,7 +9,6 @@ Explore every destination with the same fictional household across three native 
 | Activity | [Mac](../site/public/screens/mac/activity.png) | [iPhone](../site/public/screens/iphone/activity.png) | [iPad](../site/public/screens/ipad/activity.png) |
 | Spending plan | [Mac](../site/public/screens/mac/spending-plan.png) | [iPhone](../site/public/screens/iphone/spending-plan.png) | [iPad](../site/public/screens/ipad/spending-plan.png) |
 | Tabs | [Mac](../site/public/screens/mac/tabs.png) | [iPhone](../site/public/screens/iphone/tabs.png) | [iPad](../site/public/screens/ipad/tabs.png) |
-| Group ledgers | [Mac](../site/public/screens/mac/group-ledgers.png) | [iPhone](../site/public/screens/iphone/group-ledgers.png) | [iPad](../site/public/screens/ipad/group-ledgers.png) |
 | Savings | [Mac](../site/public/screens/mac/savings.png) | [iPhone](../site/public/screens/iphone/savings.png) | [iPad](../site/public/screens/ipad/savings.png) |
 | Goals | [Mac](../site/public/screens/mac/goals.png) | [iPhone](../site/public/screens/iphone/goals.png) | [iPad](../site/public/screens/ipad/goals.png) |
 | Emergency fund | [Mac](../site/public/screens/mac/emergency-fund.png) | [iPhone](../site/public/screens/iphone/emergency-fund.png) | [iPad](../site/public/screens/ipad/emergency-fund.png) |
