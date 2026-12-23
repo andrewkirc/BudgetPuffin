@@ -19,7 +19,7 @@ Payments you record under **Tabs → Settle up** are matched the same way, so pa
 ## Connect checking and cards
 
 1. Choose **Connect my banks** at startup or **Connect accounts** in Activity. Select **Continue with SimpleFIN**. Sign in at [SimpleFIN Bridge](https://bridge.simplefin.org/simplefin/create), check coverage and subscription terms, and choose your institutions. Authenticate in your browser.
-2. Copy one setup token for this device, return to BudgetPuffin and choose the **Paste** button, or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access, reads your balances and up to 89 days of history in three requests, and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
+2. Copy one setup token for this device, return to BudgetPuffin and choose **Paste & Connect**, or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access, reads your balances and up to 89 days of history in three requests, and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
 3. Answer the accounts under **What are these?** Every other account already has a type. Select one to see why, or to change it. Choose at least one USD checking account. Accounts with no money and no recent activity fold into one line. They keep their types.
 4. **Find income and bills** looks for patterns in the history that was already read. The amount of history varies by institution. Only activity in the current budget period is imported during setup. The reported checking balance replaces the manual balance.
 5. Start with **Not included yet**. These items don’t count until you choose **Include**. Then check the income, bills, savings, card payments and planned purchases. Select a row for history and edits. Add income manually if it’s missing. If your pay lands in an account you skipped, the review says so and can use it as checking. Confirm to see your estimate. Later, use **Ledger → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
@@ -56,13 +56,22 @@ Choose **Investment** for brokerage, robo-advisor, IRA, 401(k) and similar accou
 - A repeating transfer from checking into an investment account is suggested as savings. That means money set aside, not a bill. You can still edit or leave it out on the review screen.
 - Confirmed transfers from an investment account into checking are excluded from income.
 - An account set to **Investment** isn't counted as checking, card debt or money to spend. You still need at least one checking account.
-- Activity inside the account, such as trades, dividends, fees and employer contributions, never becomes its own suggestion. The app doesn't import holdings or performance.
+- Activity inside the account, such as trades, dividends, fees and employer contributions, never becomes its own suggestion. If the bank lists what the account holds, open the account on **Savings** to see it. The list only explains the balance and never adds to it. Performance isn’t imported.
 
 Limits:
 
 - For savings and investment accounts, the app looks for equal amounts within five days. Delayed transfers, split deposits and slightly different amounts may be flagged for review. Check possible transfers under **Income**, **Checking bills** and **Savings** before confirming.
 - The app also considers the wording of checking transactions. A trade or dividend that happens to equal an unrelated checking payment within five days can be mistaken for a transfer. Check each suggestion before you confirm it.
 - After setup, only the confirmed savings schedule knows which account the transfer goes into. A one-off contribution from checking with no matching schedule counts as checking spending, as a one-off savings transfer does. Add a schedule or match it in **Checking activity**.
+
+## Loans and mortgages
+
+- A loan appears on **Debt payoff**. The first mortgage fills in the **Mortgage** page. Both count once in net worth, and each refresh updates what you owe.
+- If a loan you typed in could be the same one, the page asks before adding it. Until you choose, the bank’s balance isn’t counted.
+- Banks don’t send the interest rate. Add it from your statement to see when the loan will be paid off. For a mortgage, add the months left and what your home is worth too.
+- If a repeating bill pays the loan, choose it under **Paid by**. The loan’s monthly payment then follows that bill.
+- If a loan is on the wrong page, open it and choose **This is my home’s mortgage**, or on **Mortgage** choose **Change this loan → Not for this home. Move it to Debt payoff**.
+- In a new budget, credit cards count as paid in full. To plan a payoff for one, choose **Include a card that carries a balance** on **Debt payoff**.
 
 ## Bank balances on the Savings page
 
@@ -75,14 +84,20 @@ Limits:
 
 To link another institution, choose **Add another bank** in the account list and link it in Bridge. Return to BudgetPuffin, refresh if needed and review the new accounts. The same connection covers multiple banks. You can reopen this flow from **Activity → Manage accounts**. If you disconnect or revoke access, reconnect with a fresh token.
 
-**Refresh** or ⌘U checks for updates. With automatic refresh enabled, the app checks on launch, on return and while active when the previous attempt was at least six hours ago. It catches up after being closed. An issuer might update only daily. The requested windows overlap by at least five days, stay below 45 days and use up to four requests per refresh. The app limits this budget to 24 account requests per rolling day. Refresh again if older activity remains. See the [Bridge developer guide](https://beta-bridge.simplefin.org/info/developers).
+**Refresh** or ⌘U checks for updates. On iPhone and iPad you can also pull a page down. With automatic refresh enabled, the app checks on launch, on return and while active when the previous attempt was at least six hours ago. It catches up after being closed. An issuer might update only daily. The requested windows overlap by at least five days, stay below 45 days and use up to four requests per refresh. The app limits this budget to 24 account requests per rolling day. Refresh again if older activity remains. See the [Bridge developer guide](https://beta-bridge.simplefin.org/info/developers).
+
+## Find and open bank entries
+
+BudgetPuffin shows the name of the store or person when it can work it out. Select a bank entry in **Ledger**, or a checking entry in **Activity**, to see its details and **Your bank’s own words**. If nothing else explains the entry, you can make it a bill or repeating income there, match it to one you already have, or add it to someone’s tab.
+
+Search **Activity** or **Ledger** by name, amount, date or the bank’s own words. Dates such as “Jul 1”, “7/1” and “July” all work. Activity lists matching checking entries under the purchases.
 
 ## Review activity
 
 - **Accounts** shows each issuer's balance timestamp, available balance if supplied and whether pending activity has ever been observed. Only known holds are included. Check how each issuer treats holds before relying on the totals. Missing data or an issuer error keeps the previous balance.
 - **Review** appears for possible duplicates, matching reserves, payments and credits. Link an earlier purchase to keep its receipt and split. A changed amount posts as an adjustment. A planned amount returns to the plan when a purchase that replaced it is removed. A full refund reverses the original allocations. Payments reduce debt without increasing the spending allowance.
 - If the bank changes a hold's ID, check possible matches manually. The [SimpleFIN protocol](https://www.simplefin.org/protocol.html) does not promise a link between the two IDs. After seven days of confirmed absence from a fresh feed, a simple unmatched hold expires. Check edited or itemized holds manually. Use **Skipped imports** to review a skipped or removed purchase again.
-- **Checking activity** lets you match a posted transaction to an uncleared bill or deposit with the same sign within two weeks. The posted amount replaces the estimate for that payment. If you pause or remove the schedule, the budget still counts the payment you matched. Choose **Undo schedule match** to correct a mistaken match.
+- **Checking activity** lists every checking entry and lets you match a posted transaction to an uncleared bill or deposit with the same sign within two weeks. The posted amount replaces the estimate for that payment. If you pause or remove the schedule, the budget still counts the payment you matched. Choose **Undo schedule match** to correct a mistaken match.
 
 ## Import Apple Card
 
