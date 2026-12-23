@@ -35,7 +35,9 @@ extension Plan {
   // Save a purchase and look for the bank's copy of it.
   mutating func record(_ charge: Charge) {
     var entry = charge
-    if entry.card != .checking { entry.bankEntry = nil }
+    if entry.card != .checking || !keepsBankEntry(entry) { entry.bankEntry = nil }
+    // Only a card holds a purchase before it's final.
+    if !entry.card.isCredit { entry.pending = false }
     if let index = charges.firstIndex(where: { $0.id == entry.id }) {
       charges[index] = entry
     } else {

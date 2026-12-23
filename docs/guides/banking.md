@@ -8,13 +8,19 @@ A new manual budget starts with **Card 1**. During first-time bank setup, the fi
 
 Adding household members leaves purchases personal. To share future purchases, choose a card in **Tabs → Card defaults** before importing. To stop sharing new charges, select the card and choose **Turn off auto-split**.
 
+## Purchases from checking or cash
+
+Choose **Checking** or **Cash** under **Paid with** when a purchase didn’t go on a card. Without a connected bank, a checking purchase lowers your balance on its date. With linked checking, the bank’s balance is used. The purchase shows as **Waiting for bank** for up to five days and is held back from your forecast until the bank reports it.
+
+BudgetPuffin matches the bank’s entry when the amount is the same and the date or name fits. If a tip changed the total or it posted late, open the purchase and choose the entry under **In your bank as**. Both count once.
+
 ## Connect checking and cards
 
 1. Choose **Connect my banks** at startup or **Connect accounts** in Activity. Select **Continue with SimpleFIN**. Sign in at [SimpleFIN Bridge](https://bridge.simplefin.org/simplefin/create), check coverage and subscription terms, and choose your institutions. Authenticate in your browser.
 2. Copy one setup token for this device, return to BudgetPuffin and choose the **Paste** button, or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
 3. Review the suggested account types and the combined checking balance. Choose at least one USD checking account. Use **Show only accounts needing review** to resolve uncertain accounts, or **Skip remaining** to exclude those rows. **Accept suggestions** confirms the preselected roles together. You can edit them individually before continuing.
 4. **Find income and bills** checks up to 89 days of history for patterns in two requests. The amount of history varies by institution. Only activity in the current budget period is imported during setup. The reported checking balance replaces the manual balance.
-5. Check the suggested income, bills, savings, card payoff dates and planned purchases. Select a row for history and edits. Confirm uncertain pay dates or add income manually. Leave out incorrect suggestions. Confirm to see your estimate. Later, use **Cash flow → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
+5. Check the suggested income, bills, savings, card payoff dates and planned purchases. Select a row for history and edits. Confirm uncertain pay dates or add income manually. Leave out incorrect suggestions. Confirm to see your estimate. Later, use **Ledger → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
 
 ### Reviewing accounts
 

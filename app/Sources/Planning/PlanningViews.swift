@@ -480,7 +480,7 @@ extension Workspace {
         Toggle("Include posted cards (\(s.cards.usd))", isOn: $finances.modelCards)
       }
       hint(
-        "Assumes fixed APR, monthly interest and no new borrowing. Sample cards start at 0% and $200 a month. Projections leave Cash flow unchanged."
+        "Assumes fixed APR, monthly interest and no new borrowing. Sample cards start at 0% and $200 a month. Projections leave your Ledger unchanged."
       )
     }.folio()
     heading("Loans and cards", "Add debt") {
