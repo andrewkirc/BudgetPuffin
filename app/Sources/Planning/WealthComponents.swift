@@ -4,17 +4,12 @@ import SwiftUI
 
 extension Workspace {
   // Keep the controls beside a projection when both fit, so changes stay in view.
-  @ViewBuilder func wealthColumns<Main: View, Aside: View>(
-    @ViewBuilder main: () -> Main, @ViewBuilder aside: () -> Aside
+  func wealthColumns<Main: View, Aside: View>(
+    first: PagePart = .first,
+    @ViewBuilder main: @escaping () -> Main, @ViewBuilder aside: @escaping () -> Aside
   ) -> some View {
-    if twoColumns {
-      HStack(alignment: .top, spacing: 22) {
-        VStack(alignment: .leading, spacing: 22) { main() }
-        aside().frame(width: sideWidth).environment(\.compactCanvas, true)
-      }.fixedSize(horizontal: false, vertical: true)
-    } else {
-      main()
-      aside()
+    PageColumns(aside: twoColumns ? sideWidth : nil, first: first, level: true, main: main) {
+      aside().environment(\.compactCanvas, compact || twoColumns)
     }
   }
 }

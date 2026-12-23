@@ -20,8 +20,6 @@ struct BudgetSetup: View {
   @State private var keep = "500"
   @State private var keepSuggested = false
   @FocusState private var balanceFocused: Bool
-  // What the keyboard leaves of the window.
-  @State private var room = CGFloat.infinity
   @State private var leaving = false
   @State private var cleanupFailed = false
   @State private var confirmingDiscard = false
@@ -92,51 +90,44 @@ struct BudgetSetup: View {
   }
 
   private var manual: some View {
-    ScrollViewReader { proxy in manualPage.environment(\.scroller, proxy) }
-  }
-
-  private var manualPage: some View {
-    ScrollView {
-      VStack(alignment: .leading, spacing: 18) {
-        Button("Back", systemImage: "chevron.left") { leave() }
-          .buttonStyle(.borderless).keyboardShortcut(.cancelAction).clearsWindowButtons()
-        // While typing in a short space, the picture would push Back off the screen.
-        if !balanceFocused || room >= 560 {
-          Coast().frame(height: 128).background(Color.tide)
-            .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
-        }
-        Text("Start with checking").font(.editorial(34)).accessibilityAddTraits(.isHeader)
-        Text(
-          "Use the balance before anything that comes in or goes out today. Leave out savings you don’t plan to spend."
-        )
-        .foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
-        Text("How much is in checking today?").font(.headline)
-          .fixedSize(horizontal: false, vertical: true)
-        HStack(spacing: 8) {
-          Text("$").font(.title2).foregroundStyle(Color.subtle).accessibilityHidden(true)
-          TextField("How much is in checking today?", text: $checking, prompt: Text("0.00"))
-            .labelsHidden().textFieldStyle(.paper).controlSize(.large).font(.title2)
-            .focused($balanceFocused).onAppear { balanceFocused = true }
-            #if os(iOS)
-              .keyboardType(.numbersAndPunctuation).submitLabel(.next)
-              .onSubmit(prepareManualReview)
-            #endif
-        }
-        if !checking.isEmpty && parse(checking) == nil {
-          Text("Enter a dollar amount such as 1250.50.").font(.callout).foregroundStyle(Color.coral)
-        }
-        Button(action: prepareManualReview) {
-          Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
-        }.buttonStyle(.primary).controlSize(.large)
-          .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
-          .staysInView(whileTyping: balanceFocused, anchor: .bottom)
-        Button(pending.exists ? "Continue bank setup" : "Connect my banks instead") {
-          draft = original
-          path = .banks
-        }.buttonStyle(.borderless)
-      }.frame(maxWidth: 440).padding(24).frame(maxWidth: .infinity)
-    }.defaultScrollAnchor(.center, for: .alignment).scrollDismissesKeyboard(.interactively)
-      .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { room = $0 }
+    SetupPage(gutter: 24, centered: false, typing: balanceFocused) { room in
+      Button("Back", systemImage: "chevron.left") { leave() }
+        .buttonStyle(.borderless).keyboardShortcut(.cancelAction).clearsWindowButtons()
+      if !room.tight {
+        Coast().frame(height: 128).background(Color.tide)
+          .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
+      }
+      Text("Start with checking").font(.editorial(34)).accessibilityAddTraits(.isHeader)
+      Text(
+        "Use the balance before anything that comes in or goes out today. Leave out savings you don’t plan to spend."
+      )
+      .foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
+    } steps: {
+      Text("How much is in checking today?").font(.headline)
+        .fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 8) {
+        Text("$").font(.title2).foregroundStyle(Color.subtle).accessibilityHidden(true)
+        TextField("How much is in checking today?", text: $checking, prompt: Text("0.00"))
+          .labelsHidden().textFieldStyle(.paper).controlSize(.large).font(.title2)
+          .focused($balanceFocused).onAppear { balanceFocused = true }
+          #if os(iOS)
+            .keyboardType(.numbersAndPunctuation).submitLabel(.next)
+            .onSubmit(prepareManualReview)
+          #endif
+      }
+      if !checking.isEmpty && parse(checking) == nil {
+        Text("Enter a dollar amount such as 1250.50.").font(.callout).foregroundStyle(Color.coral)
+      }
+      Button(action: prepareManualReview) {
+        Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
+      }.buttonStyle(.primary).controlSize(.large)
+        .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
+        .staysInView(whileTyping: balanceFocused, anchor: .bottom)
+      Button(pending.exists ? "Continue bank setup" : "Connect my banks instead") {
+        draft = original
+        path = .banks
+      }.buttonStyle(.borderless)
+    }
   }
 
   private func prepareManualReview() {

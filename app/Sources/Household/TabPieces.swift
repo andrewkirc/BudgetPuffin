@@ -87,8 +87,6 @@ struct AddPersonForm: View {
     }.padding(22).background(Color.paper).onAppear { focused = true }
       #if os(macOS)
         .frame(width: 400)
-      #else
-        .presentationDetents([.medium, .large])
       #endif
   }
 

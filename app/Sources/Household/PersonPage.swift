@@ -14,10 +14,10 @@ extension Workspace {
   }
 
   @ViewBuilder func personPage(_ person: TabPerson, _ book: TabBook) -> some View {
-    backToTabs()
-    personHeader(person, book)
+    backToTabs().part(.first)
     let rows = book.rows(person)
     if twoColumns {
+      personHeader(person, book)
       HStack(alignment: .top, spacing: 20) {
         PersonHistory(person: person, book: book, rows: rows) { openRow($0, person) } remove: {
           removeRow($0)
@@ -25,9 +25,13 @@ extension Workspace {
         personDue(person, book).frame(width: sideWidth)
       }
     } else {
-      personDue(person, book)
-      PersonHistory(person: person, book: book, rows: rows) { openRow($0, person) } remove: {
-        removeRow($0)
+      PageColumns {
+        personHeader(person, book)
+        personDue(person, book)
+      } side: {
+        PersonHistory(person: person, book: book, rows: rows) { openRow($0, person) } remove: {
+          removeRow($0)
+        }
       }
     }
   }

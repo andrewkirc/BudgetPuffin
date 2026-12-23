@@ -4,19 +4,23 @@ import SwiftUI
 extension Workspace {
   @ViewBuilder var plans: some View {
     let estimate = register.budget
-    if twoColumns {
-      HStack(alignment: .top, spacing: 22) {
-        VStack(alignment: .leading, spacing: 22) {
-          allowance(estimate, brief: true)
-          allowanceNote(estimate)
-        }.fixedSize(horizontal: false, vertical: true)  // Or the lead figure shrinks to fit.
-        planSummary(estimate).frame(width: sideWidth)
-      }
-    } else {
+    // A second column leaves room under the allowance for how it's worked out.
+    let beside = twoColumns || split != nil
+    PageColumns(aside: twoColumns ? sideWidth : nil) {
       allowance(estimate, brief: true)
+      if beside { allowanceNote(estimate) }
+    } side: {
       planSummary(estimate)
-      allowanceNote(estimate)
     }
+    if !beside { allowanceNote(estimate).part(.rest) }
+    PageColumns(first: .rest) {
+      repeats
+    } side: {
+      plannedPurchases
+    }
+  }
+
+  @ViewBuilder private var repeats: some View {
     let suggestions = p.suggestions
     if !suggestions.isEmpty {
       VStack(alignment: .leading, spacing: 12) {
@@ -38,6 +42,9 @@ extension Workspace {
         }
       }.folio()
     }
+  }
+
+  private var plannedPurchases: some View {
     VStack(alignment: .leading, spacing: 16) {
       heading("Planned purchases", "Add") { newRule() }
       Picker("Display", selection: $planMode) {
