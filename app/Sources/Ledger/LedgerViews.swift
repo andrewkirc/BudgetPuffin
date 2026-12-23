@@ -47,7 +47,7 @@ struct LedgerEditor: View {
         }
       }
       Text(
-        "Use distinct names. Editing this group leaves Household unchanged. People with entries must stay on the ledger."
+        "Use distinct names. Editing this group leaves your other tabs unchanged. People with entries must stay on the ledger."
       )
       .font(.callout).foregroundStyle(Color.subtle)
       ForEach($l.people) { $m in

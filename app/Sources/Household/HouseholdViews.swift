@@ -159,7 +159,7 @@ struct HouseholdEditor: View {
           dismiss()
         }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid)
       }.controlSize(.large).padding(18)
-    }.background(Color.paper)
+    }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
         .frame(width: 520, height: 610)
       #endif
@@ -297,7 +297,7 @@ struct SplitForm: View {
         }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(
           split.people == [Member.owner])
       }.controlSize(.large).padding(18)
-    }.background(Color.paper)
+    }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
         .frame(width: 460, height: 480)
       #endif

@@ -32,15 +32,16 @@ extension Plan {
     return cardAccounts.first { $0.id == card }?.name ?? "Card"
   }
 
-  // The bank already subtracts a linked purchase. Without a link, lower the
-  // manual checking balance once, on the purchase date.
+  // Save a purchase and look for the bank's copy of it.
   mutating func record(_ charge: Charge) {
     var entry = charge
-    let old = charges.firstIndex { $0.id == entry.id }
-    if old.map({ charges[$0].card != entry.card }) ?? true {
-      entry.debitsChecking = entry.card == .checking ? !feed.checkingLinked : nil
+    if entry.card != .checking { entry.bankEntry = nil }
+    if let index = charges.firstIndex(where: { $0.id == entry.id }) {
+      charges[index] = entry
+    } else {
+      charges.insert(entry, at: 0)
     }
-    if let old { charges[old] = entry } else { charges.insert(entry, at: 0) }
+    matchCheckingPurchases()
   }
 
   // Start with whatever paid for the last manual purchase. A new budget starts
@@ -48,6 +49,12 @@ extension Plan {
   var usualSource: Card {
     if let last = charges.first(where: { $0.source == nil && $0.amount > 0 }) { return last.card }
     return isDemo || feed.linkedCards.contains(.primary) ? .primary : .checking
+  }
+
+  // Filters list checking and cash only once something was paid that way.
+  var usedSources: [Card] {
+    let used = Set(offCard.map(\.card))
+    return [.checking, .cash].filter(used.contains) + cards
   }
 
   // Everything bought from checking or with cash, never owed to a card.

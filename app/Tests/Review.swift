@@ -66,6 +66,23 @@ extension Workspace {
       guard reopened.plan.minimumChecking == 30_100, reopened.plan.spent == 1003 else {
         throw StoreError.invalidData
       }
+      // Undo restores one edit, and never reaches past newer work or a bank refresh.
+      var (before, start) = (test.book, test.revision)
+      test.book.plan.minimumChecking += 100
+      guard test.offerUndo(to: before, from: start), test.canUndo else { throw StoreError.invalidData }
+      test.undo()
+      guard test.book.plan.minimumChecking == 30_100, !test.canUndo else {
+        throw StoreError.invalidData
+      }
+      (before, start) = (test.book, test.revision)
+      test.book.plan.minimumChecking += 100
+      test.offerUndo(to: before, from: start)
+      test.book.plan.minimumChecking += 100
+      guard !test.canUndo else { throw StoreError.invalidData }
+      (before, start) = (test.book, test.revision)
+      test.book.plan.minimumChecking += 100
+      test.book.plan.feed.lastSync = .now
+      guard !test.offerUndo(to: before, from: start) else { throw StoreError.invalidData }
       try store.erase {}
       guard !newStore().exists,
         (try? LocalKey.load(create: false, account: account)) == nil
