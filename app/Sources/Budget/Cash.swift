@@ -424,8 +424,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     case (.skip, .schedule(let id, let date)):
       let key = CashSchedule.key(scheduleID: id, date: date)
       change("\(entry.name) skipped on \(date.brief).") {
+        plan.undoCash(key)
         plan.skipped.insert(key)
-        plan.cleared.remove(key)
       }
     case (.restore, .schedule(let id, let date)):
       change("\(entry.name) restored on \(date.brief).") {

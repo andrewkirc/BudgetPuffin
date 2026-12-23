@@ -14,8 +14,10 @@ struct SpendingSheet: View {
     let cents = parse(amount)
     DraftSheet(title: "Everyday spending", valid: cents.map { $0 >= 0 } ?? false) {
       guard let cents else { return }
-      // Keep following the plan unless you chose your own amount.
-      let own = cents == register.suggested ? nil : cents
+      // Keep following the plan unless you chose your own amount. Choosing $0 counts, even
+      // while the plan suggests nothing yet.
+      let follows = register.suggested > 0 || plan.laterSpending == nil
+      let own = follows && cents == register.suggested ? nil : cents
       guard own != plan.laterSpending else { return }
       change("Everyday spending is \(cents.usd) a month after \(plan.end.brief).") { set(own) }
     } content: {

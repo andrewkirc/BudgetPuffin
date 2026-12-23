@@ -598,6 +598,21 @@ import Foundation
     precondition(by.current == 240_000)
     precondition((by.past + by.ahead).filter { $0.name == "Shoes" }.count == 1)
 
+    // So does one with only a hold. The bank is gone, so the hold can't linger as pending.
+    var held = plan(on: day(1, 10))
+    bank(&held, [("a", 250_000)], since: day(1, 1))
+    held.record(held.newCharge(on: .checking, name: "Coffee", amount: 1_200))
+    held.receiveTransactions(
+      [row("h", day(1, 10), "SQ *BLUE", -1_200, pending: true)], for: .checking)
+    held.unlinkBank()
+    for days in [0, 5] {
+      held.advance(to: day(1, 10).plus(days))
+      by = check(held, "held, \(days) days on")
+      precondition(by.current == 248_800)
+      precondition((by.past + by.ahead).filter { $0.name == "Coffee" }.count == 1)
+      precondition(!by.ahead.contains { $0.note == "Pending at your bank" })
+    }
+
     // An earlier one leaves on the day you disconnect. Older balances and everything the
     // bank posted stay as they were.
     var early = plan(on: day(1, 10))
@@ -720,6 +735,7 @@ import Foundation
         precondition(p.automaticBudget!.spending == 0, label)
       }
     }
+    sameAmounts()
     // Paid and cleared well after it was due. It's one bill, not a bill and spending.
     for (frequency, late) in [(Frequency.weekly, 4), (.biweekly, 9), (.monthly, 14)] {
       var p = Plan.personal(on: day(1, 4).plus(late))
@@ -734,6 +750,60 @@ import Foundation
       precondition(p.overdueCash.isEmpty, label)
       precondition(check(p, label).past.map(\.id) == ["bank-own"], label)
     }
+  }
+
+  // Payments for the same amount only take an entry that can be theirs.
+  static func sameAmounts() {
+    func two(_ today: Date, clear: [String], _ rows: [BankTransaction]) -> Plan {
+      var p = Plan.personal(on: today)
+      p.schedules = [
+        repeating("Pay", 300_000, day(1, 28), p), repeating("Internet", -5_000, day(1, 5), p),
+        repeating("Phone", -5_000, day(1, 10), p),
+      ]
+      bank(&p, [("a", 300_000)], since: day(1, 1))
+      p.receiveTransactions(rows, for: .checking)
+      for item in p.schedules where clear.contains(item.rule.name) {
+        p.clearCash(item, date: item.rule.start)
+      }
+      return p
+    }
+    func waiting(_ p: Plan, _ label: String) -> [String] {
+      check(p, label).past.filter { $0.state == .cleared }.map(\.name)
+    }
+    // The phone bill was cleared by hand. The internet bill's entry isn't proof of it.
+    var p = two(day(1, 12), clear: ["Phone"], [row("i", day(1, 5), "Internet", -5_000)])
+    precondition(waiting(p, "one cleared") == ["Phone"] && p.overdueCash.isEmpty)
+    p = two(day(1, 8), clear: ["Phone"], [row("i", day(1, 5), "Internet", -5_000)])
+    precondition(waiting(p, "one cleared early") == ["Phone"] && p.overdueCash.isEmpty)
+    p = two(day(1, 12), clear: ["Internet", "Phone"], [row("p", day(1, 10), "Phone", -5_000)])
+    precondition(waiting(p, "both cleared") == ["Internet"])
+    // A name that says nothing can still be the one you cleared.
+    p = two(
+      day(1, 12), clear: ["Phone"],
+      [row("i", day(1, 5), "Internet", -5_000), row("p", day(1, 11), "ACH 8841", -5_000)])
+    precondition(waiting(p, "unclear name").isEmpty && p.overdueCash.isEmpty)
+    precondition(p.automaticBudget!.spending == 0)
+
+    // The bank's entry for a card payment you recorded isn't a gym payment.
+    p = Plan.personal(on: day(1, 12))
+    p.schedules = [repeating("Gym", -5_000, day(1, 1), p)]
+    bank(&p, [("a", 300_000)], since: day(1, 1))
+    p.payments = [
+      CardPayment(card: .primary, amount: 5_000, date: day(1, 10), fromChecking: true)
+    ]
+    p.receiveTransactions([row("c", day(1, 10), "ACH DEBIT CARD", -5_000)], for: .checking)
+    p.clearCash(p.schedules[0], date: day(1, 1))
+    precondition(waiting(p, "card payment") == ["Gym"] && p.automaticBudget!.spending == 0)
+
+    // Two late weeks and one entry. The closer week takes it, with the bank's amount.
+    p = Plan.personal(on: day(1, 10))
+    p.schedules = [repeating("Gym", -5_000, day(12, 29), p, .weekly)]
+    bank(&p, [("a", 300_000)], since: day(12, 20))
+    let weeks = p.schedules[0].dates(through: p.end).filter { $0 >= p.periodStart }.count
+    p.receiveTransactions([row("g", day(1, 9), "Gym", -6_000)], for: .checking)
+    p.clearCash(p.schedules[0], date: day(12, 29))
+    p.clearCash(p.schedules[0], date: day(1, 5))
+    precondition(p.automaticBudget!.bills == weeks * 5_000 + 1_000)
   }
 
   // The ledger and the budget agree about every day of the period.
