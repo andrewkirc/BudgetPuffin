@@ -599,8 +599,11 @@ struct Workspace: View {
     HStack(spacing: 12) {
       if phone && !tabs.contains(item) {
         Button { showMore = true } label: {
-          // With the button's own padding, this is 44 points across.
-          Label("Back", systemImage: "chevron.left").frame(minWidth: 20, minHeight: 30)
+          Label("Back", systemImage: "chevron.left")
+            #if os(iOS)
+              // With the button's own padding, this is 44 points across.
+              .frame(minWidth: 20, minHeight: 30)
+            #endif
         }.labelStyle(.iconOnly)
       }
       VStack(alignment: .leading, spacing: 2) {
@@ -620,7 +623,8 @@ struct Workspace: View {
       if !phone { Spacer(minLength: 0) }
       if phone {
         Button { edit = .receipt(nil) } label: {
-          Label("Receipt", systemImage: "doc.viewfinder").tappable()
+          Label("Receipt", systemImage: "doc.viewfinder")
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent).font(.title2)
         Menu {
           addActions
@@ -629,7 +633,8 @@ struct Workspace: View {
           Divider()
           settingsButton
         } label: {
-          Label("Add", systemImage: "plus.circle.fill").tappable()
+          Label("Add", systemImage: "plus.circle.fill")
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent)
           .font(.largeTitle)
       } else {

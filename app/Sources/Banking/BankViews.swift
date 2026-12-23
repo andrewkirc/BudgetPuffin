@@ -897,12 +897,11 @@ struct ChargeForm: View {
           Chip(title: model.shortCardName(card), selected: charge.card == card) { charge.card = card }
         }
         if !allCards && model.cards.count > cards.count {
-          Button("More (\(model.cards.count - cards.count))", systemImage: "ellipsis") {
-            allCards = true
-          }.buttonStyle(.borderless).frame(minHeight: 44)
+          Button { allCards = true } label: {
+            Label("More (\(model.cards.count - cards.count))", systemImage: "ellipsis").tappable()
+          }.buttonStyle(.borderless)
         } else if !model.isDemo {
           CardNameButton(plan: $model) { charge.card = $0 }.buttonStyle(.borderless)
-            .frame(minHeight: 44)
         }
       }
     }
@@ -1037,8 +1036,7 @@ struct ChargeForm: View {
     let name =
       charge.amount < 0
       ? (charge.reversalOf == nil ? "Remove credit" : "Undo refund") : "Delete purchase"
-    return Button(name, role: .destructive) { removing = true }
-      .frame(minHeight: 44)
+    return Button(role: .destructive) { removing = true } label: { Text(name).tappable() }
       .confirmationDialog("\(name)?", isPresented: $removing, titleVisibility: .visible) {
         Button(name, role: .destructive) {
           guard current == original else { return }

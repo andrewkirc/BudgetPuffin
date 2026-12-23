@@ -55,8 +55,9 @@ struct ExpenseForm: View {
           split(roster)
           more
           if draft.existing {
-            Button("Remove expense", role: .destructive) { removing = true }
-              .frame(minHeight: 44)
+            Button(role: .destructive) { removing = true } label: {
+              Text("Remove expense").tappable()
+            }
               .confirmationDialog(
                 "Remove \(draft.name)?", isPresented: $removing, titleVisibility: .visible
               ) {
