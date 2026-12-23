@@ -430,6 +430,14 @@ private struct PaymentEditor: View {
     Picker("Repeat", selection: $draft.frequency) {
       ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue).tag($0) }
     }.pickerStyle(.menu)
+    if draft.frequency == .twice {
+      // The second day follows from the first. Schedules can change it later.
+      Text(
+        CashSchedule(
+          rule: Rule(name: "", amount: 0, start: draft.date, frequency: .twice)
+        ).summary + "."
+      ).font(.callout).foregroundStyle(Color.subtle)
+    }
   }
 
   private var cardDay: some View {

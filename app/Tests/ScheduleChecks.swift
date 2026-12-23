@@ -15,6 +15,7 @@ import Foundation
     bankMatches()
     editedBankSeries()
     thisAndLater()
+    partsNeverOverlap()
     pastPayments()
     removing()
     sampleHousehold()
@@ -276,9 +277,24 @@ import Foundation
     precondition(p.schedules.count == 1 && next.id == gym.id && p.currentChecking == 115_000)
     precondition(p.cleared == [next.key(day(2, 15))] && p.skipped == [next.key(day(3, 15))])
     precondition(p.cashHistory.map(\.id) == [next.key(day(2, 15))])
+    let paid = next.occurrence(on: day(2, 15))
+    precondition(paid.date == day(2, 10) && paid.amount == -5_000, "Paid keeps its day and amount")
     let open = p.open(next, p.paymentStatus).prefix(3)
     precondition(open.map(\.date) == [day(1, 15), day(4, 20), day(5, 15)])
     precondition(open.map(\.amount) == [-6_000, -7_000, -6_000])
+
+    // Turning a bill into income turns its one-time amount too, but not what was paid.
+    var flipped = p
+    var income = flipped.schedules[0]
+    income.rule.amount = 6_000
+    flipped.saveSchedule(income)
+    let turned = flipped.schedules[0]
+    precondition(turned.occurrence(on: day(4, 15)).amount == 7_000)
+    precondition(turned.occurrence(on: day(2, 15)).amount == -5_000)
+    precondition(flipped.currentChecking == 115_000)
+    var saved = BudgetBook.personal(on: day(1, 4))
+    saved.plan = flipped
+    precondition((try? BudgetBackup(book: saved)) != nil)
 
     // Skipping ahead a whole month keeps each decision in its month.
     var ahead = p
@@ -512,6 +528,46 @@ import Foundation
     precondition(whole.schedules[1].dates(through: day(5, 31)) == [day(2, 28)])
   }
 
+  // After "This and later" for March, January and February are still to come.
+  static func partsNeverOverlap() {
+    var p = manual([item("Rent", -90_000, day(1, 10), .monthly)])
+    let first = p.schedules[0].id
+    p.changeLater(first, from: day(3, 10), date: nil, amount: -99_000)
+    let later = p.schedules[1].id
+    func due(_ p: Plan) -> [Date] {
+      p.schedules.flatMap { $0.occurrences(through: day(5, 31)) }.map(\.date).sorted()
+    }
+    let expected = [day(1, 10), day(2, 10), day(3, 10), day(4, 10), day(5, 10)]
+    precondition(due(p) == expected && p.follower(of: first)?.id == later)
+
+    // Taking the end off the first part can't run it into the second.
+    var endless = p
+    var edited = endless.schedules[0]
+    edited.rule.until = Rule.never
+    edited.rule.ends = false
+    endless.saveSchedule(edited)
+    precondition(due(endless) == expected)
+    edited.rule.amount = -95_000
+    endless.saveSchedule(edited)
+    precondition(due(endless) == expected && endless.schedules.count == 2)
+
+    // Moving the second part back stops after the first part's last payment.
+    var early = p
+    var second = early.schedules[1]
+    second.rule = second.rule.starting(on: day(1, 10), replacing: day(3, 10))
+    early.saveSchedule(second)
+    precondition(due(early) == expected)
+    precondition(early.lastFixed(early.schedules[1], before: day(3, 10)) == day(2, 10))
+
+    // Splitting the first part again keeps one chain.
+    p.clearCash(p.schedules[0], date: day(1, 10))
+    p.changeLater(first, from: day(2, 10), date: day(2, 12), amount: nil)
+    precondition(p.schedules.count == 3 && p.follower(of: first)?.id == p.schedules[1].id)
+    precondition(p.follower(of: p.schedules[1].id)?.id == later)
+    precondition(due(p) == [day(1, 10), day(2, 12), day(3, 10), day(4, 10), day(5, 10)])
+    precondition(p.lineage(of: p.schedules[2]).count == 3 && p.currentChecking == 30_000)
+  }
+
   static func pastPayments() {
     // The balance already reflects a bill paid before it was entered.
     var p = manual([], on: day(1, 14))
@@ -662,7 +718,6 @@ import Foundation
     let key = CashSchedule.dateKey(day(1, 10))
     reject { $0.schedules[0].overrides = [key: OccurrenceEdit(amount: .min)] }
     reject { $0.schedules[0].overrides = [key: OccurrenceEdit(amount: 0)] }
-    reject { $0.schedules[0].overrides = [key: OccurrenceEdit(amount: 5_000)] }  // A bill isn't income.
     reject { $0.schedules[0].overrides = [key: OccurrenceEdit(date: .distantFuture)] }
     reject { $0.schedules[0].overrides = [key: OccurrenceEdit(note: String(repeating: "a", count: 501))] }
     reject { $0.schedules[0].overrides = ["soon": OccurrenceEdit(amount: -1)] }

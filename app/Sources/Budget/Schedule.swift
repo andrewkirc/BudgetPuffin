@@ -344,13 +344,38 @@ extension Plan {
 
   private func index(of id: UUID) -> Int? { schedules.firstIndex { $0.id == id } }
 
+  // The series that takes over when this one ends.
+  func follower(of id: UUID) -> CashSchedule? { schedules.first { $0.continues == id } }
+
+  // The last payment an edit can't touch: one before `split` in this series, or the last
+  // of the series it took over from. New dates have to come after it.
+  func lastFixed(_ schedule: CashSchedule, before split: Date?) -> Date? {
+    func dates(_ part: CashSchedule) -> [Date] {
+      var rule = part.rule
+      rule.active = true
+      return rule.dates(through: split.map { max($0, limit) } ?? limit)
+    }
+    if schedule.rule.frequency != .once || split == nil,
+      let own = dates(schedule).last(where: { date in split.map { date < $0 } ?? true })
+    {
+      return own
+    }
+    return lineage(of: schedule).dropFirst().first.flatMap { dates($0).last }
+  }
+
   // Save the whole series. See the rule at the top of this file. Returns the series that
   // holds the edit.
   @discardableResult
-  mutating func saveSchedule(_ edited: CashSchedule) -> UUID {
-    guard let i = index(of: edited.id) else {
-      schedules.append(edited)
-      return edited.id
+  mutating func saveSchedule(_ changed: CashSchedule) -> UUID {
+    guard let i = index(of: changed.id) else {
+      schedules.append(changed)
+      return changed.id
+    }
+    // Stop before the series that takes over, so the two never overlap.
+    var edited = changed
+    if let after = follower(of: changed.id), after.rule.start <= edited.rule.until {
+      edited.rule.until = after.rule.start.plus(-1)
+      edited.rule.ends = true
     }
     let old = schedules[i]
     let next = open(old, paymentStatus).map(\.original).min()
@@ -431,6 +456,12 @@ extension Plan {
       next.rule.id = UUID()
       next.continues = old.id
     }
+    // An earlier payment keeps its day. Never start a second one on top of it.
+    if let last = lastFixed(old, before: split), next.rule.start <= last,
+      let start = next.rule.first(after: last)
+    {
+      next.rule = next.rule.starting(on: start)
+    }
     var fresh = next.rule
     fresh.active = true
     let pairs = Rule.counterparts(
@@ -444,10 +475,13 @@ extension Plan {
       moved[old.key(from)] = to
       if old.exceptions.contains(from) { next.exceptions.insert(to) }
       var edit = edited.edit(on: from) ?? OccurrenceEdit()
-      if cleared.contains(old.key(from)), !correction, edit.amount == nil,
-        old.rule.amount != next.rule.amount
-      {
-        edit.amount = old.rule.amount
+      if cleared.contains(old.key(from)) && !correction {
+        // Already paid, so it keeps the day and amount it had.
+        let was = old.occurrence(on: from)
+        edit.date = was.date == next.usualDate(to) ? nil : was.date
+        edit.amount = was.amount == next.rule.amount ? nil : was.amount
+      } else if let amount = edit.amount, amount.signum() != next.rule.amount.signum() {
+        edit.amount = -amount  // A bill that turned out to be income, or the reverse.
       }
       next.setEdit(edit, on: to)
     }
@@ -474,6 +508,10 @@ extension Plan {
     if past.isEmpty {
       schedules[i] = next
     } else {
+      // Whatever followed the old series now follows this part of it.
+      for j in schedules.indices where schedules[j].continues == old.id {
+        schedules[j].continues = next.id
+      }
       schedules[i] = old.ending(before: split, keeping: past)
       schedules.insert(next, at: i + 1)
     }

@@ -211,17 +211,13 @@ extension BudgetBackup {
     else { throw Problem.invalid }
   }
 
-  // One-time changes keep the direction of their series, so a bill can't become income.
   fileprivate static func validEdits(_ schedule: CashSchedule) -> Bool {
     let edits = schedule.overrides ?? [:]
     return edits.count <= 5000
       && edits.allSatisfy { key, edit in
         guard let time = Int(key), String(time) == key else { return false }
         return date(Date(timeIntervalSince1970: Double(time))) && edit.date.map(date) != false
-          && edit.amount.map({
-            (-999_999_999...999_999_999).contains($0) && $0 != 0
-              && $0.signum() * schedule.rule.amount.signum() >= 0
-          }) != false
+          && edit.amount.map({ (-999_999_999...999_999_999).contains($0) && $0 != 0 }) != false
           && (edit.note?.count ?? 0) <= OccurrenceEdit.noteLimit
       }
   }

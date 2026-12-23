@@ -419,62 +419,37 @@ struct RuleForm: View {
   @Binding var model: Plan
   @State var rule: Rule
   @Binding var notice: String
-  var schedule: CashSchedule? = nil
   @Environment(\.dismiss) var dismiss
   @State private var amount = ""
-  @State private var income = false
   var body: some View {
-    let cash = schedule != nil
-    let existing =
-      cash
-      ? model.schedules.contains { $0.id == rule.id } : model.rules.contains { $0.id == rule.id }
-    let price = parse(amount) ?? 0
-    let cents = cash && !income ? -price : price
+    let existing = model.rules.contains { $0.id == rule.id }
+    let cents = parse(amount) ?? 0
     let taken = Set(model.charges.compactMap(\.match))
-    let count = rule.dates(through: cash ? model.forecastEnd : model.end).filter { date in
-      guard date >= (cash ? model.today : model.periodStart) else { return false }
-      if let s = schedule {
-        return !s.exceptions.contains(date) && !model.skipped.contains(s.key(date))
-          && !model.cleared.contains(s.key(date))
-      }
-      return !taken.contains(Booking(id: rule.id, date: date, name: rule.name, amount: cents).key)
+    let count = rule.dates(through: model.end).filter { date in
+      date >= model.periodStart
+        && !taken.contains(Booking(id: rule.id, date: date, name: rule.name, amount: cents).key)
     }.count
-    let duplicate = (cash ? model.schedules.map(\.rule) : model.rules).contains {
+    let duplicate = model.rules.contains {
       $0.id != rule.id && $0.name.caseInsensitiveCompare(rule.name) == .orderedSame
         && $0.start == rule.start && $0.frequency == rule.frequency
     }
     let valid =
-      !duplicate && (cash ? price > 0 : price != 0)
+      !duplicate && cents != 0
       && !rule.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
       && rule.until >= rule.start
-    DraftSheet(title: cash ? "Income or bill" : "Planned expense", valid: valid) {
+    DraftSheet(title: "Planned expense", valid: valid) {
       rule.amount = cents
       if rule.frequency == .once { rule.until = model.limit }
-      if var schedule {
-        schedule.rule = rule
-        if let i = model.schedules.firstIndex(where: { $0.id == rule.id }) {
-          model.schedules[i] = schedule
-        } else {
-          model.schedules.append(schedule)
-        }
+      if let i = model.rules.firstIndex(where: { $0.id == rule.id }) {
+        model.rules[i] = rule
       } else {
-        if let i = model.rules.firstIndex(where: { $0.id == rule.id }) {
-          model.rules[i] = rule
-        } else {
-          model.rules.append(rule)
-        }
+        model.rules.append(rule)
       }
       notice = "\(rule.name) · \(plural(count, "payment")) totaling \((count*cents).usd)."
     } content: {
       Section {
-        if cash {
-          Picker("Type", selection: $income) {
-            Text("Bill").tag(false)
-            Text("Income").tag(true)
-          }.pickerStyle(.segmented)
-        }
         TextField("Name", text: $rule.name)
-        MoneyField("Amount", text: $amount, allowsNegative: !cash, allowsZero: false)
+        MoneyField("Amount", text: $amount, allowsNegative: true, allowsZero: false)
         Picker("Repeat", selection: $rule.frequency) {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
         }
@@ -489,31 +464,27 @@ struct RuleForm: View {
         Toggle("Include", isOn: $rule.active)
       } footer: {
         Text(
-          cash
-            ? "Checking only. Payments do not count as new card purchases."
-            : "Use a negative amount for a credit. Matching a purchase releases its reserve.")
+          CashSchedule(rule: rule).sentence
+            + "\nUse a negative amount for a credit. Matching a purchase releases its reserve.")
       }
       Section {
         if duplicate { Text("This repeat already exists.").foregroundStyle(Color.coral) }
         LabeledContent("\(count) remaining", value: (count * cents).usd)
         if existing {
           Button("Remove", role: .destructive) {
-            if cash {
-              model.schedules.removeAll { $0.id == rule.id }
-            } else {
-              model.rules.removeAll { $0.id == rule.id }
-              for i in model.charges.indices
-              where model.charges[i].match?.hasPrefix(rule.id.uuidString) == true {
-                model.charges[i].match = nil
-              }
+            model.rules.removeAll { $0.id == rule.id }
+            for i in model.charges.indices
+            where model.charges[i].match?.hasPrefix(rule.id.uuidString) == true {
+              model.charges[i].match = nil
             }
             dismiss()
           }
         }
       }
-    }.onAppear {
-      amount = raw(cash ? abs(rule.amount) : rule.amount)
-      income = cash && rule.amount > 0
-    }.onChange(of: rule.start) { _, date in rule.until = max(date, rule.until) }
+    }.onAppear { amount = raw(rule.amount) }
+      .onChange(of: rule.start) { _, date in
+        rule.until = max(date, rule.until)
+        rule.monthDays = nil  // A new date picks its own day of the month.
+      }
   }
 }
