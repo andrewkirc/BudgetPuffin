@@ -170,10 +170,10 @@
               }
               // Two texts, or words at the start with room for a mark at the end, make a list
               // row, such as a name and an amount. Those may wrap. A sheet is never wider than
-              // about 600 points, however wide the window is.
+              // about 600 points, however wide the window is, and a folded page has two halves.
               let row = inside.count > 1 || inside.contains {
                 $0.rect.minX - button.frame.minX < 5 && button.frame.maxX - $0.rect.maxX > 16
-                  && button.frame.width > min(width, 600) * 0.6
+                  && button.frame.width > (fold == nil ? min(width, 600) : width / 2) * 0.6
               }
               if row && !args.contains("rows") { continue }
               var problems = [String]()
