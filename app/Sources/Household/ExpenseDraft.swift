@@ -430,10 +430,10 @@ extension Ledger {
 }
 
 extension Plan {
-  // A purchase you typed yourself opens in the same form that made it. Bank entries,
-  // holds, receipts and refunds keep the full purchase editor.
+  // A purchase you typed and shared opens in the same form that made it. Personal
+  // purchases, bank entries, holds, receipts and refunds keep the full purchase editor.
   func canEditAsSplit(_ charge: Charge) -> Bool {
-    charge.source == nil && charge.items.isEmpty && !charge.pending && charge.amount > 0
+    (charge.owed != 0 || charge.event != nil) && charge.source == nil && charge.items.isEmpty && !charge.pending && charge.amount > 0
       && charge.reversalOf == nil && !hasRefund(charge) && charge.id != meal
       && !feed.records.values.contains { $0.chargeID == charge.id }
   }

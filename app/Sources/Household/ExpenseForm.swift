@@ -19,6 +19,7 @@ struct ExpenseForm: View {
   // Balances don't change while you type, so work them out once.
   @State private var book: TabBook
   @Environment(\.dismiss) private var dismiss
+  @Environment(\.dynamicTypeSize) private var type
   @FocusState private var focus: Field?
   private enum Field: Hashable { case amount, name, person, share(UUID) }
 
@@ -60,10 +61,17 @@ struct ExpenseForm: View {
                 Text("It leaves your spending and every balance it changed.")
               }
           }
+          // Large text needs the whole screen, so the buttons scroll with the rest.
+          if type.isAccessibilitySize {
+            Divider()
+            footer.padding(.horizontal, -18)
+          }
         }.padding(.horizontal, 20).padding(.bottom, 20)
       }.scrollDismissesKeyboard(.interactively)
-      Divider()
-      footer
+      if !type.isAccessibilitySize {
+        Divider()
+        footer
+      }
     }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
         .frame(width: 540, height: 740)
@@ -230,8 +238,12 @@ struct ExpenseForm: View {
     let ready = draft.problem == nil || draft.problem == .name || draft.problem == .nobody
     let amounts = ready ? draft.shares(plan) : [:]
     if draft.mode != .equal || sharing.count > 2 {
+      let layout =
+        type.isAccessibilitySize
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        : AnyLayout(HStackLayout(spacing: 10))
       ForEach(sharing) { person in
-        HStack(spacing: 10) {
+        layout {
           VStack(alignment: .leading, spacing: 2) {
             Text(person.name).lineLimit(2)
             if draft.mode == .shares {
@@ -239,7 +251,7 @@ struct ExpenseForm: View {
                 .foregroundStyle(Color.subtle).monospacedDigit().accessibilityHidden(true)
             }
           }
-          Spacer(minLength: 8)
+          if !type.isAccessibilitySize { Spacer(minLength: 8) }
           switch draft.mode {
           case .equal: EmptyView()
           case .shares:
@@ -258,7 +270,8 @@ struct ExpenseForm: View {
               }
               TextField(partName(person), text: part(person.id), prompt: Text("0"))
                 .multilineTextAlignment(.trailing).textFieldStyle(.paper)
-                .monospacedDigit().frame(width: 96).focused($focus, equals: .share(person.id))
+                .monospacedDigit().frame(width: type.isAccessibilitySize ? 180 : 96)
+                .focused($focus, equals: .share(person.id))
                 #if os(iOS)
                   .keyboardType(.decimalPad)
                 #endif

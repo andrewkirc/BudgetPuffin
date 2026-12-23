@@ -99,28 +99,3 @@ struct AddPersonForm: View {
     dismiss()
   }
 }
-
-// The accent turns light in dark mode, where white text on it is hard to read. The
-// page color contrasts with the accent in both.
-struct PrimaryButton: PrimitiveButtonStyle {
-  func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
-
-  private struct Styled: View {
-    let configuration: Configuration
-    @Environment(\.isEnabled) private var enabled
-
-    var body: some View {
-      Button(role: configuration.role, action: configuration.trigger) {
-        if enabled {
-          configuration.label.foregroundStyle(Color.paper)
-        } else {
-          configuration.label
-        }
-      }.buttonStyle(.primary)
-    }
-  }
-}
-
-extension PrimitiveButtonStyle where Self == PrimaryButton {
-  static var primary: PrimaryButton { PrimaryButton() }
-}

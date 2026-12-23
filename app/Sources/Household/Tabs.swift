@@ -351,10 +351,9 @@ final class TabBook {
       default: 1
       }
     }
-    rows = rows.enumerated().sorted {
-      (cal.startOfDay(for: $0.element.date), order($0.element), $0.offset)
-        < (cal.startOfDay(for: $1.element.date), order($1.element), $1.offset)
-    }.map(\.element)
+    rows = rows.enumerated().map {
+      (day: cal.startOfDay(for: $0.element.date), order: order($0.element), at: $0.offset)
+    }.sorted { ($0.day, $0.order, $0.at) < ($1.day, $1.order, $1.at) }.map { rows[$0.at] }
     var running = 0
     for i in rows.indices {
       running += rows[i].effect
