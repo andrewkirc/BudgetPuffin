@@ -29,27 +29,104 @@ extension AutomaticBudget {
 
   static func flows(for plan: Plan) -> [Flow] {
     let result = project(plan)
+    return rows(for: plan, result, events: result.events, through: result.horizonEnd)
+  }
+
+  // What the ledger shows beyond the budget's own window.
+  struct LookAhead {
+    let flows: [Flow]
+    let overdue: [Booking]
+    let suggested: Int  // Everyday spending per month, from the current plan.
+    let monthly: Int  // The amount in use.
+    let laterFrom: Date  // The first day that uses it.
+  }
+
+  // Everything after the budget's window is added once the budget is solved.
+  // Looking further ahead can never change what's available to spend.
+  static func lookAhead(for plan: Plan, through end: Date) -> LookAhead {
+    let result = project(plan, through: end)
+    var events = result.events + result.later
+    let taken = Set(plan.charges.compactMap(\.match))
+    for rule in plan.rules where rule.amount != 0 && rule.amount != Int.min {
+      // Purchases planned inside the period are already in `events`.
+      for date in rule.dates(through: end.plus(1)) where date > plan.end {
+        let booking = Booking(id: rule.id, date: date, name: rule.name, amount: rule.amount)
+        let day = cal.startOfDay(for: date)
+        guard day >= result.today, day <= end, !taken.contains(booking.key) else { continue }
+        events.append(
+          CashEvent(
+            date: day, name: rule.name, amount: -rule.amount, schedule: nil,
+            origin: .planned(rule.id, booking.key)))
+      }
+    }
+    let suggested = usualSpending(plan, result.budget)
+    let monthly = max(0, plan.laterSpending ?? suggested)
+    let from = max(result.today, cal.startOfDay(for: plan.end).plus(1))
+    // Spread each month's amount by day. A whole month adds up to the exact cent.
+    var day = from
+    while monthly > 0 && day <= end {
+      let month = cal.dateInterval(of: .month, for: day)!
+      let count = daysBetween(month.start, month.end)
+      var number = daysBetween(month.start, day)
+      while number < count && day <= end {
+        let amount = monthly * (number + 1) / count - monthly * number / count
+        if amount > 0 {
+          events.append(
+            CashEvent(
+              date: day, name: "Everyday spending", amount: -amount, schedule: nil, origin: .later))
+        }
+        number += 1
+        day = day.plus(1)
+      }
+    }
+    return LookAhead(
+      flows: rows(for: plan, result, events: events, through: end), overdue: result.overdue,
+      suggested: suggested, monthly: monthly, laterFrom: from)
+  }
+
+  // This period's everyday spending plus what is still available, as a monthly
+  // amount. Planned purchases repeat on their own, and spending on a card whose
+  // payment you schedule yourself already leaves checking through that bill.
+  private static func usualSpending(_ plan: Plan, _ budget: AutomaticBudget) -> Int {
+    let planned = Set(plan.charges.filter { $0.match != nil }.map(\.id))
+    let elsewhere = plan.periodCharges.filter {
+      planned.contains($0.id) || $0.reversalOf.map(planned.contains) == true
+        || plan.manualSchedules.contains($0.card)
+    }.reduce(0) { $0 + $1.mine }
+    let amount = max(0, budget.spending - elsewhere) + max(0, budget.available)
+    let start = cal.startOfDay(for: plan.periodStart)
+    let last = cal.startOfDay(for: plan.end)
+    let month = cal.dateInterval(of: .month, for: start)!
+    if start == month.start && last.plus(1) == month.end { return roundMulDiv(amount, 1, 100) * 100 }
+    // An average month has 1461 / 48 days.
+    let days = max(1, daysBetween(start, last) + 1)
+    return roundMulDiv(amount, 1461, 48 * days * 100) * 100
+  }
+
+  private static func rows(
+    for plan: Plan, _ result: Projection, events: [CashEvent], through end: Date
+  ) -> [Flow] {
     var rows = [Flow]()
     func append(
       _ date: Date, _ name: String, _ amount: Int, schedule: UUID? = nil, cleared: Bool = false,
-      isAllowance: Bool = false
+      isAllowance: Bool = false, _ origin: FlowOrigin = .other
     ) {
-      guard date <= result.horizonEnd, amount != 0 || rows.isEmpty else { return }
+      guard date <= end, amount != 0 || rows.isEmpty else { return }
       rows.append(
         Flow(
           id: rows.count, date: date, name: name, amount: amount, schedule: schedule,
-          cleared: cleared, isAllowance: isAllowance))
+          cleared: cleared, isAllowance: isAllowance, origin: origin))
     }
 
-    append(result.today, "Opening checking", result.startingChecking, cleared: true)
+    append(result.today, "Opening checking", result.startingChecking, cleared: true, .opening)
     if plan.buffer > 0 {
-      append(result.today, "Extra transfer from savings", plan.buffer)
+      append(result.today, "Extra transfer from savings", plan.buffer, .transfer)
     }
-    for event in result.events {
-      append(event.date, event.name, event.amount, schedule: event.schedule)
+    for event in events {
+      append(event.date, event.name, event.amount, schedule: event.schedule, event.origin)
     }
     for step in result.allocations where step.amount > 0 {
-      append(step.date, "Daily spending", -step.amount, isAllowance: true)
+      append(step.date, "Daily spending", -step.amount, isAllowance: true, .allowance)
     }
 
     rows.sort { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
@@ -70,6 +147,7 @@ extension AutomaticBudget {
     let name: String
     let amount: Int
     let schedule: UUID?
+    var origin = FlowOrigin.other
   }
 
   private struct CheckingName {
@@ -128,6 +206,7 @@ extension AutomaticBudget {
     let events: [CashEvent]
     let allocations: [DailyStep]
     let overdue: [Booking]
+    let later: [CashEvent]
   }
 
   private struct PassResult {
@@ -142,7 +221,9 @@ extension AutomaticBudget {
     let allocations: [DailyStep]
   }
 
-  private static func project(_ plan: Plan) -> Projection {
+  // `through` only collects scheduled payments past the budget's window. They stay
+  // out of matching, the period totals and the allowance.
+  private static func project(_ plan: Plan, through lookAhead: Date? = nil) -> Projection {
     let today = cal.startOfDay(for: plan.today)
     let periodStart = cal.startOfDay(for: plan.periodStart)
     let periodEnd = cal.startOfDay(for: plan.end)
@@ -190,20 +271,25 @@ extension AutomaticBudget {
     // Gather active, non-skipped CashSchedule occurrences through horizonEnd.
     var scheduleNames = [UUID: CheckingName]()
     var occurrences = [ScheduleOccurrence]()
+    var laterOccurrences = [ScheduleOccurrence]()
     for schedule in plan.schedules {
       let amount = schedule.rule.amount
       guard amount != 0, amount != Int.min else { continue }
       let name = CheckingName(schedule.rule.name)
       scheduleNames[schedule.id] = name
-      for rawDate in schedule.dates(through: horizonEnd) {
+      for rawDate in schedule.dates(through: max(horizonEnd, lookAhead ?? horizonEnd)) {
         let key = schedule.key(rawDate)
         guard !plan.skipped.contains(key) else { continue }
         let day = cal.startOfDay(for: rawDate)
         let inPeriod = day >= periodStart && day <= periodEnd
-        occurrences.append(
-          ScheduleOccurrence(
-            schedule: schedule, name: name, rawDate: rawDate, day: day, key: key, amount: amount,
-            inPeriod: inPeriod))
+        let occurrence = ScheduleOccurrence(
+          schedule: schedule, name: name, rawDate: rawDate, day: day, key: key, amount: amount,
+          inPeriod: inPeriod)
+        if day > horizonEnd {
+          laterOccurrences.append(occurrence)
+        } else {
+          occurrences.append(occurrence)
+        }
       }
     }
     occurrences.sort {
@@ -225,7 +311,8 @@ extension AutomaticBudget {
     {
       events.append(
         CashEvent(
-          date: today, name: "Pending · " + pair.out.name, amount: pair.out.amount, schedule: nil))
+          date: today, name: "Pending · " + pair.out.name, amount: pair.out.amount, schedule: nil,
+          origin: .pending))
     }
     var overdue = [Booking]()
     var consumedTxIDs = Set<String>()
@@ -393,7 +480,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + pendingMatch.tx.name,
-              amount: pendingMatch.tx.amount, schedule: nil))
+              amount: pendingMatch.tx.amount, schedule: nil, origin: .pending))
         }
         continue
       }
@@ -446,7 +533,7 @@ extension AutomaticBudget {
         events.append(
           CashEvent(
             date: occ.day, name: occ.schedule.rule.name, amount: occ.amount,
-            schedule: occ.schedule.id))
+            schedule: occ.schedule.id, origin: .schedule(occ.schedule.id, occ.rawDate)))
       } else if !plan.feed.checkingLinked {
         if occ.day >= checkingDate {
           // Overdue manual occurrence: reserve overdue bills on today; exclude late income.
@@ -459,7 +546,7 @@ extension AutomaticBudget {
             events.append(
               CashEvent(
                 date: today, name: "Overdue · " + occ.schedule.rule.name, amount: occ.amount,
-                schedule: nil))
+                schedule: nil, origin: .overdue(occ.schedule.id, occ.rawDate)))
           }
         } else if occ.inPeriod {
           // Pre-setup manual occurrence in the current period: affects period totals only.
@@ -477,7 +564,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Overdue · " + occ.schedule.rule.name, amount: occ.amount,
-              schedule: nil))
+              schedule: nil, origin: .overdue(occ.schedule.id, occ.rawDate)))
         }
       }
     }
@@ -511,7 +598,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
-              schedule: nil))
+              schedule: nil, origin: .pending))
         }
       }
     }
@@ -535,7 +622,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
-              schedule: nil))
+              schedule: nil, origin: .pending))
         }
       }
     }
@@ -566,7 +653,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
-              schedule: nil))
+              schedule: nil, origin: .pending))
         }
       }
     }
@@ -593,7 +680,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
-              schedule: nil))
+              schedule: nil, origin: .pending))
         }
       }
     }
@@ -638,7 +725,7 @@ extension AutomaticBudget {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + purchase.name, amount: entry.tx.amount,
-              schedule: nil))
+              schedule: nil, origin: .pending))
         }
       } else if plan.feed.checkingLinked && bought <= today && daysBetween(bought, today) <= 5
         && !plan.hasRefund(purchase)
@@ -646,7 +733,7 @@ extension AutomaticBudget {
         events.append(
           CashEvent(
             date: today, name: "Waiting for bank · " + purchase.name, amount: -purchase.amount,
-            schedule: nil))
+            schedule: nil, origin: .purchase(purchase.id)))
       }
     }
 
@@ -673,7 +760,7 @@ extension AutomaticBudget {
         events.append(
           CashEvent(
             date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
-            schedule: nil))
+            schedule: nil, origin: .pending))
       }
     }
 
@@ -685,14 +772,20 @@ extension AutomaticBudget {
       events.append(
         CashEvent(
           date: payoff.date, name: plan.cardName(card) + " · estimated payment",
-          amount: -payoff.amount, schedule: nil))
+          amount: -payoff.amount, schedule: nil, origin: .card(card)))
     }
 
     // Emit household receivables (same semantics as liveFlows).
+    var later = laterOccurrences.filter { !plan.cleared.contains($0.key) }.map {
+      CashEvent(
+        date: $0.day, name: $0.schedule.rule.name, amount: $0.amount, schedule: $0.schedule.id,
+        origin: .schedule($0.schedule.id, $0.rawDate))
+    }
     for bill in plan.receivables where bill.date >= today || bill.amount < 0 {
       let day = max(today, cal.startOfDay(for: bill.date))
-      guard day <= horizonEnd else { continue }
-      events.append(CashEvent(date: day, name: bill.name, amount: bill.amount, schedule: nil))
+      let event = CashEvent(
+        date: day, name: bill.name, amount: bill.amount, schedule: nil, origin: .share(bill.member))
+      if day <= horizonEnd { events.append(event) } else { later.append(event) }
     }
 
     // Emit unmatched planned purchases (Plan.bookings) when period has not ended.
@@ -703,7 +796,9 @@ extension AutomaticBudget {
         let day = max(today, cal.startOfDay(for: booking.date))
         guard day <= horizonEnd else { continue }
         events.append(
-          CashEvent(date: day, name: booking.name, amount: -booking.amount, schedule: nil))
+          CashEvent(
+            date: day, name: booking.name, amount: -booking.amount, schedule: nil,
+            origin: .planned(booking.id, booking.key)))
       }
     }
 
@@ -850,7 +945,8 @@ extension AutomaticBudget {
       startingChecking: startingChecking,
       events: events,
       allocations: finalPass.allocations,
-      overdue: overdue.sorted { $0.date < $1.date })
+      overdue: overdue.sorted { $0.date < $1.date },
+      later: later)
   }
 
   private static func buildBaseBalances(
@@ -1009,8 +1105,10 @@ extension AutomaticBudget {
 // MARK: - Reconciliation & Integer Math Helpers
 
 extension AutomaticBudget {
+  // Both are the start of a day. Daylight saving moves one by an hour at most, so
+  // rounding is exact, and far quicker than the calendar over years of history.
   private static func daysBetween(_ from: Date, _ to: Date) -> Int {
-    cal.dateComponents([.day], from: from, to: to).day ?? 0
+    Int((to.timeIntervalSince(from) / 86400).rounded())
   }
 
   private static func upcomingTolerance(for frequency: Frequency) -> Int {

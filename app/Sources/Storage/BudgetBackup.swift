@@ -124,6 +124,8 @@ extension BudgetBackup {
       p.periodStart <= p.end, p.end <= p.limit.plus(1), input.contains(p.minimumChecking),
       amount.contains(p.checking), (0...100).contains(p.weekendPercent),
       p.paymentDay.values.allSatisfy({ (1...31).contains($0) }),
+      p.ledgerMonths.map(Plan.lookAheads.contains) != false,
+      p.laterSpending.map(input.contains) != false,
       p.manualOpening.values.allSatisfy(amount.contains),
       distinct(p.settlements),
       p.settlements.allSatisfy({
