@@ -28,6 +28,20 @@ struct PageLayout: Equatable {
       ? nil : FoldSplit(from: rail + gutter, to: room - gutter, fold: fold)
     compact = split != nil || width < (phone ? 620 : 660) || largeText
   }
+
+  /// Setup puts what a step is about beside what to do when the page is `roomy`, or when it's
+  /// too short to stack them, such as a phone held sideways.
+  static func setupBeside(width: CGFloat, height: CGFloat, roomy: CGFloat) -> Bool {
+    width > roomy || (height < 460 && width > 560)
+  }
+
+  /// A chart that would cross the end of a short pane shrinks to fit it. One further down, or
+  /// with too little room to read, keeps its usual height and scrolls.
+  static func chart(_ usual: CGFloat, from top: CGFloat?, in pane: CGFloat?) -> CGFloat {
+    guard let top, let pane else { return usual }
+    let room = pane - top - 12
+    return room < 110 ? usual : min(usual, room)
+  }
 }
 
 /// Where the screen folds, in the space of the view that asked.
@@ -59,6 +73,7 @@ struct FoldSplit: Equatable {
 struct FoldPanes: Equatable {
   let top: CGFloat
   let gap: CGFloat
+  let bottom: CGFloat
 
   /// The page runs from `start` to `end`, in the same space as the fold.
   init?(from start: CGFloat, to end: CGFloat, fold: Fold?) {
@@ -66,6 +81,7 @@ struct FoldPanes: Equatable {
     top = fold.frame.minY - start
     gap = fold.frame.height
     // A pane needs room for a few rows. A keyboard can leave less than that.
-    guard min(top, end - fold.frame.maxY) >= 160 else { return nil }
+    bottom = end - fold.frame.maxY
+    guard min(top, bottom) >= 160 else { return nil }
   }
 }

@@ -174,7 +174,7 @@ struct RegisterChart: View {
         })
     #endif
     // Very large labels need more room, or they cover each other.
-    .frame(height: large ? height * 1.6 : height)
+    .chartHeight(large ? height * 1.6 : height)
     .accessibilityHidden(true)
     .overlay { ChartVoice(register: register, pick: pick, from: from) }
   }

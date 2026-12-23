@@ -429,27 +429,30 @@ extension Workspace {
       VStack(alignment: .leading, spacing: 16) {
         scope("Payoff plan")
         Divider()
-        WealthMetrics(
-          (total.usd, "You owe", "Without the mortgage"),
-          (
-            valid ? plural(term, "month") : open > 0 ? "—" : "Not yet", "Paid off in",
-            valid
-              ? "Paying all of them at once"
-              : open > 0
-                ? "\(plural(open, "debt")) \(open == 1 ? "needs" : "need") details below"
-                : "Raise a payment below"
-          ),
-          (
-            valid ? results.reduce(0) { $0 + ($1?.interest ?? 0) }.usd : "—", "Interest",
-            valid ? "With extra payments" : "Once every debt is complete"
-          ))
-        if valid && term > 0 {
-          let schedules = debts.map { $0.schedule($0.payment + $0.extra) }
-          let balances = (0..<term).map { i in
-            schedules.reduce(0) { $0 + ($1.indices.contains(i) ? $1[i].left : 0) }
+        ChartStack {
+          WealthMetrics(
+            (total.usd, "You owe", "Without the mortgage"),
+            (
+              valid ? plural(term, "month") : open > 0 ? "—" : "Not yet", "Paid off in",
+              valid
+                ? "Paying all of them at once"
+                : open > 0
+                  ? "\(plural(open, "debt")) \(open == 1 ? "needs" : "need") details below"
+                  : "Raise a payment below"
+            ),
+            (
+              valid ? results.reduce(0) { $0 + ($1?.interest ?? 0) }.usd : "—", "Interest",
+              valid ? "With extra payments" : "Once every debt is complete"
+            ))
+        } chart: {
+          if valid && term > 0 {
+            let schedules = debts.map { $0.schedule($0.payment + $0.extra) }
+            let balances = (0..<term).map { i in
+              schedules.reduce(0) { $0 + ($1.indices.contains(i) ? $1[i].left : 0) }
+            }
+            Text("What’s left to pay").font(.headline)
+            WealthChart(values: [total] + balances, monthly: true)
           }
-          Text("What’s left to pay").font(.headline)
-          WealthChart(values: [total] + balances, monthly: true)
         }
         if finances.modelCards && (cards > 0 || debts.contains { $0.card != nil }) {
           Toggle("Include card balances (\(cards.usd))", isOn: $finances.modelCards)
@@ -748,27 +751,30 @@ extension Workspace {
             homePicker
           }
           Divider()
-          WealthMetrics(
-            (
-              h.value > 0 ? h.equity.usd : "—", "Equity today",
-              h.value > 0
-                ? "\(String(format:"%.1f",100 * Double(h.equity) / Double(h.value)))% owned"
-                : "Add the property value"
-            ),
-            (
-              (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Monthly payment",
-              "Principal and interest"
-            ),
-            (total.usd, "Total interest", "\(rows.count) payments left"),
-            warning: h.value > 0 && h.equity < 0)
-          // Without a value, the loan is all there is to draw.
-          Text(h.value > 0 ? "Projected equity" : "What’s left to pay").font(.headline)
-          WealthChart(
-            values: h.value > 0
-              ? equity
-              : [h.loan.amount]
-                + (1...term).map { rows.isEmpty ? 0 : rows[min($0 * 12, rows.count) - 1].left },
-            year: p.year)
+          ChartStack {
+            WealthMetrics(
+              (
+                h.value > 0 ? h.equity.usd : "—", "Equity today",
+                h.value > 0
+                  ? "\(String(format:"%.1f",100 * Double(h.equity) / Double(h.value)))% owned"
+                  : "Add the property value"
+              ),
+              (
+                (h.payment + (h.loan.amount > 0 ? h.loan.extra : 0)).usd, "Monthly payment",
+                "Principal and interest"
+              ),
+              (total.usd, "Total interest", "\(rows.count) payments left"),
+              warning: h.value > 0 && h.equity < 0)
+          } chart: {
+            // Without a value, the loan is all there is to draw.
+            Text(h.value > 0 ? "Projected equity" : "What’s left to pay").font(.headline)
+            WealthChart(
+              values: h.value > 0
+                ? equity
+                : [h.loan.amount]
+                  + (1...term).map { rows.isEmpty ? 0 : rows[min($0 * 12, rows.count) - 1].left },
+              year: p.year)
+          }
           if h.loan.extra > 0 {
             Text(
               "Extra payments save \(plural(base.count - rows.count, "month")) and \((base.reduce(0) { $0 + $1.interest } - total).usd) in interest."
@@ -986,22 +992,25 @@ extension Workspace {
     VStack(alignment: .leading, spacing: 16) {
       scope("Retirement savings")
       Divider()
-      WealthMetrics(
-        (
-          last.portfolio.wholeUSD, "In \(String(p.year + last.id))",
-          own ? "At each account’s return" : "At \(rateText(finances.rate)) a year"
-        ),
-        (last.real.wholeUSD, "In today’s dollars", "After inflation"),
-        (
-          other.balances[months].wholeUSD, "Comparison",
-          "At \(rateText(finances.alternative)) a year"
-        ),
-        warning: last.portfolio < 0)
-      SavingsChart(
-        past: finances.timeline(owner: owner, scope: finances.retirementScope, today: p.today),
-        outlook: base, alternative: other, today: cal.startOfDay(for: p.today),
-        alternativeName: "At \(rateText(finances.alternative))"
-      ).id("\(months)-\(owner ?? -1)")
+      ChartStack {
+        WealthMetrics(
+          (
+            last.portfolio.wholeUSD, "In \(String(p.year + last.id))",
+            own ? "At each account’s return" : "At \(rateText(finances.rate)) a year"
+          ),
+          (last.real.wholeUSD, "In today’s dollars", "After inflation"),
+          (
+            other.balances[months].wholeUSD, "Comparison",
+            "At \(rateText(finances.alternative)) a year"
+          ),
+          warning: last.portfolio < 0)
+      } chart: {
+        SavingsChart(
+          past: finances.timeline(owner: owner, scope: finances.retirementScope, today: p.today),
+          outlook: base, alternative: other, today: cal.startOfDay(for: p.today),
+          alternativeName: "At \(rateText(finances.alternative))"
+        ).id("\(months)-\(owner ?? -1)")
+      }
       Text(
         base.sentence(
           at: months, when: "In \(plural(finances.years, "year"))",

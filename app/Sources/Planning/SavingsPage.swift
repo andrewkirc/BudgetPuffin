@@ -30,8 +30,8 @@ extension Workspace {
     } side: {
       if !saved.isEmpty || s.accounts.contains(where: { !$0.kind.saved }) { accountList(s) }
       if s.assets != 0 || s.liabilities != 0 { netWorth(s) }
+      related([.goals, .retire, .reserves])
     }
-    related([.goals, .retire, .reserves])
   }
 
   func newAccount() { edit = .account(Account(name: "", owner: owner ?? 0, kind: .cash)) }
@@ -370,9 +370,11 @@ private struct SavingsOverview: View {
   @AppStorage("savings.years") private var years = 5
   @AppStorage("savings.scope") private var scope = SavingsScope.everything
   @AppStorage("savings.compare") private var comparing = false
-  @Environment(\.compactCanvas) private var compact
+  @Environment(\.compactCanvas) private var narrow
+  @Environment(\.paneHeight) private var pane
   @Environment(\.dynamicTypeSize) private var type
 
+  private var compact: Bool { narrow || pane != nil }
   // Zero stands for "until everyone stops saving".
   private var retires: Int? { finances.monthsToRetirement(owner: owner) }
   private var range: Int { years == 0 && retires == nil ? 20 : years }
@@ -406,22 +408,27 @@ private struct SavingsOverview: View {
     let past = finances.timeline(owner: owner, scope: scope, today: plan.today)
     let name = "At \(rateText(finances.alternative))"
     VStack(alignment: .leading, spacing: 16) {
-      figures(outlook.start)
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 14) {
-          filter.frame(minWidth: 330, maxWidth: 420)
-          Spacer(minLength: 0)
-          people
-        }
-        VStack(alignment: .leading, spacing: 10) {
-          people
-          filter
-        }
+      ChartStack {
+        figures(outlook.start)
+        people.whenStacked(true)
+        ViewThatFits(in: .horizontal) {
+          HStack(spacing: 14) {
+            filter.frame(minWidth: 330, maxWidth: 420)
+            Spacer(minLength: 0)
+            people
+          }
+          VStack(alignment: .leading, spacing: 10) {
+            people
+            filter
+          }
+        }.whenStacked(false)
+      } chart: {
+        filter.whenStacked(true)
+        SavingsChart(
+          past: past, outlook: outlook, alternative: other, today: cal.startOfDay(for: plan.today),
+          alternativeName: name
+        ).id("\(months)-\(scope.rawValue)")
       }
-      SavingsChart(
-        past: past, outlook: outlook, alternative: other, today: cal.startOfDay(for: plan.today),
-        alternativeName: name
-      ).id("\(months)-\(scope.rawValue)")
       ChoiceStrip(
         title: "Forecast length", choices: ranges,
         selection: Binding(

@@ -52,9 +52,11 @@ extension Workspace {
         nextBills
         planSummary(estimate)
       }
-      forecast
+      forecast.whenStacked(false)
       if pair { activityPreview }
     } side: {
+      // Below today's amount there's no room left for a chart. The other half shows it whole.
+      forecast.whenStacked(true)
       if pair {
         nextBills
         planSummary(estimate)
@@ -454,6 +456,7 @@ struct Allowance: View {
   let go: (EstimateLink) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
   @Environment(\.dynamicTypeSize) private var type
+  @Environment(\.paneHeight) private var pane
   @ScaledMetric(relativeTo: .title3) private var rateScale = 1.0
   @State private var blink = false
   @State private var explaining = false
@@ -463,6 +466,9 @@ struct Allowance: View {
   private var liveToday: AutomaticBudget? {
     p.allowanceStart <= p.today && p.days.first == p.today ? estimate : nil
   }
+
+  // Half a screen is as wide, but not as tall.
+  private var low: Bool { small || pane != nil }
 
   var body: some View {
     VStack(alignment: .leading, spacing: small ? 13 : 15) {
@@ -478,7 +484,7 @@ struct Allowance: View {
             liveToday?.today
             ?? (p.allowanceStart.weekend
               ? ((estimate?.weekend ?? p.weekend) + 1) / 2 : estimate?.weekday ?? p.weekday)
-          let size: CGFloat = brief ? (small ? 40 : 48) : (small ? 55 : 74)
+          let size: CGFloat = brief || pane != nil ? (small ? 40 : 48) : (small ? 55 : 74)
           Button {
             explaining = true
           } label: {
@@ -512,7 +518,7 @@ struct Allowance: View {
           }.buttonStyle(.plain).accessibilityLabel(
             "Edit budget and dates, \(p.allowanceStart.brief) to \(p.end.brief)")
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, small ? 18 : 24)
-          .padding(.top, small ? 12 : 20)
+          .padding(.top, low ? 12 : 20)
         Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -542,7 +548,7 @@ struct Allowance: View {
       .padding(.bottom, small ? -13 : -15)
       VStack(alignment: .leading, spacing: 0) {
         Divider()
-        rates.padding(.vertical, small ? 13 : 18).padding(.horizontal, small ? 18 : 24)
+        rates.padding(.vertical, low ? 13 : 18).padding(.horizontal, small ? 18 : 24)
         if !brief {
           Divider()
           checking.padding(.vertical, 12).padding(.horizontal, small ? 18 : 24)
