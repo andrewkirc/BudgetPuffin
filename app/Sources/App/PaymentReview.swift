@@ -20,6 +20,7 @@ struct PaymentReview: View {
   @Environment(\.dynamicTypeSize) private var type
   @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 34.0
   @ScaledMetric(relativeTo: .title2) private var sectionSize = 23.0
+  @ScaledMetric private var keepWidth = 110
 
   private var keepProblem: Bool {
     guard let text = keep?.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -65,7 +66,10 @@ struct PaymentReview: View {
           columns {
             VStack(alignment: .leading, spacing: 22) {
               group(.income, "Income", "Add income", "Enter each paycheck after taxes.")
-              if wide { otherPayments }
+              if wide {
+                otherPayments
+                if let keep, keepFillsColumn { keepQuestion(keep) }
+              }
             }
             VStack(alignment: .leading, spacing: 22) {
               group(
@@ -77,7 +81,7 @@ struct PaymentReview: View {
                 "Plan money for a purchase you haven’t made yet.")
             }
           }
-          if let keep { keepQuestion(keep) }
+          if let keep, !wide || !keepFillsColumn { keepQuestion(keep) }
           if !pin { confirmation(wide: false) }
         }
         .frame(maxWidth: wide ? 920 : 560).padding(wide ? 28 : 18)
@@ -233,6 +237,12 @@ struct PaymentReview: View {
       .accessibilityHint("Shows each card.")
   }
 
+  // With two columns, bills and purchases often run on well past the other side.
+  private var keepFillsColumn: Bool {
+    func rows(_ kinds: PaymentKind...) -> Int { kinds.reduce(0) { $0 + settled($1).count } }
+    return rows(.bill, .reserve) >= rows(.income, .savings, .payoff) + 3
+  }
+
   private func settled(_ kind: PaymentKind) -> [PaymentSuggestion] {
     suggestions.filter { $0.kind == kind && ($0.included || !$0.uncertain) }
       .sorted { $0.date < $1.date }
@@ -253,7 +263,7 @@ struct PaymentReview: View {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
           TextField("Amount to keep in checking", text: text, prompt: Text("0"))
-            .labelsHidden().textFieldStyle(.paper).monospacedDigit().frame(width: 110)
+            .labelsHidden().textFieldStyle(.paper).monospacedDigit().frame(width: keepWidth)
             #if os(iOS)
               .keyboardType(.decimalPad)
             #endif
@@ -275,7 +285,7 @@ struct PaymentReview: View {
         }.buttonStyle(.plain).foregroundStyle(Color.inkAccent).keyboardShortcut(.cancelAction)
         Spacer()
         Coast(portrait: true).frame(width: 58, height: 48)
-      }
+      }.clearsWindowButtons()
       Text(
         updating ? "Review new payments" : manual ? "Plan your payments" : "Does this look right?"
       )
@@ -679,7 +689,7 @@ private struct PaymentEditor: View {
   }
 
   private var cancelButton: some View {
-    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+    Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
   }
 
   private var saveButton: some View {

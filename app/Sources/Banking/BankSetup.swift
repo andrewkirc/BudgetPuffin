@@ -67,6 +67,10 @@ struct BankSetup: View {
   }
 
   private var start: some View {
+    ScrollViewReader { proxy in startPage.environment(\.scroller, proxy) }
+  }
+
+  private var startPage: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         HStack {
@@ -83,7 +87,7 @@ struct BankSetup: View {
           }.keyboardShortcut(.cancelAction)
           Spacer()
           Text("Connect").foregroundStyle(Color.subtle)
-        }.buttonStyle(.borderless)
+        }.buttonStyle(.borderless).clearsWindowButtons()
         if model.restoreFailed {
           status
           Button("Retry") {
@@ -237,7 +241,7 @@ struct BankSetup: View {
         #if os(macOS)
           .keyboardShortcut(.defaultAction)
         #endif
-    }.folio()
+    }.folio().staysInView(whileTyping: tokenFieldFocused, anchor: .bottom)
     Label(
       "We only read your clipboard when you paste. Your access key stays in Keychain on this device.",
       systemImage: "lock"

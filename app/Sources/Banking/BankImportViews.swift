@@ -134,7 +134,7 @@ private struct BankStatementPreview: View {
         }
       }
       HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("Import \(rows.count)") {
           guard let card else { return }

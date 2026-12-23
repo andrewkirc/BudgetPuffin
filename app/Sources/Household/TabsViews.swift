@@ -41,7 +41,8 @@ extension Workspace {
           Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
             .buttonStyle(.primary)
           Button("Split an expense") { splitExpense() }.buttonStyle(.bordered)
-          Button("Start a trip or event") { newEvent() }.buttonStyle(.borderless)
+          Button { newEvent() } label: { Text("Start a trip or event").tappable() }
+            .buttonStyle(.borderless)
         }
       }
     } else {
