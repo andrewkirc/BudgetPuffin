@@ -208,7 +208,7 @@ struct StartBudget: View {
     } label: {
       Label(session.pendingSetup.exists ? "Continue bank setup" : "Connect my banks", systemImage: "building.columns")
         .frame(maxWidth: .infinity, minHeight: 32)
-    }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+    }.buttonStyle(.primary).controlSize(.large).keyboardShortcut(.defaultAction)
     Button {
       start = .manual
     } label: {
@@ -228,7 +228,7 @@ struct StartBudget: View {
 
   @ViewBuilder private var locked: some View {
     Text(session.failure ?? "Opening your budget…")
-    Button("Try again") { session.load() }.buttonStyle(.borderedProminent)
+    Button("Try again") { session.load() }.buttonStyle(.primary)
     if session.canRecover {
       Button("Recover previous save") { recover = true }
         .confirmationDialog(

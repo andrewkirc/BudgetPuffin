@@ -122,7 +122,7 @@ struct BudgetSetup: View {
         }
         Button(action: prepareManualReview) {
           Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
-        }.buttonStyle(.borderedProminent).controlSize(.large)
+        }.buttonStyle(.primary).controlSize(.large)
           .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
         Button(pending.exists ? "Continue bank setup" : "Connect my banks instead") {
           draft = original

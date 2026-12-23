@@ -233,7 +233,7 @@ struct PaymentReview: View {
       } label: {
         Text(updating ? "Confirm changes" : "Confirm and see my plan")
           .fontWeight(.semibold).frame(maxWidth: wide ? nil : .infinity)
-      }.buttonStyle(.borderedProminent).controlSize(.large)
+      }.buttonStyle(.primary).controlSize(.large)
         .keyboardShortcut(.defaultAction).disabled(!ready)
     }
   }
@@ -488,7 +488,7 @@ private struct PaymentEditor: View {
       draft.uncertain = false
       draft.reviewedTransfer = draft.account != nil
       save(draft)
-    }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+    }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
       .disabled(name.isEmpty || (cents ?? 0) <= 0)
   }
 }

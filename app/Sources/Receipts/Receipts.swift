@@ -155,7 +155,7 @@ struct ReceiptEditor: View {
         Spacer()
         if reading { ProgressView().controlSize(.small) }
         Button(existing == nil ? "Save charge" : "Update charge") { save() }
-          .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!canSave)
+          .buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(!canSave)
       }.controlSize(.large).padding(16)
     }.background(Color.paper).textFieldStyle(.paper).interactiveDismissDisabled()
       #if os(macOS)

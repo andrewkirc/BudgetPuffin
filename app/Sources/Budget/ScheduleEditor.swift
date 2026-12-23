@@ -61,7 +61,7 @@ private struct ScheduleSheet<Content: View>: View {
   }
   private func saveButton(_ save: @escaping () -> Void) -> some View {
     Button(action, action: save).keyboardShortcut(.defaultAction)
-      .buttonStyle(.borderedProminent).disabled(problem != nil)
+      .buttonStyle(.primary).disabled(problem != nil)
   }
 }
 

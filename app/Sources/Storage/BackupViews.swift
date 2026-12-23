@@ -68,7 +68,7 @@ struct BackupExportView: View {
           Button("Save encrypted file", systemImage: "square.and.arrow.up") {
             problem = nil
             exporting = true
-          }.buttonStyle(.borderedProminent).disabled(!confirmed)
+          }.buttonStyle(.primary).disabled(!confirmed)
         } else if problem == nil {
           ProgressView("Encrypting budget…")
         }
@@ -144,7 +144,7 @@ private struct BackupImportView: View {
           LabeledContent("Group ledgers", value: String(preview.ledgers.count))
           Button("Import this budget") {
             if session.pendingSetup.exists { confirmDiscard = true } else { install(preview) }
-          }.buttonStyle(.borderedProminent).disabled(busy)
+          }.buttonStyle(.primary).disabled(busy)
           .confirmationDialog(
             "Discard unfinished bank setup?", isPresented: $confirmDiscard, titleVisibility: .visible
           ) {
@@ -189,7 +189,7 @@ private struct BackupImportView: View {
                     ?? "Couldn’t open this backup."
                 }
               }
-            }.buttonStyle(.borderedProminent).disabled(code.isEmpty || busy)
+            }.buttonStyle(.primary).disabled(code.isEmpty || busy)
           }
           if busy { ProgressView() }
         }
