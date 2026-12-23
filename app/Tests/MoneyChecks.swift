@@ -12,7 +12,9 @@ import Foundation
     choosingTheBankEntry()
     pendingTotalChanges()
     holdPostsUnderNewID()
+    holdsThatChange()
     entriesThatBelongElsewhere()
+    disconnectingLate()
     movingAndRemoving()
     try backups()
     try olderBudgetOpens()
@@ -271,6 +273,111 @@ import Foundation
     precondition(!p.flows.contains { $0.name.hasPrefix("Pending") } && waiting(p).isEmpty)
   }
 
+  static func holdsThatChange() {
+    func row(_ id: String, _ name: String, _ cents: Int, _ date: Date, pending: Bool = false)
+      -> BankTransaction
+    {
+      BankTransaction(
+        id: id, account: "a", date: date, name: name, amount: -cents, pending: pending)
+    }
+    func bistro() -> Plan {
+      var p = plan()
+      link(&p, balance: 200_000)
+      p.record(p.newCharge(on: .checking, name: "Bistro", amount: 5_000))
+      sync(
+        &p, balance: 200_000, [row("hold", "BISTRO 22", 5_000, day(1, 4), pending: true)],
+        at: day(1, 4))
+      p.advance(to: day(1, 5))
+      return p
+    }
+    // The same place posts more than it held. That's the tip.
+    var p = bistro()
+    sync(&p, balance: 194_000, [row("final", "BISTRO 22", 6_000, day(1, 5))], at: day(1, 5))
+    precondition(p.charges[0].bankEntry == "final" && p.charges[0].amount == 6_000)
+    precondition(p.automaticBudget!.spending == 6_000 && p.flows.first?.amount == 194_000)
+    precondition(!p.flows.contains { $0.name.hasPrefix("Pending") })
+
+    // Posted under another name, so a person picks it. The hold goes with it.
+    var q = bistro()
+    sync(&q, balance: 194_000, [row("final", "TST* B22 LLC", 6_000, day(1, 5))], at: day(1, 5))
+    precondition(q.charges[0].bankEntry == "hold")
+    var dinner = q.charges[0]
+    dinner.bankEntry = "final"
+    dinner.post(6_000)
+    q.record(dinner)
+    precondition(q.automaticBudget!.spending == 6_000)
+    precondition(!q.flows.contains { $0.name.hasPrefix("Pending") })
+
+    // A hold missing from one update keeps its purchase, whatever else has its price.
+    var r = bistro()
+    sync(&r, balance: 195_000, [row("deli", "DELI", 5_000, day(1, 5))], at: day(1, 5))
+    precondition(r.charges[0].bankEntry == "hold")
+    sync(
+      &r, balance: 190_000,
+      [row("deli", "DELI", 5_000, day(1, 5)), row("hold", "BISTRO 22", 5_000, day(1, 5))],
+      at: day(1, 5))
+    precondition(r.charges[0].bankEntry == "hold" && r.automaticBudget!.spending == 10_000)
+
+    // A replaced hold that posts anyway is counted again.
+    var s = bistro()
+    sync(&s, balance: 195_000, [row("other", "BISTRO 22", 5_000, day(1, 5))], at: day(1, 5))
+    precondition(s.feed.records["hold"]?.status == .superseded)
+    sync(
+      &s, balance: 190_000,
+      [row("other", "BISTRO 22", 5_000, day(1, 5)), row("hold", "BISTRO 22", 5_000, day(1, 5))],
+      at: day(1, 5))
+    precondition(s.automaticBudget!.spending == 10_000)
+
+    // The purchase with the vanished hold goes first. A newer one keeps waiting.
+    var t = bistro()
+    t.record(t.newCharge(on: .checking, name: "Bistro", amount: 5_000))
+    sync(&t, balance: 195_000, [row("final", "BISTRO 22", 5_000, day(1, 5))], at: day(1, 5))
+    precondition(t.charges.map(\.bankEntry) == [nil, "final"] && waiting(t).count == 1)
+  }
+
+  static func disconnectingLate() {
+    // Last month's purchase never makes last month's rent look unpaid.
+    var p = Plan.personal(on: day(1, 2))
+    p.checking = 200_000
+    p.schedules = [
+      CashSchedule(
+        rule: Rule(
+          name: "Rent", amount: -150_000, start: day(12, 30), frequency: .monthly, until: p.limit))
+    ]
+    link(&p, balance: 200_000)
+    var gift = p.newCharge(on: .checking, name: "Gift", amount: 10_000)
+    gift.purchaseDate = day(12, 29)
+    p.record(gift)
+    let held = p.flows.map(\.balance).min()
+    p.unlinkBank()
+    precondition(p.checkingDate == p.today && p.overdueCash.isEmpty)
+    precondition(p.currentChecking == 190_000 && p.flows.map(\.balance).min() == held)
+
+    // Typing a new balance starts over. It already includes the purchase.
+    var typed = p
+    typed.setChecking(185_000, on: typed.today)
+    precondition(typed.currentChecking == 185_000)
+    // Connecting and disconnecting again takes it out once.
+    link(&p, balance: 190_000)
+    p.unlinkBank()
+    precondition(p.currentChecking == 180_000)
+    debitAfterReconnect()
+  }
+
+  private static func debitAfterReconnect() {
+    var p = plan()
+    link(&p, balance: 200_000)
+    var gift = p.newCharge(on: .checking, name: "Gift", amount: 10_000)
+    gift.purchaseDate = day(1, 3)
+    p.record(gift)
+    p.unlinkBank()
+    link(&p, balance: 190_000)
+    debit(&p, "g", "GIFT SHOP", 10_000, day(1, 4))
+    p.unlinkBank()
+    precondition(p.currentChecking == 190_000 && p.charges[0].leftChecking == nil)
+    precondition(p.automaticBudget!.spending == 10_000)
+  }
+
   static func entriesThatBelongElsewhere() {
     // Yesterday's entry under another name is a different purchase.
     var p = plan()
@@ -284,7 +391,7 @@ import Foundation
     q.schedules.append(
       CashSchedule(rule: Rule(name: "Gym", amount: -5_000, start: q.today, until: q.limit)))
     q.payments = [
-      CardPayment(card: .primary, amount: 7_000, date: q.today, fromChecking: true)
+      CardPayment(card: .primary, amount: 7_000, date: q.today)
     ]
     link(&q, balance: 200_000)
     q.record(q.newCharge(on: .checking, name: "Shoes", amount: 5_000))
@@ -297,6 +404,18 @@ import Foundation
     // Sharing the bill's name is enough to make it the purchase.
     q.record(q.newCharge(on: .checking, name: "Gym", amount: 5_000))
     precondition(q.charges[0].bankEntry == "gym")
+
+    // A bill with a similar name but another date and price doesn't get in the way.
+    var u = plan()
+    u.schedules.append(
+      CashSchedule(rule: Rule(name: "Gas", amount: -8_500, start: day(1, 15), until: u.limit)))
+    u.schedules.append(
+      CashSchedule(
+        rule: Rule(name: "Shell", amount: -4_217, start: u.today, until: u.limit, active: false)))
+    link(&u, balance: 200_000)
+    u.record(u.newCharge(on: .checking, name: "Fuel", amount: 4_217))
+    debit(&u, "shell", "SHELL GAS 4421", 4_217, u.today)
+    precondition(u.charges[0].bankEntry == "shell" && u.automaticBudget!.spending == 4_217)
 
     // Taking an entry back for a bill leaves the purchase looking for its own.
     var r = plan()
