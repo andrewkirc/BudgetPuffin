@@ -281,7 +281,18 @@ struct EvenRow: Layout {
   }
 }
 
-// Lines up chips and moves to the next row when one doesn't fit. Use ButtonRow for buttons.
+// Small tools or links of equal weight, such as the ones under a chart. Each keeps its icon
+// and its own width, and flows onto the next line. Real actions go in a ButtonRow.
+struct ToolRow<Content: View>: View {
+  let content: Content
+  init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+  var body: some View {
+    Wrap(spacing: 10) { content }.environment(\.yieldsIcons, true)
+  }
+}
+
+// Lines up chips and moves to the next row when one doesn't fit.
 struct Wrap: Layout {
   var spacing: CGFloat = 8
 

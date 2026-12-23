@@ -35,7 +35,7 @@ extension Workspace {
 
   // Short links between pages that answer the next question.
   func related(_ pages: [Page]) -> some View {
-    ButtonRow {
+    ToolRow {
       ForEach(pages) { item in
         Button {
           page = item
@@ -340,7 +340,7 @@ extension Workspace {
         hint("Pending purchases of \(s.pending.usd) aren’t counted until they post.")
       }
       if !p.isSolo || !ledgers.isEmpty { hint("Tabs and events aren’t included.") }
-      ButtonRow { debtLinks }
+      ToolRow { debtLinks }
     }.folio()
   }
 

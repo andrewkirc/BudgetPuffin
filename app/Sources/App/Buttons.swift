@@ -4,7 +4,8 @@ import SwiftUI
 // A button's words stay on one line. When space is short the buttons move, never the words.
 //
 //   .primary, .secondary, .quiet   how a button looks, with one-line words built in
-//   ButtonRow      buttons that belong together
+//   ButtonRow      actions that belong together
+//   ToolRow        small tools of equal weight (Kit.swift)
 //   SideAction     words with one button beside them
 //   HeadingRow     a heading with a small action at its far end
 //   MenuButton     a menu that sits with other buttons
@@ -16,6 +17,8 @@ import SwiftUI
 extension EnvironmentValues {
   // Set by the layouts below, so their buttons fill the width they're given.
   @Entry fileprivate var fillsButtons = false
+  // Set by ToolRow. An icon goes only when its own button would be wider than the page.
+  @Entry var yieldsIcons = false
 }
 
 private struct OneLine: ViewModifier {
@@ -29,6 +32,7 @@ private struct OneLine: ViewModifier {
 
 private struct ButtonWords: ViewModifier {
   @Environment(\.fillsButtons) private var fills
+  @Environment(\.yieldsIcons) private var yields
   @Environment(\.controlSize) private var size
   // The system's own padding brings this to 44 points. Larger buttons are already there.
   private var least: CGFloat? {
@@ -41,6 +45,8 @@ private struct ButtonWords: ViewModifier {
   func body(content: Content) -> some View {
     if fills {
       content.iconYields().oneLine().frame(maxWidth: .infinity, minHeight: least)
+    } else if yields {
+      content.iconYields().oneLine().frame(minHeight: least)
     } else {
       content.oneLine()
     }

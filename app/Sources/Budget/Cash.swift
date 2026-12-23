@@ -248,7 +248,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   }
 
   private var adjustments: some View {
-    ButtonRow {
+    ToolRow {
       if !plan.isDemo {
         Button(
           register.monthly == 0
@@ -543,7 +543,7 @@ struct CoverButtons: View {
         Text("See it with money from savings. Nothing really moves.")
           .font(.callout).foregroundStyle(Color.subtle)
           .fixedSize(horizontal: false, vertical: true)
-        ButtonRow { buttons }.buttonStyle(.secondary).tint(Color.inkAccent).monospacedDigit()
+        ToolRow { buttons }.buttonStyle(.secondary).tint(Color.inkAccent).monospacedDigit()
       }
     }
   }

@@ -182,7 +182,7 @@ struct SplitChoice: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text(split.title(members)).font(.headline).foregroundStyle(Color.inkAccent)
-      ButtonRow {
+      ToolRow {
         Button("Mine") { split = .personal }
         Button("Everyone") { split = Split(people: Set(members.map(\.id))) }
         MenuButton("People") {
