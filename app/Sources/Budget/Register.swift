@@ -402,7 +402,21 @@ extension Register {
         hidden.formUnion(days.map(\.id))
       }
     }
-    return rows.compactMap { replacement[$0.id] ?? (hidden.contains($0.id) ? nil : $0) }
+    var result = [LedgerEntry]()
+    for row in rows {
+      if let shown = replacement[row.id] {
+        result.append(shown)
+      } else if !hidden.contains(row.id) {
+        result.append(row)
+      } else {
+        // The day's last row shows what the day closes with, the same as the banner and chart.
+        for i in result.indices.reversed() where result[i].date == row.date {
+          result[i].balance = row.balance
+          if result[i].counts { break }
+        }
+      }
+    }
+    return result
   }
 }
 

@@ -52,6 +52,11 @@ import Foundation
       precondition(row.balance == days(row).last!.balance, label)
       precondition(row.from == days(row).first!.date && row.date == days(row).last!.date, label)
     }
+    // A day's last row, the banner and the chart all name the same balance.
+    for (row, next) in zip(r.ahead, r.ahead.dropFirst().map(Optional.some) + [nil])
+    where row.counts && row.date != next?.date {
+      precondition(row.balance == r.balance(on: row.date), "\(label): one balance a day")
+    }
     let total = r.ahead.filter(\.counts).reduce(0) { $0 + $1.amount }
     precondition(r.ending == r.current + total, label)
     precondition(r.ahead.allSatisfy { $0.date >= r.today && $0.date <= r.end }, label)
