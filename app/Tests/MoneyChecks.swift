@@ -390,6 +390,33 @@ import Foundation
     p.unlinkBank()
     precondition(p.currentChecking == 180_000)
     debitAfterReconnect()
+    removedAfterDisconnect()
+  }
+
+  // The bank already took this one. Removing it later can't put the money back.
+  private static func removedAfterDisconnect() {
+    var p = plan()
+    link(&p, balance: 95_000)
+    p.record(p.newCharge(on: .checking, name: "Coffee", amount: 5_000))
+    debit(&p, "c", "COFFEE", 5_000, p.today)
+    p.unlinkBank()
+    precondition(p.currentChecking == 95_000)
+    var cash = p
+    cash.charges[0].card = .cash
+    let paidInCash = cash.charges[0]
+    cash = p
+    cash.record(paidInCash)
+    precondition(cash.currentChecking == 95_000 && cash.charges[0].bankEntry == nil)
+    var moved = p
+    var earlier = p.charges[0]
+    earlier.purchaseDate = p.today.plus(-1)
+    moved.record(earlier)
+    precondition(moved.currentChecking == 95_000)
+    earlier.purchaseDate = p.today
+    moved.record(earlier)
+    precondition(moved.currentChecking == 95_000)
+    p.removeActivity(p.charges[0].id)
+    precondition(p.currentChecking == 95_000 && p.charges.isEmpty)
   }
 
   private static func debitAfterReconnect() {
