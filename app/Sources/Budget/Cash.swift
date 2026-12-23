@@ -145,7 +145,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       layout {
         figure("In checking now", register.current, nil)
         figure(
-          "Lowest", register.low.balance,
+          "Lowest ahead", register.low.balance,
           register.name(register.low.date) + (register.low.cause.map { ", after \($0)" } ?? ""))
         figure("On \(register.name(register.end))", register.ending, nil)
       }
