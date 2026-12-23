@@ -9,12 +9,12 @@ const screenImage = byId("screen");
 const viewer = byId("viewer");
 const stories = {
   today: [byId("story").textContent, byId("caption").textContent],
-  ledger: ["See the low point coming.", "Follow the checking balance from payday to the next bill. Adjust the dates or try a transfer to see which change covers a shortfall."],
-  activity: ["Give every charge a place.", "See holds alongside posted charges. Connect a read-only account, import an Apple Card statement or record a purchase yourself. Review uncertain matches before adding them."],
+  ledger: ["See the low point coming.", "Every payday, bill and purchase sits in one list with the checking balance after it. Look up to two years ahead and try a transfer to cover a shortfall."],
+  activity: ["Give every purchase a place.", "Connect a read-only account, import an Apple Card statement or add a purchase yourself. See what isn’t final yet, and review uncertain matches before they count."],
   "spending-plan": ["Count groceries once.", "Set aside $200 for groceries. When the $186.50 purchase posts, match it to the plan and put the remaining $13.50 back into your budget."],
   tabs: ["Keep one tab for each person.", "See who owes whom across shared purchases, bills and trips. Add what someone else paid for, send a payback request and settle up when the money arrives."],
-  savings: ["See what’s yours.", "Track the cash, investments and home equity you own alongside what you owe. Change a holding’s price and see how the total changes."],
-  goals: ["Put a date on a goal.", "Choose a target and see how much to save each month. Compare pooling your savings with funding each goal separately."],
+  savings: ["Watch your savings add up.", "Track savings and investments next to what you owe. See where they could be in five, ten or twenty years, and compare another investment return."],
+  goals: ["Put a date on a goal.", "Pick an amount and a date. See when you’ll get there at today’s pace and what it takes to arrive on time."],
   "emergency-fund": ["How long would savings last?", "Set aside cash for card balances, account for prepaid bills and see how many months of expenses your liquid reserves could cover."],
   "debt-payoff": ["See what an extra payment buys.", "Compare payment amounts across cards and loans. Check how each option changes the payoff date and total interest."],
   mortgage: ["Look past the next payment.", "Follow principal, interest and equity year by year. Compare homes or see what happens if you pay a little extra each month."],

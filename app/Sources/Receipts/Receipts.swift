@@ -154,7 +154,7 @@ struct ReceiptEditor: View {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         Spacer()
         if reading { ProgressView().controlSize(.small) }
-        Button(existing == nil ? "Save charge" : "Update charge") { save() }
+        Button(existing == nil ? "Save purchase" : "Update purchase") { save() }
           .buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(!canSave)
       }.controlSize(.large).padding(16)
     }.background(Color.paper).textFieldStyle(.paper).interactiveDismissDisabled()
@@ -194,7 +194,7 @@ struct ReceiptEditor: View {
           nextData = nil
         }
       } message: {
-        Text("This replaces your draft lines. Your saved charge stays unchanged until you save.")
+        Text("This replaces your draft lines. Your saved purchase stays unchanged until you save.")
       }
   }
 
@@ -388,7 +388,7 @@ struct ReceiptEditor: View {
             Button("Match \(match.name) · \(match.amount.usd)") { use(match) }
               .lineLimit(1).help(model.cardName(match.card))
           } else {
-            Menu("Match one of \(matches.count) charges") {
+            Menu("Match one of \(matches.count) purchases") {
               ForEach(matches) { c in
                 Button("\(c.name) · \(model.cardName(c.card)) · \(c.amount.usd)") { use(c) }
               }
@@ -419,7 +419,7 @@ struct ReceiptEditor: View {
           Text("Check item names and prices. Enter discounts as negative amounts.")
         } else if charge.amount != sum {
           Label(
-            "Difference \((charge.amount-sum).usd). Check the lines and charge total.",
+            "Difference \((charge.amount-sum).usd). Check the lines and the total.",
             systemImage: "exclamationmark.triangle")
         } else if charge.allocations.values.contains(where: { $0 < 0 }) {
           Text("A discount exceeds someone’s share. Check the assignments.")
@@ -555,7 +555,7 @@ struct ReceiptEditor: View {
           fallback
           ? "Loaded sample lines. Review before saving."
           : scan.total.map { "Detected total \($0.usd). Review the lines before saving." }
-            ?? "No total found. Confirm the charge amount before saving."
+            ?? "No total found. Enter the amount before saving."
       } catch {
         message =
           "Vision couldn’t read this image. Try a different crop or enter the items manually."

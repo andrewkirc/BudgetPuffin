@@ -267,7 +267,7 @@ struct SplitForm: View {
             maxWidth: .infinity, alignment: .leading
           ).folio()
           Text(
-            "Only new charges use this split. Pending charges keep their original split when they post."
+            "Only new purchases use this split. Ones that aren’t final yet keep the split they have."
           )
           .foregroundStyle(Color.subtle)
           if model.cardSplits[card] != nil {

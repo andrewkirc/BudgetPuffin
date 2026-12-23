@@ -65,7 +65,7 @@ The launch helper installs on the specified simulator only. On Xcode 27, select 
 ## Three quick checks in the sample
 
 1. **Today** shows $13.29 for Friday and $198 for a two-day weekend. The budget has $7,392 left. Checking still falls to −$510 on June 21 before closing at $1,415. Open **Ledger** and select **Cover everything, $510.00** to bring the low to zero. **Undo** in the What-if banner restores the warning.
-2. Select **Simulate update** twice. The $80 hold on the shared card becomes one $96 dinner, including tip. Each person’s share changes from $40 to $48. Open **Receipt → Try a sample receipt → Match Dinner → Update charge** to attach the six lines.
+2. Select **Simulate update** twice. The $80 hold on the shared card becomes one $96 dinner, including tip. Each person’s share changes from $40 to $48. Open **Receipt → Try a sample receipt → Match Dinner → Update purchase** to attach the six lines.
 3. Simulate one more update. Groceries replace $200 planned with $186.50, freeing $13.50. Replay to check for duplicates. After dinner and groceries the personal remainder is $7,357.50.
 
 On Mac, ⌘U opens or refreshes the bank connection in a personal budget and simulates an update in the sample, ⌘N adds a purchase, ⌘B adds a bill or income, ⌘R opens a receipt, ⌘P plans a purchase, ⌘Z takes back your last change while its message is showing and ⌘1–9 switches pages in sidebar order. On iPhone, use the bottom tabs, **More**, and the plus menu. Open **Settings** in the sample for **Try a scenario**, **Reset demo** and appearance options. A scenario restarts the spending and bank sample while keeping members, card rules, planning and group events. **Reset demo** discards sample edits and keeps your appearance and personal budget.

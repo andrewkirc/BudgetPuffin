@@ -536,7 +536,9 @@ struct Workspace: View {
       }
       VStack(alignment: .leading, spacing: 2) {
         Text(item.rawValue).font(.editorial(phone ? 34 : 38)).tracking(-0.9)
-          .lineLimit(2).minimumScaleFactor(0.68).accessibilityAddTraits(.isHeader)
+          // The back button leaves less room. A slightly smaller title beats a second line.
+          .lineLimit(phone && type <= .large ? 1 : 2).minimumScaleFactor(0.68)
+          .accessibilityAddTraits(.isHeader)
         if item == .today {
           Text(
             p.isDemo

@@ -191,7 +191,7 @@ struct BankDemo {
       case .apple: appleID = id
       }
       review = nil
-      return "Matched \(existing.name). Kept one charge and its split."
+      return "Matched \(existing.name). Kept one purchase and its split."
     }
 
     review = nil
