@@ -46,6 +46,8 @@ struct Rule: Identifiable, Codable, Equatable {
   // True when `until` was chosen, false when the series never ends. Older saves have
   // no value and filled in a date five years ahead.
   var ends: Bool?
+  // Where the bank's payments come from, so a new name here still matches them.
+  var merchant: String?
 }
 struct Booking: Identifiable {
   let id: UUID, date: Date, name: String, amount: Int

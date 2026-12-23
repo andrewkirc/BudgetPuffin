@@ -83,7 +83,7 @@ private struct ActivityJournal: View {
           LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(plan.feed.skippedEntries) { entry in
               Divider()
-              LabeledContent(entry.transaction.name, value: (-entry.transaction.amount).usd)
+              LabeledContent(entry.transaction.title, value: (-entry.transaction.amount).usd)
               Text("\(entry.destination.name(in: plan)) · \(entry.transaction.date.brief)")
                 .font(.callout).foregroundStyle(Color.subtle)
               Button("Review again") {
@@ -1016,7 +1016,7 @@ struct BankEntryPicker: View {
           ) {
             Text("Not there yet").tag("")
             ForEach(choices) { row in
-              Text("\(row.name) · \((-row.amount).usd) · \(row.date.brief)").tag(row.id)
+              Text("\(row.title) · \((-row.amount).usd) · \(row.date.brief)").tag(row.id)
             }
           }.labelsHidden()
         }

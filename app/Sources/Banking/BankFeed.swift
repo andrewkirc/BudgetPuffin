@@ -31,6 +31,15 @@ struct BankAccount: Identifiable, Codable, Equatable {
   // Contiguous range queried successfully, independent of the issuer's balance timestamp.
   var since: Date?
   var through: Date?
+  // What an investment account holds, when the bank lists it. Never added to the balance.
+  var holdings: [BankHolding]?
+}
+
+struct BankHolding: Codable, Equatable {
+  let symbol: String
+  let name: String
+  let shares: Double?
+  let value: Int
 }
 
 struct BankTransaction: Identifiable, Codable, Equatable {
@@ -41,6 +50,9 @@ struct BankTransaction: Identifiable, Codable, Equatable {
   let amount: Int  // Positive is money into the account, including credits to cards.
   let pending: Bool
   var payment = false
+  // What the bank feed calls the other side, and its note. Older saved entries have neither.
+  var payee: String?
+  var memo: String?
 
   static let statement = "apple-csv"
   var source: String { account == Self.statement ? "Apple Card CSV" : "SimpleFIN" }
@@ -465,7 +477,7 @@ extension Plan {
   {
     let row = record.transaction
     var charge = newCharge(
-      on: card, name: row.name, amount: -row.amount, pending: row.pending, match: reserve)
+      on: card, name: row.title, amount: -row.amount, pending: row.pending, match: reserve)
     charge.cardShare = record.splitAtArrival
     charge.purchaseDate = row.date
     charge.source = row.source
@@ -478,7 +490,8 @@ extension Plan {
     return planned.contains {
       abs($0.date.timeIntervalSince(row.date)) < 8 * 86400
         && ($0.amount == -row.amount
-          || $0.name.localizedCaseInsensitiveCompare(row.name) == .orderedSame)
+          || $0.name.localizedCaseInsensitiveCompare(row.name) == .orderedSame
+          || $0.name.localizedCaseInsensitiveCompare(row.title) == .orderedSame)
     }
   }
 
@@ -498,10 +511,12 @@ extension Plan {
       if $0.amount == -row.amount { return true }
       guard $0.pending || $0.source == nil, canItemize($0) else { return false }
       let name = $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
-      return name.localizedCaseInsensitiveCompare(row.name) == .orderedSame
-        || (min(name.count, row.name.count) >= 4
-          && (name.localizedCaseInsensitiveContains(row.name)
-            || row.name.localizedCaseInsensitiveContains(name)))
+      return [row.name, row.title].contains { text in
+        name.localizedCaseInsensitiveCompare(text) == .orderedSame
+          || (min(name.count, text.count) >= 4
+            && (name.localizedCaseInsensitiveContains(text)
+              || text.localizedCaseInsensitiveContains(name)))
+      }
     }
   }
 
@@ -606,7 +621,8 @@ extension Plan {
       if let id = record.chargeID, let charge = charges.first(where: { $0.id == id }) {
         guard charge.pending, !unresolved.contains(id), charge.items.isEmpty,
           charge.amount == -record.transaction.amount,
-          charge.overrideShare == nil, charge.name == record.transaction.name
+          charge.overrideShare == nil,
+          [record.transaction.name, record.transaction.title].contains(charge.name)
         else { continue }
         removeActivity(id)
       }
@@ -632,7 +648,7 @@ extension Plan {
       let gap = cal.dateComponents(
         [.day], from: cal.startOfDay(for: hold.date), to: cal.startOfDay(for: row.date)).day ?? .max
       guard (-1...10).contains(gap), row.amount.signum() == hold.amount.signum(),
-        sameMerchant(row.name, hold.name)
+        row.isFrom(hold)
       else { return nil }
       return row.amount == hold.amount ? 0 : 1
     }
@@ -870,14 +886,6 @@ extension Plan {
     ).day ?? 0
   }
 
-  func sameMerchant(_ a: String, _ b: String) -> Bool {
-    let a = normalizedRecurringName(a)
-    let b = normalizedRecurringName(b)
-    guard !a.isEmpty, !b.isEmpty else { return false }
-    if a == b || " \(a) ".contains(" \(b) ") || " \(b) ".contains(" \(a) ") { return true }
-    return min(a.count, b.count) >= 4 && (a.contains(b) || b.contains(a))
-  }
-
   func bankEntry(for charge: Charge) -> BankTransaction? {
     guard charge.card == .checking, let id = charge.bankEntry, let record = feed.records[id],
       record.status == .checking
@@ -946,7 +954,7 @@ extension Plan {
   func paysSchedule(_ row: BankTransaction) -> Bool {
     schedules.contains { schedule in
       guard schedule.rule.active, (schedule.rule.amount < 0) == (row.amount < 0),
-        sameMerchant(schedule.rule.name, row.name)
+        row.isFrom(schedule.rule.name)
       else { return false }
       return schedule.rule.amount == row.amount
         || schedule.dates(through: row.date.plus(7)).last.map { near($0, row) } == true
@@ -1004,7 +1012,7 @@ extension Plan {
     let entries = openEntries()
     let amounts = Dictionary(grouping: entries, by: \.amount)
     let names = Dictionary(
-      grouping: entries.filter { !$0.pending }, by: { normalizedRecurringName($0.name) })
+      grouping: entries.filter { !$0.pending }, by: \.merchant)
     var known = [String: Bool]()
     // Without a shared name, leave entries that belong to a bill, a card payment or savings.
     func spokenFor(_ row: BankTransaction) -> Bool {
@@ -1017,7 +1025,7 @@ extension Plan {
     for (i, item) in waiting.enumerated() {
       if let hold = item.hold {
         // The bank's own name for the hold is the best clue. A tip can change the total.
-        for row in names[normalizedRecurringName(hold.name)] ?? []
+        for row in names[hold.merchant] ?? []
         where row.amount == hold.amount || (!item.isPayment && row.amount < 0) {
           let gap = days(from: hold.date, to: row)
           guard (-1...10).contains(gap) else { continue }
@@ -1029,7 +1037,7 @@ extension Plan {
         // payment after it posts. An earlier purchase has to share the name.
         let gap = days(from: item.date, to: row)
         guard (item.isPayment ? -7...7 : -5...7).contains(gap) else { continue }
-        let named = sameMerchant(row.name, item.name)
+        let named = row.isFrom(item.name)
         // Never trade a hold that may come back for a guess.
         guard
           named

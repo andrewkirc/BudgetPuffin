@@ -1567,7 +1567,7 @@ import Foundation
       !augEarly.flows.contains { $0.name == "CITY UTIL BILL" && $0.date == makeDate(2026, 8, 5) })
     precondition(
       !augEarly.flows.contains { $0.name == "ATT" && $0.date == makeDate(2026, 8, 8) }
-        && augEarly.flows.contains { $0.name == "Pending · ATT REF CCC333" && $0.amount == -8_200 })
+        && augEarly.flows.contains { $0.name == "Pending · ATT" && $0.amount == -8_200 })
 
     // Late posted repeats (Pass 4a) and manually cleared variable bill (Pass 2).
     var augLate = plan

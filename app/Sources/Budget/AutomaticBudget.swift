@@ -34,9 +34,10 @@ struct SettledCash {
 // Whoever keeps this decides how long the names stay in memory.
 final class BankNames {
   private var known = [String: AutomaticBudget.CheckingName]()
-  fileprivate subscript(text: String) -> AutomaticBudget.CheckingName {
+  fileprivate subscript(row: BankTransaction) -> AutomaticBudget.CheckingName {
+    let text = row.payee.map { row.name + "\n" + $0 } ?? row.name
     if let name = known[text] { return name }
-    let name = AutomaticBudget.CheckingName(text)
+    let name = AutomaticBudget.CheckingName(row)
     known[text] = name
     return name
   }
@@ -226,6 +227,20 @@ extension AutomaticBudget {
     let raw: String
     let normalized: String?
     let isTransfer: Bool
+    // The name people see and the merchant behind it. A bill keeps its merchant when renamed.
+    var title: String?
+    var merchant: String?
+
+    init(_ row: BankTransaction) {
+      self.init(row.name)
+      title = cleanName(row.title)
+      merchant = row.merchant
+    }
+
+    init(_ rule: Rule) {
+      self.init(rule.name)
+      merchant = rule.merchant
+    }
 
     init(_ text: String) {
       raw = cleanName(text)
@@ -336,7 +351,7 @@ extension AutomaticBudget {
       else { return nil }
       let day = cal.startOfDay(for: record.transaction.date)
       guard day <= today else { return nil }
-      let name = names[record.transaction.name]
+      let name = names[record.transaction]
       return CheckingEntry(tx: record.transaction, day: day, name: name)
     }.sorted { ($0.day, $0.tx.id) < ($1.day, $1.tx.id) }
     let checkingByID = Dictionary(
@@ -365,7 +380,7 @@ extension AutomaticBudget {
     var occurrences = [ScheduleOccurrence]()
     var laterOccurrences = [ScheduleOccurrence]()
     for schedule in plan.schedules {
-      let name = CheckingName(schedule.rule.name)
+      let name = CheckingName(schedule.rule)
       scheduleNames[schedule.id] = name
       let reach = max(horizonEnd, lookAhead ?? horizonEnd)
       var live = schedule
@@ -406,7 +421,7 @@ extension AutomaticBudget {
     {
       events.append(
         CashEvent(
-          date: today, name: "Pending · " + pair.out.name, amount: pair.out.amount, schedule: nil,
+          date: today, name: "Pending · " + pair.out.title, amount: pair.out.amount, schedule: nil,
           origin: .pending))
     }
     var overdue = [Booking]()
@@ -508,7 +523,7 @@ extension AutomaticBudget {
       if entry.tx.pending && !useAvailableBalance {
         events.append(
           CashEvent(
-            date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+            date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
             schedule: nil, origin: .pending))
       }
       if let occ = occByKey[key] {
@@ -619,7 +634,7 @@ extension AutomaticBudget {
       if !useAvailableBalance {
         events.append(
           CashEvent(
-            date: today, name: "Pending · " + hold.tx.name, amount: hold.tx.amount,
+            date: today, name: "Pending · " + hold.tx.title, amount: hold.tx.amount,
             schedule: nil, origin: .pending))
       }
       return false
@@ -693,7 +708,7 @@ extension AutomaticBudget {
         if !useAvailableBalance {
           events.append(
             CashEvent(
-              date: today, name: "Pending · " + pendingMatch.tx.name,
+              date: today, name: "Pending · " + pendingMatch.tx.title,
               amount: pendingMatch.tx.amount, schedule: nil, origin: .pending))
         }
         continue
@@ -721,7 +736,7 @@ extension AutomaticBudget {
       let untilDay = cal.startOfDay(for: schedule.rule.until)
       guard startDay > periodStart && startDay <= untilDay else { continue }
       let priorSlots = schedule.rule.slots(from: periodStart, through: min(periodEnd, today))
-      let scheduleName = scheduleNames[schedule.id] ?? CheckingName(schedule.rule.name)
+      let scheduleName = scheduleNames[schedule.id] ?? CheckingName(schedule.rule)
       let tolerance = priorTolerance(for: schedule.rule.frequency)
       for slot in priorSlots {
         if let match = bestCheckingMatch(
@@ -820,7 +835,7 @@ extension AutomaticBudget {
         if entry.tx.pending && !useAvailableBalance {
           events.append(
             CashEvent(
-              date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+              date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
               schedule: nil, origin: .pending))
         }
       }
@@ -846,7 +861,7 @@ extension AutomaticBudget {
         if entry.tx.pending && !useAvailableBalance {
           events.append(
             CashEvent(
-              date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+              date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
               schedule: nil, origin: .pending))
         }
       }
@@ -877,7 +892,7 @@ extension AutomaticBudget {
         if entry.tx.pending && !useAvailableBalance {
           events.append(
             CashEvent(
-              date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+              date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
               schedule: nil, origin: .pending))
         }
       }
@@ -911,7 +926,7 @@ extension AutomaticBudget {
         if !useAvailableBalance {
           events.append(
             CashEvent(
-              date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+              date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
               schedule: nil, origin: .pending))
         }
       }
@@ -944,7 +959,7 @@ extension AutomaticBudget {
           !row.pending, row.amount == -credit.tx.amount, !plan.hasRefund(charge)
         else { return nil }
         let day = cal.startOfDay(for: row.date)
-        guard day <= credit.day, matchesRawName(credit.name, CheckingName(row.name))
+        guard day <= credit.day, matchesRawName(credit.name, CheckingName(row))
         else { return nil }
         return (charge.id, day)
       }).max(by: { $0.day < $1.day }) {
@@ -975,7 +990,7 @@ extension AutomaticBudget {
       if entry.tx.pending && !useAvailableBalance {
         events.append(
           CashEvent(
-            date: today, name: "Pending · " + entry.tx.name, amount: entry.tx.amount,
+            date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
             schedule: nil, origin: .pending))
       }
     }
@@ -1406,7 +1421,8 @@ extension AutomaticBudget {
   }
 
   private static func matchesScheduleName(_ lhs: CheckingName, _ rhs: CheckingName) -> Bool {
-    if matchesRawName(lhs, rhs) { return true }
+    if let merchant = lhs.merchant, !merchant.isEmpty, merchant == rhs.merchant { return true }
+    if matchesRawName(lhs, rhs) || (!rhs.raw.isEmpty && lhs.title == rhs.raw) { return true }
     guard let a = lhs.normalized, let b = rhs.normalized else { return false }
     return a == b
   }

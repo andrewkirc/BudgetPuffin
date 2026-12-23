@@ -422,7 +422,7 @@ private struct BankStatementPreview: View {
         LazyVStack(alignment: .leading, spacing: 10) {
           ForEach(rows) { row in
             Divider()
-            LabeledContent(row.name, value: (-row.amount).usd).monospacedDigit()
+            LabeledContent(row.title, value: (-row.amount).usd).monospacedDigit()
             Text(
               "\(row.date.formatted(date: .abbreviated, time: .omitted)) · \(row.payment ? "Payment" : row.amount > 0 ? "Credit" : "Charge")"
             )
@@ -466,7 +466,7 @@ struct BankReview: View {
     VStack(alignment: .leading, spacing: 12) {
       Label("Review · \(plan.feed.reviewCount) remaining", systemImage: "arrow.triangle.merge")
         .font(.headline).foregroundStyle(Color.coral)
-      LabeledContent(row.name, value: (-row.amount).usd).font(.headline).monospacedDigit()
+      LabeledContent(row.title, value: (-row.amount).usd).font(.headline).monospacedDigit()
       Text(
         "\(record.destination.name(in: plan)) · \(row.source) · \(row.date.formatted(date: .abbreviated, time: .omitted))"
       )
@@ -546,7 +546,7 @@ struct BankReview: View {
     }.folio().onAppear {
       guard reserve == nil && row.amount < 0 else { return }
       let likely = plan.bookings.filter {
-        $0.amount > 0 && $0.name.localizedCaseInsensitiveCompare(row.name) == .orderedSame
+        $0.amount > 0 && row.isFrom($0.name)
           && abs(cal.dateComponents([.day], from: $0.date, to: row.date).day ?? 99) <= 7
       }
       if likely.count == 1 { reserve = likely[0].key }
@@ -579,7 +579,7 @@ struct CheckingActivity: View {
           .font(.callout).foregroundStyle(Color.subtle)
           ForEach(rows) { row in
             Divider()
-            LabeledContent(row.name, value: row.amount.usd).font(.headline).monospacedDigit()
+            LabeledContent(row.title, value: row.amount.usd).font(.headline).monospacedDigit()
             Text(
               "\(row.date.formatted(date: .abbreviated, time: .omitted)) · \(row.pending ? "Not final yet" : "Final")"
             )

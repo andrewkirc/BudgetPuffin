@@ -104,7 +104,7 @@ struct SettleForm: View {
     if plan.feed.checkingLinked {
       if signed != 0, let row = listed(payment(signed), terms) {
         return
-          "Your bank already lists \(row.name) for \(abs(row.amount).usd) on \(row.date.brief). It counts once. \(record)"
+          "Your bank already lists \(row.title) for \(abs(row.amount).usd) on \(row.date.brief). It counts once. \(record)"
       }
       if method == .checking {
         return signed < 0

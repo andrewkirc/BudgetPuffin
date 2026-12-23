@@ -671,7 +671,7 @@ struct OccurrenceEditor: View {
       let row = (matched ?? found).flatMap { model.feed.records[$0]?.transaction }
       LabeledContent("Amount", value: abs(row?.amount ?? entry?.amount ?? item.amount).usd)
         .monospacedDigit()
-      if let row { LabeledContent("Bank entry", value: "\(row.name) · \(row.date.brief)") }
+      if let row { LabeledContent("Bank entry", value: "\(row.title) · \(row.date.brief)") }
       if let entry { LabeledContent("Marked \(done)", value: entry.date.brief) }
       if let note = item.note { LabeledContent("Note", value: note) }
       if !paid {

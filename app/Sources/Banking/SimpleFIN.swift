@@ -271,8 +271,9 @@ private struct AccountSet: Decodable {
     let updated: Int?
     let transactions: [Transaction]?
     let extra: Extra?
+    let holdings: Holdings?
     enum CodingKeys: String, CodingKey {
-      case conn_id, id, name, currency, balance, transactions, extra
+      case conn_id, id, name, currency, balance, transactions, extra, holdings
       case available = "available-balance"
       case updated = "balance-date"
     }
@@ -281,6 +282,32 @@ private struct AccountSet: Decodable {
     let id, amount, description: String
     let posted, transacted_at: Int?
     let pending: Bool?
+    let payee, memo: Label?
+  }
+  // Nice to have. An unexpected shape never costs the person their transactions.
+  struct Label: Decodable {
+    var text: String?
+    init(from decoder: Decoder) {
+      guard let value = try? decoder.singleValueContainer().decode(String.self) else { return }
+      let clean = value.components(separatedBy: .controlCharacters).joined(separator: " ")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      text = clean.isEmpty ? nil : String(clean.prefix(200))
+    }
+  }
+  struct Holdings: Decodable {
+    struct Row: Decodable { let symbol, description, shares, market_value: Label? }
+    var rows: [BankHolding]?
+    init(from decoder: Decoder) {
+      guard let list = try? decoder.singleValueContainer().decode([Row].self) else { return }
+      rows = list.prefix(500).compactMap { row in
+        guard let value = row.market_value?.text.flatMap(bankCents), value != 0 else { return nil }
+        let symbol = row.symbol?.text ?? ""
+        let name = row.description?.text ?? symbol
+        guard !name.isEmpty else { return nil }
+        return BankHolding(
+          symbol: symbol, name: name, shares: row.shares?.text.flatMap(Double.init), value: value)
+      }
+    }
   }
 
   let accounts: [Account]
@@ -317,6 +344,7 @@ private struct AccountSet: Decodable {
         id: key, name: display, currency: account.currency, balance: balance ?? 0,
         available: account.available.flatMap(bankCents), updated: updated,
         reportedKind: account.extra?.kind, institution: bank)
+      info.holdings = account.holdings?.rows
       info.issue =
         notices.first {
           ($0.conn_id == nil || $0.conn_id == account.conn_id)
@@ -356,8 +384,8 @@ private struct AccountSet: Decodable {
       guard date < tomorrow else { return nil }
       return BankTransaction(
         id: Self.key(key, tx.id), account: key, date: cal.startOfDay(for: date),
-        name: tx.description.isEmpty ? "Card transaction" : tx.description, amount: amount,
-        pending: pending)
+        name: tx.description.isEmpty ? tx.payee?.text ?? "Card transaction" : tx.description,
+        amount: amount, pending: pending, payee: tx.payee?.text, memo: tx.memo?.text)
     }
   }
 }

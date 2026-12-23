@@ -75,6 +75,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       return
     }
     try await verifyProtocol()
+    try await verifyPayees()
     try await verifyDiscoveryRetries()
     try await verifyRecognition()
     try await verifyRolePreferences()
@@ -96,6 +97,41 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     await verifyCombinedChoices()
     print("SimpleFIN, reconciliation and Apple Card CSV fixtures passed")
     if CommandLine.arguments.contains("--demo") { try await publicDemo() }
+  }
+
+  // The feed's tidier names, notes and holdings are extras. A bad one is left out alone.
+  static func verifyPayees() async throws {
+    let json = """
+      {"connections":[{"conn_id":"x","name":"Sample"}],"accounts":[
+        {"conn_id":"x","id":"1","currency":"USD","name":"Card","balance":"-5.00",
+         "balance-date":\(timestamp),"holdings":[],"transactions":[
+          {"id":"a","description":"SQ *CORNER BAKERY 0417","payee":"Corner Bakery","memo":"",
+           "amount":"-5.00","posted":\(timestamp)},
+          {"id":"b","description":"","payee":"Corner Deli","memo":null,
+           "amount":"-6.00","posted":\(timestamp)},
+          {"id":"c","description":"DELI","payee":7,"memo":["x"],
+           "amount":"-7.00","posted":\(timestamp)}]},
+        {"conn_id":"x","id":"2","currency":"USD","name":"Brokerage","balance":"100.00",
+         "balance-date":\(timestamp),"transactions":[],"holdings":[
+          {"id":"h1","symbol":"AAA","description":"Sample Fund","shares":"1.5","market_value":"60.00"},
+          {"id":"h2","symbol":"BBB","description":"No price","shares":"2","market_value":"0.00"},
+          {"id":"h3","symbol":7,"description":"Bond Fund","shares":null,"market_value":"39.50"}]},
+        {"conn_id":"x","id":"3","currency":"USD","name":"Odd","balance":"1.00",
+         "balance-date":\(timestamp),"transactions":[],"holdings":"none"}]}
+      """
+    let batch = try await SimpleFIN { _ in (Data(json.utf8), 200) }
+      .accounts(access, window: range, now: now)
+    let rows = batch.transactions
+    precondition(rows.map(\.title) == ["Corner Bakery", "Corner Deli", "Deli"])
+    precondition(rows[0].name == "SQ *CORNER BAKERY 0417" && rows[0].memo == nil)
+    precondition(rows[2].payee == nil && rows[2].memo == nil)
+    precondition(batch.accounts.allSatisfy { $0.issue == nil })
+    precondition(batch.accounts[0].holdings == [] && batch.accounts[2].holdings == nil)
+    precondition(
+      batch.accounts[1].holdings == [
+        BankHolding(symbol: "AAA", name: "Sample Fund", shares: 1.5, value: 6_000),
+        BankHolding(symbol: "", name: "Bond Fund", shares: nil, value: 3_950),
+      ])
   }
 
   static func verifyProtocol() async throws {

@@ -517,7 +517,7 @@ private struct PaymentEditor: View {
         LabeledContent {
           Text(transaction.amount.usd).monospacedDigit()
         } label: {
-          Text(transaction.name)
+          Text(transaction.title)
           Text(transaction.date.formatted(date: .abbreviated, time: .omitted))
           if let account = plan.feed.accounts.first(where: { $0.id == transaction.account }) {
             Text(account.name)

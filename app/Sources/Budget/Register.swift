@@ -520,7 +520,7 @@ private struct CheckingHistory {
         row.account,
         LedgerEntry(
           id: "bank-" + row.id, date: min(today, cal.startOfDay(for: row.date)),
-          name: purchase?.name ?? payback.map { plan.memberName($0.member) } ?? row.name,
+          name: purchase?.name ?? payback.map { plan.memberName($0.member) } ?? row.title,
           amount: row.amount, state: .posted,
           kind: row.amount > 0 ? .income : bill ? .bill : .spending,
           source: purchase.map { .charge($0.id) } ?? payback.map { .payback($0.id) }
