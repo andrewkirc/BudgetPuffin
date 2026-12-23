@@ -232,7 +232,9 @@ struct Workspace: View {
       } else if let start = beforeEdit {
         beforeEdit = nil
         // Not every editor writes its own message. Never leave an older one up.
-        if session.offerUndo(to: start.book, from: start.revision), note == start.note {
+        if session.offerUndo(to: start.book, from: start.revision),
+          note.isEmpty || note == start.note
+        {
           note = "Saved."
         }
       }
@@ -265,7 +267,7 @@ struct Workspace: View {
           .padding(.bottom, phone ? 62 : 18)
           .shadow(color: .black.opacity(0.14), radius: 10, y: 7)
           .transition(.move(edge: .bottom).combined(with: .opacity))
-          .task(id: "\(session.revision) \(note)") {
+          .task(id: "\(session.revision) \(undo) \(note)") {
             // Leave time to read the message and change your mind.
             do {
               try await Task.sleep(for: .seconds(undo ? 9 : 5))

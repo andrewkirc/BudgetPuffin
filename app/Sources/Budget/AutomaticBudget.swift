@@ -249,8 +249,8 @@ extension AutomaticBudget {
             CashEvent(
               date: today, name: "Pending · " + purchase.name, amount: row.amount, schedule: nil))
         }
-      } else if !plan.hasRefund(purchase), case let bought = cal.startOfDay(for: purchase.purchaseDate),
-        bought > today
+      } else if case let bought = cal.startOfDay(for: purchase.purchaseDate), bought > today,
+        !plan.hasRefund(purchase)
       {
         events.append(
           CashEvent(date: bought, name: purchase.name, amount: -purchase.amount, schedule: nil))

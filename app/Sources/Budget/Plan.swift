@@ -286,8 +286,7 @@ struct Plan: Codable {
           done: cleared.contains(item.key), due: item.original)
       }
     }
-    let offCard = offCard.filter { $0.purchaseDate <= end }
-    for purchase in offCard where purchase.card == .checking {
+    for purchase in offCard where purchase.card == .checking && purchase.purchaseDate <= end {
       add(max(snapshot, purchase.purchaseDate), purchase.name, -purchase.amount, done: true)
     }
     // The issuer still collects other members’ shares on the statement date,

@@ -341,7 +341,11 @@ extension Plan {
       updated.append(missing)
     }
     feed.accounts = updated
-    if checkingSynced { totalLinkedChecking() }
+    if checkingSynced {
+      totalLinkedChecking()
+      // A hold can go missing in the same update that posts it under a new ID.
+      matchCheckingPurchases()
+    }
     feed.issue = batch.issue ?? updated.first(where: { $0.issue != nil })?.issue
     if window != nil
       && updated.contains(where: {
@@ -623,13 +627,14 @@ extension Plan {
         bankOccurrences(for: row.transaction).contains(where: { $0.key == occurrence.key }),
         let schedule = schedules.first(where: { $0.id == occurrence.id })
       else { return false }
-      for i in charges.indices where charges[i].bankEntry == id { charges[i].bankEntry = "" }
+      for i in charges.indices where charges[i].bankEntry == id { charges[i].bankEntry = nil }
       let match = CheckingMatch(scheduleID: schedule.id, date: occurrence.due)
       cleared.insert(match.key)
       feed.checkingMatches[id] = match
     } else if let match = feed.checkingMatches.removeValue(forKey: id) {
       cleared.remove(match.key)
     }
+    matchCheckingPurchases()
     return true
   }
 }
@@ -652,10 +657,11 @@ extension Plan {
       }
     }
     if checkingWasLinked && !feed.checkingLinked {
-      // Purchases the bank hadn't reported yet still have to leave the balance.
-      let unreported = waiting.reduce(0) { $0 + $1.amount }
-      checkingDate = today
-      checking += checking - currentChecking - unreported
+      // Purchases the bank hadn't reported yet still have to leave the balance. Start the
+      // manual balance no later than the first of them, so editing one still counts.
+      let balance = checking - waiting.reduce(0) { $0 + $1.amount }
+      checkingDate = waiting.map { cal.startOfDay(for: $0.purchaseDate) }.reduce(today, min)
+      checking += balance - currentChecking
     }
     // Saving the mapping confirms the preview, even if the history request fails.
     for account in feed.accounts {
@@ -768,7 +774,9 @@ extension Plan {
   private func sameMerchant(_ a: String, _ b: String) -> Bool {
     let a = normalizedRecurringName(a)
     let b = normalizedRecurringName(b)
-    return a == b || (min(a.count, b.count) >= 4 && (a.contains(b) || b.contains(a)))
+    guard !a.isEmpty, !b.isEmpty else { return false }
+    if a == b || " \(a) ".contains(" \(b) ") || " \(b) ".contains(" \(a) ") { return true }
+    return min(a.count, b.count) >= 4 && (a.contains(b) || b.contains(a))
   }
 
   func bankEntry(for charge: Charge) -> BankTransaction? {
@@ -778,39 +786,74 @@ extension Plan {
     return record.transaction
   }
 
-  // Checking debits that nothing else explains, nearest first.
-  func bankEntryChoices(for charge: Charge) -> [BankTransaction] {
-    let taken = Set(charges.filter { $0.id != charge.id }.compactMap(\.bankEntry))
-    return feed.records.values.filter {
-      $0.status == .checking && $0.transaction.amount < 0 && !taken.contains($0.id)
-        && feed.checkingMatches[$0.id] == nil
-        && abs(daysAfterPurchase($0.transaction, charge)) <= 14
-    }.map(\.transaction).sorted {
-      (abs(-$0.amount - charge.amount), abs(daysAfterPurchase($0, charge)), $0.id)
-        < (abs(-$1.amount - charge.amount), abs(daysAfterPurchase($1, charge)), $1.id)
+  // Bank debits a purchase could be. Moves between checking accounts and card
+  // payments are never purchases.
+  private func purchaseEntries(not taken: Set<String>) -> [BankTransaction] {
+    let rows = feed.records.values.filter {
+      $0.status == .checking && feed.checkingMatches[$0.id] == nil
+    }.map(\.transaction)
+    let transfers = checkingTransferIDs(in: rows, pool: feed.checkingPool)
+    return rows.filter {
+      $0.amount < 0 && $0.amount != Int.min && !$0.payment && !taken.contains($0.id)
+        && !transfers.contains($0.id)
     }
   }
 
+  // Checking debits that nothing else explains, nearest first. The current match leads.
+  func bankEntryChoices(for charge: Charge) -> [BankTransaction] {
+    let current = bankEntry(for: charge)
+    let taken = Set(charges.filter { $0.id != charge.id }.compactMap(\.bankEntry))
+    let others = purchaseEntries(not: taken).filter {
+      $0.id != current?.id && abs(daysAfterPurchase($0, charge)) <= 14
+    }.sorted {
+      (abs(-$0.amount - charge.amount), abs(daysAfterPurchase($0, charge)), $0.id)
+        < (abs(-$1.amount - charge.amount), abs(daysAfterPurchase($1, charge)), $1.id)
+    }
+    return (current.map { [$0] } ?? []) + others
+  }
+
+  // A new date can leave the old match behind. The bank can't already have a purchase
+  // from a later day.
+  func keepsBankEntry(_ charge: Charge) -> Bool {
+    guard let row = bankEntry(for: charge) else { return true }
+    return charge.purchaseDate < today.plus(1) && abs(daysAfterPurchase(row, charge)) <= 14
+  }
+
+  // The bank dropped this hold from its list, often because it posted under a new ID.
+  private func holdVanished(_ charge: Charge) -> Bool {
+    guard let row = bankEntry(for: charge) else { return false }
+    return row.pending && feed.records[row.id]?.missingSince != nil
+  }
+
   mutating func matchCheckingPurchases() {
-    guard !isDemo else { return }
+    guard !isDemo, feed.checkingLinked else { return }
+    let refunded = Set(charges.compactMap(\.reversalOf))
     let open = charges.indices.filter {
-      charges[$0].card == .checking && charges[$0].amount > 0 && !hasRefund(charges[$0])
-        && charges[$0].bankEntry != "" && bankEntry(for: charges[$0]) == nil
+      charges[$0].card == .checking && charges[$0].amount > 0 && charges[$0].bankEntry != ""
+        && charges[$0].purchaseDate < today.plus(1) && !refunded.contains(charges[$0].id)
+        && (bankEntry(for: charges[$0]) == nil || holdVanished(charges[$0]))
     }
     guard !open.isEmpty else { return }
-    let taken = Set(charges.compactMap(\.bankEntry))
-    let rows = feed.records.values.filter {
-      $0.status == .checking && $0.transaction.amount < 0 && !taken.contains($0.id)
-        && feed.checkingMatches[$0.id] == nil
-    }.map(\.transaction)
+    let rows = Dictionary(
+      grouping: purchaseEntries(not: Set(charges.compactMap(\.bankEntry))), by: { -$0.amount })
+    let bills = schedules.filter { $0.rule.amount < 0 }.map(\.rule.name)
+    // Without a shared name, leave entries that belong to a bill, a card payment or savings.
+    func spokenFor(_ row: BankTransaction) -> Bool {
+      looksLikeAccountTransfer(row.name) || bills.contains { sameMerchant($0, row.name) }
+        || payments.contains {
+          $0.fromChecking && $0.amount == -row.amount
+            && abs($0.date.timeIntervalSince(row.date)) <= 7 * 86400
+        }
+    }
     // Banks usually post a few days late and under another name. An earlier
     // entry has to share the name before it can be the same purchase.
     var pairs = [(index: Int, row: BankTransaction, rank: Int, gap: Int)]()
     for index in open {
-      for row in rows where row.amount == -charges[index].amount {
+      for row in rows[charges[index].amount] ?? [] {
         let gap = daysAfterPurchase(row, charges[index])
+        guard (-5...7).contains(gap) else { continue }
         let named = sameMerchant(row.name, charges[index].name)
-        guard named ? (-5...7).contains(gap) : (-1...5).contains(gap) else { continue }
+        guard named || ((0...5).contains(gap) && !spokenFor(row)) else { continue }
         pairs.append((index, row, named ? 0 : 1, abs(gap)))
       }
     }
@@ -818,6 +861,9 @@ extension Plan {
     var used = Set<String>()
     var done = Set<Int>()
     for pair in pairs where !used.contains(pair.row.id) && !done.contains(pair.index) {
+      if let hold = charges[pair.index].bankEntry, feed.records[hold]?.status == .checking {
+        feed.records[hold]?.status = .superseded
+      }
       charges[pair.index].bankEntry = pair.row.id
       used.insert(pair.row.id)
       done.insert(pair.index)
@@ -828,9 +874,12 @@ extension Plan {
   // After five days, trust that the bank balance already includes it.
   var unreportedCheckingPurchases: [Charge] {
     guard !isDemo, feed.checkingLinked else { return [] }
-    return charges.filter {
-      $0.card == .checking && $0.amount > 0 && !hasRefund($0) && bankEntry(for: $0) == nil
-        && $0.purchaseDate < today.plus(1) && $0.purchaseDate >= today.plus(-5)
+    let recent = charges.filter {
+      $0.card == .checking && $0.amount > 0 && $0.purchaseDate < today.plus(1)
+        && $0.purchaseDate >= today.plus(-5) && bankEntry(for: $0) == nil
     }
+    guard !recent.isEmpty else { return [] }
+    let refunded = Set(charges.compactMap(\.reversalOf))
+    return recent.filter { !refunded.contains($0.id) }
   }
 }
