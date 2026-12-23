@@ -264,7 +264,9 @@ import Foundation
       book.plan.skipped = [key]
       precondition(added(1) == 40_000 && added(2) == 40_000 && added(12) == all - 40_000)
       precondition(now().monthly == 40_000)
-      book.plan.skipped = [CashSchedule.key(scheduleID: book.plan.schedules[0].id, date: day(2, 11))]
+      book.plan.skipped = [
+        CashSchedule.key(scheduleID: book.plan.schedules[0].id, date: day(2, 11))
+      ]
       precondition(added(12) == all, "Not one of its payments")
       book.plan.skipped = []
       // Undone, so it's still to come.
@@ -354,7 +356,25 @@ import Foundation
         book.plan.cleared = []
       }
     }
+    // A second payment that ends within a month counts toward the Retirement deposit too.
+    book.plan.today = day(1, 1)
+    book.finances.accounts = [fund(.retirement, 0)]
+    book.finances.accounts[0].id = id
+    book.finances.profiles = [0: Profile(age: 40, stop: 60, monthly: 300_000)]
+    for (last, months) in [(day(1, 17), [350_000, 650_000]), (day(2, 14), [550_000, 850_000])] {
+      book.plan.schedules = [
+        schedule(50_000, from: day(1, 15), into: id),
+        schedule(100_000, .weekly, from: day(1, 3), into: id),
+      ]
+      book.plan.schedules[1].rule.until = last
+      precondition([added(1), added(2)] == months, "\(last)")
+    }
+    // The amount someone typed counts until the payments start, and the account says so.
     book.finances.profiles = [:]
+    book.finances.accounts[0].contribution = 10_000
+    book.plan.schedules = [schedule(40_000, from: day(3, 10), into: id)]
+    precondition(added(2) == 20_000 && added(3) == 60_000)
+    precondition(now().note.contains("Until they start, your $100") && now().monthly == 40_000)
     book.finances.accounts = [fund(.cash, 100_000)]
     book.finances.accounts[0].id = id
     // After five years an average month takes over without losing or repeating any.
@@ -1311,6 +1331,23 @@ import Foundation
     precondition(outlook().status == .noPace && outlook().arrival == nil)
     account.contribution = 40_000
     precondition(outlook().status == .going && outlook().arrival == 13)
+    // Payments that end too soon fall short. That isn't about the age in Retirement.
+    account.contribution = nil
+    book.finances.accounts = [account]
+    book.plan.schedules = [schedule(50_000, from: day(1, 15), into: account.id)]
+    book.plan.schedules[0].rule.until = day(6, 15)
+    for profile in [Profile(), Profile(age: 40, stop: 60)] {
+      book.finances.profiles = [0: profile]
+      precondition(outlook().status == .short && outlook().stops == nil && outlook().ends)
+    }
+    // Without an age, deposits never stop.
+    book.finances.profiles = [0: Profile()]
+    book.finances.accounts[0].contribution = 10_000
+    book.plan.schedules = []
+    precondition(book.finances.savingMonths(0) == .max)
+    precondition(book.finances.outlook(book.plan, owner: nil, months: 372).added[372] == 3_720_000)
+    book.finances = BudgetBook.personal(on: day(12, 18)).finances
+    account.contribution = 40_000
     // $5,000 in twelve months is $416.67, rounded up to the cent so it's enough.
     account.targetDate = cal.date(from: DateComponents(year: 2027, month: 12, day: 1))
     precondition(

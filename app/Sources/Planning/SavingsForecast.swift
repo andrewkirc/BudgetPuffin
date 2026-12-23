@@ -46,8 +46,8 @@ struct Contributions {
   var streams = [Stream]()
   var payments = [Int: Int]()
   var once = [Int: Int]()
-  // What a series that ends has due each month, paid early or not. The month it ends in
-  // may not be a whole one.
+  // What a series that ends has due outside the months it runs, paid early or not. The
+  // month it ends in may not be a whole one.
   var due = [Int: Int]()
   var typed = 0
   var scheduled: Bool { !streams.isEmpty || !due.isEmpty }
@@ -57,8 +57,11 @@ struct Contributions {
   // The usual amount, without what's different about one month.
   func regular(in month: Int) -> Int {
     let running = running(in: month)
-    return running.isEmpty
-      ? max(typed, due[month, default: 0]) : running.reduce(0) { $0 + $1.monthly }
+    let due = due[month, default: 0]
+    if running.isEmpty { return max(typed, due) }
+    // A new part of the same payment starts in the month the old part ends.
+    let new = running.filter { $0.from == month }.reduce(0) { $0 + $1.monthly }
+    return running.reduce(0) { $0 + $1.monthly } + max(0, due - new)
   }
   // What really goes in.
   func total(in month: Int) -> Int {
@@ -71,11 +74,21 @@ struct Contributions {
     return payments[month, default: 0] + once[month, default: 0] + rest
   }
   // The pace to show: the payments running now, or the first ones to start.
-  var monthly: Int { regular(in: streams.map(\.from).min() ?? due.keys.min() ?? 1) }
+  var monthly: Int {
+    guard let first = streams.map(\.from).min() else { return regular(in: due.keys.min() ?? 1) }
+    return running(in: first).reduce(0) { $0 + $1.monthly }
+  }
   var note: String {
-    let resumes = typed > 0 && streams.allSatisfy { $0.through < .max }
-    return "From the payments that save into this account."
-      + (resumes ? " When they end, your \(typed.wholeUSD) a month counts again." : "")
+    var parts = ["From the payments that save into this account."]
+    if typed > 0 {
+      if (streams.map(\.from) + due.keys).min() ?? 1 > 1 {
+        parts.append("Until they start, your \(typed.wholeUSD) a month counts.")
+      }
+      if streams.allSatisfy({ $0.through < .max }) {
+        parts.append("When they end, your \(typed.wholeUSD) a month counts again.")
+      }
+    }
+    return parts.joined(separator: " ")
   }
 }
 
@@ -197,18 +210,23 @@ private enum PlannedPayments {
       for date in dates where (!endless || date < window) && !gone(date) {
         result.payments[month(date), default: 0] -= rule.amount
       }
-      if !endless { for date in dates { result.due[month(date), default: 0] -= rule.amount } }
       guard let first = dates.first, let last = dates.last else { continue }
       var stream = Contributions.Stream(monthly: -rule.monthlyAmount)
-      if !endless || rule.start >= today { stream.from = month(first) }
+      // A payment covers the time since the one before it, which can be over a month.
+      let before = rule.frequency == .five ? first.plus(-35) : first
+      if rule.start >= today, before >= today {
+        stream.from = min(month(first), month(before) + 1)
+      }
       if !endless {
-        // It ends when the payment after the last one would have been due. A new part that
-        // takes over that day starts in the next month, so the pace never counts both.
+        // A new part can take over the day the next payment would have been due. It starts
+        // in that month, so the pace never counts both.
         whole.until = last.plus(400)
         let next = whole.dates(through: whole.until).first { $0 > last }
-        let through = months(from: today, to: next ?? last)
-        if through < stream.from { continue }
-        stream.through = through
+        stream.through = min(month(last), next.map { month($0) - 1 } ?? .max)
+        for date in dates where month(date) < stream.from || month(date) > stream.through {
+          result.due[month(date), default: 0] -= rule.amount
+        }
+        if stream.through < stream.from { continue }
       }
       result.streams.append(stream)
     }
@@ -256,7 +274,7 @@ extension Finances {
 
   // Months until this person stops saving. Without an age still ahead, there's no end.
   func savingMonths(_ owner: Int) -> Int {
-    profiles[owner].map { $0.age < $0.stop ? ($0.stop - $0.age) * 12 : .max } ?? .max
+    profiles[owner].map { $0.hasAge && $0.age < $0.stop ? ($0.stop - $0.age) * 12 : .max } ?? .max
   }
 
   // Household totals are the sum of each person's rounded accounts, so views add up.
@@ -368,13 +386,15 @@ extension Finances {
 
 // When a goal is reached at today's pace, and what a chosen date would take.
 struct GoalOutlook: Equatable {
-  enum Status { case funded, onTrack, behind, going, noPace }
+  enum Status { case funded, onTrack, behind, going, short, noPace }
   var monthly = 0
   var arrival: Int?
   var due: Int?
   var needed: Int?
   // Months until deposits stop, when that comes before the goal is reached.
   var stops: Int?
+  // The payments end first, and nothing goes in after that.
+  var ends = false
   var status = Status.noPace
 }
 
@@ -422,8 +442,11 @@ extension Finances {
       result.status = result.arrival.map { $0 <= due } == true ? .onTrack : .behind
     } else if result.arrival != nil {
       result.status = .going
+    } else if result.monthly > 0 {
+      result.status = .short
     }
-    if stops < result.arrival ?? .max, result.monthly > 0 || stops < result.due ?? 0 {
+    result.ends = result.arrival == nil && result.monthly > 0 && plan.regular(in: 1200) == 0
+    if stops < result.arrival ?? .max, plan.regular(in: stops) > 0 || stops < result.due ?? 0 {
       result.stops = stops
     }
     return result

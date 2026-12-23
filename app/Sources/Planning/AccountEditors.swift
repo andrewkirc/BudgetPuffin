@@ -364,7 +364,8 @@ extension GoalOutlook {
         monthly > 0 ? "At \(pace) a month: \(label(day))" : "With growth alone: \(label(day))")
     } else if monthly > 0 {
       result.append(
-        "At \(pace) a month: " + (stops == nil ? "more than 100 years" : "short of this goal"))
+        "At \(pace) a month: "
+          + (stops == nil && !ends ? "more than 100 years" : "short of this goal"))
     } else {
       result.append("Add a monthly amount to see when you’ll reach it.")
     }
@@ -391,6 +392,7 @@ struct GoalStatus: View {
     case .onTrack: label("On track", "checkmark.circle", .inkAccent)
     case .behind: label("Behind", "exclamationmark.circle", .coral)
     case .going: label("Saving", "arrow.up.right.circle", .subtle)
+    case .short: label("Falls short", "exclamationmark.circle", .coral)
     case .noPace: label("No monthly amount", "pause.circle", .subtle)
     }
   }
