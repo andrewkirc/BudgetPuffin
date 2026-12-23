@@ -48,6 +48,10 @@ import CoreGraphics
     // Turned the other way, the narrower half comes first.
     let turned = PageLayout(width: 867, barsAtSide: true, fold: upright(true, x: 371.5)).split!
     precondition(turned.main < turned.side && turned.main >= 300)
+    // Partway through a turn or an unfold, the bars or the fold can still be the old ones.
+    // The page keeps its tabs, so a search or a half-filled form isn't lost.
+    precondition(PageLayout(width: 867, fold: upright(false)) == flat)
+    precondition(PageLayout(width: 951, fold: across(true)).phone)
     // Large text keeps the columns. Each is as wide as the closed screen.
     let large = PageLayout(width: 867, largeText: true, barsAtSide: true, fold: upright(false))
     precondition(large.split == split)

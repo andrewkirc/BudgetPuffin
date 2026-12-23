@@ -16,8 +16,9 @@ struct PageLayout: Equatable {
 
   init(width room: CGFloat, largeText: Bool = false, barsAtSide: Bool = false, fold: Fold? = nil) {
     // A tab bar at the side already uses that edge. A sidebar on the other would take the
-    // room twice and move everything when the screen opens.
-    phone = room < 730 || largeText || barsAtSide
+    // room twice and move everything when the screen opens. A folding screen can report its
+    // new width before its bars. A sidebar in between would start every page over.
+    phone = room < (fold == nil ? 730 : 1050) || largeText || barsAtSide
     rail = phone ? 0 : (room < 1050 ? 82 : 224)
     gutter = phone ? 16 : (room < 1100 ? 22 : 34)
     width = room - rail - gutter * 2
