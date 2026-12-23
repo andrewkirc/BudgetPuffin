@@ -239,6 +239,7 @@ private struct ActivityJournal: View {
         if !type.isAccessibilitySize { Spacer() }
         Button("Add purchase", systemImage: "plus") { add() }.buttonStyle(.bordered)
       }
+      let entries = entries
       let checking = plan.checkingRows(matching: query)
       if !plan.charges.isEmpty || !plan.feed.checkingTransactions.isEmpty || !query.isEmpty {
         HStack(spacing: 8) {

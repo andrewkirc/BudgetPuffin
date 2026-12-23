@@ -24,7 +24,7 @@ struct CardForecast {
   private let total: Int  // Posted and pending, less what already left checking.
   private let first: Date
   private let statement: Int?  // What is left of the last statement. Nil when nobody knows.
-  private let repeated: Int?  // The same amount every month.
+  let repeated: Int?  // The same amount every month.
   private let skipsFirst: Bool  // This month's is already paid.
 
   // Card activity for the statement estimate. Positive lowers what you owe.
@@ -114,7 +114,7 @@ struct CardForecast {
     self.plan = plan
     self.card = card
     self.today = today
-    self.total = owed + plan.pending(card)
+    self.total = saturatingAdd(owed, plan.pending(card))
     self.first = first
     self.statement = statement
     self.repeated = repeated
