@@ -842,7 +842,11 @@ struct ChargeForm: View {
       Text("What was it?").font(.headline)
       TextField("What was it?", text: $charge.name, prompt: Text("Groceries, coffee, gas…"))
         .labelsHidden().textFieldStyle(.paper).focused($focus, equals: .name)
-        .submitLabel(.done).onSubmit { focus = nil }
+        .accessibilityLabel("What was it?")
+        #if os(iOS)
+          // On Mac, this would keep Return from reaching Save.
+          .submitLabel(.done).onSubmit { focus = nil }
+        #endif
       let recent = current == nil ? model.recentPurchases(5) : []
       if !recent.isEmpty {
         Wrap {

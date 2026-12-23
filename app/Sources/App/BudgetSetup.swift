@@ -116,7 +116,7 @@ struct BudgetSetup: View {
           Text("$").font(.title2).foregroundStyle(Color.subtle).accessibilityHidden(true)
           TextField("How much is in checking today?", text: $checking, prompt: Text("0.00"))
             .labelsHidden().textFieldStyle(.paper).controlSize(.large).font(.title2)
-            .focused($balanceFocused).onAppear { balanceFocused = true }
+            .focused($balanceFocused).startsTyping { balanceFocused = true }
             #if os(iOS)
               .keyboardType(.numbersAndPunctuation).submitLabel(.next)
               .onSubmit(prepareManualReview)

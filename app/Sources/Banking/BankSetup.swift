@@ -230,7 +230,7 @@ struct BankSetup: View {
           .textInputAutocapitalization(.never).submitLabel(.go)
           .onSubmit { if canConnectTyped { claim([typedToken], from: .typed) } }
         #else
-          .onAppear { tokenFieldFocused = true }
+          .startsTyping { tokenFieldFocused = true }
         #endif
       status
       Button {

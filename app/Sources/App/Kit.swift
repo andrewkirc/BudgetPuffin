@@ -178,6 +178,12 @@ struct PuffinEmptyState<Actions: View>: View {
 #endif
 
 extension View {
+  // Put the cursor in a field as its page opens. Mac ignores this until the field is in the
+  // window, one step after it appears.
+  func startsTyping(_ focus: @escaping () -> Void) -> some View {
+    onAppear { DispatchQueue.main.async(execute: focus) }
+  }
+
   // Use inside the label of a small text or icon button, so a fingertip can hit it.
   func tappable() -> some View {
     #if os(iOS)
