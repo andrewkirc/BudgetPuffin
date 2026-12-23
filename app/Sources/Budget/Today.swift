@@ -2,7 +2,6 @@
 import SwiftUI
 
 extension Workspace {
-  var low: Flow { p.daily.min { $0.balance < $1.balance }! }
   var twoColumns: Bool { width >= 874 && !compact }
   var sideWidth: CGFloat { min(440, max(300, width * 0.333)) }
 
@@ -241,17 +240,21 @@ extension Workspace {
           type.isAccessibilitySize
           ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
           : AnyLayout(HStackLayout(spacing: 12))
-        layout {
-          VStack(spacing: 0) {
-            Text(r.date.formatted(.dateTime.month(.abbreviated))).font(.caption)
-            Text(r.date.formatted(.dateTime.day())).font(.headline)
-          }.padding(.horizontal, 4).frame(minWidth: 38, minHeight: 42).background(
-            Color.rail, in: RoundedRectangle(cornerRadius: 9))
-          Text(r.name).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
-          if !type.isAccessibilitySize { Spacer(minLength: 0) }
-          Text(r.amount.signedUSD).fontWeight(.medium).monospacedDigit()
-            .foregroundStyle(r.amount > 0 ? Color.inkAccent : Color.primary).fixedSize()
-        }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
+        Button {
+          open(r.origin)
+        } label: {
+          layout {
+            VStack(spacing: 0) {
+              Text(r.date.formatted(.dateTime.month(.abbreviated))).font(.caption)
+              Text(r.date.formatted(.dateTime.day())).font(.headline)
+            }.padding(.horizontal, 4).frame(minWidth: 38, minHeight: 42).background(
+              Color.rail, in: RoundedRectangle(cornerRadius: 9))
+            Text(r.name).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+            if !type.isAccessibilitySize { Spacer(minLength: 0) }
+            Text(r.amount.signedUSD).fontWeight(.medium).monospacedDigit()
+              .foregroundStyle(r.amount > 0 ? Color.inkAccent : Color.primary).fixedSize()
+          }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityElement(children: .combine)
       }
       if rows.isEmpty {
         Text("No bills or pay coming up.").foregroundStyle(Color.subtle)
@@ -260,6 +263,20 @@ extension Workspace {
       }
     }.folio()
   }
+  // Open what a coming payment is made from.
+  func open(_ origin: FlowOrigin) {
+    switch origin {
+    case .schedule(let id, let date), .overdue(let id, let date): edit = .occurrence(id, date)
+    case .purchase(let id): openCharge(id)
+    case .share(let member): openPerson(member)
+    case .payback(let id): openPayment(id)
+    case .planned(let id, _):
+      if let rule = p.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
+    case .card, .cards: edit = p.isDemo ? .budget : .cardPayments
+    default: page = .cash
+    }
+  }
+
   var sharedPreview: some View {
     VStack(alignment: .leading, spacing: 12) {
       jump("Tabs", .shared)
