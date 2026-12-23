@@ -199,9 +199,6 @@ extension Finances {
       .map { BankOffer(bank: $0.bank, role: $0.role, matches: []) }
   }
 
-  // Add a bank account, or let it update one that's here. An account follows one bank
-  // account at a time, so a second one is refused and nothing changes.
-  @discardableResult
   // Save an edited account. A bank refresh or a cleared transfer can change the balance
   // while the editor is open, so the newer one stays unless you typed a different amount.
   mutating func save(_ draft: Account, opened: Account) {
@@ -210,12 +207,18 @@ extension Finances {
       return
     }
     var next = draft
-    if draft.balance == opened.balance { next.balance = accounts[i].balance }
-    next.bankAccount = accounts[i].bankAccount
-    next.bankUpdated = accounts[i].bankUpdated
+    // Turning off bank updates here is an edit too, and it stays.
+    if draft.bankAccount == opened.bankAccount {
+      if draft.balance == opened.balance { next.balance = accounts[i].balance }
+      next.bankAccount = accounts[i].bankAccount
+      next.bankUpdated = accounts[i].bankUpdated
+    }
     accounts[i] = next
   }
 
+  // Add a bank account, or let it update one that's here. An account follows one bank
+  // account at a time, so a second one is refused and nothing changes.
+  @discardableResult
   mutating func track(
     _ bank: BankAccount, as role: BankPreference, linking id: UUID? = nil, _ feed: BankFeed
   ) -> Bool {

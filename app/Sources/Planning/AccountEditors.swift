@@ -23,6 +23,7 @@ struct AccountEditor: View {
   @Binding var f: Finances
   let plan: Plan
   @State var a: Account
+  private let opened: Account
   @State private var balance: String
   @State private var monthly: String
   @State private var locked: String
@@ -32,6 +33,7 @@ struct AccountEditor: View {
     _f = f
     self.plan = plan
     _a = State(initialValue: a)
+    opened = a
     _balance = State(initialValue: raw(a.balance))
     _monthly = State(initialValue: raw(a.contribution ?? 0))
     _locked = State(initialValue: raw(a.locked))
@@ -71,7 +73,7 @@ struct AccountEditor: View {
       remove: { f.accounts.removeAll { $0.id == a.id } },
       save: {
         guard let draft else { return }
-        f.save(draft, opened: a)
+        f.save(draft, opened: opened)
       },
       question: "Delete \(a.name.isEmpty ? "this account" : a.name)?",
       explanation: removal)
