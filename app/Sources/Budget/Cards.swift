@@ -39,6 +39,14 @@ extension Plan {
     // Only a card holds a purchase before it's final.
     if !entry.card.isCredit { entry.pending = false }
     if let index = charges.firstIndex(where: { $0.id == entry.id }) {
+      // Choosing the posted entry by hand replaces the hold it came from.
+      if let old = bankEntry(for: charges[index]), old.pending, let new = entry.bankEntry,
+        !new.isEmpty, new != old.id
+      {
+        feed.records[old.id]?.status = .superseded
+      }
+      // A form can hold a copy from before the bank was disconnected.
+      entry.leftChecking = charges[index].leftChecking
       charges[index] = entry
     } else {
       charges.insert(entry, at: 0)
