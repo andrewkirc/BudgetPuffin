@@ -268,7 +268,8 @@ extension Register {
       case .paying(let card, let id):
         add(
           id.map { "paying-" + $0.uuidString } ?? index, .expected, .bill, id.map { .paying($0) } ?? .cards,
-          note: "The card has it. Waiting for checking", card: card)
+          as: plan.shortCardName(card) + " payment", note: "On its way. Waiting for checking",
+          card: card)
       case .cards:
         add(index, .estimated, .bill, .cards, note: "Estimate")
       case .share(let member):
@@ -354,9 +355,7 @@ extension Register {
     let out = rows.filter { $0.date == date && $0.counts && $0.amount < 0 }
     let bills = out.filter { !$0.isEveryday }.sorted { $0.amount < $1.amount }
     guard let first = bills.first else { return out.isEmpty ? nil : "everyday spending" }
-    let way = "On its way to "
-    let name = first.name.hasPrefix(way) ? first.name.dropFirst(way.count) + " payment" : first.name
-    return bills.count == 1 ? name : "\(name) and \(bills.count - 1) more"
+    return bills.count == 1 ? first.name : "\(first.name) and \(bills.count - 1) more"
   }
 
   // Everyday spending comes out a little each day. Show one row per week while

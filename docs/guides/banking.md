@@ -95,9 +95,20 @@ Search **Activity** or **Ledger** by name, amount, date or the bank’s own word
 ## Review activity
 
 - **Accounts** shows each issuer's balance timestamp, available balance if supplied and whether pending activity has ever been observed. Only known holds are included. Check how each issuer treats holds before relying on the totals. Missing data or an issuer error keeps the previous balance.
-- **Review** appears for possible duplicates, matching reserves, payments and credits. Link an earlier purchase to keep its receipt and split. A changed amount posts as an adjustment. A planned amount returns to the plan when a purchase that replaced it is removed. A full refund reverses the original allocations. Payments reduce debt without increasing the spending allowance.
-- If the bank changes a hold's ID, check possible matches manually. The [SimpleFIN protocol](https://www.simplefin.org/protocol.html) does not promise a link between the two IDs. After seven days of confirmed absence from a fresh feed, a simple unmatched hold expires. Check edited or itemized holds manually. Use **Skipped imports** to review a skipped or removed purchase again.
+- **To review** lists only what the bank’s entries leave open, with the reason and the likeliest answer first. When several have a clear answer, one button accepts those. Link an earlier purchase to keep its receipt and split. A changed amount posts as an adjustment. A planned amount returns to the plan when a purchase that replaced it is removed.
+- **Sorted for you** lists what the app settled by itself: payments to a card, refunds for the exact price, planned purchases that arrived and orders that were cancelled before they were final. Choose **Change** to decide one yourself. The app doesn’t settle that entry again.
+- If the bank changes a hold's ID, the app links the two when the shop and price agree and nothing else fits. Otherwise it asks. The [SimpleFIN protocol](https://www.simplefin.org/protocol.html) does not promise a link between the two IDs. After seven days of confirmed absence from a fresh feed, a simple unmatched hold expires. Check edited or itemized holds manually. Use **Skipped imports** to review a skipped or removed purchase again.
 - **Checking activity** lists every checking entry and lets you match a posted transaction to an uncleared bill or deposit with the same sign within two weeks. The posted amount replaces the estimate for that payment. If you pause or remove the schedule, the budget still counts the payment you matched. Choose **Undo schedule match** to correct a mistaken match.
+
+## Card payments
+
+Paying a card lowers what you owe. It isn’t spending, because the purchases already count.
+
+- A card often shows a payment before checking does. Until checking shows it too, the amount is held out of what you can spend as **On its way**. The hold ends when checking lists the payment, or after seven days. If the money came from an account outside this budget, select the row and choose **Paid from somewhere else**.
+- The next payment is an estimate. When there is enough card history, it’s the balance about 25 days before the due date, less what you paid since. Newer purchases wait for the month after. Two equal payments in a row are treated as a monthly installment. Without enough history, it’s the full balance. A card you already paid this month is next due the month after.
+- To choose the amount yourself, open **Activity → Card payments**, select the card and set **Plan to pay**.
+
+**This period** on Today shows loans and transfers, and money in that you didn’t schedule, on their own lines. Select a line to see what adds up to it.
 
 ## Import Apple Card
 
