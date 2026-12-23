@@ -651,6 +651,7 @@ extension AutomaticBudget {
       !consumedTxIDs.contains($0.tx.id) && !$0.tx.pending && !$0.tx.payment && $0.tx.amount > 0
         && $0.day >= periodStart && $0.day <= periodEnd
     }
+    var refunded = Set<UUID>()
     for credit in unconsumedCredits {
       if let debit =
         checkingEntries
@@ -664,6 +665,20 @@ extension AutomaticBudget {
         .min(by: { daysBetween($0.day, credit.day) < daysBetween($1.day, credit.day) })
       {
         consumedTxIDs.insert(debit.tx.id)
+        consumedTxIDs.insert(credit.tx.id)
+      } else if let purchase = plan.charges.compactMap({ charge -> (id: UUID, day: Date)? in
+        // The debit can already belong to a purchase entered here. The refund cancels
+        // that purchase, unless someone recorded the refund too.
+        guard !refunded.contains(charge.id), let row = plan.bankEntry(for: charge),
+          !row.pending, row.amount == -credit.tx.amount, !plan.hasRefund(charge)
+        else { return nil }
+        let day = cal.startOfDay(for: row.date)
+        guard day >= periodStart, day <= credit.day,
+          matchesRawName(credit.name, CheckingName(row.name))
+        else { return nil }
+        return (charge.id, day)
+      }).max(by: { $0.day < $1.day }) {
+        refunded.insert(purchase.id)
         consumedTxIDs.insert(credit.tx.id)
       }
     }
@@ -726,7 +741,7 @@ extension AutomaticBudget {
     }
 
     // Personal card spending in the current period, and discretionary card spending today.
-    let periodCharges = plan.periodCharges
+    let periodCharges = plan.periodCharges.filter { !refunded.contains($0.id) }
     let cardSpending = periodCharges.reduce(0) { $0 + $1.mine }
     let chargesByID = Dictionary(
       plan.charges.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
