@@ -35,6 +35,7 @@ private struct ActivityJournal: View {
   let open: (Editor) -> Void
   @Environment(\.compactCanvas) private var compact
   @Environment(\.dynamicTypeSize) private var type
+  @Environment(\.change) private var change
   @AppStorage("hideBankRow") private var hidBankRow = false
   @State private var managing = false
   @State private var confirming: Charge?
@@ -55,7 +56,7 @@ private struct ActivityJournal: View {
       // Entries waiting for a decision come first.
       if !plan.isDemo {
         if let record = plan.feed.reviews.first {
-          BankReview(plan: $plan, notice: $notice, record: record).id(record.id)
+          BankReview(plan: $plan, record: record).id(record.id)
         }
         if plan.feed.issue != nil {
           bankPanel
@@ -85,8 +86,9 @@ private struct ActivityJournal: View {
               Text("\(entry.destination.name(in: plan)) · \(entry.transaction.date.brief)")
                 .font(.callout).foregroundStyle(Color.subtle)
               Button("Review again") {
-                plan.feed.records[entry.id]?.status = .review
-                notice = "Returned to review at the top of Activity."
+                change("Returned to review at the top of Activity.") {
+                  plan.feed.records[entry.id]?.status = .review
+                }
               }
             }
           }
@@ -115,8 +117,10 @@ private struct ActivityJournal: View {
       titleVisibility: .visible, presenting: confirming
     ) { charge in
       Button("Record refund of \(charge.amount.usd)") {
-        if plan.refund(charge.id) {
-          notice = plan.isSolo ? "Refund recorded." : "Refund recorded. All shares reversed."
+        var next = plan
+        guard next.refund(charge.id) else { return }
+        change(plan.isSolo ? "Refund recorded." : "Refund recorded. All shares reversed.") {
+          plan = next
         }
       }
       Button("Cancel", role: .cancel) {}
@@ -161,7 +165,7 @@ private struct ActivityJournal: View {
       Text(nextUpdate).font(.callout).foregroundStyle(Color.subtle)
         .frame(maxWidth: .infinity, alignment: .leading)
       Button("Simulate update", systemImage: "arrow.clockwise") { refresh() }
-        .buttonStyle(.borderedProminent).disabled(bank.review != nil)
+        .buttonStyle(.primary).disabled(bank.review != nil)
     }.padding(.horizontal, 14).padding(.vertical, 10)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
   }
@@ -203,7 +207,7 @@ private struct ActivityJournal: View {
       } else {
         Button(bank.connection == .preview ? "Connect accounts" : "Reconnect accounts") {
           managing = true
-        }.buttonStyle(.borderedProminent).controlSize(.large)
+        }.buttonStyle(.primary).controlSize(.large)
       }
       Button("Import sample Apple Card statement", systemImage: "doc.badge.plus") {
         notice = bank.importApple()
@@ -558,7 +562,7 @@ private struct ConnectionSheet: View {
             bank.connect()
             notice = "Sample accounts linked. Simulate an update to fetch activity."
             dismiss()
-          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+          }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
         }
       }.controlSize(.large).padding(18)
     }.background(Color.paper)
@@ -613,7 +617,7 @@ private struct ImportReview: View {
         Spacer()
         Button(matches.isEmpty ? "Add purchase" : "Add separately") {
           notice = bank.accept(&plan, useReserve: useReserve)
-        }.buttonStyle(.borderedProminent)
+        }.buttonStyle(.primary)
       }
     }.folio().onAppear { useReserve = event == .groceries && booking != nil }
   }
@@ -730,7 +734,7 @@ struct ChargeForm: View {
           Spacer()
           Button(hold && !charge.pending ? "Save as final" : "Save") {
             if duplicate != nil { saveDuplicate = true } else { save() }
-          }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+          }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
             .disabled(cents <= 0 || merchant.isEmpty || locked)
             .confirmationDialog(
               "Possible duplicate", isPresented: $saveDuplicate,
@@ -808,8 +812,8 @@ struct ChargeForm: View {
         }
       }.disabled(sourceLocked)
     }.onChange(of: charge.card) { _, card in
+      // A split chosen for this purchase stays when only the way it was paid changes.
       charge.cardShare = model.cardSplits[card]
-      charge.overrideShare = nil
       if !card.isCredit { charge.pending = false }
       if current == nil && !model.isDemo {
         charge.dueDate = max(charge.purchaseDate, model.nextPayment(for: card))

@@ -23,7 +23,7 @@ struct HowWeGotThis: View {
       Divider()
       HStack {
         Spacer()
-        Button("Done") { dismiss() }.buttonStyle(.borderedProminent)
+        Button("Done") { dismiss() }.buttonStyle(.primary)
           .keyboardShortcut(.defaultAction)
       }.controlSize(.large).padding(18)
     }.background(Color.paper)

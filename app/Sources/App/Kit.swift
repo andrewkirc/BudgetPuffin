@@ -133,6 +133,60 @@ struct PuffinEmptyState<Actions: View>: View {
   }
 }
 
+// The accent turns light in dark mode. iPhone and iPad still draw white text on it, which
+// is hard to read. The page color contrasts with the accent in both. Mac picks its own.
+#if os(iOS)
+  struct PrimaryButton: PrimitiveButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      Styled(configuration: configuration)
+    }
+
+    private struct Styled: View {
+      let configuration: Configuration
+      @Environment(\.isEnabled) private var enabled
+
+      var body: some View {
+        Button(role: configuration.role, action: configuration.trigger) {
+          if enabled {
+            configuration.label.foregroundStyle(Color.paper)
+          } else {
+            configuration.label
+          }
+        }.buttonStyle(.borderedProminent)
+      }
+    }
+  }
+
+  extension PrimitiveButtonStyle where Self == PrimaryButton {
+    static var primary: PrimaryButton { PrimaryButton() }
+  }
+#else
+  extension PrimitiveButtonStyle where Self == BorderedProminentButtonStyle {
+    static var primary: BorderedProminentButtonStyle { BorderedProminentButtonStyle() }
+  }
+#endif
+
+extension View {
+  // Use inside the label of a small text or icon button, so a fingertip can hit it.
+  func tappable() -> some View {
+    #if os(iOS)
+      frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+    #else
+      contentShape(Rectangle())
+    #endif
+  }
+}
+
+// Makes a quick change from any part of a page, with a message and an Undo.
+struct ChangeAction {
+  var run: (String, () -> Void) -> Void = { _, work in work() }
+  func callAsFunction(_ message: String, _ work: () -> Void) { run(message, work) }
+}
+
+extension EnvironmentValues {
+  @Entry var change = ChangeAction()
+}
+
 // Initials on a steady color, so a person looks the same on every page.
 struct PersonBadge: View {
   let name: String

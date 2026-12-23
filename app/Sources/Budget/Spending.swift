@@ -56,7 +56,14 @@ extension Workspace {
           let rows = bookings.filter { $0.id == rule.id }
           Divider()
           HStack(spacing: 12) {
-            Toggle(rule.name, isOn: $rule.active).toggleStyle(.switch).labelsHidden()
+            Toggle(
+              rule.name,
+              isOn: Binding(get: { rule.active }) { on in
+                change("\(rule.name) \(on ? "is back in your plan." : "is out of your plan.")") {
+                  rule.active = on
+                }
+              }
+            ).toggleStyle(.switch).labelsHidden()
             Button {
               edit = .rule(rule)
             } label: {
@@ -82,7 +89,9 @@ extension Workspace {
             if booking.amount > 0 {
               Button("Record") {
                 edit = .charge(
-                  p.newCharge(name: booking.name, amount: booking.amount, match: booking.key))
+                  p.newCharge(
+                    on: p.usualSource, name: booking.name, amount: booking.amount,
+                    match: booking.key))
               }
             }
           }
@@ -239,7 +248,7 @@ struct DraftSheet<Content: View>: View {
         Button("Save") {
           save()
           dismiss()
-        }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(!valid)
+        }.keyboardShortcut(.defaultAction).buttonStyle(.primary).disabled(!valid)
       }.controlSize(.large).padding(18)
     }.interactiveDismissDisabled()  // A stray swipe never discards an edit.
     #if os(macOS)

@@ -11,7 +11,7 @@ extension Workspace {
     if !p.isDemo {
       if p.end < p.today {
         Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
-          .buttonStyle(.borderedProminent)
+          .buttonStyle(.primary)
       } else if p.feed.reviewCount > 0 || p.feed.issue != nil {
         Button {
           page = .bank
@@ -19,8 +19,9 @@ extension Workspace {
           Label(
             p.feed.reviewCount > 0
               ? "Review \(plural(p.feed.reviewCount, "bank entry", "bank entries")) before relying on this budget"
-              : "Check your bank connection in Activity", systemImage: "exclamationmark.circle")
-        }.foregroundStyle(Color.coral)
+              : "Check your bank connection in Activity", systemImage: "exclamationmark.circle"
+          ).foregroundStyle(Color.coral)
+        }.tint(Color.coral)
       }
     }
     if p.isBlank {
@@ -215,7 +216,7 @@ extension Workspace {
         Spacer()
         Image(systemName: "arrow.up.right").font(.body.weight(.medium)).foregroundStyle(
           Color.inkAccent)
-      }.contentShape(Rectangle())
+      }.tappable()
     }.buttonStyle(.plain)
   }
   func summaryRow(_ label: String, _ amount: Int, _ color: Color) -> some View {
