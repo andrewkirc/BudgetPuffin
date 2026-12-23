@@ -29,6 +29,8 @@ struct PaymentSuggestion: Identifiable {
   // Why the suggestion needs a closer look, shown in review.
   var note: String? = nil
   var reviewedTransfer = false
+  // Set in manual setup, when payments earlier this period were already made.
+  var countsEarlier = false
 }
 
 // What setup found for each account chosen as "Savings".
@@ -288,6 +290,28 @@ extension Plan {
     return PaymentAnalysis(suggestions: sorted, savings: reports, excludedIDs: excluded)
   }
 
+  // A new budget starts partway through a month. Pay and bills already behind it still belong
+  // to this period, or a month's income would look like zero until the next payday.
+  func earlierDates(_ rule: Rule) -> [Date] {
+    guard !isDemo, !feed.checkingLinked, rule.frequency != .once else { return [] }
+    let first = cal.startOfDay(for: periodStart)
+    let current = cal.startOfDay(for: today)
+    guard rule.start >= current else { return [] }
+    var date = first
+    while date < current {
+      var earlier = rule
+      earlier.start = date
+      let dates = earlier.dates(through: rule.start)
+      if dates.last == rule.start {
+        // Skipping a payment between today and the next date means the pattern doesn't fit.
+        let before = dates.dropLast()
+        return before.allSatisfy { $0 < current } ? Array(before) : []
+      }
+      date = date.plus(1)
+    }
+    return []
+  }
+
   mutating func applyReviewedPayments(_ suggestions: [PaymentSuggestion]) {
     guard !isDemo, !suggestions.isEmpty else { return }
 
@@ -369,7 +393,14 @@ extension Plan {
           // their occurrence date (< checkingDate when checkingDate == today) so the period
           // budget counts them without altering currentChecking or duplicating future flows.
           let start: Date
-          if requested >= periodFloor {
+          let earlier = suggestion.countsEarlier
+            ? earlierDates(
+              Rule(
+                name: name, amount: signedAmount, start: requested,
+                frequency: suggestion.frequency, until: max(limit, requested))) : []
+          if let first = earlier.first {
+            start = first
+          } else if requested >= periodFloor {
             start = requested
           } else {
             guard

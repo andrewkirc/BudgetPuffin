@@ -87,8 +87,10 @@ extension Workspace {
           p = plan
         }
       },
-      savePay: { pay in change("\(pay.rule.name) added.") { p.schedules.append(pay) } },
-      addBill: newSchedule)
+      savePay: { pay, earlier in
+        change("\(pay.rule.name) added.") { p.addSchedule(pay, countingEarlier: earlier) }
+      },
+      editPay: { edit = .schedule($0) }, addBill: newSchedule)
   }
 
   func open(_ link: EstimateLink) {
@@ -223,8 +225,9 @@ extension Workspace {
     }
   }
   var nextBills: some View {
-    let rows = p.upcoming(compact ? 4 : 5)
-    let soon = p.billJustAfterPeriod
+    let flows = p.flows
+    let rows = p.upcoming(compact ? 4 : 5, in: flows)
+    let soon = p.billJustAfterPeriod(in: flows)
     return VStack(alignment: .leading, spacing: twoColumns ? 13 : 15) {
       jump("Up next", .cash)
       if let soon {
@@ -416,7 +419,9 @@ struct Allowance: View {
               .font(.headline)
           }
           let rate =
-            liveToday?.today ?? (p.allowanceStart.weekend ? (p.weekend + 1) / 2 : p.weekday)
+            liveToday?.today
+            ?? (p.allowanceStart.weekend
+              ? ((estimate?.weekend ?? p.weekend) + 1) / 2 : estimate?.weekday ?? p.weekday)
           let size: CGFloat = brief ? (small ? 40 : 48) : (small ? 55 : 74)
           Button {
             explaining = true
@@ -537,15 +542,15 @@ struct Allowance: View {
   }
 
   private var checkingAmount: some View {
-    Text(p.currentChecking.usd).font(.title3.weight(.semibold)).monospacedDigit()
-      .foregroundStyle(p.currentChecking < 0 ? Color.coral : Color.deep)
+    Text(p.shownChecking.usd).font(.title3.weight(.semibold)).monospacedDigit()
+      .foregroundStyle(p.shownChecking < 0 ? Color.coral : Color.deep)
   }
 
   func rate(_ label: String, _ amount: Int) -> some View {
     VStack(alignment: .leading, spacing: 3) {
       Text(label).font(.callout).lineLimit(1)
       Text(amount.usd).font(.system(size: (small ? 20 : 26) * rateScale, weight: .medium))
-        .monospacedDigit().lineLimit(1)
+        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
     }.frame(maxWidth: .infinity, alignment: .leading)
       .accessibilityElement(children: .combine)
       .accessibilityLabel("\(label == "Weekend" ? "Two-day weekend" : label) \(amount.usd)")

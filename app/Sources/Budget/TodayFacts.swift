@@ -4,20 +4,41 @@ import Foundation
 // What Today, the purchase form and Activity say about a plan. No SwiftUI, so checks can run it.
 extension Plan {
   // The next bills and pay, including ones after this period ends.
-  func upcoming(_ limit: Int) -> [Flow] {
+  func upcoming(_ limit: Int, in rows: [Flow]? = nil) -> [Flow] {
     Array(
-      flows.filter {
+      (rows ?? flows).filter {
         ($0.date > today || (!isDemo && $0.date == today)) && !$0.cleared && !$0.isAllowance
           && $0.amount != 0
       }.prefix(limit))
   }
 
   // A bill in the week after this period isn't in "Bills & savings", so say where it went.
-  var billJustAfterPeriod: Flow? {
+  func billJustAfterPeriod(in rows: [Flow]? = nil) -> Flow? {
     guard !isDemo, end >= today else { return nil }
-    return flows.filter {
+    return (rows ?? flows).filter {
       $0.schedule != nil && $0.amount < 0 && $0.date > end && $0.date <= end.plus(7)
     }.min { $0.amount < $1.amount }
+  }
+
+  // Start at the first payment this period and record the earlier ones as made on their own
+  // dates. A balance entered after them already includes them.
+  mutating func addSchedule(_ schedule: CashSchedule, countingEarlier: Bool) {
+    var schedule = schedule
+    let earlier = countingEarlier ? earlierDates(schedule.rule) : []
+    if let first = earlier.first { schedule.rule.start = first }
+    for date in earlier {
+      let key = schedule.key(date)
+      cleared.insert(key)
+      cashHistory.append(
+        ClearedCash(
+          id: key, date: date, name: schedule.rule.name, amount: schedule.rule.amount))
+    }
+    schedules.append(schedule)
+  }
+
+  // The balance the forecast starts from.
+  var shownChecking: Int {
+    (useAvailable ? feed.checkingAvailable : nil) ?? currentChecking
   }
 
   // Checking as it stood before anything dated today, which is what the balance question asks for.
@@ -64,7 +85,8 @@ extension Plan {
     if isDemo { return "Sample balance from Dec 18" }
     if feed.checkingLinked {
       guard let time = feed.linkedChecking.map(\.updated).min() else { return "From your bank" }
-      return "Bank balance, updated \(time.brief), \(time.formatted(date: .omitted, time: .shortened))"
+      let kind = useAvailable && feed.checkingAvailable != nil ? "Available balance" : "Bank balance"
+      return "\(kind), updated \(time.brief), \(time.formatted(date: .omitted, time: .shortened))"
     }
     if currentChecking == checking {
       return "Balance you entered, \(checkingDate.brief)"

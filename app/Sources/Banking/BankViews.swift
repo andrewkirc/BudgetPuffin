@@ -104,6 +104,8 @@ private struct ActivityJournal: View {
         filter = nil
         query = ""
       }
+      // Deleting the last one paid this way takes the choice off the list.
+      if let source = filter, !plan.usedSources.contains(source) { filter = nil }
     }
     .confirmationDialog(
       "Record a full refund?",
@@ -326,7 +328,8 @@ private struct ActivityJournal: View {
           }
           Text(details).font(.callout).foregroundStyle(Color.subtle)
         }.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-          .padding(.vertical, 12).padding(.leading, 14).contentShape(Rectangle())
+          .padding(.vertical, 12).padding(.leading, 14).padding(.trailing, refunded ? 14 : 0)
+          .contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityHint("Opens this purchase")
       if !refunded {
         Menu {
@@ -339,7 +342,7 @@ private struct ActivityJournal: View {
     }.background(Color.panel).contextMenu { actions(charge) }
     #if os(iOS)
       return row.modifier(SwipeToDelete(action: refunded ? nil : { delete(charge) }))
-        .accessibilityAction(named: "Delete") { if !refunded { delete(charge) } }
+        .accessibilityActions { if !refunded { Button("Delete") { delete(charge) } } }
     #else
       return row
     #endif

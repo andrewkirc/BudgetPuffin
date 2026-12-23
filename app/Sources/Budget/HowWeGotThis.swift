@@ -45,6 +45,8 @@ struct HowWeGotThis: View {
         row(
           "Checking could fall to \(estimate.lowestBalance.usd) even with no more spending.", "",
           .forecast)
+      } else if p.days.isEmpty {
+        row("No spending days are left in this period.", "", .budget)
       } else if let date = estimate.limitingDate, estimate.available < estimate.remaining {
         row(
           "Checking on \(date.brief). Spending more would take it below \(p.minimumChecking.usd).",
@@ -53,6 +55,10 @@ struct HowWeGotThis: View {
         row(noIncome, "", .schedules)
       } else if estimate.remaining <= 0 {
         row("Bills, plans and purchases use all of this period’s income.", "", .activity)
+      } else if estimate.available == 0 && estimate.spentToday > estimate.todayLimit {
+        row("Today’s spending used what was left for this period.", "", .activity)
+      } else if estimate.available < estimate.remaining {
+        row("Checking has to stay above \(p.minimumChecking.usd) until more pay arrives.", "", .forecast)
       } else {
         row("Nothing else holds it back. Checking stays covered.", "", .forecast)
       }

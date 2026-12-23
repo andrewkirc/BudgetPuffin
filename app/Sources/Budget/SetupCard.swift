@@ -5,7 +5,8 @@ import SwiftUI
 struct SetupCard: View {
   let p: Plan
   let saveBalance: (Int) -> Void
-  let savePay: (CashSchedule) -> Void
+  let savePay: (CashSchedule, Bool) -> Void
+  let editPay: (CashSchedule) -> Void
   let addBill: () -> Void
   private enum Step: Int, Identifiable {
     case balance, pay
@@ -26,16 +27,22 @@ struct SetupCard: View {
       }.padding(.bottom, 6)
       row(1, "Your checking balance", "What’s in the account today", p.hasBalance) {
         step = .balance
-      }
+      }.disabled(p.feed.checkingLinked)  // The bank keeps this one up to date.
       Divider()
-      row(2, "Your pay", "Take-home amount and next payday", p.hasPay) { step = .pay }
+      row(2, "Your pay", "Take-home amount and next payday", p.hasPay) {
+        if let pay = p.schedules.first(where: { $0.rule.amount > 0 }) {
+          editPay(pay)
+        } else {
+          step = .pay
+        }
+      }
       Divider()
       row(3, "Your bills", "Rent, utilities and other bills", p.hasBills, addBill)
     }.folio()
       .sheet(item: $step) { step in
         switch step {
         case .balance: BalanceForm(balance: p.hasBalance ? p.checkingBeforeToday : nil, save: saveBalance)
-        case .pay: PayForm(today: p.today, limit: p.limit, save: savePay)
+        case .pay: PayForm(p: p, save: savePay)
         }
       }
   }
@@ -82,42 +89,72 @@ private struct BalanceForm: View {
 }
 
 private struct PayForm: View {
-  let today: Date
-  let limit: Date
-  let save: (CashSchedule) -> Void
+  let p: Plan
+  let save: (CashSchedule, Bool) -> Void
   @State private var name = "Paycheck"
   @State private var amount = ""
   @State private var date: Date
   @State private var frequency = Frequency.biweekly
+  @State private var countsEarlier = true
 
-  init(today: Date, limit: Date, save: @escaping (CashSchedule) -> Void) {
-    self.today = today
-    self.limit = limit
+  init(p: Plan, save: @escaping (CashSchedule, Bool) -> Void) {
+    self.p = p
     self.save = save
-    _date = State(initialValue: today)
+    _date = State(initialValue: p.today)
   }
 
   private var title: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+  private var rule: Rule {
+    Rule(
+      name: title, amount: parse(amount) ?? 0, start: cal.startOfDay(for: date),
+      frequency: frequency, until: p.limit)
+  }
 
   var body: some View {
-    DraftSheet(title: "Your pay", valid: (parse(amount) ?? 0) > 0 && !title.isEmpty) {
-      guard let cents = parse(amount), cents > 0 else { return }
-      save(
-        CashSchedule(
-          rule: Rule(name: title, amount: cents, start: date, frequency: frequency, until: limit)))
+    DraftSheet(title: "Your pay", valid: rule.amount > 0 && !title.isEmpty) {
+      guard rule.amount > 0 else { return }
+      save(CashSchedule(rule: rule), countsEarlier)
     } content: {
       Section {
         MoneyField("Take-home pay", text: $amount, allowsZero: false)
-        DatePicker("Next payday", selection: $date, in: today...limit, displayedComponents: .date)
+        DatePicker("Next payday", selection: $date, in: p.today...p.limit, displayedComponents: .date)
         Picker("Repeat", selection: $frequency) {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
         }
+        EarlierPayments(p: p, rule: rule, income: true, counts: $countsEarlier)
         LabeledContent("Name") {
           TextField("Name", text: $name).labelsHidden().multilineTextAlignment(.trailing)
         }
       } footer: {
         Text("Today counts only if the money isn’t in your checking balance yet.")
       }
+    }
+  }
+}
+
+// Shown while setting up without a bank, so this period's earlier pay and bills count too.
+struct EarlierPayments: View {
+  let p: Plan
+  let rule: Rule
+  let income: Bool
+  @Binding var counts: Bool
+
+  var body: some View {
+    let dates = p.earlierDates(rule)
+    let moves = dates.contains { $0 >= p.checkingDate }
+    if !dates.isEmpty {
+      Toggle(isOn: $counts) {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(
+            "Already \(income ? "received" : "paid") \(dates.map(\.brief).formatted(.list(type: .and)))")
+          Text(
+            moves
+              ? "Counts in this period’s totals and in your balance since \(p.checkingDate.brief)."
+              : "Counts in this period’s totals. Your balance already includes it."
+          )
+            .font(.callout).foregroundStyle(Color.subtle)
+        }.fixedSize(horizontal: false, vertical: true)
+      }.toggleStyle(.row)
     }
   }
 }

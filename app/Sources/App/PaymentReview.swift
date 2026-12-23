@@ -18,7 +18,9 @@ struct PaymentReview: View {
   @ScaledMetric(relativeTo: .title2) private var sectionSize = 23.0
 
   private var keepProblem: Bool {
-    guard let text = keep?.wrappedValue, !text.isEmpty else { return false }
+    guard let text = keep?.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines),
+      !text.isEmpty
+    else { return false }
     return (parse(text) ?? -1) < 0
   }
 
@@ -111,7 +113,7 @@ struct PaymentReview: View {
         .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
       Wrap {
         ForEach([0, 10_000, 50_000], id: \.self) { cents in
-          Chip(title: cents.wholeUSD, selected: (parse(text.wrappedValue) ?? 0) == cents) {
+          Chip(title: cents.wholeUSD, selected: !keepProblem && (parse(text.wrappedValue) ?? 0) == cents) {
             text.wrappedValue = String(cents / 100)
           }
         }
@@ -334,7 +336,9 @@ private struct PaymentEditor: View {
     self.original = original
     self.isNew = isNew
     self.save = save
-    _draft = State(initialValue: original)
+    var draft = original
+    if isNew && !plan.feed.checkingLinked && original.kind != .reserve { draft.countsEarlier = true }
+    _draft = State(initialValue: draft)
     _amount = State(initialValue: raw(original.amount))
   }
 
@@ -473,6 +477,14 @@ private struct PaymentEditor: View {
     Picker("Repeat", selection: $draft.frequency) {
       ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue).tag($0) }
     }.pickerStyle(.menu)
+    if draft.kind != .reserve {
+      EarlierPayments(
+        p: plan,
+        rule: Rule(
+          name: "", amount: 0, start: cal.startOfDay(for: draft.date),
+          frequency: draft.frequency, until: plan.limit),
+        income: draft.kind == .income, counts: $draft.countsEarlier)
+    }
   }
 
   private var cardDay: some View {

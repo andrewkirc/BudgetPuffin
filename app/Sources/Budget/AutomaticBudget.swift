@@ -805,6 +805,8 @@ extension AutomaticBudget {
             allocations: adjusted)
         } else {
           // Rare mixed card-credit + larger checking-debit case: fall back to exact solve.
+          // Checking can't cover more today, so today's share is what was already spent.
+          todayBefore = spentToday
           let restDays = Array(activeDays.dropFirst())
           finalPass = solve(
             timeline: timeline, base: base, activeDays: restDays,

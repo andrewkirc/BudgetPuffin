@@ -2,11 +2,14 @@
 import Foundation
 
 @main struct TodayChecks {
-  static func main() {
+  static func main() throws {
     lateDecemberRent()
     spentToday()
     blankBudget()
     reopeningBalance()
+    try nextPayday()
+    figuresAgree()
+    availableBalance()
     recentAndSearch()
     deleting()
     print("Today checks passed")
@@ -25,13 +28,13 @@ import Foundation
   // Rent due just after the period isn't in this period's bills, so Today says where it is.
   static func lateDecemberRent() {
     var p = plan(on: day(12, 23))
-    precondition(p.billJustAfterPeriod == nil)
+    precondition(p.billJustAfterPeriod() == nil)
     p.schedules.append(
       CashSchedule(
         rule: Rule(
           name: "Rent", amount: -180_000, start: day(1, 1), frequency: .monthly, until: p.limit)))
     precondition(p.automaticBudget!.bills == 0)
-    precondition(p.billJustAfterPeriod?.name == "Rent")
+    precondition(p.billJustAfterPeriod()?.name == "Rent")
     precondition(p.upcoming(4).map(\.name) == ["Pay", "Rent"])
     precondition(p.upcoming(1).count == 1)
   }
@@ -83,6 +86,113 @@ import Foundation
     p.checking = p.checkingBeforeToday
     p.checkingDate = p.today
     precondition(p.currentChecking == 96_000)
+  }
+
+  // Setup asks for the next payday, which is often next month. This month still had pay.
+  static func nextPayday() throws {
+    func budget() -> Plan {
+      var p = Plan.personal(on: day(12, 23))
+      p.checking = 400_000
+      p.balanceEntered = true
+      p.minimumChecking = 50_000
+      return p
+    }
+    var p = budget()
+    let pay = Rule(
+      name: "Pay", amount: 250_000, start: day(1, 1), frequency: .biweekly, until: p.limit)
+    let rent = Rule(
+      name: "Rent", amount: -150_000, start: day(1, 1), frequency: .monthly, until: p.limit)
+    precondition(p.earlierDates(pay) == [day(12, 4), day(12, 18)])
+    precondition(p.earlierDates(rent) == [day(12, 1)])
+    p.addSchedule(CashSchedule(rule: pay), countingEarlier: true)
+    p.addSchedule(CashSchedule(rule: rent), countingEarlier: true)
+    let estimate = p.automaticBudget!
+    precondition(estimate.income == 500_000 && estimate.bills == 150_000)
+    precondition(estimate.available == 350_000 && estimate.today > 0)
+    precondition(p.currentChecking == 400_000, "The balance already includes them")
+    precondition(p.upcoming(2).map(\.date) == [day(1, 1), day(1, 1)] && p.overdueCash.isEmpty)
+
+    // The full setup screens reach the same answer.
+    var setup = budget()
+    setup.applyReviewedPayments([pay, rent].map {
+      PaymentSuggestion(
+        kind: $0.amount > 0 ? .income : .bill, name: $0.name, amount: abs($0.amount),
+        date: $0.start, frequency: $0.frequency, countsEarlier: true)
+    })
+    precondition(setup.automaticBudget == estimate && setup.currentChecking == 400_000)
+
+    // Saying no leaves only what's ahead.
+    var fresh = budget()
+    fresh.addSchedule(CashSchedule(rule: pay), countingEarlier: false)
+    precondition(fresh.automaticBudget!.income == 0 && fresh.cashHistory.isEmpty)
+
+    // Nothing earlier fits a one-time payment, a skipped payday or a linked account.
+    var once = pay
+    once.frequency = .once
+    var later = pay
+    later.start = day(1, 15)
+    precondition(p.earlierDates(once).isEmpty && p.earlierDates(later).isEmpty)
+    p.feed.linked = true
+    p.feed.mapping = ["a": .checking]
+    precondition(p.earlierDates(pay).isEmpty)
+
+    // Pay that arrived after the balance was entered does move it.
+    var stale = budget()
+    stale.checkingDate = day(12, 10)
+    stale.addSchedule(CashSchedule(rule: pay), countingEarlier: true)
+    precondition(stale.currentChecking == 650_000)
+  }
+
+  // "Left today" is always today's share less what was spent, and never a contradiction.
+  static func figuresAgree() {
+    func check(_ p: Plan) {
+      let estimate = p.automaticBudget!
+      precondition(estimate.today == max(0, estimate.todayLimit - estimate.spentToday))
+      precondition(
+        estimate.remaining
+          == estimate.income - estimate.bills - estimate.spending - estimate.planned)
+    }
+    for date in [day(12, 23), day(12, 26), day(12, 31), day(12, 1)] {
+      for card in [Card.checking, .cash, .primary] {
+        for amount in [500, 9_000, 400_000] {
+          var p = plan(on: date)
+          p.minimumChecking = 50_000
+          p.record(p.newCharge(on: card, name: "Shop", amount: amount))
+          check(p)
+          precondition(p.refund(p.charges[0].id))
+          precondition(p.automaticBudget!.spentToday <= 0 && p.spent == 0)
+        }
+      }
+    }
+    // A card credit hides behind a larger checking purchase.
+    var tight = plan(on: day(12, 23))
+    tight.checking = 55_000
+    tight.minimumChecking = 50_000
+    tight.schedules[0].rule.start = day(12, 24)
+    tight.record(tight.newCharge(on: .checking, name: "Market", amount: 4_500))
+    tight.record(tight.newCharge(on: .primary, name: "Store credit", amount: -2_000))
+    check(tight)
+  }
+
+  static func availableBalance() {
+    var p = plan(on: day(12, 23))
+    p.feed.linked = true
+    p.feed.accounts = [
+      BankAccount(
+        id: "a", name: "Checking", currency: "USD", balance: 100_000, available: 40_000,
+        updated: p.today)
+    ]
+    precondition(p.mapBank(["a": .checking]))
+    precondition(p.shownChecking == 100_000 && p.checkingNote.hasPrefix("Bank balance"))
+    p.useAvailable = true
+    precondition(p.shownChecking == 40_000 && p.checkingNote.hasPrefix("Available balance"))
+    precondition(p.flows.first?.amount == p.shownChecking, "Today and the forecast agree")
+
+    // Disconnecting from an empty account doesn't restart setup.
+    p.checking = 0
+    p.balanceEntered = nil
+    p.unlinkBank()
+    precondition(p.checking == 0 && p.hasBalance && !p.isBlank)
   }
 
   static func recentAndSearch() {
