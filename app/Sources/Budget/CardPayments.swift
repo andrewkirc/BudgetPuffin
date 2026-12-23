@@ -280,7 +280,7 @@ struct CardNameButton: View {
           }.disabled(!plan.canNameCard(name, replacing: existing))
             .buttonStyle(.primary).keyboardShortcut(.defaultAction)
         }
-      }.padding(20).controlSize(.large)
+      }.padding(20).controlSize(.large).presentationBackground(Color.paper)
         #if os(macOS)
           .frame(width: 400)
         #else

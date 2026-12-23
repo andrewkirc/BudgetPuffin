@@ -123,7 +123,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             case .date:
               DateSheet(register: register, start: pick.kept ?? register.today, show: show)
             }
-          }.tint(Color.inkAccent)
+          }.tint(Color.inkAccent).presentationBackground(Color.paper)
         }
         .onChange(of: goal) { _, goal in
           // Jump, then point the row out. Rows on the way there may not exist yet, so an
