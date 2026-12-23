@@ -151,7 +151,7 @@ struct ReceiptEditor: View {
       }.disabled(reading)
       Divider()
       HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Spacer()
         if reading { ProgressView().controlSize(.small) }
         Button(existing == nil ? "Save purchase" : "Update purchase") { save() }

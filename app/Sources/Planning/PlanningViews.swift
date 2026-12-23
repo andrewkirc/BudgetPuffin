@@ -90,7 +90,10 @@ struct Input: View {
                 ? .numbersAndPunctuation : (places == 0 ? .numberPad : .decimalPad)
             )
           #endif
-          .frame(width: places == 0 && range.upperBound < 10000 ? 74 : (places > 2 ? 145 : 120))
+          // "Not set" needs a little more room than a short number.
+          .frame(
+            width: places == 0 && range.upperBound < 10000
+              ? (clear == nil ? 74 : 88) : (places > 2 ? 145 : 120))
           .onChange(of: focused) { _, v in
             if v && !blank {
               let text = decimalText(n, places)
@@ -131,7 +134,7 @@ struct EditFooter: View {
     HStack {
       if exists {
         // iPad shows the question and explanation only when both are asked for.
-        Button("\(action)…", role: .destructive) { confirm = true }
+        Button(role: .destructive) { confirm = true } label: { Text("\(action)…").tappable() }
           .confirmationDialog(question, isPresented: $confirm, titleVisibility: .visible) {
             Button(action, role: .destructive) {
               remove()
@@ -142,7 +145,7 @@ struct EditFooter: View {
           }
       }
       Spacer()
-      Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+      Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
       Button("Save") {
         save()
         dismiss()
@@ -400,7 +403,7 @@ extension Workspace {
       hint(
         "Cards you pay in full aren’t included. You have \(plural(cards.count, "card")) with \(cards.reduce(0) { $0 + p.posted($1) }.usd)."
       )
-      Menu("Include a card that carries a balance") {
+      Menu {
         ForEach(cards) { card in
           Button("\(p.cardName(card)) · \(p.posted(card).usd)") {
             finances.carriedCards = (finances.carriedCards ?? []).union([card])
@@ -415,7 +418,9 @@ extension Workspace {
             change("Card balances included.") { finances.modelCards = true }
           }
         }
-      }.fixedSize()
+      } label: {
+        Text("Include a card that carries a balance").tappable()
+      }.fixedSize().closeTargetGap()
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 
@@ -468,8 +473,10 @@ extension Workspace {
           + " This doesn’t change your Ledger.")
     }.folio()
     heading("Loans and cards", "Add debt") { newDebt() }
-    LazyVGrid(columns: panels, spacing: 18) {
-      ForEach(debts) { d in debtPanel(d) }
+    // One debt gets the whole width, not half of an empty row.
+    let columns = twoColumns && debts.count > 1
+    LazyVGrid(columns: columns ? panels : [GridItem(.flexible())], spacing: 18) {
+      ForEach(debts) { d in debtPanel(d, narrow: columns) }
     }
   }
 
@@ -479,7 +486,7 @@ extension Workspace {
       count: twoColumns ? 2 : 1)
   }
 
-  private func debtPanel(_ d: Debt) -> some View {
+  private func debtPanel(_ d: Debt, narrow: Bool) -> some View {
     VStack(alignment: .leading, spacing: 12) {
       HStack {
         VStack(alignment: .leading, spacing: 3) {
@@ -491,7 +498,8 @@ extension Workspace {
         }
         Spacer()
         Text(d.amount.usd).font(.headline).monospacedDigit()
-        Button("Edit") { edit = .loan(d) }.accessibilityLabel("Edit \(d.name)")
+        Button { edit = .loan(d) } label: { Text("Edit").tappable() }
+          .accessibilityLabel("Edit \(d.name)")
       }
       if d.limit > 0 {
         WealthTrack(part: d.amount, total: d.limit, color: d.amount > d.limit ? .coral : .inkAccent)
@@ -514,7 +522,7 @@ extension Workspace {
       if d.rate != nil && d.amount > 0 {
         Divider()
         Text("Monthly payments by term").font(.subheadline.weight(.semibold))
-        monthlyOptions([12, 24, 36, 48], narrow: twoColumns) { d.payment(for: $0) }
+        monthlyOptions([12, 24, 36, 48], narrow: narrow) { d.payment(for: $0) }
       }
     }.folio()
   }
@@ -558,7 +566,7 @@ extension Workspace {
       if safety.bills == 0 {
         if !p.isSolo { scope() }
         PuffinEmptyState(
-          title: "How long would your savings last?",
+          fills: twoColumns, title: "How long would your savings last?",
           message: "Enter what you have to pay each month. You’ll see how many months "
             + (safety.cash > 0 ? "\(safety.cash.usd) would cover" : "you could cover")
             + " without income."
@@ -835,7 +843,9 @@ extension Workspace {
         secondHome
           ? "Only a comparison. This home stays out of your net worth."
           : "This home counts toward your net worth.")
-    }.folio()
+    }
+    // As tall as the loan terms beside it.
+    .frame(maxHeight: twoColumns ? .infinity : nil, alignment: .top).folio()
   }
 
   // Where the balance comes from, and a way out if the bank's loan isn't for this home.
@@ -849,7 +859,7 @@ extension Workspace {
         )
       }
       if p.feed.supplies(h.loan) {
-        Menu("Change this loan") {
+        Menu {
           Button("Stop updating from the bank") {
             change("Your mortgage stops updating from the bank.") {
               finances.home.loan.stopBankUpdates()
@@ -861,7 +871,9 @@ extension Workspace {
               finances.moveHomeLoan(named: bank?.title ?? "Loan")
             }
           }
-        }.fixedSize()
+        } label: {
+          Text("Change this loan").tappable()
+        }.fixedSize().closeTargetGap()
       }
     }
   }

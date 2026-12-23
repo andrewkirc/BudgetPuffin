@@ -132,7 +132,7 @@ struct DateSheet: View {
         HStack {
           Text("Go to date").font(.editorial(27))
           Spacer()
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         }
         if ready {
           DatePicker(

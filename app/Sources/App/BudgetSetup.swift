@@ -20,6 +20,8 @@ struct BudgetSetup: View {
   @State private var keep = "500"
   @State private var keepSuggested = false
   @FocusState private var balanceFocused: Bool
+  // What the keyboard leaves of the window.
+  @State private var room = CGFloat.infinity
   @State private var leaving = false
   @State private var cleanupFailed = false
   @State private var confirmingDiscard = false
@@ -89,21 +91,17 @@ struct BudgetSetup: View {
     }
   }
 
-  private var typingOnPhone: Bool {
-    #if os(iOS)
-      balanceFocused && UIDevice.current.userInterfaceIdiom == .phone
-    #else
-      false
-    #endif
+  private var manual: some View {
+    ScrollViewReader { proxy in manualPage.environment(\.scroller, proxy) }
   }
 
-  private var manual: some View {
+  private var manualPage: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 18) {
         Button("Back", systemImage: "chevron.left") { leave() }
-          .buttonStyle(.borderless).keyboardShortcut(.cancelAction)
-        // While typing on a phone, the picture would push Back off the screen.
-        if !typingOnPhone {
+          .buttonStyle(.borderless).keyboardShortcut(.cancelAction).clearsWindowButtons()
+        // While typing in a short space, the picture would push Back off the screen.
+        if !balanceFocused || room >= 560 {
           Coast().frame(height: 128).background(Color.tide)
             .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
         }
@@ -131,12 +129,14 @@ struct BudgetSetup: View {
           Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
         }.buttonStyle(.primary).controlSize(.large)
           .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
+          .staysInView(whileTyping: balanceFocused, anchor: .bottom)
         Button(pending.exists ? "Continue bank setup" : "Connect my banks instead") {
           draft = original
           path = .banks
         }.buttonStyle(.borderless)
       }.frame(maxWidth: 440).padding(24).frame(maxWidth: .infinity)
     }.defaultScrollAnchor(.center, for: .alignment).scrollDismissesKeyboard(.interactively)
+      .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { room = $0 }
   }
 
   private func prepareManualReview() {

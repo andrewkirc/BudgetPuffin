@@ -134,7 +134,7 @@ private struct BankStatementPreview: View {
         }
       }
       HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("Import \(rows.count)") {
           guard let card else { return }
@@ -244,7 +244,8 @@ struct BankReview: View {
           row.amount < 0 ? (matches.isEmpty ? "Add purchase" : "Add separately") : "Record credit"
         Button(title) { resolve(.add) }.buttonStyle(.primary)
       }
-      Button("Skip this entry") { resolve(.ignore) }.buttonStyle(.borderless)
+      Button { resolve(.ignore) } label: { Text("Skip this entry").tappable() }
+        .buttonStyle(.borderless)
       if let reason { Text(reason).foregroundStyle(Color.coral) }
     }.folio().onAppear {
       guard reserve == nil && row.amount < 0 else { return }

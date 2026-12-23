@@ -53,7 +53,7 @@ struct AccountList: View {
           VStack(alignment: .leading, spacing: 20) {
             Button(action: back) {
               Label("Back", systemImage: "chevron.left").tappable()
-            }.buttonStyle(.borderless).keyboardShortcut(.cancelAction)
+            }.buttonStyle(.borderless).keyboardShortcut(.cancelAction).clearsWindowButtons()
             if feed.accounts.isEmpty {
               empty
             } else {

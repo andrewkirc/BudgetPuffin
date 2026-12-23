@@ -6,26 +6,16 @@ extension Workspace {
     let estimate = register.budget
     if twoColumns {
       HStack(alignment: .top, spacing: 22) {
-        allowance(estimate, brief: true)
+        VStack(alignment: .leading, spacing: 22) {
+          allowance(estimate, brief: true)
+          allowanceNote(estimate)
+        }.fixedSize(horizontal: false, vertical: true)  // Or the lead figure shrinks to fit.
         planSummary(estimate).frame(width: sideWidth)
       }
     } else {
       allowance(estimate, brief: true)
       planSummary(estimate)
-    }
-    VStack(alignment: .leading, spacing: 10) {
-      heading("Allowance", "Edit budget") { edit = .budget }
-      Text(
-        "\(p.weekdays) weekdays share \(100 - p.weekendPercent)%. The other \(p.weekendPercent)% covers \(p.weekends) weekend days. Weekend rates cover two days. The daily average spreads the same money evenly over \(p.days.count) days."
-      )
-      .font(.callout).foregroundStyle(Color.subtle)
-      line(
-        "Your spending today",
-        (estimate?.spentToday
-          ?? (p.charges.filter { cal.isDate($0.purchaseDate, inSameDayAs: p.today) }
-            .reduce(0) { $0 + $1.mine }
-            + p.expenses.filter { cal.isDate($0.date, inSameDayAs: p.today) }
-            .reduce(0) { $0 + $1.mine })).usd)
+      allowanceNote(estimate)
     }
     let suggestions = p.suggestions
     if !suggestions.isEmpty {
@@ -112,6 +102,23 @@ extension Workspace {
       line("Planned", p.planned.usd, true)
     }.folio()
   }
+
+  private func allowanceNote(_ estimate: AutomaticBudget?) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      heading("Allowance", "Edit budget") { edit = .budget }
+      Text(
+        "\(p.weekdays) weekdays share \(100 - p.weekendPercent)%. The other \(p.weekendPercent)% covers \(p.weekends) weekend days. Weekend rates cover two days. The daily average spreads the same money evenly over \(p.days.count) days."
+      )
+      .font(.callout).foregroundStyle(Color.subtle)
+      line(
+        "Your spending today",
+        (estimate?.spentToday
+          ?? (p.charges.filter { cal.isDate($0.purchaseDate, inSameDayAs: p.today) }
+            .reduce(0) { $0 + $1.mine }
+            + p.expenses.filter { cal.isDate($0.date, inSameDayAs: p.today) }
+            .reduce(0) { $0 + $1.mine })).usd)
+    }
+  }
 }
 
 struct DraftSheet<Content: View>: View {
@@ -125,7 +132,7 @@ struct DraftSheet<Content: View>: View {
       Text(title).font(.editorial(27)).padding(20)
       PaperForm { content() }.scrollDismissesKeyboard(.interactively)
       HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Spacer()
         Button("Save") {
           save()

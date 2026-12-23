@@ -107,7 +107,9 @@ struct BackupImportButton: View {
 
   var body: some View {
     if session.screen == .start && !session.hasPersonalBook {
-      Button("Import encrypted backup", systemImage: "square.and.arrow.down") { showing = true }
+      Button { showing = true } label: {
+        Label("Import encrypted backup", systemImage: "square.and.arrow.down").tappable()
+      }
         .sheet(isPresented: $showing) { BackupImportView(session: session) }
     }
   }
