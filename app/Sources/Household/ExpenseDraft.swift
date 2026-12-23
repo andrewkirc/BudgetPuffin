@@ -419,10 +419,10 @@ extension Ledger {
   // Add someone to an event under their own identity, with a name nobody else has.
   mutating func join(_ person: Member) {
     guard !people.contains(where: { $0.sharingID == person.sharingID }) else { return }
-    let taken = Set(people.map { $0.name.lowercased() })
+    let taken = Set(people.map(\.plainName))
     let name =
       ([person.name] + (2...600).map { "\(person.name) \($0)" }).first {
-        !taken.contains($0.lowercased())
+        !taken.contains(Member.plain($0))
       } ?? person.name
     people.append(
       Member(id: (people.map(\.id).max() ?? 0) + 1, name: name, sharingID: person.sharingID))

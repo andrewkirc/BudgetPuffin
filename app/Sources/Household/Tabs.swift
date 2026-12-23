@@ -103,8 +103,8 @@ final class TabBook {
   func person(_ id: UUID) -> TabPerson? { everyone.first { $0.id == id } }
   // Look here before adding a name, so nobody ends up on two tabs.
   func person(named name: String) -> TabPerson? {
-    let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    return everyone.first { $0.name.lowercased() == name }
+    let name = Member.plain(name)
+    return everyone.first { Member.plain($0.name) == name }
   }
 
   private lazy var evened = ledgers.map(\.evened)
