@@ -328,6 +328,12 @@ struct RegisterLegend: View {
         HStack(spacing: 16) { entries }
         VStack(alignment: .leading, spacing: 5) { entries }
       }.font(.caption).foregroundStyle(Color.subtle).accessibilityElement(children: .combine)
+    } else {
+      #if os(macOS)
+        Text("Point at a day to see its balance.").font(.callout).foregroundStyle(Color.subtle)
+      #else
+        Text("Touch a day to see its balance.").font(.callout).foregroundStyle(Color.subtle)
+      #endif
     }
   }
 
