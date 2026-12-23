@@ -65,7 +65,7 @@ struct WhatIfSheet: View {
       }.controlSize(.large).padding(20)
       Form {
         Section {
-          MoneyField("Move from savings today", text: $amount)
+          MoneyField("From savings today", text: $amount)
             .onChange(of: amount) { _, text in
               guard ready else { return }
               if text.trimmingCharacters(in: .whitespaces).isEmpty {

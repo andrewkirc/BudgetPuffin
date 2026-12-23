@@ -9,6 +9,7 @@ struct RegisterRow: View {
   var expanded = false
   var nested = false
   var marked = false
+  var linked = false
   let act: (Action) -> Void
   @Environment(\.compactCanvas) private var compact
   @Environment(\.dynamicTypeSize) private var type
@@ -154,7 +155,14 @@ struct RegisterRow: View {
     case (.schedule, .skipped): [("Restore", .restore)]
     case (.schedule, .cleared): [("Mark as not cleared", .undoClear), ("Skip this one", .skip)]
     case (.schedule, .expected), (.schedule, .overdue):
-      [(entry.amount > 0 ? "Mark received" : "Mark cleared", .clear), ("Skip this one", .skip)]
+      // A linked balance won't change, so say what this does there.
+      [
+        (
+          linked
+            ? "Already in my bank balance" : entry.amount > 0 ? "Mark received" : "Mark cleared",
+          .clear
+        ), ("Skip this one", .skip),
+      ]
     case (.cleared, _): [("Mark as not cleared", .undoClear)]
     case (.planned, _) where entry.amount < 0: [("Record purchase", .record)]
     case (.transfer, .simulated): [("Undo what-if", .undoClear)]
@@ -195,10 +203,20 @@ struct RegisterList: View {
   let filtered: Bool
   let earlier: Bool
   let marked: String?
+  let linked: Bool
   @Binding var expanded: Set<String>
   let showEarlier: () -> Void
   let act: (RegisterRow.Action, LedgerEntry) -> Void
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.dynamicTypeSize) private var type
+
+  // Very large text stacks what normally sits side by side.
+  private func across(_ alignment: VerticalAlignment) -> AnyLayout {
+    type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+      : AnyLayout(HStackLayout(alignment: alignment, spacing: 8))
+  }
+  private var edge: CGFloat { type.isAccessibilitySize ? 0 : RegisterRow.menuWidth }
 
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
@@ -223,16 +241,17 @@ struct RegisterList: View {
 
   private func header(_ month: Register.Month) -> some View {
     let whole = cal.dateInterval(of: .month, for: month.id)!.end.plus(-1) == month.closing.date
-    return HStack(alignment: .firstTextBaseline) {
+    let line = across(.firstTextBaseline)
+    return line {
       Text(month.id.formatted(.dateTime.month(.wide).year())).font(.editorial(20))
-      Spacer(minLength: 8)
-      Text(whole ? "Ends at" : "On \(month.closing.date.brief)").font(.callout)
-        .foregroundStyle(Color.subtle)
-      Text(month.closing.balance.usd).font(.callout.weight(.semibold)).monospacedDigit()
-        .foregroundStyle(month.closing.balance < 0 ? Color.coral : Color.primary)
-    }.lineLimit(1).minimumScaleFactor(0.75).padding(.vertical, 10)
-      .padding(.trailing, RegisterRow.menuWidth)
-      .frame(maxWidth: .infinity).background(Color.panel)
+      if !type.isAccessibilitySize { Spacer(minLength: 0) }
+      HStack(spacing: 8) {
+        Text(whole ? "Ends at" : "On \(month.closing.date.brief)").foregroundStyle(Color.subtle)
+        Text(month.closing.balance.usd).fontWeight(.semibold).monospacedDigit()
+          .foregroundStyle(month.closing.balance < 0 ? Color.coral : Color.primary)
+      }.font(.callout)
+    }.lineLimit(1).minimumScaleFactor(0.75).padding(.vertical, 10).padding(.trailing, edge)
+      .frame(maxWidth: .infinity, alignment: .leading).background(Color.panel)
       .overlay(alignment: .bottom) { Divider() }
       .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
   }
@@ -250,7 +269,7 @@ struct RegisterList: View {
         VStack(spacing: 0) {
           RegisterRow(
             entry: entry, showsDate: index == 0 || dates[index - 1] != entry.date,
-            expanded: expanded.contains(entry.id), marked: marked == entry.id
+            expanded: expanded.contains(entry.id), marked: marked == entry.id, linked: linked
           ) { act($0, entry) }
           if expanded.contains(entry.id) {
             ForEach(entry.parts) { part in
@@ -265,16 +284,20 @@ struct RegisterList: View {
 
   // Where the past meets the forecast.
   private var today: some View {
-    HStack(spacing: 8) {
-      Image(systemName: "sun.max.fill").accessibilityHidden(true)
-      Text("Today").fontWeight(.bold)
-      Text(register.today.brief)
-      Spacer(minLength: 4)
+    let line = across(.center)
+    return line {
+      HStack(spacing: 8) {
+        Image(systemName: "sun.max.fill").accessibilityHidden(true)
+        Text("Today").fontWeight(.bold)
+        Text(register.today.brief)
+      }
+      if !type.isAccessibilitySize { Spacer(minLength: 0) }
       if !compact { Text("In checking now").foregroundStyle(Color.subtle) }
       Text(register.current.usd).fontWeight(.bold).monospacedDigit()
         .foregroundStyle(register.current < 0 ? Color.coral : Color.deep)
-    }.lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 12)
-      .padding(.trailing, RegisterRow.menuWidth).frame(minHeight: 44)
+    }.lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 12).padding(.trailing, edge)
+      .padding(.vertical, type.isAccessibilitySize ? 8 : 0)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .foregroundStyle(Color.deep).background(Color.tide, in: RoundedRectangle(cornerRadius: 10))
       .overlay {
         RoundedRectangle(cornerRadius: 10)
@@ -286,16 +309,18 @@ struct RegisterList: View {
   }
 
   private var opening: some View {
-    HStack {
+    let line = across(.center)
+    return line {
       VStack(alignment: .leading, spacing: 3) {
         Text(register.fromBank ? "Your bank’s history starts here" : "Starting balance")
           .fontWeight(.medium)
         Text(register.start.formatted(date: .long, time: .omitted)).font(.caption)
           .foregroundStyle(Color.subtle)
       }
-      Spacer()
+      if !type.isAccessibilitySize { Spacer(minLength: 0) }
       Text(register.opening.usd).monospacedDigit().foregroundStyle(Color.subtle)
-    }.padding(.vertical, 8).padding(.trailing, RegisterRow.menuWidth).frame(minHeight: 44)
+    }.padding(.vertical, 8).padding(.trailing, edge)
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .overlay(alignment: .bottom) { Divider() }.accessibilityElement(children: .combine)
   }
 }
@@ -305,23 +330,35 @@ struct ChoiceRow<Value: Hashable>: View {
   let choices: [(value: Value, title: String, spoken: String)]
   @Binding var selection: Value
   var fills = false
+  @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
-    HStack(spacing: fills ? 6 : 8) {
-      ForEach(choices, id: \.value) { choice in
-        let on = selection == choice.value
-        Button { selection = choice.value } label: {
-          Text(choice.title).font(.callout.weight(on ? .semibold : .medium)).lineLimit(1)
-            .minimumScaleFactor(0.8).foregroundStyle(on ? Color.paper : Color.primary)
-            .padding(.horizontal, fills ? 4 : 14).frame(minWidth: 40, maxWidth: fills ? .infinity : nil)
-            .frame(height: 32).background(on ? Color.inkAccent : Color.rail, in: Capsule())
-            #if os(iOS)
-              .frame(minHeight: 44)
-            #endif
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityLabel(choice.spoken)
-          .accessibilityAddTraits(on ? .isSelected : [])
+    if type.isAccessibilitySize {
+      // Wrap instead of shortening the words. The look-ahead choices are short.
+      let least: CGFloat = choices.allSatisfy { $0.title.count < 4 } ? 88 : 136
+      LazyVGrid(columns: [GridItem(.adaptive(minimum: least), spacing: 8)], spacing: 8) {
+        choice(wide: true, padding: 8)
       }
+    } else {
+      HStack(spacing: fills ? 6 : 8) { choice(wide: fills, padding: fills ? 4 : 14) }
+    }
+  }
+
+  private func choice(wide: Bool, padding: CGFloat) -> some View {
+    ForEach(choices, id: \.value) { choice in
+      let on = selection == choice.value
+      Button { selection = choice.value } label: {
+        Text(choice.title).font(.callout.weight(on ? .semibold : .medium)).lineLimit(1)
+          .minimumScaleFactor(0.8).foregroundStyle(on ? Color.paper : Color.primary)
+          .padding(.horizontal, padding).padding(.vertical, 4)
+          .frame(minWidth: 40, maxWidth: wide ? .infinity : nil, minHeight: 32)
+          .background(on ? Color.inkAccent : Color.rail, in: Capsule())
+          #if os(iOS)
+            .frame(minHeight: 44)
+          #endif
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain).accessibilityLabel(choice.spoken)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
   }
 }

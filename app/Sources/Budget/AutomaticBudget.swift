@@ -121,11 +121,35 @@ extension AutomaticBudget {
       return roundMulDiv(amount, 1461, 48 * max(1, daysBetween(start, last) + 1))
     }
     let normal = max(leftover, scaled(spent))
-    // Checking can't always support the full amount. Then go by what it can.
-    let current = last >= cal.startOfDay(for: plan.today)
-    let limited = current && budget.available < max(0, budget.remaining)
-    let amount = limited ? min(normal, scaled(spent + max(0, budget.available))) : normal
+    var amount = normal
+    if last >= cal.startOfDay(for: plan.today) {
+      // Checking can't always support the full amount. Then go by what it can.
+      let usual = ordinary(plan).map { project($0).budget } ?? budget
+      if usual.available < max(0, usual.remaining) {
+        amount = min(normal, scaled(spent + max(0, usual.available)))
+      }
+    }
     return roundMulDiv(max(0, amount), 1, 100) * 100
+  }
+
+  // The same plan without this period's skips and one-time amounts. Otherwise one
+  // skipped bill would change every later month. Nil when there's nothing to leave out.
+  private static func ordinary(_ plan: Plan) -> Plan? {
+    var usual = plan
+    let start = cal.startOfDay(for: plan.periodStart)
+    if !plan.skipped.isEmpty {
+      for schedule in plan.schedules {
+        for date in schedule.dates(through: plan.forecastEnd) where date >= start {
+          usual.skipped.remove(schedule.key(date))
+        }
+      }
+    }
+    usual.schedules.removeAll { $0.rule.frequency == .once }
+    usual.rules.removeAll { $0.frequency == .once }
+    let same =
+      usual.skipped.count == plan.skipped.count && usual.schedules.count == plan.schedules.count
+      && usual.rules.count == plan.rules.count
+    return same ? nil : usual
   }
 
   private static func rows(

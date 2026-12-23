@@ -223,13 +223,30 @@ import Foundation
 
     // When checking can't support all of it, go by what it can.
     var tight = plan()
-    tight.checking = 160_000
+    tight.checking = 170_000
     tight.schedules[1].rule.start = day(1, 12)
-    tight.schedules.append(
-      CashSchedule(rule: Rule(name: "Tax", amount: -149_000, start: day(2, 2))))
+    tight.schedules.append(repeating("Gym", -4_500, day(1, 10), tight))
     let limited = tight.automaticBudget!
-    precondition(limited.available < limited.remaining)
-    precondition(abs(Register(tight).suggested - limited.available) <= 50)
+    precondition(limited.available > 0 && limited.available < limited.remaining)
+    let expected = Register(tight).suggested
+    precondition(abs(expected - limited.available) <= 50)
+    // One skipped bill or one-time cost must not change every month after it.
+    var once = [tight, tight, tight, tight]
+    once[0].skipped = [once[0].schedules[2].key(day(1, 10))]
+    once[1].schedules.append(
+      CashSchedule(rule: Rule(name: "Bonus", amount: 20_000, start: day(1, 8))))
+    once[2].schedules.append(
+      CashSchedule(rule: Rule(name: "Tires", amount: -3_000, start: day(1, 8))))
+    once[3].buffer = 50_000
+    precondition(once[0].automaticBudget!.available > limited.available)
+    for (index, p) in once.enumerated() {
+      precondition(check(p, "tight \(index)").suggested == expected, "Tight month \(index)")
+    }
+    // So skipping a bill leaves you exactly that much better off, two years out.
+    for i in once.indices { once[i].lookAhead = 24 }
+    tight.lookAhead = 24
+    let gained = tight.automaticBudget!.available - once[0].automaticBudget!.available + 4_500
+    precondition(Register(once[0]).ending == Register(tight).ending + gained)
 
     // Once a period is over, the estimate starts today.
     var over = plan()

@@ -273,33 +273,40 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           .font(.callout).foregroundStyle(Color.subtle)
           .fixedSize(horizontal: false, vertical: true)
       }
-      ScrollView(.horizontal) {
-        HStack(spacing: 8) {
-          if !plan.isDemo {
-            Button(
-              register.monthly == 0
-                ? "Add everyday spending" : "Everyday \(register.monthly.wholeUSD) a month",
-              systemImage: "cart"
-            ) { sheet = .spending }
-            Button("Keep \(register.keep.wholeUSD)", systemImage: "umbrella") { edit = .budget }
-              .accessibilityLabel("Always keep \(register.keep.wholeUSD) in checking")
-          }
-          Button("What if?", systemImage: "wand.and.stars") { sheet = .whatIf }
-          Button("Go to date", systemImage: "calendar") { sheet = .date }
-          if plan.isDemo {
-            Button("Edit budget", systemImage: "slider.horizontal.3") { edit = .budget }
-          } else {
-            Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
-          }
-        }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color.inkAccent)
-          .controlSize(phone ? .large : .regular)
-      }.scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+      if type.isAccessibilitySize {
+        VStack(alignment: .leading, spacing: 8) { adjustments }
+      } else {
+        ScrollView(.horizontal) { HStack(spacing: 8) { adjustments } }
+          .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+      }
       if let available = plan.feed.checkingAvailable, !plan.isDemo {
         Toggle(
           "Start from your bank’s available balance, \(available.usd)", isOn: $plan.useAvailable
         ).toggleStyle(.row).font(.callout)
       }
     }
+  }
+
+  private var adjustments: some View {
+    Group {
+      if !plan.isDemo {
+        Button(
+          register.monthly == 0
+            ? "Add everyday spending" : "Everyday \(register.monthly.wholeUSD) a month",
+          systemImage: "cart"
+        ) { sheet = .spending }
+        Button("Keep \(register.keep.wholeUSD)", systemImage: "umbrella") { edit = .budget }
+          .accessibilityLabel("Always keep \(register.keep.wholeUSD) in checking")
+      }
+      Button("What if?", systemImage: "wand.and.stars") { sheet = .whatIf }
+      Button("Go to date", systemImage: "calendar") { sheet = .date }
+      if plan.isDemo {
+        Button("Edit budget", systemImage: "slider.horizontal.3") { edit = .budget }
+      } else {
+        Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
+      }
+    }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color.inkAccent)
+      .controlSize(phone ? .large : .regular)
   }
 
   private var start: some View {
@@ -344,10 +351,16 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             ? "Nothing matches between \(register.name(register.start)) and \(register.name(register.end))."
             : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total"
         ).font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Color.subtle)
+      } else if type.isAccessibilitySize {
+        // Stacked rows have no columns to name.
+        Text("Each entry shows its amount, then your balance after it.")
+          .font(.caption).foregroundStyle(Color.subtle)
       } else {
         HStack(spacing: 0) {
-          Text("Balances include everyday spending day by day.")
-            .fixedSize(horizontal: false, vertical: true)
+          if register.ahead.contains(where: \.isEveryday) {
+            Text("Balances include everyday spending day by day.")
+              .fixedSize(horizontal: false, vertical: true)
+          }
           Spacer(minLength: 12)
           if compact {
             Text("Amount\nBalance").multilineTextAlignment(.trailing)
@@ -362,7 +375,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
       RegisterList(
         register: register, months: months, filtered: filtered, earlier: earlier, marked: marked,
-        expanded: $expanded,
+        linked: plan.feed.checkingLinked, expanded: $expanded,
         showEarlier: {
           // Stay where you are. The older rows appear above.
           let anchor = months.first?.rows.first?.id
@@ -413,7 +426,10 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
     case (.clear, .schedule(let id, let date)):
       guard let schedule = schedule(id) else { return }
-      change("\(entry.name) \(entry.amount > 0 ? "received" : "cleared").") {
+      let done =
+        plan.feed.checkingLinked
+        ? "is already in your bank balance" : entry.amount > 0 ? "received" : "cleared"
+      change("\(entry.name) \(done).") {
         plan.clearCash(schedule, date: date)
       }
     case (.skip, .schedule(let id, let date)):
