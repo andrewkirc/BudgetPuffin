@@ -672,6 +672,22 @@ import Foundation
     // Nor does something far smaller from the same payee.
     let small = row("chk", "TIDEWATER ELEC 0418843 PMT", -500, day(6, 19), payee: "Tidewater Electric")
     check(unpaid(bill("Power", 8_600, "tidewater electric"), [small]))
+    // Some banks only say who it was in the note. Each entry is read with its own.
+    let bills = [bill("Harbor Gym", 4_000, nil), bill("Coastal Water", 4_000, nil)]
+    for ids in [["a", "b"], ["b", "a"]] {
+      var (plan, _) = home()
+      plan.schedules = bills.map { CashSchedule(rule: $0) }
+      plan.today = day(6, 20)
+      let notes = [("HARBOR GYM", -4_100), ("COASTAL WATER", -3_900)]
+      receive(
+        zip(ids, notes).map { id, note in
+          var entry = row("chk", "ACH DEBIT", note.1, day(6, 18), id: id)
+          entry.memo = note.0
+          return entry
+        }, into: &plan)
+      let paid = plan.paymentStatus.matches
+      check(paid.count == 2 && paid.first { $0.row == ids[0] }?.schedule == bills[0].id)
+    }
   }
 
   // A subscription that arrives near its price takes the plan's place by itself. Other shopping
