@@ -306,7 +306,7 @@ struct CheckingActivity: View {
             } else if !row.pending {
               let options = plan.bankOccurrences(for: row)
               if !options.isEmpty {
-                Menu("Match to schedule") {
+                Menu {
                   ForEach(options, id: \.key) { item in
                     Button("\(item.name) · \(item.date.brief) · \(item.amount.usd)") {
                       change("Matched to \(item.name).") {
@@ -314,6 +314,8 @@ struct CheckingActivity: View {
                       }
                     }
                   }
+                } label: {
+                  Text("Match to schedule").accessibilityLabel("Match \(row.title) to schedule")
                 }.fixedSize()
               }
             }

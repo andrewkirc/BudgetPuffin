@@ -674,7 +674,7 @@ struct Workspace: View {
         if !type.isAccessibilitySize {
           topBar(item).padding(.horizontal, gutter).padding(.top, phone ? 4 : 18)
             .padding(.bottom, 10).padding(.trailing, scrollerWidth)
-            .background(Color.paper.opacity(0.97).ignoresSafeArea(edges: .top))
+            .background(Color.paper.ignoresSafeArea(edges: .top))
         }
       }
       // Open a person or an event at the top, not where the last page was scrolled.

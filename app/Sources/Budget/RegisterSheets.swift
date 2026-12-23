@@ -207,7 +207,7 @@ struct BankEntrySheet: View {
       Text(row.amount.signedUSD).font(.editorial(38)).monospacedDigit()
         .foregroundStyle(row.amount > 0 ? Color.inkAccent : Color.primary)
         .lineLimit(1).minimumScaleFactor(0.6)
-      let account = plan.feed.accounts.first { $0.id == row.account }?.name
+      let account = plan.feed.accounts.first { $0.id == row.account }?.fullLabel
       Text(
         [
           row.date.formatted(date: .abbreviated, time: .omitted), account,

@@ -18,6 +18,27 @@ struct PaperForm<Content: View>: View {
   }
 }
 
+// Outside a form, the Mac puts a value right beside its label. This lines values up at the
+// right edge, as iPhone and iPad already do.
+private struct EdgeToEdge: LabeledContentStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      configuration.label
+      Spacer(minLength: 0)
+      configuration.content
+    }
+  }
+}
+extension View {
+  func valuesAtEdge() -> some View {
+    #if os(macOS)
+      labeledContentStyle(EdgeToEdge())
+    #else
+      self
+    #endif
+  }
+}
+
 // Text boxes in the app's own colors. The system style turns black in dark mode on iPhone.
 struct PaperFieldStyle: TextFieldStyle {
   func _body(configuration: TextField<Self._Label>) -> some View {

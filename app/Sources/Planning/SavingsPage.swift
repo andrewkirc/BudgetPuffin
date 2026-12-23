@@ -519,6 +519,9 @@ private struct HomeValuePrompt: View {
       .font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
       WealthPair {
         MoneyField("Home value", text: $text, allowsZero: false)
+          #if os(macOS)
+            .fixedSize()
+          #endif
         Button {
           if let value { save(value) }
         } label: {

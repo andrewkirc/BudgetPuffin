@@ -274,11 +274,12 @@ struct BankFeed: Codable, Equatable {
   }
   var skippedEntries: [BankRecord] {
     records.values.filter { $0.status == .ignored }
-      .sorted { $0.transaction.date > $1.transaction.date }
+      .sorted { ($0.transaction.date, $0.id) > ($1.transaction.date, $1.id) }
   }
   var checkingTransactions: [BankTransaction] {
     records.values.filter { $0.status == .checking }.map(\.transaction)
-      .sorted { $0.date > $1.date }
+      // Entries from the same day keep their order from one launch to the next.
+      .sorted { ($0.date, $0.id) > ($1.date, $1.id) }
   }
 
   mutating func disconnect() {
