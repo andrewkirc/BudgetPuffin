@@ -305,6 +305,72 @@ import Foundation
     book.finances.accounts[0].contribution = 10_000
     precondition(ending(.monthly, day(1, 16), day(4, 16), skip: [day(1, 16)])[0] == 0)
     book.finances.accounts[0].contribution = nil
+    // Every payment that's left counts once, wherever the months begin and end.
+    for (today, first, last, frequency, count) in [
+      (day(1, 1), day(1, 3), day(2, 14), Frequency.weekly, 7),
+      (day(1, 1), day(1, 3), day(2, 14), .biweekly, 4),
+      (day(1, 1), day(1, 28), day(1, 28).plus(1826), .weekly, 49),
+      (day(1, 29), day(2, 28), day(5, 28), .monthly, 4),
+      (day(1, 31), day(2, 28), day(5, 28), .monthly, 4),
+    ] {
+      book.plan.today = today
+      book.plan.schedules = [schedule(40_000, frequency, from: first, into: id)]
+      book.plan.schedules[0].rule.until = last
+      precondition(added(12) == count * 40_000, "\(frequency) \(first)")
+    }
+    // The month a series ends in can hold some of its payments. The amount someone typed
+    // only fills up the rest of that month.
+    for (typed, filled) in [(50_000, 200_000), (300_000, 300_000)] {
+      book.plan.today = day(1, 1)
+      book.finances.accounts[0].contribution = typed
+      book.plan.schedules = [schedule(100_000, .weekly, from: day(1, 3), into: id)]
+      book.plan.schedules[0].rule.until = day(2, 14)
+      precondition(added(1) == 500_000 && added(2) == 500_000 + filled)
+      precondition(added(3) == 500_000 + filled + typed)
+    }
+    book.finances.accounts[0].contribution = nil
+    // The last payment came early, or both land in one month. The Retirement deposit and
+    // the typed amount still know that this month has its money.
+    let kinds = [AssetKind.cash, .retirement]
+    for (kind, dates) in kinds.flatMap({ kind in [[20], [16, 30]].map { (kind, $0) } }) {
+      for early in [false, true] where !early || dates.count == 1 {
+        book.plan.today = day(1, 15)
+        book.finances.accounts = [fund(kind, 0)]
+        let account = book.finances.accounts[0].id
+        book.finances.accounts[0].contribution = kind == .cash ? 50_000 : nil
+        book.finances.profiles = [
+          0: Profile(age: 40, stop: 60, monthly: kind == .cash ? 0 : 100_000)
+        ]
+        book.plan.schedules = [
+          schedule(
+            100_000 / dates.count, dates.count == 1 ? .monthly : .biweekly,
+            from: day(1, dates[0]), into: account)
+        ]
+        book.plan.schedules[0].rule.until = day(1, 31)
+        if early {
+          book.finances.accounts[0].balance = 100_000
+          book.plan.cleared = [book.plan.schedules[0].key(day(1, 20))]
+        }
+        let ahead = book.finances.outlook(book.plan, owner: nil, months: 2).added
+        let now = early ? 100_000 : 0
+        let later = kind == .cash ? 50_000 : 100_000
+        precondition(
+          now + ahead[1] == 100_000 && now + ahead[2] == 100_000 + later,
+          "\(kind) \(dates) \(early) \(ahead)")
+        book.plan.cleared = []
+      }
+    }
+    book.finances.profiles = [:]
+    book.finances.accounts = [fund(.cash, 100_000)]
+    book.finances.accounts[0].id = id
+    // After five years an average month takes over without losing or repeating any.
+    for (frequency, yearly) in [(Frequency.weekly, 52), (.biweekly, 26), (.monthly, 12)] {
+      book.plan.schedules = [schedule(40_000, frequency, from: day(1, 20), into: id)]
+      let long = book.finances.outlook(book.plan, owner: nil, months: 240).added
+      precondition(abs(long[240] - 20 * yearly * 40_000) <= 30 * 40_000, "\(frequency)")
+      precondition(
+        abs(long[72] - long[60] - (long[60] - long[48])) <= 2 * 40_000, "\(frequency)")
+    }
     // Leaving out a payment never takes money out of the account.
     for frequency in [Frequency.weekly, .biweekly, .five] {
       let one = ending(frequency, day(1, 20), day(1, 20).plus(1826), skip: [])
@@ -361,8 +427,7 @@ import Foundation
         precondition(added(4, 5, 7, 8, 24) == [160_000, 160_000, 160_000, 200_000, 200_000])
       }
     }
-    // A yearly payment is spread over its year. Skipping it leaves out that year, and
-    // never takes money out of the account.
+    // A yearly payment counts on its day. Skipping or changing one leaves the next alone.
     for (frequency, times) in [(Frequency.yearly, 5), (.semiannual, 10), (.quarterly, 20)] {
       book.plan.schedules = [schedule(120_000, frequency, from: day(2, 1), into: id)]
       let cycle = 60 / times
@@ -370,11 +435,28 @@ import Foundation
       book.plan.skipped = [book.plan.schedules[0].key(day(2, 1))]
       let left = book.finances.contributions(to: book.finances.accounts[0], book.plan)
       precondition((1...cycle).allSatisfy { left.total(in: $0) == 0 }, "\(frequency)")
-      precondition(whole == 120_000 && left.total(in: cycle + 1) == 120_000 / cycle)
+      precondition(whole == 120_000 && left.total(in: cycle + 1) == 120_000)
       book.plan.skipped = []
       edit(day(2, 1), to: day(2, 20), -90_000)
       precondition(added(cycle) == [90_000] && added(2) == [90_000], "\(frequency)")
+      // The same late in its cycle, when the last one is long paid.
+      book.plan.schedules[0].overrides = nil
+      book.plan.today = cal.date(byAdding: .month, value: cycle - 1, to: day(2, 15))!
+      let next = cal.date(byAdding: .month, value: cycle, to: day(2, 1))!
+      precondition(added(cycle) == [120_000], "\(frequency)")
+      edit(next, to: next.plus(1))
+      precondition(added(cycle) == [120_000], "\(frequency)")
+      edit(next, to: nil)
+      book.plan.skipped = [book.plan.schedules[0].key(next)]
+      precondition(added(cycle) == [0], "\(frequency)")
+      book.plan.skipped = []
+      book.plan.today = day(1, 15)
     }
+    // Several in one month can each move by a day.
+    book.plan.schedules = [schedule(40_000, .weekly, from: day(1, 16), into: id)]
+    let weekly = added(1, 2, 12)
+    for week in 1...3 { edit(day(1, 16).plus(week * 7), to: day(1, 16).plus(week * 7 + 1)) }
+    precondition(added(1, 2, 12) == weekly)
     // Paid the Friday before, a payment counts in the month of that Friday.
     func weekend(_ start: Date, on today: Date) -> [Int] {
       book.plan.today = today
@@ -384,6 +466,13 @@ import Foundation
     }
     precondition(weekend(day(2, 14), on: day(1, 13)) == [40_000, 80_000])
     precondition(weekend(day(1, 17), on: day(1, 16)) == [0, 40_000])
+    // Unless it was moved to a day that's still ahead.
+    for ends in [day(1, 17).plus(1826), day(6, 30)] {
+      precondition(weekend(day(1, 17), on: day(1, 16)) == [0, 40_000])
+      book.plan.schedules[0].rule.until = ends
+      edit(day(1, 17), to: day(1, 18))
+      precondition(added(1, 2, 6) == [40_000, 80_000, 240_000])
+    }
     book.plan.today = day(1, 15)
     // One taken out of the series for good.
     book.plan.schedules = [schedule(40_000, from: day(1, 20), into: id)]
