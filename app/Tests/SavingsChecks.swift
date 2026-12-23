@@ -279,6 +279,32 @@ import Foundation
       precondition(added(12) == all)
       book.finances.transfers = nil
     }
+    // The first or last one of a series that ends counts once too, even when another
+    // payment lands in the same month. A skipped month doesn't fall back to typed amounts.
+    func ending(_ frequency: Frequency, _ first: Date, _ last: Date, skip: [Date]) -> [Int] {
+      book.plan.today = day(1, 15)
+      book.plan.schedules = [schedule(40_000, frequency, from: first, into: id)]
+      book.plan.schedules[0].rule.until = last
+      book.plan.skipped = Set(skip.map(book.plan.schedules[0].key))
+      defer { book.plan.skipped = [] }
+      return [added(1), added(12)]
+    }
+    let all = ending(.biweekly, day(1, 16), day(5, 31), skip: [])[1]
+    for (skip, count) in [
+      ([day(1, 16)], 1), ([day(1, 16), day(1, 30)], 2), ([day(5, 22)], 1), ([day(3, 13)], 1),
+    ] {
+      let after = ending(.biweekly, day(1, 16), day(5, 31), skip: skip)[1]
+      precondition(after == all - count * 40_000, "\(skip)")
+    }
+    book.finances.accounts[0].contribution = 10_000
+    precondition(ending(.monthly, day(1, 16), day(4, 16), skip: [day(1, 16)])[0] == 0)
+    book.finances.accounts[0].contribution = nil
+    // Leaving out a payment never takes money out of the account.
+    for frequency in [Frequency.weekly, .biweekly, .five] {
+      let one = ending(frequency, day(1, 20), day(1, 20).plus(1826), skip: [])
+      let less = ending(frequency, day(1, 20), day(1, 20).plus(1826), skip: [day(1, 20)])
+      precondition(less[0] >= 0 && one[1] - less[1] == 40_000, "\(frequency)")
+    }
   }
 
   // A cost comes out of the investments, so the rest grows at its own return.
@@ -537,7 +563,10 @@ import Foundation
     var demo = BudgetBook.demo
     let total = demo.finances.summary(demo.plan, owner: nil).worth
     after(&demo) { $0.plan.schedules[6].saveTo = $0.finances.accounts[0].id }
+    func ahead() -> Int { demo.finances.outlook(demo.plan, owner: nil, months: 12).added[12] }
+    let coming = ahead()
     after(&demo) { $0.plan.clearCash($0.plan.schedules[6], date: day(12, 26)) }
+    precondition(ahead() == coming, "So it's still counted as money to come")
     precondition(demo.finances.summary(demo.plan, owner: nil).worth == total)
   }
 
@@ -677,6 +706,10 @@ import Foundation
           &once, "a", -40_000, day(1, 10), checking: 160_000,
           savings: savings.map { bank($0.id, $0.name, 140_000, day(1, 10)) })
         precondition(coming().isEmpty, "The posted transfer counted twice")
+        // The same for one payment of a series. Its month adds nothing more.
+        once.plan.schedules[0].rule.frequency = .monthly
+        let plan = once.finances.contributions(to: once.finances.accounts[0], once.plan)
+        precondition(plan.total(in: 1) == 0 && plan.total(in: 2) == 40_000)
       }
     }
   }
@@ -1180,6 +1213,8 @@ import Foundation
     precondition(outlook().needed == 20_000 && outlook().stops == 12)
     account.contribution = 20_000
     precondition(outlook().status == .onTrack && outlook().arrival == 12)
+    account.contribution = nil
+    precondition(outlook().needed == 20_000 && outlook().stops == 12, "Say why it's so much")
     precondition(centsOrZero("  ") == 0 && centsOrZero("") == 0 && centsOrZero("abc") == nil)
     precondition(centsOrZero("-250") == -25_000)
   }

@@ -53,6 +53,10 @@ struct Contributions {
     }
     return sum ?? typed
   }
+  // Everything that goes in. Leaving payments out never takes money back.
+  func total(in month: Int) -> Int {
+    max(0, regular(in: month) + changes[month, default: 0]) + once[month, default: 0]
+  }
   // The pace to show: the payments running now, or the first ones to start.
   var monthly: Int { regular(in: streams.map(\.from).min() ?? 1) }
   var note: String {
@@ -114,71 +118,91 @@ func calendarMonths(from start: Date, to end: Date) -> Int {
   return (b.year! - a.year!) * 12 + b.month! - a.month!
 }
 
+// Payments the bank already made. Finding them reads the whole bank history, and the
+// savings pages ask for every account, so keep the answer until the budget changes.
+private enum PostedPayments {
+  private static let lock = NSLock()
+  private static var last: (plan: Plan, keys: Set<String>)?
+  static func keys(for plan: Plan) -> Set<String> {
+    guard plan.feed.records.values.contains(where: { $0.destination == .checking }) else {
+      return []
+    }
+    lock.lock()
+    defer { lock.unlock() }
+    if let last, last.plan == plan { return last.keys }
+    let keys = Set(AutomaticBudget.settled(for: plan).map(\.key))
+    last = (plan, keys)
+    return keys
+  }
+}
+
 extension Finances {
   func contributions(to account: Account, _ p: Plan?) -> Contributions {
     var result = Contributions(typed: account.kind.saved ? max(0, account.contribution ?? 0) : 0)
-    // The bank can post a payment on its day or a few days early. It's in the balance then.
+    guard let p else { return result }
+    let today = cal.startOfDay(for: p.today)
+    func month(_ date: Date) -> Int { months(from: today, to: date) + 1 }
     let moved = Set(
       (transfers ?? []).filter { $0.amount != 0 && $0.returned != true }.map(\.id))
-    var posted: Set<String>?
-    func arrived(_ key: String, _ date: Date, _ p: Plan) -> Bool {
-      if moved.contains(key) { return true }
-      guard date <= p.today.plus(7),
-        p.feed.records.values.contains(where: { $0.destination == .checking })
-      else { return false }
-      let keys = posted ?? Set(AutomaticBudget.settled(for: p).map(\.key))
-      posted = keys
-      return keys.contains(key)
-    }
-    for schedule in p?.schedules ?? [] where schedule.saveTo == account.id {
+    for schedule in p.schedules where schedule.saveTo == account.id {
       let rule = schedule.rule
-      guard let p, rule.active, rule.amount < 0 else { continue }
-      let today = cal.startOfDay(for: p.today)
-      let from = months(from: today, to: rule.start) + 1
-      // The pace counts every payment. Take out ones that were skipped or came early.
-      func leaveOut(_ dates: ClosedRange<Date>) {
-        let id = schedule.id.uuidString
-        // Clearing a payment in the sample never moves its balances.
-        let keys = p.skipped.union(p.isDemo ? [] : p.cleared.union(moved))
-        for key in keys where key.hasPrefix(id) {
-          let date = Date(timeIntervalSince1970: CashSchedule.due(key))
-          guard dates.contains(date), schedule.dates(through: date).last == date else { continue }
-          result.changes[months(from: today, to: date) + 1, default: 0] += rule.amount
+      guard rule.active, rule.amount < 0 else { continue }
+      // Skipped, or already in the balance. The bank can post a payment on its day or a
+      // few days early. Clearing one in the sample never moves its balances.
+      func gone(_ date: Date) -> Bool {
+        let key = schedule.key(date)
+        return schedule.exceptions.contains(date) || p.skipped.contains(key)
+          || (!p.isDemo && (p.cleared.contains(key) || moved.contains(key)))
+          || (date <= today.plus(7) && PostedPayments.keys(for: p).contains(key))
+      }
+      if rule.frequency == .once {
+        if rule.start >= today, rule.start <= rule.until, !gone(rule.start) {
+          result.once[month(rule.start), default: 0] -= rule.amount
+        }
+        continue
+      }
+      var from = month(rule.start)
+      var through = Int.max
+      // The sample's schedules all stop at its last day.
+      if !rule.openEnded(today: today), !p.isDemo || rule.until < horizon {
+        let dates = rule.dates(through: rule.until).filter { $0 >= today }
+        guard let first = dates.first, let last = dates.last, !dates.allSatisfy(gone) else {
+          continue
+        }
+        // It ends when the payment after the last one would have been due. A new part
+        // that takes over that day starts counting in the next month, so none counts twice.
+        var longer = rule
+        longer.until = last.plus(400)
+        guard let next = longer.dates(through: longer.until).first(where: { $0 > last }) else {
+          continue
+        }
+        from = month(first)
+        through = months(from: today, to: next)
+        if through < from {
+          // Over within a month, so count each payment that's left.
+          for date in dates where !gone(date) { result.once[month(date), default: 0] -= rule.amount }
+          continue
         }
       }
-      // The sample's schedules all stop at its last day.
-      if rule.frequency != .once,
-        rule.openEnded(today: today) || (p.isDemo && rule.until >= horizon)
+      result.streams.append(.init(monthly: -rule.monthlyAmount, from: from, through: through))
+      // The pace counts every payment. Take out the ones that are gone, over the same
+      // months the pace spreads them.
+      var dates = schedule.exceptions
+        .union(rule.dates(through: today.plus(7)))
+      for key in p.skipped.union(p.cleared).union(moved)
+      where key.hasPrefix(schedule.id.uuidString) {
+        dates.insert(Date(timeIntervalSince1970: CashSchedule.due(key)))
+      }
+      for date in dates
+      where date >= today && date <= rule.until && gone(date)
+        && rule.dates(through: date).last == date
       {
-        result.streams.append(.init(monthly: -rule.monthlyAmount, from: from))
-        leaveOut(today...max(today, rule.until))
-        continue
-      }
-      let left = schedule.dates(through: rule.until).filter {
-        let key = schedule.key($0)
-        return $0 >= today && !p.cleared.contains(key) && !p.skipped.contains(key)
-          && !arrived(key, $0, p)
-      }
-      guard let last = left.last else { continue }
-      if rule.frequency == .once {
-        result.once[months(from: today, to: last) + 1, default: 0] -= rule.amount
-        continue
-      }
-      // It ends when the payment after the last real one would have been due. A new part
-      // that takes over that day starts counting in the next month, so none counts twice.
-      var longer = rule
-      longer.until = last.plus(400)
-      guard let next = longer.dates(through: longer.until).first(where: { $0 > last }) else {
-        continue
-      }
-      let first = months(from: today, to: left[0]) + 1
-      let through = months(from: today, to: next)
-      if through >= first {
-        result.streams.append(.init(monthly: -rule.monthlyAmount, from: first, through: through))
-        leaveOut(left[0]...last)
-      } else {
-        // Over within a month, so count each payment that's left.
-        for date in left { result.once[months(from: today, to: date) + 1, default: 0] -= rule.amount }
+        let first = min(month(date), through)
+        let cycle = min(rule.frequency == .five ? 2 : 1, through - first + 1)
+        for i in 0..<cycle {
+          result.changes[first + i, default: 0] +=
+            rule.amount * (i + 1) / cycle - rule.amount * i / cycle
+        }
       }
     }
     return result
@@ -261,8 +285,7 @@ extension Finances {
         if month <= retires {
           for i in mine.indices {
             let regular = plans[i].regular(in: month)
-            let amount =
-              regular + plans[i].once[month, default: 0] + plans[i].changes[month, default: 0]
+            let amount = plans[i].total(in: month)
             values[i] += Double(amount)
             added += amount
             if mine[i].kind.invested { invested += regular }
@@ -353,25 +376,25 @@ extension Finances {
     }
     let growth = monthlyGrowth(yearlyReturn(account))
     let stops = savingMonths(account.owner)
-    func arrival(within limit: Int, _ regular: (Int) -> Int) -> Int? {
+    func arrival(within limit: Int, _ added: (Int) -> Int) -> Int? {
       var value = Double(account.value)
       for month in 1...limit {
-        if month <= stops { value += Double(regular(month) + plan.once[month, default: 0]) }
+        if month <= stops { value += Double(added(month)) }
         if value > 0 { value *= growth }
         if value.rounded() >= Double(account.target) { return month }
       }
       return nil
     }
-    result.arrival = arrival(within: 1200) {
-      plan.regular(in: $0) + plan.changes[$0, default: 0]
-    }
+    result.arrival = arrival(within: 1200, plan.total)
     if let due = result.due {
       if due < 1 {
         // This month, or a date in the past, needs the whole gap now.
         result.needed = account.gap
       } else {
         // The smallest amount that gets there in time, by the same steps as above.
-        func enough(_ cents: Int) -> Bool { arrival(within: min(1200, due)) { _ in cents } != nil }
+        func enough(_ cents: Int) -> Bool {
+          arrival(within: min(1200, due)) { cents + plan.once[$0, default: 0] } != nil
+        }
         var low = 0
         var high = account.gap
         while !enough(high) { high *= 2 }
@@ -385,7 +408,9 @@ extension Finances {
     } else if result.arrival != nil {
       result.status = .going
     }
-    if result.monthly > 0, stops < result.arrival ?? .max { result.stops = stops }
+    if stops < result.arrival ?? .max, result.monthly > 0 || stops < result.due ?? 0 {
+      result.stops = stops
+    }
     return result
   }
 }

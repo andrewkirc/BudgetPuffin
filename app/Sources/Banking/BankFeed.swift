@@ -13,7 +13,7 @@ enum BankDestination: Hashable, Codable {
   }
 }
 
-struct BankAccount: Identifiable, Codable {
+struct BankAccount: Identifiable, Codable, Equatable {
   let id: String
   let name: String
   let currency: String
@@ -33,7 +33,7 @@ struct BankAccount: Identifiable, Codable {
   var through: Date?
 }
 
-struct BankTransaction: Identifiable, Codable {
+struct BankTransaction: Identifiable, Codable, Equatable {
   let id: String
   let account: String
   let date: Date
@@ -46,7 +46,7 @@ struct BankTransaction: Identifiable, Codable {
   var source: String { account == Self.statement ? "Apple Card CSV" : "SimpleFIN" }
 }
 
-struct BankRecord: Identifiable, Codable {
+struct BankRecord: Identifiable, Codable, Equatable {
   enum Status: Codable, Equatable {
     case review
     case charge(UUID)
@@ -77,7 +77,7 @@ enum BankPreference: String, Codable {
   case skip, savings, investment
 }
 
-struct BankFeed: Codable {
+struct BankFeed: Codable, Equatable {
   var id = UUID()
   var linked = false
   var automatic = true

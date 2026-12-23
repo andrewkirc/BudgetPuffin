@@ -18,7 +18,7 @@ struct Card: Identifiable, Hashable, Codable {
   var opening: Int { BudgetSeed.cardBalances[self, default: 0] }
 }
 
-struct CardAccount: Identifiable, Codable {
+struct CardAccount: Identifiable, Codable, Equatable {
   let id: Card
   var name: String
 }
