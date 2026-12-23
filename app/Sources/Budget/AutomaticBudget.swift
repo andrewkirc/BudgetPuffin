@@ -659,15 +659,14 @@ extension AutomaticBudget {
       {
         consumedTxIDs.insert(debit.tx.id)
         consumedTxIDs.insert(credit.tx.id)
-      } else if let purchase = plan.charges.compactMap({ charge -> (id: UUID, day: Date)? in
+      } else if let purchase = plan.periodCharges.compactMap({ charge -> (id: UUID, day: Date)? in
         // The debit can already belong to a purchase entered here. The refund cancels
-        // that purchase, unless someone recorded the refund too.
+        // one that counts in this period, unless someone recorded the refund too.
         guard !refunded.contains(charge.id), let row = plan.bankEntry(for: charge),
           !row.pending, row.amount == -credit.tx.amount, !plan.hasRefund(charge)
         else { return nil }
         let day = cal.startOfDay(for: row.date)
-        guard day >= periodStart, day <= credit.day,
-          matchesRawName(credit.name, CheckingName(row.name))
+        guard day <= credit.day, matchesRawName(credit.name, CheckingName(row.name))
         else { return nil }
         return (charge.id, day)
       }).max(by: { $0.day < $1.day }) {
