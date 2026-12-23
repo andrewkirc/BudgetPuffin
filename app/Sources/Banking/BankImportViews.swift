@@ -327,7 +327,12 @@ struct CheckingActivity: View {
 }
 
 func bankSource(_ plan: Plan, target: BankDestination) -> String {
-  let checking = plan.feed.linkedChecking
+  // An empty account nobody uses adds nothing to the balance, so it isn't counted here either.
+  let used = plan.feed.linkedChecking.filter { account in
+    account.balance != 0
+      || plan.feed.records.values.contains { $0.transaction.account == account.id }
+  }
+  let checking = used.isEmpty ? plan.feed.linkedChecking : used
   if target == .checking && checking.count > 1 {
     // The checking balance adds up every linked checking account.
     let oldest = checking.map(\.updated).min() ?? plan.checkingDate
@@ -337,7 +342,8 @@ func bankSource(_ plan: Plan, target: BankDestination) -> String {
     let count = "\(checking.count) checking accounts combined"
     return "\(count) · Oldest update \(time)\(available)\(issue)"
   }
-  guard let account = plan.feed.account(for: target) else {
+  let only = target == .checking ? checking.first : nil
+  guard let account = only ?? plan.feed.account(for: target) else {
     if let card = plan.feed.statementCard, target == .card(card), let last = plan.feed.statementDate
     {
       return "CSV imported \(last.formatted(date: .abbreviated, time: .shortened)) · Other purchases entered by hand"
