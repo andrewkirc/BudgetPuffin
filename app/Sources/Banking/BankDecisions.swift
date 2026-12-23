@@ -54,6 +54,16 @@ extension Plan {
     }
   }
 
+  // The other half is final after all, so this one is an entry of its own again. If the bank
+  // no longer lists it, it stays gone.
+  mutating func separateHold(_ id: String, listed: Bool) {
+    guard var record = feed.records[id], record.status == .expired else { return }
+    if listed { record.status = record.transaction.amount > 0 ? .awaitingCredit : .review }
+    record.cancels = nil
+    record.decided = nil
+    feed.records[id] = record
+  }
+
   // Nobody has changed the purchase this hold made.
   private func isUntouched(_ charge: Charge, from row: BankTransaction) -> Bool {
     charge.pending && charge.items.isEmpty && charge.overrideShare == nil && charge.event == nil
@@ -61,30 +71,28 @@ extension Plan {
       && [row.name, row.purchaseName].contains(charge.name)
   }
 
-  func cardCredit(_ row: BankTransaction) -> CardCredit {
+  func cardCredit(_ row: BankTransaction, _ facts: ReviewFacts? = nil) -> CardCredit {
     let bank = feed.accounts.first { $0.id == row.account }?.name ?? ""
     let reading = row.cardCredit(at: bank)
     guard reading == .unclear, case .card(let card) = feed.records[row.id]?.destination else {
       return reading
     }
     // A shop you bought from on this card can have "payment" in its name.
-    let bought = feed.records.values.contains {
-      $0.destination == .card(card) && $0.transaction.amount < 0 && $0.transaction.merchant == row.merchant
+    let facts = facts ?? ReviewFacts(self)
+    if facts.shops[card]?.contains(row.merchant) == true { return .refund }
+    let paid = facts.checking[-row.amount]?.contains {
+      abs($0.date.timeIntervalSince(row.date)) <= 7 * 86400
+        && (facts.payer.rank($0, for: card) ?? 9) <= 1
     }
-    if bought { return .refund }
-    let payer = CardPayer(feed)
-    let paid = feed.checkingTransactions.contains {
-      $0.amount == -row.amount && abs($0.date.timeIntervalSince(row.date)) <= 7 * 86400
-        && (payer.rank($0, for: card) ?? 9) <= 1
-    }
-    return paid ? .payment : .unclear
+    return paid == true ? .payment : .unclear
   }
 
   private func certainAnswer(_ record: BankRecord) -> Answer? {
     guard case .card(let card) = record.destination else { return nil }
     let row = record.transaction
+    let facts = ReviewFacts(self)
     if row.amount > 0 {
-      switch cardCredit(row) {
+      switch cardCredit(row, facts) {
       case .payment:
         let known = payments.filter {
           $0.card == card && $0.amount == row.amount
@@ -99,7 +107,7 @@ extension Plan {
         guard claimed.values.allSatisfy({ $0 == row.account }) else { return nil }
         return Answer(decision: .payment(nil))
       case .refund:
-        let bought = refundable(row, on: card).filter { alike(row, $0) }
+        let bought = refundable(row, on: card, facts).filter { alike(row, $0, facts) }
         guard let latest = bought.first,
           bought.allSatisfy({ $0.allocations == latest.allocations })
         else { return nil }
@@ -107,8 +115,8 @@ extension Plan {
       case .unclear: return nil
       }
     }
-    let matches = bankMatches(record)
-    let plans = plannedMatches(row, in: bookings)
+    let matches = bankMatches(record, facts)
+    let plans = plannedMatches(row, in: facts.bookings)
     if matches.isEmpty {
       guard !plans.isEmpty else { return Answer(decision: .add) }
       // The nearest one planned at that shop. Two at the same price each take their own date.
@@ -144,20 +152,16 @@ extension Plan {
   }
 
   // Purchases this credit could return in full, newest first.
-  private func refundable(_ row: BankTransaction, on card: Card) -> [Charge] {
-    charges.filter {
-      $0.card == card && $0.amount == row.amount && !$0.pending && canItemize($0)
+  private func refundable(_ row: BankTransaction, on card: Card, _ facts: ReviewFacts) -> [Charge] {
+    facts.charges(for: row.amount).filter {
+      $0.card == card && $0.amount == row.amount && !$0.pending && facts.canItemize($0)
         && $0.purchaseDate <= row.date && row.date.timeIntervalSince($0.purchaseDate) <= 120 * 86400
     }.sorted { $0.purchaseDate > $1.purchaseDate }
   }
 
-  private func alike(_ row: BankTransaction, _ charge: Charge) -> Bool {
+  private func alike(_ row: BankTransaction, _ charge: Charge, _ facts: ReviewFacts) -> Bool {
     if row.isFrom(charge.name) { return true }
-    if let entry = feed.records.values.first(where: { $0.chargeID == charge.id }),
-      row.isFrom(entry.transaction)
-    {
-      return true
-    }
+    if let entry = facts.entries[charge.id]?.first, row.isFrom(entry.transaction) { return true }
     // "Maplepass Credit" for a purchase from "Maple Pass".
     let (a, b) = (CardText.squashed(row.title), CardText.squashed(charge.name))
     return min(a.count, b.count) >= 5 && (a.contains(b) || b.contains(a))
@@ -166,6 +170,46 @@ extension Plan {
   // Planned amounts are round numbers and prices creep up.
   private func isClose(_ amount: Int, to planned: Int) -> Bool {
     abs(amount - planned) <= max(500, planned / 4)
+  }
+}
+
+// What questions look up, read once for a whole list of them. Going through every purchase and
+// bank entry again for each question made a long list slow to draw.
+final class ReviewFacts {
+  private let plan: Plan
+  init(_ plan: Plan) { self.plan = plan }
+
+  lazy var bookings = plan.bookings
+  lazy var payer = CardPayer(plan.feed)
+  private lazy var refunded = Set(plan.charges.compactMap(\.reversalOf))
+  func canItemize(_ charge: Charge) -> Bool { charge.amount > 0 && !refunded.contains(charge.id) }
+  // The bank's entries for each purchase.
+  lazy var entries = plan.feed.records.values.reduce(into: [UUID: [BankRecord]]()) {
+    if let id = $1.chargeID { $0[id, default: []].append($1) }
+  }
+  // Checking entries by amount.
+  lazy var checking = plan.feed.records.values.reduce(into: [Int: [BankTransaction]]()) {
+    if $1.status == .checking { $0[$1.transaction.amount, default: []].append($1.transaction) }
+  }
+  // Where each card was used.
+  lazy var shops = plan.feed.records.values.reduce(into: [Card: Set<String>]()) {
+    if case .card(let card) = $1.destination, $1.transaction.amount < 0 {
+      $0[card, default: []].insert($1.transaction.merchant)
+    }
+  }
+  private lazy var amounts = Dictionary(grouping: plan.charges.indices) {
+    plan.charges[$0].amount.magnitude
+  }
+  // Not final or typed in by hand, so the bank's amount can still be another one.
+  private lazy var open = plan.charges.indices.filter {
+    plan.charges[$0].pending || plan.charges[$0].source == nil
+  }
+
+  // Everything that could belong with a bank entry for this amount, in the plan's order.
+  func charges(for amount: Int) -> [Charge] {
+    var found = amounts[amount.magnitude] ?? []
+    if amount < 0 { found = Set(found).union(open).sorted() }
+    return found.map { plan.charges[$0] }
   }
 }
 
@@ -190,13 +234,14 @@ struct BankQuestion {
 }
 
 extension Plan {
-  func question(for record: BankRecord) -> BankQuestion {
-    let row = record.transaction
-    return row.amount > 0 ? creditQuestion(record) : purchaseQuestion(record)
+  func question(for record: BankRecord, _ facts: ReviewFacts? = nil) -> BankQuestion {
+    let facts = facts ?? ReviewFacts(self)
+    return record.transaction.amount > 0
+      ? creditQuestion(record, facts) : purchaseQuestion(record, facts)
   }
 
   // The careful answer comes first: a payment never raises what's left to spend.
-  private func creditQuestion(_ record: BankRecord) -> BankQuestion {
+  private func creditQuestion(_ record: BankRecord, _ facts: ReviewFacts) -> BankQuestion {
     typealias Choice = BankQuestion.Choice
     let row = record.transaction
     guard case .card(let card) = record.destination, !row.pending else {
@@ -208,7 +253,7 @@ extension Plan {
       $0.card == card && $0.amount == row.amount
         && abs($0.date.timeIntervalSince(row.date)) <= 7 * 86400
     }
-    let bought = refundable(row, on: card)
+    let bought = refundable(row, on: card, facts)
     let paid = Choice(id: 1, title: "It’s a card payment", decision: .payment(nil))
     let back = Choice(id: 2, title: "Money back", decision: .add)
     let refunds = bought.prefix(3).enumerated().map {
@@ -216,7 +261,7 @@ extension Plan {
         id: 10 + $0.offset, title: "Refund of \($0.element.name), \($0.element.purchaseDate.brief)",
         decision: .link($0.element.id), short: "It’s a refund")
     }
-    switch cardCredit(row) {
+    switch cardCredit(row, facts) {
     case .payment:
       if let known {
         return BankQuestion(
@@ -237,7 +282,7 @@ extension Plan {
         return BankQuestion(
           why: "Same amount as \(bought[0].name) on \(bought[0].purchaseDate.brief).",
           main: first, others: refunds.dropFirst() + [back, paid],
-          safe: record.asked != true && alike(row, bought[0]))
+          safe: record.asked != true && alike(row, bought[0], facts))
       }
       let text = CardText.words(row.name + " " + (row.payee ?? ""))
       // "Amazon refund" is from the store, even when no purchase here has its price.
@@ -252,11 +297,11 @@ extension Plan {
     }
   }
 
-  private func purchaseQuestion(_ record: BankRecord) -> BankQuestion {
+  private func purchaseQuestion(_ record: BankRecord, _ facts: ReviewFacts) -> BankQuestion {
     typealias Choice = BankQuestion.Choice
     let row = record.transaction
-    let matches = bankMatches(record)
-    let plans = plannedMatches(row, in: bookings)
+    let matches = bankMatches(record, facts)
+    let plans = plannedMatches(row, in: facts.bookings)
     let named = plans.first(where: \.named)?.booking
     let reserve = named?.key
     let add = Choice(
@@ -310,7 +355,7 @@ extension Plan {
     }
     return BankQuestion(
       why: "You asked to check this one.", main: add,
-      others: bookings.filter { $0.amount > 0 }.prefix(4).enumerated().map {
+      others: facts.bookings.filter { $0.amount > 0 }.prefix(4).enumerated().map {
         Choice(
           id: 20 + $0.offset, title: "It’s the planned \($0.element.name), \($0.element.amount.usd)",
           decision: .add, reserve: $0.element.key)
@@ -318,7 +363,10 @@ extension Plan {
   }
 
   // Reviews whose first choice is all but certain.
-  var safeReviews: [BankRecord] { feed.reviews.filter { question(for: $0).safe } }
+  var safeReviews: [BankRecord] {
+    let facts = ReviewFacts(self)
+    return feed.reviews.filter { question(for: $0, facts).safe }
+  }
 
   @discardableResult
   mutating func acceptSafeReviews() -> Int {
@@ -376,14 +424,14 @@ extension Plan {
       payments.removeAll { $0.id == payment && $0.source == record.transaction.source && !shared }
     case .charge(let charge):
       guard let entry = charges.first(where: { $0.id == charge }), !hasRefund(entry) else { return false }
-      let hold = feed.records.values.first {
-        $0.status == .superseded && $0.transaction.pending && $0.transaction.account == record.transaction.account
-          && $0.transaction.amount == record.transaction.amount && record.transaction.isFrom($0.transaction)
-      }
-      if let hold, record.decided == true {
-        // Give the purchase back to the hold it came from.
+      // Give the purchase back to the hold it came from. Without a link, don't guess which.
+      if let hold = record.replaces.flatMap({ feed.records[$0] }), hold.status == .superseded,
+        hold.transaction.amount == record.transaction.amount
+      {
         feed.records[hold.id]?.status = .charge(charge)
-        if let i = charges.firstIndex(where: { $0.id == charge }) { charges[i].pending = true }
+        if let i = charges.firstIndex(where: { $0.id == charge }) {
+          charges[i].pending = hold.transaction.pending
+        }
       } else {
         removeActivity(charge)
       }
@@ -395,6 +443,7 @@ extension Plan {
       feed.records[entry]?.asked = true
       feed.records[entry]?.decided = nil
       feed.records[entry]?.cancels = nil
+      feed.records[entry]?.replaces = nil
     }
     return true
   }
