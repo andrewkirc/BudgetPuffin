@@ -239,7 +239,7 @@ struct WealthSheet<Content: View>: View {
     }
     .background(Color.paper)
     .tint(Color.inkAccent)
-    .textFieldStyle(.roundedBorder)
+    .textFieldStyle(.paper)
     .interactiveDismissDisabled()  // A stray swipe never discards an edit.
     #if os(macOS)
       .frame(width: 540, height: 570)

@@ -112,7 +112,7 @@ struct BudgetSetup: View {
         )
         .foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
         TextField("Opening balance ($)", text: $checking)
-          .textFieldStyle(.roundedBorder).controlSize(.large)
+          .textFieldStyle(.paper).controlSize(.large)
           #if os(iOS)
             .keyboardType(.numbersAndPunctuation).submitLabel(.next)
             .onSubmit(prepareManualReview)

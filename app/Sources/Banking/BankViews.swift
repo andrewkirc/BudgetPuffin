@@ -670,7 +670,7 @@ struct ChargeForm: View {
           in: charge.purchaseDate...max(model.limit, charge.purchaseDate),
           displayedComponents: .date)
       }
-    }.textFieldStyle(.roundedBorder).folio()
+    }.textFieldStyle(.paper).folio()
   }
 
   private var planMatch: some View {
