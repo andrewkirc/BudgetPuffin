@@ -9,13 +9,19 @@ import Foundation
     someoneElsePaid()
     linkedBank()
     bankEntriesThatBelongElsewhere()
+    competingForOneEntry()
+    changedPayments()
     netting()
     methods()
     events()
     evenedOut()
-    randomBooks()
+    circles()
+    try randomBooks()
+    try savedBooksBackUp()
     drafts()
     editing()
+    editingPayments()
+    names()
     messages()
     try statements()
     try backups()
@@ -125,25 +131,35 @@ import Foundation
     post(&p, "z", -2_000, pending: true)
     precondition(waiting(p).isEmpty && p.settlements[0].bankEntry == "z")
     precondition(p.flows.contains { $0.name == "Pending · Priya" && $0.amount == -2_000 })
+    // With only a hold, disconnecting takes it out once and leaves nothing pending.
+    var onHold = p
+    onHold.unlinkBank()
+    precondition(onHold.currentChecking == 196_000)
+    precondition(!onHold.flows.contains { $0.name.hasPrefix("Pending") })
+    precondition(onHold.automaticBudget!.spending == 2_000)
+    onHold.advance(to: onHold.today.plus(6))
+    precondition(onHold.currentChecking == 196_000 && onHold.flows.first?.amount == 196_000)
     post(&p, "z", -2_000)
     precondition(p.automaticBudget!.spending == 2_000 && p.flows.first?.amount == 198_000)
-    // Disconnecting afterwards leaves the balance alone, and later edits count once.
+    // Disconnecting afterwards leaves the balance alone.
     p.unlinkBank()
     precondition(p.currentChecking == 198_000 && p.automaticBudget!.spending == 2_000)
     var edited = p.settlements[0]
     edited.amount = -2_500
     p.settle(edited)
-    precondition(p.currentChecking == 197_500 && p.automaticBudget!.spending == 2_000)
+    // The bank listed $20, so $25 is another payment that hasn't left yet.
+    precondition(p.settlements[0].bankEntry == nil && p.automaticBudget!.spending == 4_000)
+    precondition(p.currentChecking == 195_500)
     link(&p, balance: 198_000)
-    precondition(waiting(p).isEmpty && p.automaticBudget!.spending == 2_000)
+    precondition(waiting(p) == [-2_500] && p.automaticBudget!.spending == 4_000)
 
     // The bank lists it first. Recording it takes it back out of spending.
     var q = shared()
     link(&q, balance: 198_000)
     post(&q, "z", -2_000, day(1, 3))
     precondition(q.automaticBudget!.spending == 4_000)
-    precondition(q.bankMatch(for: paid)?.id == "z")
     q.settle(paid)
+    precondition(q.settlements[0].bankEntry == "z")
     precondition(q.automaticBudget!.spending == 2_000 && waiting(q).isEmpty)
     // Two payments never share one bank entry, and a purchase can't take it either.
     q.settle(Settlement(date: q.today, member: 1, amount: -2_000, method: .checking))
@@ -320,6 +336,149 @@ import Foundation
     precondition(d.currentChecking == 200_000 && d.balance(for: 1) == -2_000)
   }
 
+  static func row(_ id: String, _ name: String, _ cents: Int, _ date: Date = day(1, 4))
+    -> BankTransaction
+  {
+    BankTransaction(id: id, account: "a", date: date, name: name, amount: cents, pending: false)
+  }
+
+  // Purchases and payments look for the bank's entries together. The best name wins,
+  // then the closest day, whatever was entered first.
+  static func competingForOneEntry() {
+    func owing() -> Plan {
+      var p = plan()
+      p.expenses = [
+        bill("Dinner", 60_000, by: 1, [0: 50_000, 1: 10_000], on: day(1, 2)),
+        bill("Taxi", 4_000, by: 2, [0: 2_000, 2: 2_000], on: day(1, 2)),
+      ]
+      link(&p, balance: 200_000)
+      return p
+    }
+    func paid(_ member: Int, _ amount: Int = -2_000, on date: Date = day(1, 4)) -> Settlement {
+      Settlement(date: date, member: member, amount: amount, method: .checking)
+    }
+
+    // The entry names Priya, so a purchase for the same amount leaves it alone.
+    var p = owing()
+    p.record(p.newCharge(on: .checking, name: "Coffee Shop", amount: 2_000))
+    p.settle(paid(1))
+    p.receiveTransactions([row("z", "ZELLE TO PRIYA", -2_000)], for: .checking)
+    precondition(p.settlements[0].bankEntry == "z" && p.charges[0].bankEntry == nil)
+    p.receiveTransactions([row("c", "COFFEE SHOP 12", -2_000)], for: .checking)
+    precondition(p.settlements[0].bankEntry == "z" && p.charges[0].bankEntry == "c")
+    // It works the other way around too.
+    var c = owing()
+    c.settle(paid(1))
+    c.record(c.newCharge(on: .checking, name: "Coffee Shop", amount: 2_000))
+    c.receiveTransactions([row("c", "COFFEE SHOP 12", -2_000)], for: .checking)
+    precondition(c.settlements[0].bankEntry == nil && c.charges[0].bankEntry == "c")
+
+    // Two payments for the same amount. The one it names takes it.
+    var q = owing()
+    q.settle(paid(1))
+    q.settle(paid(2))
+    q.receiveTransactions([row("s", "ZELLE TO SAM", -2_000)], for: .checking)
+    precondition(q.settlements.map(\.bankEntry) == [nil, "s"])
+    // Without a name, the closest day takes it.
+    var days = owing()
+    days.settle(paid(1, on: day(1, 1)))
+    days.settle(paid(2, on: day(1, 3)))
+    days.receiveTransactions([row("s", "P2P 4411", -2_000)], for: .checking)
+    precondition(days.settlements.map(\.bankEntry) == [nil, "s"])
+
+    // Without a name, a payment app is more likely a payback than a purchase.
+    var zelle = owing()
+    zelle.record(zelle.newCharge(on: .checking, name: "Coffee Shop", amount: 2_000))
+    zelle.settle(paid(1))
+    zelle.receiveTransactions([row("z", "ZELLE 4411", -2_000)], for: .checking)
+    precondition(zelle.settlements[0].bankEntry == "z" && zelle.charges[0].bankEntry == nil)
+
+    // Moving money between your own accounts never pays anyone back, unless it names them.
+    var t = owing()
+    t.settle(paid(1, -50_000))
+    t.receiveTransactions(
+      [row("save", "TRANSFER FROM CHECKING TO SAVINGS", -50_000)], for: .checking)
+    precondition(t.settlements[0].bankEntry == nil && t.unreportedSettlements.count == 1)
+    t.receiveTransactions([row("v", "VENMO TRANSFER", -50_000)], for: .checking)
+    precondition(t.settlements[0].bankEntry == nil)
+    t.receiveTransactions([row("p", "ONLINE TRANSFER TO PRIYA", -50_000)], for: .checking)
+    precondition(t.settlements[0].bankEntry == "p" && t.unreportedSettlements.isEmpty)
+
+    // Recorded while disconnected. The entry was already here when you reconnect.
+    for method in [Settlement.Method.checking, .bank] {
+      var r = plan()
+      r.expenses = [bill("Dinner", 4_000, by: 1, [0: 2_000, 1: 2_000], on: day(1, 2))]
+      link(&r, balance: 198_000)
+      r.receiveTransactions([row("z", "ZELLE TO PRIYA", -2_000)], for: .checking)
+      r.unlinkBank()
+      var payment = paid(1)
+      payment.method = method
+      payment.toChecking = method == .checking
+      r.settle(payment)
+      precondition(r.settlements[0].bankEntry == nil)
+      link(&r, balance: 198_000)
+      precondition(r.settlements[0].bankEntry == "z" && waiting(r).isEmpty)
+      precondition(r.automaticBudget!.spending == 2_000 && r.flows.first?.amount == 198_000)
+    }
+  }
+
+  // A payment that changes lets go of an entry it no longer fits, and whatever is
+  // waiting gets a chance at it.
+  static func changedPayments() {
+    var p = plan()
+    p.expenses = [bill("Dinner", 4_000, by: 1, [0: 2_000, 1: 2_000], on: day(1, 2))]
+    link(&p, balance: 198_000)
+    p.settle(Settlement(date: day(1, 4), member: 1, amount: -2_000, method: .checking))
+    p.receiveTransactions([row("z", "ZELLE", -2_000)], for: .checking)
+    precondition(p.settlements[0].bankEntry == "z" && p.automaticBudget!.spending == 2_000)
+    let matched = p
+    func change(_ plan: Plan, _ edit: (inout Settlement) -> Void) -> Plan {
+      var plan = plan
+      var payment = plan.settlements[0]
+      edit(&payment)
+      plan.settle(payment)
+      return plan
+    }
+    let larger: (inout Settlement) -> Void = { $0.amount = -5_000 }
+    let cash: (inout Settlement) -> Void = {
+      $0.method = .cash
+      $0.toChecking = false
+    }
+    let other = change(p, larger)
+    precondition(other.settlements[0].bankEntry == nil && waiting(other) == [-5_000])
+    precondition(other.automaticBudget!.spending == 4_000, "The bank's $20 is unexplained again")
+    let back = change(other) { $0.amount = -2_000 }
+    precondition(back.settlements[0].bankEntry == "z" && back.automaticBudget == p.automaticBudget)
+
+    // A purchase for the same amount was waiting for it.
+    p.record(p.newCharge(on: .checking, name: "Lamp", amount: 2_000))
+    precondition(p.charges[0].bankEntry == nil && p.automaticBudget!.spending == 4_000)
+    for edit in [larger, cash] {
+      let freed = change(p, edit)
+      precondition(freed.charges[0].bankEntry == "z" && freed.settlements[0].bankEntry == nil)
+      precondition(freed.automaticBudget!.spending == 4_000, "Your share and the lamp, once each")
+    }
+
+    // Changing or removing it gives the same totals before and after disconnecting.
+    for edit in [larger, cash, { $0.date = day(12, 1) }, { $0.note = "Thanks" }] {
+      var before = change(matched, edit)
+      before.unlinkBank()
+      var after = matched
+      after.unlinkBank()
+      after = change(after, edit)
+      precondition(before.currentChecking == after.currentChecking)
+      precondition(before.automaticBudget == after.automaticBudget)
+    }
+    var before = matched
+    before.removeSettlement(matched.settlements[0].id)
+    before.unlinkBank()
+    var after = matched
+    after.unlinkBank()
+    after.removeSettlement(matched.settlements[0].id)
+    precondition(before.currentChecking == 198_000 && after.currentChecking == 198_000)
+    precondition(before.automaticBudget == after.automaticBudget)
+  }
+
   static func netting() {
     var p = plan()
     var lunch = p.newCharge(on: .checking, name: "Lunch", amount: 4_000)
@@ -346,6 +505,20 @@ import Foundation
     p.expenses[0].due = day(1, 1)
     p.carry(1)
     precondition(p.expenses[0].due == day(2, 4) && p.balance(for: 1) == -2_000)
+
+    // Only what is late and still open moves. What you already settled stays put.
+    var late = plan()
+    late.charges = [day(12, 15), day(1, 2), day(1, 20)].map {
+      var c = late.newCharge(on: .cash, name: "Bill", amount: 5_000)
+      c.overrideShare = Split(people: [1])
+      c.dueDate = $0
+      return c
+    }
+    late.settlements = [Settlement(date: day(1, 1), member: 1, amount: 5_000)]
+    late.carry(1)
+    precondition(late.charges.map(\.dueDate) == [day(12, 15), day(2, 4), day(1, 20)])
+    precondition(late.receivables.map(\.date) == [day(1, 20), day(2, 4)])
+    precondition(late.receivables.map(\.amount) == [5_000, 5_000])
   }
 
   static func methods() {
@@ -412,7 +585,36 @@ import Foundation
       if let member = person.member {
         let open = p.receivables.filter { $0.member == member }.reduce(0) { $0 + $1.amount }
         precondition(open == p.balance(for: member), "\(label): forecast agrees with the tab")
+        let known = p.members.first { $0.id == member }!
+        let statement = MemberStatement.make(from: p, for: known)
+        precondition(
+          statement.map { $0.balance + MemberStatement.outside(book, for: known) }
+            ?? book.balance(person) == book.balance(person), "\(label): statement")
       }
+    }
+    // The event page, each person's page and Tabs show the same amounts.
+    for ledger in ledgers {
+      let pairs = book.pairs(ledger)
+      for pair in pairs {
+        precondition(book.part(pair.person, in: .event(ledger.id)).total == pair.amount, label)
+      }
+      precondition(
+        pairs.reduce(0) { $0 + $1.amount } == book.position(ledger), "\(label): your position")
+      // Whatever is left after your own amounts is between the others.
+      var rest = book.view(ledger)
+      let numbers = Dictionary(uniqueKeysWithValues: rest.people.map { ($0.sharingID, $0.id) })
+      guard let mine = book.you(in: ledger) else { continue }
+      for pair in pairs {
+        guard let them = numbers[pair.person.id] else { continue }
+        rest.entries.append(
+          Entry(
+            name: "Pay", kind: .transfer, payer: pair.amount > 0 ? them : mine,
+            recipient: pair.amount > 0 ? mine : them, amount: abs(pair.amount)))
+      }
+      let others = book.between(ledger)
+      precondition(others.allSatisfy { $0.payer != mine && $0.recipient != mine }, label)
+      rest.entries += others
+      precondition(rest.balances.values.allSatisfy { $0 == 0 }, "\(label): then all are even")
     }
     let totals = book.totals
     precondition(
@@ -506,7 +708,7 @@ import Foundation
         Entry(name: "Cabin", payer: 0, amount: 3_000, weights: [1: 1]),
         Entry(name: "Food", payer: 2, amount: 3_000, weights: [0: 1]),
       ])
-    precondition(event.suggestions.count == 2)
+    precondition(event.suggestions().count == 1)
     event.entries.append(
       Entry(name: "Direct", kind: .transfer, payer: 1, recipient: 2, amount: 3_000))
     check(p, [event], "circle")
@@ -523,68 +725,409 @@ import Foundation
     }
   }
 
-  // Any mix of purchases, bills, events and payments has to agree everywhere.
-  static func randomBooks() {
+  // Money can go around a group through purchases and bills in the plan, the event's own
+  // entries, or both. Every page has to say the same thing before and after.
+  static func circles() {
+    func amounts(_ p: Plan, _ event: Ledger) -> [Int] {
+      let book = TabBook(p, [event])
+      check(p, [event], "circle")
+      return [priya, sam].map { member in book.balance(book.people.first { $0.name == member.name }!) }
+    }
+    func coffee(_ event: Ledger) -> Ledger {
+      var event = event
+      event.save(Entry(name: "Coffee", payer: 0, amount: 1_000, weights: [0: 1, 1: 1]))
+      return event
+    }
+    for mixed in [false, true] {
+      var p = plan()
+      var event = Ledger(name: "Cabin", kind: .travel, people: p.members)
+      var cabin = p.newCharge(on: .cash, name: "Cabin", amount: 3_000)
+      cabin.overrideShare = Split(people: [1])
+      cabin.event = event.id
+      p.record(cabin)
+      p.expenses = [bill("Food", 3_000, by: 2, [0: 3_000], due: day(1, 10), event: event.id)]
+      if mixed {
+        event.save(Entry(name: "Direct", kind: .transfer, payer: 1, recipient: 2, amount: 3_000))
+      } else {
+        p.expenses.append(bill("Boat", 3_000, by: 1, [2: 3_000], event: event.id))
+      }
+      let checking = p.currentChecking
+      // The group is even. Your budget still expects both amounts, and every page says so.
+      precondition(TabBook(p, [event]).isEven(event) && TabBook(p, [event]).position(event) == 0)
+      precondition(amounts(p, event) == [3_000, -3_000])
+      precondition(p.receivables.map(\.amount).sorted() == [-3_000, 3_000])
+      // A later cost only adds itself, whether or not you cleared the circle first.
+      precondition(amounts(p, coffee(event)) == [3_500, -3_000])
+      let open = p
+      p.evenOut(coffee(event), in: [coffee(event)])
+      precondition(p.settlements.isEmpty, "Only an even group can be evened out")
+      p.evenOut(event, in: [event])
+      precondition(p.settlements.map(\.amount).sorted() == [-3_000, 3_000])
+      precondition(p.settlements.allSatisfy { $0.note!.contains("Cabin") && !$0.toChecking })
+      precondition(amounts(p, event) == [0, 0] && p.receivables.isEmpty)
+      precondition(p.currentChecking == checking && p.spent == open.spent)
+      precondition(TabBook(p, [event]).isEven(event) && TabBook(p, [event]).pairs(event).isEmpty)
+      precondition(amounts(p, coffee(event)) == [500, 0], "A later cost only adds itself")
+      precondition(TabBook(p, [coffee(event)]).between(coffee(event)).isEmpty)
+      p.evenOut(event, in: [event])
+      precondition(p.settlements.count == 2, "Nothing is left to clear")
+      // It shows in both histories, and never as money someone paid.
+      let book = TabBook(p, [event])
+      for person in book.people {
+        let row = book.rows(person).last!
+        precondition(row.kind == .evened && row.paid == .none && row.running == 0)
+        precondition(row.event == "Cabin" && row.note != nil)
+      }
+      // Linked checking has nothing to wait for or match.
+      var linked = p
+      link(&linked, balance: 200_000)
+      post(&linked, "z", -3_000)
+      precondition(linked.settlements.allSatisfy { $0.bankEntry == nil } && waiting(linked) == [])
+      precondition(linked.unreportedSettlements.isEmpty)
+      // Removing one opens the circle again for everyone.
+      var removed = p
+      removed.removeSettlement(p.settlements[0].id)
+      precondition(removed.settlements.isEmpty && amounts(removed, event) == [3_000, -3_000])
+      // Deleting the event keeps what was cleared. Then each amount stands alone.
+      p.forgetEvent(event.id)
+      check(p, [], "circle deleted")
+      precondition([1, 2].map(p.balance) == [0, 0] && p.receivables.isEmpty)
+      p.removeSettlement(p.settlements.first { $0.member == 1 }!.id)
+      precondition([1, 2].map(p.balance) == [3_000, 0])
+    }
+
+    // The event's own entries even out by themselves, and a later cost starts again.
+    let p = plan()
+    var own = Ledger(name: "Boat", kind: .travel, people: p.members)
+    own.save(Entry(name: "Fuel", payer: 0, amount: 3_000, weights: [1: 1]))
+    own.save(Entry(name: "Food", payer: 2, amount: 3_000, weights: [0: 1]))
+    precondition(own.evened.isEmpty && amounts(p, own) == [3_000, -3_000])
+    own.save(Entry(name: "Direct", kind: .transfer, payer: 1, recipient: 2, amount: 3_000))
+    precondition(own.evened.count == 3 && amounts(p, own) == [0, 0])
+    precondition(amounts(p, coffee(own)) == [500, 0])
+    // A purchase with the event's label can't undo that or join in.
+    var q = p
+    q.expenses = [bill("Snacks", 1_000, by: 2, [0: 1_000], event: own.id)]
+    precondition(amounts(q, own) == [0, -1_000] && q.receivables.map(\.amount) == [-1_000])
+
+    // Someone you only know from the event joins your people when you clear a circle.
+    var r = plan()
+    let noor = Member(id: 5, name: "Noor")
+    var trip = Ledger(name: "Trip", kind: .travel, people: r.members + [noor])
+    r.expenses = [bill("Food", 3_000, by: 2, [0: 3_000], event: trip.id)]
+    trip.save(Entry(name: "Hotel", payer: 0, amount: 3_000, weights: [5: 1]))
+    trip.save(Entry(name: "Direct", kind: .transfer, payer: 5, recipient: 2, amount: 3_000))
+    precondition(TabBook(r, [trip]).isEven(trip) && TabBook(r, [trip]).pairs(trip).count == 2)
+    r.evenOut(trip, in: [trip])
+    precondition(r.members.last!.name == "Noor" && r.settlements.count == 2)
+    precondition(TabBook(r, [trip]).totals == (0, 0) && r.receivables.isEmpty)
+    check(r, [trip], "circle with a guest")
+  }
+
+  // Any mix of purchases, bills, events and payments has to agree everywhere, and
+  // the app can never save a book that a backup refuses.
+  static func randomBooks() throws {
     var dice = Dice(state: 41)
     func n(_ range: ClosedRange<Int>) -> Int { Int.random(in: range, using: &dice) }
+    var done = [String: Int]()
     for round in 0..<150 {
+      var book = BudgetBook.personal(on: day(1, 4))
       var p = plan()
       var ledgers = [trip(p), trip(p)]
       ledgers[1].people[0].sharingID = ledgers[0].people[0].sharingID
-      func event() -> UUID? { [nil, ledgers[0].id, ledgers[1].id][n(0...2)] }
-      for i in 0..<n(1...6) {
-        let amount = n(1...20_000)
-        let weights: Amounts = [0: n(0...3), 1: n(1...3), 2: n(0...3)]
-        let when = day(1, n(1...28))
-        if n(0...1) == 0 {
-          var c = p.newCharge(
-            on: [.checking, .cash, .primary][n(0...2)], name: "C\(i)", amount: amount)
-          c.overrideShare = Split(people: [0, 1, 2], custom: weights)
-          c.dueDate = when
-          c.event = event()
-          p.record(c)
-          if n(0...4) == 0 { precondition(p.refund(c.id)) }
-        } else {
-          p.expenses.append(
-            bill(
-              "B\(i)", amount, by: n(1...2), apportion(amount, weights: weights), due: when,
-              event: event()))
+      let noor = ledgers[0].people[0].sharingID
+      let me = p.members[0].sharingID
+      func event() -> UUID? { ([nil] + ledgers.map(\.id))[n(0...ledgers.count)] }
+      func save(_ draft: ExpenseDraft) {
+        guard draft.problem == nil else { return }
+        let preview = draft.shares(p)
+        let paid = draft.payerIsYou
+        draft.save(to: &p, &ledgers)
+        let saved =
+          paid
+          ? p.charges.first { $0.id == draft.id }!.allocations
+          : p.expenses.first { $0.id == draft.id }!.shares
+        for member in p.members {
+          precondition(saved[member.id] ?? 0 == preview[member.sharingID] ?? 0, "Preview is exact")
         }
-        check(p, ledgers, "round \(round)")
-        let book = TabBook(p, ledgers)
-        let person = book.people[n(0...1)]
-        let owed = book.balance(person)
-        guard owed != 0, n(0...2) == 0 else { continue }
-        // Part, all or more than the balance, everywhere or in one place.
-        let scope: TabScope? = n(0...3) == 0 ? .event(ledgers[n(0...1)].id) : nil
-        let part = max(1, abs(owed) * n(1...6) / 4) * owed.signum()
-        let covered = book.cover(part, with: person, in: scope)
-        p.settlements.append(
-          Settlement(
-            date: p.today, member: person.member!, amount: part, events: covered.events,
-            entries: covered.entries))
-        precondition(TabBook(p, ledgers).balance(person) == owed - part, "A payment counts once")
       }
-      check(p, ledgers, "round \(round) paid")
-      var book = TabBook(p, ledgers)
-      for person in book.people where book.balance(person) != 0 || book.offsets(person) {
-        let amount = book.balance(person)
-        let covered = book.cover(amount, with: person)
-        let member = p.join(person.id, name: person.name)
-        p.settlements.append(
-          Settlement(
-            date: p.today, member: member, amount: amount, events: covered.events,
-            entries: covered.entries))
+      for step in 0..<n(6...14) {
+        let people = TabBook(p, ledgers).people
+        let person = people[n(0...people.count - 1)]
+        let edit: String
+        switch n(0...15) {
+        case 0...4:
+          edit = "expense"
+          var d = ExpenseDraft(p, with: person.id)
+          d.name = "Bill \(step)"
+          d.note = step == 2 ? String(repeating: "é", count: 3_000) : "Note"
+          d.amount = n(1...20_000)
+          d.payer = [me, me, priya.sharingID, sam.sharingID, noor][n(0...4)]
+          d.card = [.checking, .cash, .primary][n(0...2)]
+          d.people = [me, person.id, [priya.sharingID, sam.sharingID, noor][n(0...2)]]
+          d.event = event()
+          d.due = day(1, n(4...28))
+          if n(0...3) == 0 {
+            d.currency = "EUR"
+            d.rate = n(5_000...30_000)
+          }
+          if n(0...1) == 0 {
+            d.change(to: ExpenseDraft.Mode.allCases[n(1...3)])
+            if d.mode == .shares { for id in d.people { d.values[id] = n(0...3) } }
+          }
+          save(d)
+        case 5:
+          edit = "change expense"
+          if let charge = p.charges.first(where: p.canEditAsSplit), n(0...1) == 0 {
+            var d = ExpenseDraft(p, editing: charge)
+            d.payer = n(0...1) == 0 ? me : person.id
+            if d.mode == .equal { d.amount = n(1...9_000) }
+            save(d)
+          } else if let bill = p.expenses.first {
+            var d = ExpenseDraft(p, editing: bill)
+            if d.mode == .equal { d.people.formSymmetricDifference([person.id]) }
+            save(d)
+          }
+        case 6:
+          edit = "refund"
+          if let charge = p.charges.first(where: { $0.amount > 0 && !p.hasRefund($0) }) {
+            precondition(p.refund(charge.id))
+          }
+        case 7...8:
+          edit = "settle"
+          // Part, all or more than the balance, everywhere or in one place.
+          let place: TabScope? = n(0...2) == 0 ? event().map { .event($0) } : nil
+          let terms = SettleTerms(p, ledgers, with: person, in: place)
+          guard terms.owed != 0 else { continue }
+          let part = max(1, abs(terms.owed) * n(1...6) / 4) * terms.owed.signum()
+          let method = [Settlement.Method.checking, .cash, .bank][n(0...2)]
+          let left = terms.left(after: part)
+          terms.save(
+            Settlement(
+              date: day(1, n(1...4)), toChecking: method == .checking, member: 0, amount: part,
+              method: method), to: &p)
+          let after = TabBook(p, ledgers)
+          precondition(after.balance(person) == left.total, "A payment counts once")
+          if let place { precondition(after.part(person, in: place).total == left.here) }
+        case 9:
+          edit = "change payment"
+          if let payment = p.settlements.first(where: { $0.amount != 0 && $0.method != .group }) {
+            let member = p.members.first { $0.id == payment.member }!
+            let person = TabBook(p, ledgers).person(member.sharingID)!
+            let terms = SettleTerms(p, ledgers, with: person, editing: payment)
+            var changed = payment
+            if n(0...2) > 0 { changed.amount = n(1...9_000) * payment.amount.signum() }
+            changed.method = [.checking, .cash][n(0...1)]
+            changed.toChecking = changed.method == .checking
+            let left = terms.left(after: changed.amount)
+            terms.save(changed, to: &p)
+            precondition(TabBook(p, ledgers).balance(person) == left.total, "Edits count once")
+          }
+        case 10:
+          edit = "remove payment"
+          if let payment = p.settlements.first { p.removeSettlement(payment.id) }
+        case 11:
+          edit = "clear"
+          let tabs = TabBook(p, ledgers)
+          if let person = tabs.people.first(where: tabs.offsets) {
+            SettleTerms(p, ledgers, with: person).save(
+              Settlement(date: p.today, toChecking: false, member: 0, amount: 0), to: &p)
+            precondition(!TabBook(p, ledgers).offsets(person))
+          }
+          for ledger in ledgers { p.evenOut(ledger, in: ledgers) }
+        case 12:
+          edit = "carry"
+          p.carry(n(1...2))
+        case 13:
+          edit = "card split"
+          p.cardSplits[.primary] = Split(people: [0, 1, 2], custom: [0: 50, 1: 30, 2: 20])
+            .toggling(n(1...2))
+        case 14:
+          edit = "bank"
+          if p.feed.linked { p.unlinkBank() } else { link(&p, balance: 200_000) }
+          let row = p.settlements.last?.amount ?? -2_000
+          if p.feed.linked && row != 0 { post(&p, "r\(step)", row, day(1, 4)) }
+        default:
+          edit = "people"
+          let guest = n(0...1) == 0 ? noor : UUID()
+          p.join(guest, name: "Guest")
+          p.setHousehold(p.members.filter { $0.id != n(1...4) })
+        }
+        done[edit, default: 0] += 1
+        check(p, ledgers, "round \(round), \(edit)")
+        book.plan = p
+        book.ledgers = ledgers
+        book.finances.reconcile(p.members.map(\.id))
+        do { _ = try BudgetBackup.prepare(book) } catch {
+          preconditionFailure("round \(round): a backup refused the book after: \(edit)")
+        }
+      }
+      for person in TabBook(p, ledgers).people {
+        let terms = SettleTerms(p, ledgers, with: person)
+        guard terms.owed != 0 || TabBook(p, ledgers).offsets(person) else { continue }
+        terms.save(Settlement(date: p.today, member: 0, amount: terms.owed, method: .cash), to: &p)
       }
       check(p, ledgers, "round \(round) settled")
-      book = TabBook(p, ledgers)
-      precondition(book.totals == (0, 0) && p.receivables.isEmpty, "Paid in full is settled")
+      let tabs = TabBook(p, ledgers)
+      precondition(tabs.totals == (0, 0) && p.receivables.isEmpty, "Paid in full is settled")
       for ledger in ledgers {
-        precondition(book.position(ledger) == 0, "Paying in full settles each event with you")
+        precondition(tabs.position(ledger) == 0, "Paying in full settles each event with you")
       }
-      p.forgetEvent(ledgers[0].id)
-      check(p, [ledgers[1]], "round \(round) deleted")
+      while let ledger = ledgers.popLast() {
+        p.forgetEvent(ledger.id)
+        check(p, ledgers, "round \(round) deleted")
+        book.plan = p
+        book.ledgers = ledgers
+        book.finances.reconcile(p.members.map(\.id))
+        _ = try BudgetBackup.prepare(book)
+      }
     }
+    precondition(done.count == 11 && done.values.allSatisfy { $0 > 40 }, "\(done)")
+  }
+
+  // Three edits that used to leave a book no backup would accept.
+  static func savedBooksBackUp() throws {
+    var book = BudgetBook.personal(on: day(1, 4))
+    func check(_ p: Plan, _ ledgers: [Ledger] = []) throws {
+      book.plan = p
+      book.ledgers = ledgers
+      book.finances.reconcile(p.members.map(\.id))
+      _ = try BudgetBackup.prepare(book)
+    }
+    // Changing who shares a card split starts an even split again.
+    var p = plan()
+    let custom = Split(people: [0, 1, 2], custom: [0: 50, 1: 30, 2: 20])
+    precondition(custom.toggling(2) == Split(people: [0, 1]))
+    precondition(Split(people: [0, 1], custom: [0: 50, 1: 50]).toggling(2).custom == nil)
+    precondition(Split(people: [0, 1], otherPercent: 30).toggling(2).otherPercent == nil)
+    p.cardSplits[.primary] = custom.toggling(2)
+    let charge = p.newCharge(on: .primary, name: "Lamp", amount: 9_000)
+    p.record(charge)
+    precondition(p.charges[0].allocations == [0: 4_500, 1: 4_500])
+    try check(p)
+
+    // Clear Home against an event, then delete the event.
+    p = plan()
+    let trip = Ledger(name: "Trip", kind: .travel, people: p.members)
+    p.expenses = [bill("Snacks", 2_000, by: 1, [0: 2_000])]
+    var fuel = p.newCharge(on: .cash, name: "Fuel", amount: 2_000)
+    fuel.overrideShare = Split(people: [1])
+    fuel.event = trip.id
+    p.record(fuel)
+    let person = TabBook(p, [trip]).people[0]
+    precondition(TabBook(p, [trip]).offsets(person))
+    SettleTerms(p, [trip], with: person).save(
+      Settlement(date: p.today, toChecking: false, member: 0, amount: 0), to: &p)
+    precondition(p.settlements.count == 1 && p.settlements[0].events == [trip.id: 2_000])
+    precondition(p.settlements[0].entries == nil && !TabBook(p, [trip]).offsets(person))
+    try check(p, [trip])
+    p.forgetEvent(trip.id)
+    precondition(p.settlements.isEmpty && p.balance(for: 1) == 0)
+    try check(p)
+
+    // A rate can't turn a valid amount into dollars the app can't hold.
+    var gold = ExpenseDraft(p, with: priya.sharingID)
+    gold.name = "Gold"
+    gold.amount = 999_999_999
+    gold.currency = "XAU"
+    gold.rate = 2_000_000
+    precondition(gold.foreign!.valid && gold.problem == .currency)
+    gold.rate = 10_000
+    precondition(gold.problem == nil)
+    // Long notes keep whole characters.
+    gold.note = String(repeating: "👩‍👩‍👧", count: 1_000)
+    for payer in [gold.you, priya.sharingID] {
+      var q = p
+      var none = [Ledger]()
+      gold.payer = payer
+      gold.save(to: &q, &none)
+      let note = payer == gold.you ? q.charges[0].note! : q.expenses[0].note!
+      precondition(note.utf8.count > 4_000 && note.allSatisfy { $0 == "👩‍👩‍👧" })
+      try check(q)
+    }
+    // An event refuses what a backup would.
+    var event = trip
+    event.save(Entry(name: "Yacht", payer: 0, amount: 1_000_000_000, weights: [1: 1]))
+    event.save(Entry(date: .distantPast, name: "Old", payer: 0, amount: 1, weights: [1: 1]))
+    precondition(event.entries.isEmpty)
+    p.settle(Settlement(date: p.today, member: 1, amount: 0))
+    p.settle(Settlement(date: p.today, member: 9, amount: 100))
+    precondition(p.settlements.isEmpty, "A payment has to say something about someone you know")
+  }
+
+  // Changing a payment keeps what it was for.
+  static func editingPayments() {
+    var p = plan()
+    var home = p.newCharge(on: .cash, name: "Groceries", amount: 5_000)
+    home.overrideShare = Split(people: [1])
+    p.record(home)
+    var trip = Ledger(name: "Trip", kind: .travel, people: p.members)
+    trip.save(Entry(name: "Hotel", payer: 0, amount: 7_000, weights: [1: 1]))
+    let person = TabBook(p, [trip]).people[0]
+    func parts(_ p: Plan, _ ledgers: [Ledger]) -> [Int] {
+      TabBook(p, ledgers).parts(person).map(\.total)
+    }
+    precondition(parts(p, [trip]) == [5_000, 7_000])
+
+    // Paid for the trip, then changed from your list of payments.
+    let terms = SettleTerms(p, [trip], with: person, in: .event(trip.id))
+    precondition(terms.owed == 7_000 && terms.event == "Trip")
+    precondition(terms.result(7_000) == "That settles Trip. Owes you $50.00 in all.")
+    precondition(terms.result(6_000) == "Priya will still owe you $10.00 for Trip.")
+    var q = p
+    terms.save(Settlement(date: q.today, member: 0, amount: 7_000, method: .cash), to: &q)
+    precondition(parts(q, [trip]) == [5_000, 0])
+    var edit = SettleTerms(q, [trip], with: person, editing: q.settlements[0])
+    precondition(edit.scope == .event(trip.id) && edit.owed == 7_000)
+    var smaller = q.settlements[0]
+    smaller.amount = 6_000
+    edit.save(smaller, to: &q)
+    precondition(parts(q, [trip]) == [5_000, 1_000] && q.settlements.count == 1)
+    var larger = q.settlements[0]
+    larger.amount = 8_000
+    SettleTerms(q, [trip], with: person, editing: q.settlements[0]).save(larger, to: &q)
+    precondition(parts(q, [trip]) == [5_000, -1_000], "Extra is a credit in the same event")
+
+    // Paid for everything, then the event is deleted. Its share stays covered.
+    q = p
+    let all = SettleTerms(q, [trip], with: person)
+    precondition(all.owed == 12_000 && all.scope == nil)
+    precondition(all.result(12_000) == "That settles everything between you.")
+    all.save(Settlement(date: q.today, member: 0, amount: 12_000, method: .cash), to: &q)
+    q.forgetEvent(trip.id)
+    precondition(parts(q, []) == [0])
+    edit = SettleTerms(q, [], with: person, editing: q.settlements[0])
+    precondition(edit.owed == 12_000 && edit.result(12_000) == "That settles everything between you.")
+    precondition(edit.result(11_900) == "Priya will still owe you $1.00.")
+    smaller = q.settlements[0]
+    smaller.amount = 11_900
+    edit.save(smaller, to: &q)
+    precondition(parts(q, []) == [100] && q.settlements[0].entries == [trip.id: 7_000])
+    // A payment smaller than the deleted share never invents a balance.
+    smaller = q.settlements[0]
+    smaller.amount = 3_000
+    edit.save(smaller, to: &q)
+    precondition(parts(q, []) == [5_000] && q.settlements[0].entries == [trip.id: 3_000])
+    // Changing only the note leaves everything else alone.
+    var noted = q.settlements[0]
+    noted.note = "Cash at the airport"
+    SettleTerms(q, [], with: person, editing: noted).save(noted, to: &q)
+    precondition(q.settlements[0].entries == [trip.id: 3_000] && q.settlements[0].note != nil)
+  }
+
+  // One person, one tab, wherever you type their name.
+  static func names() {
+    var p = plan()
+    let trip = trip(p)
+    let noor = trip.people[0].sharingID
+    let book = TabBook(p, [trip])
+    precondition(book.person(named: " noor ")?.id == noor && book.person(named: "Noor")?.member == nil)
+    precondition(book.person(named: "PRIYA")?.member == 1 && book.person(named: "Lee") == nil)
+    let known = book.person(named: "Noor")!
+    p.join(known.id, name: known.name)
+    let after = TabBook(p, [trip])
+    precondition(after.people.filter { $0.name == "Noor" }.count == 1 && after.guests.isEmpty)
+    precondition(after.balance(after.person(noor)!) == 10_000)
   }
 
   static func drafts() {
@@ -602,7 +1145,7 @@ import Foundation
     d.assignRest()
     precondition(d.left == 0 && d.problem == nil)
     d.values = [me: 5_000, priya.sharingID: 3_000, sam.sharingID: 2_000]
-    let preview = d.shares(in: p, ledgers)
+    let preview = d.shares(p)
     precondition(p.charges.isEmpty, "A preview saves nothing")
     d.save(to: &p, &ledgers)
     precondition(p.charges[0].allocations.values.reduce(0, +) == 100_001)
@@ -632,31 +1175,31 @@ import Foundation
     quick.amount = 700
     precondition(quick.quick == .equal && quick.problem == nil)
     quick.youOweAll(priya.sharingID)
-    precondition(quick.quick == .you && quick.shares(in: p, ledgers) == [me: 700])
+    precondition(quick.quick == .you && quick.shares(p) == [me: 700])
     quick.theyOweAll()
     precondition(quick.quick == .other || quick.people.isEmpty)
     quick.people = [priya.sharingID]
-    precondition(quick.quick == .they && quick.shares(in: p, ledgers) == [priya.sharingID: 700])
+    precondition(quick.quick == .they && quick.shares(p) == [priya.sharingID: 700])
     quick.splitEqually()
     precondition(quick.people == [me, priya.sharingID])
-    precondition(quick.sentence(p, ledgers) == "Priya owes you $3.50.")
+    precondition(quick.sentence(TabBook(p, ledgers)) == "Priya owes you $3.50.")
     quick.payer = priya.sharingID
-    precondition(quick.sentence(p, ledgers) == "You owe Priya $3.50.")
+    precondition(quick.sentence(TabBook(p, ledgers)) == "You owe Priya $3.50.")
     quick.people = [priya.sharingID]
-    precondition(quick.problem == .nobody && quick.sentence(p, ledgers).contains("nothing changes"))
+    precondition(quick.problem == .nobody && quick.sentence(TabBook(p, ledgers)).contains("nothing changes"))
     quick.payer = me
     quick.people = [me]
     precondition(quick.problem == .nobody)
     quick.people = [me, priya.sharingID, sam.sharingID]
     quick.amount = 900
-    precondition(quick.sentence(p, ledgers) == "Priya and Sam each owe you $3.00.")
+    precondition(quick.sentence(TabBook(p, ledgers)) == "Priya and Sam each owe you $3.00.")
     quick.change(to: .amounts)
     quick.values[me] = 100
-    precondition(quick.sentence(p, ledgers) == "$2.00 left to assign")
+    precondition(quick.sentence(TabBook(p, ledgers)) == "$2.00 left to assign")
     quick.values[me] = 0
     quick.values[sam.sharingID] = 600
     precondition(
-      quick.sentence(p, ledgers) == "Priya owes you $3.00 and Sam owes you $6.00.")
+      quick.sentence(TabBook(p, ledgers)) == "Priya owes you $3.00 and Sam owes you $6.00.")
 
     // Another currency converts once. The split still adds up to the dollars.
     var euros = ExpenseDraft(p, with: priya.sharingID)
@@ -674,13 +1217,13 @@ import Foundation
     var party = ExpenseDraft(p, event: ledgers[0])
     let noor = ledgers[0].people[0]
     let lee = TabPerson(id: UUID(), name: "Lee")
-    precondition(party.people.count == 4 && party.roster(p, ledgers).count == 4)
+    precondition(party.people.count == 4 && party.roster(TabBook(p, ledgers)).count == 4)
     party.added = [lee]
     party.name = "Party"
     party.amount = 9_000
     party.people = [me, noor.sharingID, lee.id]
     party.payer = noor.sharingID
-    precondition(party.shares(in: p, ledgers).count == 3 && p.members.count == 3)
+    precondition(party.shares(p).count == 3 && p.members.count == 3)
     party.save(to: &p, &ledgers)
     precondition(p.members.map(\.name).suffix(2).sorted() == ["Lee", "Noor"])
     precondition(ledgers[0].people.contains { $0.sharingID == lee.id } && ledgers[0].valid)
@@ -696,6 +1239,19 @@ import Foundation
     paid.save(to: &p, &ledgers)
     precondition(TabBook(p, ledgers).view(ledgers[0]).planned == 0)
     precondition(!ledgers[0].entries.contains { $0.id == estimate.id })
+    // The estimate is split in its own currency. A few cents can't show it was even.
+    for amount in [100, 1_000] {
+      var yen = Entry(
+        name: "Tea", kind: .estimate, payer: 2, amount: amount, currency: "JPY", exchange: 67,
+        weights: [2: 100, 7: 100])
+      let even = ExpenseDraft(p, paying: yen, in: ledgers[0])
+      precondition(even.quick == .equal && even.people == [me, priya.sharingID])
+      yen.treat = amount / 5
+      yen.weights = [2: 100, 7: 300]
+      let treated = ExpenseDraft(p, paying: yen, in: ledgers[0])
+      precondition(treated.mode == .amounts && treated.left == 0)
+      precondition(treated.values[priya.sharingID] == amount * 3 / 5)
+    }
   }
 
   static func editing() {
@@ -732,6 +1288,41 @@ import Foundation
     again.save(to: &p, &ledgers)
     precondition(p.charges.count == 1 && p.currentChecking == 193_999)
     precondition(p.refund(p.charges[0].id) && !p.canEditAsSplit(p.charges[1]))
+
+    // One cent can't be shared, but both people are still on the bill.
+    for payer in [me, priya.sharingID] {
+      var cent = ExpenseDraft(p, with: priya.sharingID)
+      cent.name = "Penny"
+      cent.amount = 1
+      cent.payer = payer
+      cent.save(to: &p, &ledgers)
+      var more =
+        payer == me
+        ? ExpenseDraft(p, editing: p.charges[0]) : ExpenseDraft(p, editing: p.expenses[0])
+      precondition(more.people == [me, priya.sharingID] && more.quick == .equal)
+      more.amount = 1_000
+      precondition(more.shares(p) == [me: 500, priya.sharingID: 500])
+    }
+
+    // An entry you chose in dollars doesn't follow a purchase into another currency.
+    link(&p, balance: 200_000)
+    p.receiveTransactions([row("b", "HARDWARE", -5_000)], for: .checking)
+    var abroad = ExpenseDraft(p, with: priya.sharingID)
+    abroad.name = "Museum"
+    abroad.amount = 4_800
+    abroad.card = .checking
+    abroad.bankEntry = "b"
+    var home = p
+    abroad.save(to: &home, &ledgers)
+    precondition(home.charges[0].bankEntry == "b")
+    abroad.currency = "EUR"
+    abroad.rate = 12_000
+    abroad.save(to: &p, &ledgers)
+    precondition(p.charges[0].amount == 5_760 && p.charges[0].bankEntry == nil)
+    p.receiveTransactions([row("m", "MUSEUM PARIS", -5_760)], for: .checking)
+    precondition(p.charges[0].bankEntry == "m")
+    ExpenseDraft(p, editing: p.charges[0]).save(to: &p, &ledgers)
+    precondition(p.charges[0].bankEntry == "m", "Saving again keeps the match")
   }
 
   static func messages() {
@@ -769,6 +1360,27 @@ import Foundation
     let long = TabBook(p, []).summary(person)
     precondition(long.contains("you owe $820.00") && long.contains("Earlier items: "))
     precondition(long.split(separator: "\n").count == 28)
+
+    // A repayment inside an event is a payment, not a bill you share.
+    p.charges = []
+    var trip = Ledger(name: "Trip", kind: .travel, people: p.members)
+    trip.save(Entry(date: day(1, 2), name: "Hotel", payer: 0, amount: 7_500, weights: [1: 1]))
+    trip.save(
+      Entry(
+        date: day(1, 3), name: "Paid back", kind: .transfer, payer: 1, recipient: 0, amount: 2_500))
+    precondition(
+      TabBook(p, [trip]).summary(person)
+        == "Hi P, you owe $50.00.\nHotel, Jan 2 (Trip): your share $75.00 of $75.00.\nPaid so far: $25.00."
+    )
+    // Amounts that cancelled out aren't money anyone paid.
+    p.settlements = [
+      Settlement(
+        date: day(1, 3), toChecking: false, member: 1, amount: 1_000, method: .group,
+        entries: [trip.id: 1_000])
+    ]
+    let evened = TabBook(p, [trip]).summary(person)
+    precondition(evened.contains("Evened out with the group: $10.00 off what you owe."))
+    precondition(evened.contains("you owe $40.00") && evened.contains("Paid so far: $25.00."))
   }
 
   static func statements() throws {
@@ -843,6 +1455,15 @@ import Foundation
     precondition(after.totals == before.totals && after.guests.count == before.guests.count)
     precondition(restored.plan.charges == book.plan.charges)
     precondition(restored.plan.settlements[0].note == "Thanks")
+    // The app's own file is a property list, and it has to keep every new field.
+    let file = PropertyListEncoder()
+    file.outputFormat = .binary
+    let saved = try PropertyListDecoder().decode(BudgetBook.self, from: file.encode(book))
+    precondition(saved.plan.settlements[0].events == [trip.id: 1_000])
+    precondition(saved.plan.settlements[0].entries == [trip.id: 1_500])
+    precondition(saved.plan.expenses == book.plan.expenses && saved.plan.charges == book.plan.charges)
+    let reopened = TabBook(saved.plan, saved.ledgers)
+    precondition(reopened.people.map(reopened.balance) == before.people.map(before.balance))
 
     // A damaged or hostile file is refused before any arithmetic runs.
     func reject(_ change: (inout BudgetBook) -> Void) {

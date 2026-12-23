@@ -22,12 +22,19 @@ struct BudgetBackup {
     }
   }
 
-  init(book: BudgetBook) throws {
+  // The copy a backup holds. Any personal budget the app can save has to pass, or its
+  // owner could never back it up. The tests run this after every kind of edit.
+  static func prepare(_ book: BudgetBook) throws -> BudgetBook {
     guard !book.plan.isDemo else { throw Problem.invalid }
     var copy = book
     if copy.plan.feed.linked { copy.plan.unlinkBank() }
-    Self.detach(&copy)
-    try Self.validate(copy)
+    detach(&copy)
+    try validate(copy)
+    return copy
+  }
+
+  init(book: BudgetBook) throws {
+    let copy = try Self.prepare(book)
     let key = SymmetricKey(size: .bits256)
     let bytes = try JSONEncoder().encode(copy)
     guard bytes.count <= Self.limit else { throw Problem.tooLarge }
@@ -102,9 +109,7 @@ extension BudgetBackup {
     rows.count <= 100_000 && Set(rows.map(\.id)).count == rows.count
   }
 
-  fileprivate static func date(_ value: Date) -> Bool {
-    (-2_208_988_800...7_258_118_400).contains(value.timeIntervalSince1970)  // 1900–2200
-  }
+  fileprivate static func date(_ value: Date) -> Bool { Limits.holds(value) }
 
   fileprivate static func people(_ members: [Member]) -> Bool {
     let names = members.map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
@@ -113,30 +118,13 @@ extension BudgetBackup {
       && !names.contains("") && Set(names).count == names.count
   }
 
-  // Weights are exact cents or percentages. Bound them before any split adds them.
-  fileprivate static func custom(_ split: Split) -> Bool {
-    guard let weights = split.custom else { return true }
-    return split.people.isSuperset(of: weights.keys)
-      && weights.values.allSatisfy { (0...100_000_000_000).contains($0) }
-      && weights.values.contains { $0 > 0 }
-  }
-
-  fileprivate static let amount = -100_000_000_000...100_000_000_000
+  fileprivate static let amount = Limits.money
   fileprivate static let input = 0...999_999_999
 
   fileprivate static func validate(_ book: BudgetBook) throws {
     let p = book.plan
     let ids = Set(p.members.map(\.id))
-    func valid(_ split: Split) -> Bool {
-      !split.people.isEmpty && split.people.isSubset(of: ids)
-        && (1...100).contains(split.otherPercent ?? 100) && custom(split)
-    }
-    func label(_ note: String?, _ foreign: ForeignAmount?) -> Bool {
-      (note?.utf8.count ?? 0) <= 4096 && foreign?.valid != false
-    }
-    func covered(_ parts: [UUID: Int]?) -> Bool {
-      (parts?.count ?? 0) <= 10_000 && (parts ?? [:]).values.allSatisfy(amount.contains)
-    }
+    func valid(_ split: Split) -> Bool { split.valid(ids) }
     guard book.version == 1, !p.isDemo, !p.includeOpening, p.members.first?.id == Member.owner,
       people(p.members), Set(p.members.map(\.sharingID)).count == ids.count,
       p.sharedMembers.isEmpty, !p.householdSync, p.buffer == 0,
@@ -154,16 +142,8 @@ extension BudgetBackup {
       p.feed.lastChecking.map({ $0.count <= 1024 && !$0.contains("") }) != false,
       p.manualOpening.values.allSatisfy(amount.contains),
       distinct(p.settlements),
-      p.settlements.allSatisfy({
-        date($0.date) && ids.contains($0.member) && $0.member != Member.owner
-          && amount.contains($0.amount) && label($0.note, nil)
-          && ($0.amount != 0 || $0.entries?.isEmpty == false || $0.events?.isEmpty == false)
-          && covered($0.events) && covered($0.entries) && $0.leftChecking.map(date) != false
-      }),
-      distinct(p.expenses),
-      p.expenses.allSatisfy({
-        $0.valid(ids) && date($0.date) && $0.due.map(date) != false && label($0.note, $0.foreign)
-      }),
+      p.settlements.allSatisfy({ $0.valid(ids) }),
+      distinct(p.expenses), p.expenses.allSatisfy({ $0.valid(ids) }),
       distinct(p.cashHistory),
       p.cashHistory.allSatisfy({ date($0.date) && amount.contains($0.amount) }),
       distinct(p.payments),
@@ -190,7 +170,7 @@ extension BudgetBackup {
       guard amount.contains(c.amount), c.amount != 0, date(c.purchaseDate), date(c.dueDate),
         c.leftChecking.map(date) != false,
         [c.cardShare, c.overrideShare].compactMap({ $0 }).allSatisfy(valid),
-        label(c.note, c.foreign),
+        Limits.holds(c.note), c.foreign?.valid != false,
         distinct(c.items),
         c.items.allSatisfy({ item in
           guard amount.contains(item.cents) else { return false }
@@ -222,8 +202,7 @@ extension BudgetBackup {
     for (id, record) in p.feed.records {
       let row = record.transaction
       if let split = record.splitAtArrival {
-        guard !split.people.isEmpty, split.people.count <= 512,
-          (1...100).contains(split.otherPercent ?? 100), custom(split),
+        guard split.people.count <= 512, split.valid(split.people),
           Set((record.splitIdentities ?? [:]).keys) == split.people
         else { throw Problem.invalid }
       }
@@ -274,12 +253,7 @@ extension BudgetBackup {
   fileprivate static func validLedger(_ ledger: Ledger) -> Bool {
     people(ledger.people) && input.contains(ledger.budget) && (0...9999).contains(ledger.guests)
       && distinct(ledger.entries)
-      && ledger.entries.allSatisfy {
-        date($0.date) && input.contains($0.amount) && input.contains($0.treat)
-          && (1...9_999_999).contains($0.exchange)
-          && $0.weights.values.allSatisfy { (0...100_000).contains($0) }
-          && ($0.exact ?? [:]).values.allSatisfy(amount.contains)
-      } && ledger.valid
+      && ledger.valid
   }
 
   fileprivate static func validFinances(_ f: Finances, ids: Set<Int>) -> Bool {

@@ -73,10 +73,18 @@ extension Workspace {
       compact
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
       : AnyLayout(HStackLayout(alignment: .center, spacing: 20))
-    return bar {
+    // Both amounts shrink together, so one never looks more important than the other.
+    func pair(_ size: CGFloat) -> some View {
       figures {
-        tabFigure("You’re owed", totals.owed, Color.inkAccent)
-        tabFigure("You owe", totals.owing, Color.amber)
+        tabFigure("You’re owed", totals.owed, Color.inkAccent, size)
+        tabFigure("You owe", totals.owing, Color.amber, size)
+      }
+    }
+    return bar {
+      ViewThatFits(in: .horizontal) {
+        if !compact { pair(35) }
+        pair(27)
+        pair(21)
       }.frame(maxWidth: .infinity, alignment: .leading)
       FlowLayout(spacing: 10) {
         Button("Split an expense", systemImage: "plus") { splitExpense() }
@@ -87,10 +95,12 @@ extension Workspace {
     }.folio()
   }
 
-  private func tabFigure(_ title: String, _ amount: Int, _ color: Color) -> some View {
+  private func tabFigure(_ title: String, _ amount: Int, _ color: Color, _ size: CGFloat)
+    -> some View
+  {
     VStack(alignment: .leading, spacing: 3) {
       Text(title).font(.subheadline.weight(.semibold))
-      Text(amount.usd).font(.editorial(compact ? 27 : 35)).monospacedDigit().lineLimit(1)
+      Text(amount.usd).font(.editorial(size)).monospacedDigit().lineLimit(1)
         .minimumScaleFactor(0.55).foregroundStyle(amount == 0 ? Color.subtle : color)
     }.frame(maxWidth: .infinity, alignment: .leading).accessibilityElement(children: .combine)
   }
@@ -133,7 +143,7 @@ extension Workspace {
 
   func dueLine(_ person: TabPerson, _ book: TabBook) -> (text: String, late: Bool)? {
     guard book.balance(person) != 0, let due = book.nextDue(person) else {
-      return book.offsets(person) ? ("Home and events cancel out", false) : nil
+      return book.offsets(person) ? ("Different amounts cancel out", false) : nil
     }
     let late = !p.isDemo && due.date < p.today
     return (late ? "Late since \(due.date.brief)" : "Next due \(due.date.brief)", late)

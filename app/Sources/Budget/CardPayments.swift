@@ -80,7 +80,9 @@ struct CardPaymentsEditor: View {
         if !linked {
           Section {
             MoneyField("Payment", text: $amount, allowsZero: false)
-            DatePicker("Paid", selection: $date, in: ...model.today, displayedComponents: .date)
+            DatePicker(
+              "Paid", selection: $date, in: Limits.earliest...model.today,
+              displayedComponents: .date)
             if !model.feed.checkingLinked {
               Toggle("Paid from checking", isOn: $debit)
             }

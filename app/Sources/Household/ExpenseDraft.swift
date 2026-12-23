@@ -103,8 +103,7 @@ struct ExpenseDraft {
   var payerIsYou: Bool { payer == you }
 
   // Everyone the form can offer, starting with you.
-  func roster(_ plan: Plan, _ ledgers: [Ledger]) -> [TabPerson] {
-    let book = TabBook(plan, ledgers)
+  func roster(_ book: TabBook) -> [TabPerson] {
     var result = [TabPerson(id: you, name: "You", member: Member.owner)]
     func add(_ people: [TabPerson]) {
       for person in people where !result.contains(where: { $0.id == person.id }) {
@@ -112,7 +111,7 @@ struct ExpenseDraft {
       }
     }
     add(book.people)
-    if let ledger = ledgers.first(where: { $0.id == event }) {
+    if let ledger = book.ledgers.first(where: { $0.id == event }) {
       add(ledger.people.map { TabPerson(id: $0.sharingID, name: $0.name) })
     }
     add(added)
@@ -121,8 +120,8 @@ struct ExpenseDraft {
   }
 
   // One plain sentence about what saving will do.
-  func sentence(_ plan: Plan, _ ledgers: [Ledger]) -> String {
-    let roster = roster(plan, ledgers)
+  func sentence(_ book: TabBook) -> String {
+    let roster = roster(book)
     func called(_ id: UUID) -> String { roster.first { $0.id == id }?.name ?? "Someone" }
     switch problem {
     case .amount: return "Enter the amount."
@@ -142,7 +141,7 @@ struct ExpenseDraft {
       return left > 0 ? "\(text) left to assign" : "\(text) too much assigned"
     case .name, nil: break
     }
-    let shares = shares(in: plan, ledgers)
+    let shares = shares(book.plan)
     if !payerIsYou {
       let mine = shares[you] ?? 0
       return mine > 0
@@ -178,8 +177,8 @@ struct ExpenseDraft {
 
   enum Problem: Equatable { case amount, currency, people, left, shares, name, nobody }
   var problem: Problem? {
-    if amount <= 0 || amount > 999_999_999 { return .amount }
-    if foreign?.valid == false || total <= 0 { return .currency }
+    if !Limits.entry.contains(amount) { return .amount }
+    if foreign?.valid == false || !Limits.entry.contains(total) { return .currency }
     if people.isEmpty { return .people }
     if left != 0 { return .left }
     if !people.contains(where: { weight($0) > 0 }) { return .shares }
@@ -247,7 +246,10 @@ struct ExpenseDraft {
       ? .equal : .other
   }
 
-  // Save into a copy first and the preview can't disagree with the result.
+  // New people get the next numbers in this order, and `shares` counts on it: the
+  // number decides who pays the last cent.
+  private var order: [UUID] { people.sorted { $0.uuidString < $1.uuidString } }
+
   func save(to plan: inout Plan, _ ledgers: inout [Ledger]) {
     guard problem == nil || problem == .name else { return }
     let known = TabBook(plan, ledgers)
@@ -257,12 +259,10 @@ struct ExpenseDraft {
         name: added.first { $0.id == person }?.name ?? known.person(person)?.name
           ?? eventName(person, ledgers))
     }
-    let order = people.sorted { $0.uuidString < $1.uuidString }
     let weights = Amounts(
       uniqueKeysWithValues: order.map { (number($0), weight($0)) }.filter { $0.1 > 0 })
     let from = number(payer)
     let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    let memo = note.trimmingCharacters(in: .whitespacesAndNewlines)
     if payerIsYou {
       var charge = original ?? plan.newCharge(on: card, id: id)
       charge.name = title
@@ -273,16 +273,18 @@ struct ExpenseDraft {
       charge.purchaseDate = date
       charge.dueDate = max(date, due)
       charge.event = event
-      charge.note = memo.isEmpty ? nil : memo
+      charge.note = Limits.note(note)
       charge.foreign = foreign
-      charge.bankEntry = bankEntry
+      // The bank lists dollars, so an entry you chose before switching isn't this one.
+      let switched = foreign != nil && original?.foreign == nil && bankEntry != ""
+      charge.bankEntry = switched ? nil : bankEntry
       plan.expenses.removeAll { $0.id == id }
       plan.record(charge)
     } else {
       let bill = SharedExpense(
         id: id, date: date, name: title, payer: from, amount: total,
         shares: apportion(total, weights: weights), due: max(date, due), event: event,
-        note: memo.isEmpty ? nil : memo, foreign: foreign)
+        note: Limits.note(note), foreign: foreign)
       if original != nil { plan.removeActivity(id) }
       if let i = plan.expenses.firstIndex(where: { $0.id == id }) {
         plan.expenses[i] = bill
@@ -320,17 +322,18 @@ struct ExpenseDraft {
   }
 
   // The bill's exact shares once saved, by person.
-  func shares(in plan: Plan, _ ledgers: [Ledger]) -> [UUID: Int] {
-    var plan = plan
-    var ledgers = ledgers
-    save(to: &plan, &ledgers)
-    let amounts =
-      payerIsYou
-      ? plan.charges.first { $0.id == id }?.allocations
-      : plan.expenses.first { $0.id == id }?.shares
+  func shares(_ plan: Plan) -> [UUID: Int] {
+    var ids = Dictionary(uniqueKeysWithValues: plan.members.map { ($0.sharingID, $0.id) })
+    var last = ids.values.max() ?? 0
+    for person in order where ids[person] == nil {
+      last += 1
+      ids[person] = last
+    }
+    let weights = Amounts(uniqueKeysWithValues: order.map { (ids[$0]!, weight($0)) })
+    let parts = apportion(total, weights: weights)
     return Dictionary(
-      uniqueKeysWithValues: plan.members.compactMap { member in
-        amounts?[member.id].map { (member.sharingID, $0) }
+      uniqueKeysWithValues: order.compactMap { person in
+        parts[ids[person]!].map { (person, $0) }
       })
   }
 
@@ -351,9 +354,9 @@ struct ExpenseDraft {
     if charge.foreign?.usd == charge.amount { restore(charge.foreign) }
     if currency == "USD" { amount = charge.amount }
     if let percents = charge.overrideShare?.percents, charge.amount != 10_000 {
-      load(percents, plan, as: .percent)
+      load(percents, plan.members, as: .percent)
     } else {
-      load(charge.allocations, plan, as: .amounts)
+      load(charge.allocations, plan.members, as: .amounts)
     }
   }
 
@@ -369,7 +372,7 @@ struct ExpenseDraft {
     note = bill.note ?? ""
     if bill.foreign?.usd == bill.amount { restore(bill.foreign) }
     if currency == "USD" { amount = bill.amount }
-    load(bill.shares, plan, as: .amounts)
+    load(bill.shares, plan.members, as: .amounts)
   }
 
   // Record a planned event cost now that it has been paid.
@@ -383,14 +386,12 @@ struct ExpenseDraft {
           currency: entry.currency.uppercased(), amount: entry.amount, rate: entry.exchange))
     }
     amount = entry.amount
-    func identity(_ id: Int) -> UUID? { ledger.people.first { $0.id == id }?.sharingID }
-    payer = identity(entry.payer) ?? you
-    let shares = apportion(amount, weights: entry.allocation)
-    people = Set(shares.keys.compactMap(identity))
-    values = Dictionary(
-      uniqueKeysWithValues: shares.compactMap { id, cents in identity(id).map { ($0, cents) } })
-    mode = .amounts
-    simplify(shares)
+    payer = ledger.people.first { $0.id == entry.payer }?.sharingID ?? you
+    // Split it again in its own currency, because a few cents can't show it was even.
+    let treat = min(entry.treat, amount)
+    var shares = apportion(amount - treat, weights: entry.weights)
+    if treat > 0 { shares[entry.payer, default: 0] += treat }
+    load(shares, ledger.people, as: .amounts)
   }
 
   private mutating func restore(_ foreign: ForeignAmount?) {
@@ -400,23 +401,17 @@ struct ExpenseDraft {
     amount = foreign.amount
   }
 
-  private mutating func load(_ shares: Amounts, _ plan: Plan, as kind: Mode) {
+  // Everyone on the bill stays on it, even when it was too small to give them a cent.
+  // Look for an even split before converting, because rounding would hide it.
+  private mutating func load(_ shares: Amounts, _ people: [Member], as kind: Mode) {
+    let ids = Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0.sharingID) })
+    self.people = Set(shares.keys.compactMap { ids[$0] })
+    let even = apportion(shares.values.reduce(0, +), weights: shares.mapValues { _ in 1 })
+    if kind == .amounts && shares == even { return }
     let parts = kind == .percent ? shares : apportion(amount, weights: shares)
-    let used = parts.filter { $0.value != 0 }
-    let ids = Dictionary(uniqueKeysWithValues: plan.members.map { ($0.id, $0.sharingID) })
-    people = Set(used.keys.compactMap { ids[$0] })
     values = Dictionary(
-      uniqueKeysWithValues: used.compactMap { id, value in ids[id].map { ($0, value) } })
+      uniqueKeysWithValues: shares.keys.compactMap { id in ids[id].map { ($0, parts[id] ?? 0) } })
     mode = kind
-    if kind == .amounts { simplify(used) }
-  }
-
-  // Show an even split as "Equal" instead of a list of amounts.
-  private mutating func simplify(_ shares: Amounts) {
-    let used = shares.filter { $0.value != 0 }
-    guard used == apportion(amount, weights: used.mapValues { _ in 1 }) else { return }
-    mode = .equal
-    values = [:]
   }
 }
 

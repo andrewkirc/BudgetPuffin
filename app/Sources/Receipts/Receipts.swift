@@ -369,7 +369,7 @@ struct ReceiptEditor: View {
           }
         if !model.isDemo && target == nil {
           DatePicker(
-            "Purchased", selection: $draft.purchaseDate, in: ...model.today,
+            "Purchased", selection: $draft.purchaseDate, in: Limits.earliest...model.today,
             displayedComponents: .date)
           if draft.card.isCredit { Toggle("Pending", isOn: $draft.pending) }
         }

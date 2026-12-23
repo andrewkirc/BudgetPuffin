@@ -14,7 +14,7 @@ Choose **Checking** or **Cash** under **Paid with** when a purchase didn’t go 
 
 BudgetPuffin matches the bank’s entry when the amount is the same and the date or name fits. If a tip changed the total or it posted late, open the purchase and choose the entry under **In your bank as**. Both count once.
 
-Payments you record under **Tabs → Settle up** are matched the same way, so paying someone back or being paid back is never counted as spending or income. Money you’re waiting to receive isn’t counted until the bank reports it. Choose **Cash** when the money didn’t go through checking.
+Payments you record under **Tabs → Settle up** are matched the same way, so paying someone back or being paid back is never counted as spending or income. Money you’re waiting to receive isn’t counted until the bank reports it. Choose **Cash** when the money didn’t go through checking. A bank entry that names the person or the store comes first, then the closest day. A transfer between your own accounts never counts as paying someone back unless it names them. If you change a payment’s amount or how it was paid, its old bank entry is free to match something else.
 
 ## Connect checking and cards
 

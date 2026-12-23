@@ -25,6 +25,7 @@ for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks S
     "$APP_DIR/Sources/Household/Household.swift" \
     "$APP_DIR/Sources/Household/Tabs.swift" \
     "$APP_DIR/Sources/Household/ExpenseDraft.swift" \
+    "$APP_DIR/Sources/Household/SettleTerms.swift" \
     "$APP_DIR/Sources/Receipts/ReceiptScan.swift" \
     "$APP_DIR/Sources/Planning/Planning.swift" \
     "$APP_DIR/Sources/Planning/SavingsForecast.swift" \

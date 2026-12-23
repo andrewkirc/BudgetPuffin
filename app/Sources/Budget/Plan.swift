@@ -425,11 +425,25 @@ struct Settlement: Identifiable, Codable, Equatable {
   // The day it left checking, when that is later than the day it was paid.
   var leftChecking: Date?
   var leaves: Date { max(date, leftChecking ?? date) }
-  enum Method: String, Codable { case checking, cash, bank }
+  // A group payment records that amounts cancelled out. No money moved.
+  enum Method: String, Codable { case checking, cash, bank, group }
+  var reachesBank: Bool { method != .cash && method != .group }
 
   // The part that pays for purchases in the plan.
   var planned: Int { amount - (entries ?? [:]).values.reduce(0, +) }
   var home: Int { planned - (events ?? [:]).values.reduce(0, +) }
+  var places: Set<UUID> { Set((events ?? [:]).keys).union((entries ?? [:]).keys) }
+  func covered(in event: UUID) -> Int { (events?[event] ?? 0) + (entries?[event] ?? 0) }
+  // An amount of zero can still clear one place against another.
+  var isEmpty: Bool { amount == 0 && (events ?? [:]).isEmpty && (entries ?? [:]).isEmpty }
+
+  func valid(_ ids: Set<Int>) -> Bool {
+    member != Member.owner && ids.contains(member) && Limits.money.contains(amount) && !isEmpty
+      && Limits.holds(date) && Limits.holds(leftChecking) && Limits.holds(note)
+      && [events ?? [:], entries ?? [:]].allSatisfy {
+        $0.count <= 10_000 && $0.values.allSatisfy(Limits.money.contains)
+      }
+  }
 }
 
 struct Receivable: Identifiable {
@@ -439,6 +453,7 @@ struct Receivable: Identifiable {
   var member: Int
   var amount: Int
   var event: UUID?
+  var item: UUID?  // The purchase or bill this is a share of.
 }
 
 extension Plan {
@@ -483,14 +498,14 @@ extension Plan {
         bills.append(
           Receivable(
             date: charge.dueDate, name: memberName(member) + " · " + charge.name, member: member,
-            amount: amount, event: charge.event))
+            amount: amount, event: charge.event, item: charge.id))
       }
     }
     for expense in expenses {
       bills.append(
         Receivable(
           date: expense.due ?? expense.date, name: memberName(expense.payer) + " · " + expense.name,
-          member: expense.payer, amount: -expense.mine, event: expense.event))
+          member: expense.payer, amount: -expense.mine, event: expense.event, item: expense.id))
     }
     bills.sort { $0.date < $1.date }
     for member in members.dropFirst() {

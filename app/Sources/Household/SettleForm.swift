@@ -17,38 +17,23 @@ struct SettleForm: View {
   @State private var removing = false
   @Environment(\.dismiss) private var dismiss
 
-  // Balances without the payment being edited, so changing it never counts it twice.
-  private var before: TabBook {
-    var copy = plan
-    if let existing { copy.settlements.removeAll { $0.id == existing.id } }
-    return TabBook(copy, ledgers)
-  }
-  private func open(_ book: TabBook) -> Int {
-    guard let scope else { return book.balance(person) }
-    return book.parts(person).first { $0.scope == scope }?.total ?? 0
-  }
-
   var body: some View {
-    let owed = open(before)
-    // A payment keeps its direction when something else has since changed the balance.
-    let paysYou = existing.map { $0.amount > 0 } ?? (owed >= 0)
+    let terms = SettleTerms(plan, ledgers, with: person, in: scope, editing: existing)
+    let owed = terms.owed
+    let paysYou = terms.paysYou
     let cents = parse(amount) ?? 0
     let signed = paysYou ? cents : -cents
-    let place: String? = {
-      if case .event(let id)? = scope { return ledgers.first { $0.id == id }?.name }
-      return nil
-    }()
     DraftSheet(
       title: existing == nil ? "Settle up with \(person.name)" : "Edit payment",
       valid: cents > 0
     ) {
-      save(signed)
+      save(signed, terms)
     } content: {
       Section {
         LabeledContent {
           Text(person.standing(owed)).fontWeight(.semibold).foregroundStyle(owed.tabColor)
         } label: {
-          Text(place ?? person.name)
+          Text(terms.event ?? person.name)
         }
         MoneyField(
           paysYou ? "\(person.name) pays you" : "You pay \(person.name)", text: $amount,
@@ -61,7 +46,7 @@ struct SettleForm: View {
           }
         }
       } footer: {
-        if cents > 0 { Text(result(owed - signed)).font(.callout.weight(.medium)) }
+        if cents > 0 { Text(terms.result(signed)).font(.callout.weight(.medium)) }
       }
       Section {
         Picker(paysYou ? "Where it went" : "How you paid", selection: $method) {
@@ -69,15 +54,16 @@ struct SettleForm: View {
           Text("Cash").tag(Settlement.Method.cash)
           Text(paysYou ? "Already in my bank balance" : "Already out of my bank balance")
             .tag(Settlement.Method.bank)
+          if existing?.method == .group { Text("No money moved").tag(Settlement.Method.group) }
         }
         if ready {
           DatePicker(
-            "Date", selection: $date, in: ...plan.today, displayedComponents: .date
+            "Date", selection: $date, in: Limits.earliest...plan.today, displayedComponents: .date
           ).disabled(plan.isDemo)
         }
         TextField("Note, only for you", text: $note)
       } footer: {
-        Text(effect(signed))
+        Text(effect(signed, terms))
       }
       if existing != nil {
         Section {
@@ -111,24 +97,12 @@ struct SettleForm: View {
       .buttonStyle(.bordered).disabled(value == cents)
   }
 
-  private func result(_ left: Int) -> String {
-    let paysYou = existing.map { $0.amount > 0 } ?? (open(before) >= 0)
-    if left == 0 { return "That settles everything between you." }
-    if paysYou {
-      return left > 0
-        ? "\(person.name) will still owe you \(left.usd)."
-        : "\(person.name) will have a \((-left).usd) credit."
-    }
-    return left < 0
-      ? "You’ll still owe \(person.name) \((-left).usd)."
-      : "You’ll have a \(left.usd) credit with \(person.name)."
-  }
-
-  private func effect(_ signed: Int) -> String {
+  private func effect(_ signed: Int, _ terms: SettleTerms) -> String {
     let record = "This is a record only. No money moves."
+    if method == .group { return "This only evens out what was open. Checking stays the same." }
     if method == .cash { return "Checking stays the same. \(record)" }
     if plan.feed.checkingLinked {
-      if let row = plan.bankMatch(for: payment(signed)) {
+      if signed != 0, let row = listed(payment(signed), terms) {
         return
           "Your bank already lists \(row.name) for \(abs(row.amount).usd) on \(row.date.brief). It counts once. \(record)"
       }
@@ -149,29 +123,24 @@ struct SettleForm: View {
   }
 
   private func payment(_ signed: Int) -> Settlement {
-    let memo = note.trimmingCharacters(in: .whitespacesAndNewlines)
     var payment = existing ?? Settlement(member: person.member ?? 0, amount: signed)
     payment.amount = signed
     payment.date = date
     payment.toChecking = method == .checking
     payment.method = method
-    payment.note = memo.isEmpty ? nil : memo
+    payment.note = Limits.note(note)
     return payment
   }
 
-  private func save(_ signed: Int) {
-    // Editing only the date or note leaves what the payment covered alone.
-    let covered =
-      existing?.amount == signed
-      ? (events: existing?.events ?? [:], entries: existing?.entries ?? [:])
-      : before.cover(signed, with: person, in: scope)
-    var next = plan
-    var payment = payment(signed)
-    payment.member = next.join(person.id, name: person.name)
-    payment.events = covered.events.isEmpty ? nil : covered.events
-    payment.entries = covered.entries.isEmpty ? nil : covered.entries
-    next.settle(payment)
-    plan = next
+  // The bank's own copy, if it already lists this payment.
+  private func listed(_ payment: Settlement, _ terms: SettleTerms) -> BankTransaction? {
+    var after = plan
+    terms.save(payment, to: &after)
+    return after.settlements.first { $0.id == payment.id }.flatMap(after.bankEntry)
+  }
+
+  private func save(_ signed: Int, _ terms: SettleTerms) {
+    terms.save(payment(signed), to: &plan)
     notice =
       signed > 0
       ? "\(person.name) paid you \(signed.usd)." : "You paid \(person.name) \((-signed).usd)."

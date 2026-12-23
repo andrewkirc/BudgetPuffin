@@ -4,6 +4,7 @@ import SwiftUI
 struct HouseholdEditor: View {
   @Binding var model: Plan
   @State var people: [Member]
+  let book: TabBook
   @State var opening: Bool
   var protectedMembers: Set<Int> = []
   @Environment(\.dismiss) private var dismiss
@@ -23,6 +24,12 @@ struct HouseholdEditor: View {
     people.map {
       var person = $0
       person.name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      // Someone new here can be someone you already know from an event.
+      if !model.members.contains(where: { $0.id == person.id }),
+        let guest = book.person(named: person.name), guest.member == nil
+      {
+        person.sharingID = guest.id
+      }
       return person
     }
   }
@@ -188,12 +195,7 @@ struct SplitChoice: View {
           Section("Split equally") {
             ForEach(members) { person in
               Button {
-                if split.people.contains(person.id) {
-                  split.people.remove(person.id)
-                } else {
-                  split.people.insert(person.id)
-                }
-                split.otherPercent = nil
+                split = split.toggling(person.id)
               } label: {
                 Label(
                   person.name,

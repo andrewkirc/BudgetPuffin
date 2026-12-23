@@ -15,19 +15,36 @@ struct LedgerEditor: View {
     plan.members.first { $0.sharingID == person.sharingID }
   }
 
-  // Purchases from the plan count as entries here too.
-  private func canRemove(_ id: Int) -> Bool {
-    guard l.people.count > 2, l.people.first(where: { $0.id == id })?.sharingID != me else {
-      return false
+  // Your people, then anyone you know from another event.
+  private var others: [Member] {
+    let guests = TabBook(plan, events).guests.map {
+      Member(id: -1, name: $0.name, sharingID: $0.id)
     }
-    return !TabBook(plan, [l]).view(l).entries.contains {
-      $0.payer == id || ($0.kind == .transfer && $0.recipient == id)
-        || ($0.kind != .transfer
-          && ($0.exact?[id, default: 0] ?? $0.weights[id, default: 0]) != 0)
+    return (plan.members + guests).filter { person in
+      !l.people.contains { $0.sharingID == person.sharingID }
     }
   }
 
+  // Purchases and payments from the plan count here too.
+  private var staying: Set<Int> {
+    if l.people.count <= 2 { return l.ids }
+    let paid = Set(plan.settlements.filter { $0.places.contains(l.id) }.map(\.member))
+    let known = Set(plan.members.filter { paid.contains($0.id) }.map(\.sharingID)).union([me])
+    var ids = Set(l.people.filter { known.contains($0.sharingID) }.map(\.id))
+    for entry in TabBook(plan, [l]).view(l).entries {
+      ids.insert(entry.payer)
+      if entry.kind == .transfer {
+        ids.insert(entry.recipient)
+      } else {
+        ids.formUnion((entry.exact ?? entry.weights).filter { $0.value != 0 }.keys)
+      }
+    }
+    return ids
+  }
+
   var body: some View {
+    let staying = staying
+    let others = others
     let exists = events.contains { $0.id == l.id }
     let footer = EditFooter(
       exists: false, valid: l.valid && linked, remove: {},
@@ -59,13 +76,11 @@ struct LedgerEditor: View {
         ).foregroundStyle(Color.amber).fixedSize(horizontal: false, vertical: true)
       }
       ForEach($l.people) { $m in
-        row($m)
+        row($m, others, staying: staying.contains(m.id))
       }
       Menu("Add person", systemImage: "person.badge.plus") {
-        ForEach(plan.members.filter { member in
-          !l.people.contains { $0.sharingID == member.sharingID }
-        }) { member in
-          Button(member.name) { l.join(member) }
+        ForEach(others, id: \.sharingID) { person in
+          Button(person.name) { l.join(person) }
         }
         Button("Someone new") {
           let id = (l.people.map(\.id).max() ?? 0) + 1
@@ -76,7 +91,7 @@ struct LedgerEditor: View {
       if l.people.count < 2 {
         Text("Add at least one more person.").font(.callout).foregroundStyle(Color.subtle)
       } else if l.people.count > 2
-        && l.people.contains(where: { $0.sharingID != me && !canRemove($0.id) })
+        && l.people.contains(where: { $0.sharingID != me && staying.contains($0.id) })
       {
         Text("People who are on a bill or a payment here have to stay.")
           .font(.callout).foregroundStyle(Color.subtle)
@@ -105,8 +120,11 @@ struct LedgerEditor: View {
 
   // People you already know keep the name from your list. Anyone else can be named
   // here, or matched to someone you know so their balance stays in one place.
-  @ViewBuilder private func row(_ person: Binding<Member>) -> some View {
+  @ViewBuilder private func row(
+    _ person: Binding<Member>, _ others: [Member], staying: Bool
+  ) -> some View {
     let m = person.wrappedValue
+    let named = !m.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     let match = known(m)
     HStack(spacing: 10) {
       PersonBadge(name: match?.name ?? m.name, id: match?.id ?? Int(m.sharingID.uuid.0), size: 30)
@@ -115,14 +133,11 @@ struct LedgerEditor: View {
         Spacer()
       } else {
         TextField("Name", text: person.name).focused($naming, equals: m.id)
-        let open = plan.members.filter { member in
-          !l.people.contains { $0.sharingID == member.sharingID }
-        }
-        if !open.isEmpty && l.people.contains(where: { $0.id == m.id && !m.name.isEmpty }) {
+        if !others.isEmpty && named {
           Menu("This is…") {
-            ForEach(open) { member in
-              Button(member.id == Member.owner ? "This is me" : "Same as \(member.name)") {
-                person.wrappedValue.sharingID = member.sharingID
+            ForEach(others, id: \.sharingID) { other in
+              Button(other.id == Member.owner ? "This is me" : "Same as \(other.name)") {
+                person.wrappedValue.sharingID = other.sharingID
               }
             }
           }.fixedSize()
@@ -132,7 +147,7 @@ struct LedgerEditor: View {
         Button("Remove \(match?.name ?? m.name)", systemImage: "minus.circle", role: .destructive) {
           for i in l.entries.indices { l.entries[i].weights[m.id] = nil }
           l.people.removeAll { $0.id == m.id }
-        }.labelStyle(.iconOnly).disabled(!canRemove(m.id)).frame(minWidth: 44, minHeight: 44)
+        }.labelStyle(.iconOnly).disabled(staying).frame(minWidth: 44, minHeight: 44)
       }
     }
   }
@@ -223,7 +238,8 @@ struct EntryEditor: View {
         }.pickerStyle(.menu).labelsHidden()
       }
       TextField("Description", text: $e.name)
-      DatePicker("Date", selection: $e.date, displayedComponents: .date)
+      DatePicker(
+        "Date", selection: $e.date, in: Limits.earliest...Limits.latest, displayedComponents: .date)
       money
       Divider()
       memberPicker(e.kind == .refund ? "Refund received by" : "Paid by", $e.payer)
@@ -260,6 +276,7 @@ struct EntryEditor: View {
       return "Add a description for this entry."
     }
     if e.amount <= 0 { return "Enter an amount above zero." }
+    if !Limits.entry.contains(e.amount) { return "Enter an amount below $10,000,000." }
     if e.currency.count != 3 || !e.currency.allSatisfy({ $0.isASCII && $0.isLetter }) {
       return "Enter a three-letter currency code such as EUR."
     }
@@ -408,32 +425,23 @@ extension Workspace {
     }
   }
 
-  // Each pair settles directly, so this list and every person's tab always agree.
+  // Yours are the same amounts as on each person's page. The rest is what the others
+  // still owe each other.
   private func settlementPanel(_ stored: Ledger, _ l: Ledger, _ book: TabBook) -> some View {
-    let you = book.you(in: l)
-    let even = l.balances.values.allSatisfy { $0 == 0 }
-    let suggestions = even ? [] : l.suggestions
-    let yours = suggestions.filter { $0.payer == you || $0.recipient == you }
-    let others = suggestions.filter { $0.payer != you && $0.recipient != you }
+    let yours = book.pairs(stored)
+    let even = book.isEven(stored)
+    let others = even ? [] : book.between(stored)
     return VStack(alignment: .leading, spacing: 14) {
       Text("Who owes whom").font(.editorial(22)).accessibilityAddTraits(.isHeader)
-      if suggestions.isEmpty {
+      if even {
         Label("Everyone is even", systemImage: "checkmark.circle").foregroundStyle(
           Color.inkAccent)
-      }
-      ForEach(yours) { t in
-        let them = t.payer == you ? t.recipient : t.payer
-        WealthPair {
-          Text(
-            t.payer == you
-              ? "You owe \(l.person(them)) \(t.amount.usd)"
-              : "\(l.person(them)) owes you \(t.amount.usd)"
-          ).fontWeight(.semibold).monospacedDigit()
-            .foregroundStyle((t.payer == you ? -1 : 1).tabColor)
-            .frame(maxWidth: .infinity, alignment: .leading)
-          if let person = l.people.first(where: { $0.id == them })
-            .flatMap({ book.person($0.sharingID) })
-          {
+        evened(stored, yours)
+      } else {
+        ForEach(yours, id: \.person.id) { person, amount in
+          WealthPair {
+            owes(person, amount).fontWeight(.semibold)
+              .frame(maxWidth: .infinity, alignment: .leading)
             Button("Settle up") { edit = .settlement(person, .event(stored.id), nil) }
               .buttonStyle(.primary)
               .accessibilityLabel("Settle up with \(person.name)")
@@ -457,5 +465,37 @@ extension Workspace {
         }
       }
     }.frame(maxWidth: .infinity, alignment: .leading).folio()
+  }
+
+  private func owes(_ person: TabPerson, _ amount: Int) -> Text {
+    Text(
+      amount < 0 ? "You owe \(person.name) \((-amount).usd)" : "\(person.name) owes you \(amount.usd)"
+    ).monospacedDigit().foregroundStyle(amount.tabColor)
+  }
+
+  // Payments can go around a group until nobody owes anything, while your budget still
+  // expects its own purchases and bills to be paid back.
+  @ViewBuilder private func evened(
+    _ stored: Ledger, _ open: [(person: TabPerson, amount: Int)]
+  ) -> some View {
+    if !open.isEmpty {
+      Text("The group is even, so nobody has to pay. Your tabs still show:")
+        .fixedSize(horizontal: false, vertical: true)
+      ForEach(open, id: \.person.id) { person, amount in owes(person, amount) }
+      Button("Even these out") {
+        change("Evened out \(stored.name). No money moved.") {
+          p.evenOut(stored, in: ledgers)
+          finances.reconcile(p.members.map(\.id))
+        }
+      }.buttonStyle(.primary)
+      hint("Adds a line to each person’s history. Checking stays the same.")
+    } else if let cleared = p.settlements.first(where: {
+      $0.method == .group && $0.places.contains(stored.id)
+    }) {
+      hint("On \(cleared.date.brief) you evened out what your tabs still showed. No money moved.")
+      Button("Open those amounts again") {
+        change("Those amounts are open again.") { p.removeSettlement(cleared.id) }
+      }.buttonStyle(.bordered)
+    }
   }
 }

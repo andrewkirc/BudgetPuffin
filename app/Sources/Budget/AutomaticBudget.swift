@@ -429,7 +429,7 @@ extension AutomaticBudget {
     // A payment between you and someone else is neither income, a bill nor spending.
     for payment in plan.settlements {
       guard let row = plan.bankEntry(for: payment), consumedTxIDs.insert(row.id).inserted,
-        row.pending, row.amount < 0, !useAvailableBalance
+        row.pending, row.amount < 0, !useAvailableBalance, plan.feed.checkingLinked
       else { continue }
       events.append(
         CashEvent(

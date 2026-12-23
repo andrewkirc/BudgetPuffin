@@ -212,7 +212,7 @@ struct BudgetForm: View {
                 }
               }
             DatePicker(
-              "Count purchases from", selection: $period, in: ...model.today,
+              "Count purchases from", selection: $period, in: Limits.earliest...model.today,
               displayedComponents: .date
             )
             .disabled(monthly)
