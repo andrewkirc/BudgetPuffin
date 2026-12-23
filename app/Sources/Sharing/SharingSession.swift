@@ -156,7 +156,7 @@ extension View {
           if invitation != nil && plan?.isDemo != true { showInbox = true }
         }
         .sheet(isPresented: $showInbox) {
-          StatementCenter(plan: nil).tint(Color.inkAccent)
+          StatementCenter(plan: nil).tint(Color.inkAccent).foldSheet()
         }
     }
   }

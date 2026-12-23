@@ -101,7 +101,7 @@ private struct ActivityJournal: View {
       .controlSize(.large)
     #endif
     .sheet(isPresented: $managing) {
-      if plan.isDemo { ConnectionSheet(plan: plan, bank: $bank, notice: $notice) }
+      if plan.isDemo { ConnectionSheet(plan: plan, bank: $bank, notice: $notice).foldSheet() }
     }
     .onChange(of: plan.charges.map(\.id)) { prior, current in
       if let first = current.first, !prior.contains(first) {

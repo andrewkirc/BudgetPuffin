@@ -33,7 +33,7 @@ extension EnvironmentValues {
   @Entry var foldSplit: FoldSplit?
   @Entry var windowFold: Fold?
   @Entry var pagePart: PagePart?
-  @Entry fileprivate var pagePlace = PagePlace()
+  @Entry fileprivate var pagePlace: PagePlace?
 }
 
 // On a folding screen a page can show in two panes that meet at the fold, each with its own
@@ -66,8 +66,8 @@ private struct OnlyInPart: ViewModifier {
         $0.frame(in: .named(PagePlace.space)).minY
       } action: {
         // One page in one piece also says where its second part begins.
-        if shown == nil && part == .rest { place.rest[id] = $0 }
-      }.onDisappear { place.rest[id] = nil }
+        if shown == nil && part == .rest { place?.rest[id] = $0 }
+      }.onDisappear { place?.rest[id] = nil }
     }
   }
 }
@@ -126,6 +126,9 @@ struct PageColumns<Main: View, Aside: View>: View {
 // screen, one above the other when a tall one is bent.
 struct FoldStack<Page: View>: View {
   let gutter: CGFloat
+  // A short page with a line length of its own sits in the middle of the room it has.
+  var column: CGFloat?
+  var centered = true
   @ViewBuilder let page: () -> Page
   @Environment(\.foldSplit) private var split
   @Environment(\.windowFold) private var fold
@@ -146,7 +149,8 @@ struct FoldStack<Page: View>: View {
     layout {
       // Panes side by side have the fold between them in place of a margin.
       scroll(trailing: split == nil ? gutter : 0).environment(\.pagePart, apart ? .first : nil)
-        .frame(width: split.map { gutter + $0.main }, height: raised ? 0 : panes?.top).clipped()
+        .frame(width: split.map { gutter + $0.main }, height: raised ? 0 : panes?.top)
+        .opacity(raised ? 0 : 1)
       if apart {
         Color.clear.frame(width: split?.gap, height: raised ? 0 : panes?.gap)
         scroll(leading: split == nil ? gutter : 0).environment(\.pagePart, .rest)
@@ -167,12 +171,70 @@ struct FoldStack<Page: View>: View {
 
   private func scroll(leading: CGFloat? = nil, trailing: CGFloat? = nil) -> some View {
     ScrollView {
-      page().padding(.leading, leading ?? gutter).padding(.trailing, trailing ?? gutter)
-        .padding(.top, 8).padding(.bottom, 32)
-        .frame(maxWidth: .infinity, alignment: .leading)
+      page().frame(maxWidth: column, alignment: .leading)
+        .padding(.leading, leading ?? gutter).padding(.trailing, trailing ?? gutter)
+        .padding(.top, column == nil ? 8 : gutter).padding(.bottom, column == nil ? 32 : gutter)
+        .frame(maxWidth: .infinity, alignment: column == nil ? .leading : .center)
         .coordinateSpace(.named(PagePlace.space))
-    }.scrollDismissesKeyboard(.interactively).modifier(KeepsPlace(place: place))
+    }.scrollDismissesKeyboard(.interactively)
+      .defaultScrollAnchor(column != nil && centered ? .center : .top, for: .alignment)
+      .modifier(KeepsPlace(place: place))
   }
+}
+
+// A step of setup: what it's about, then what to do. Each gets its own half of a folding
+// screen. They sit side by side where there's no height to stack them, and one above the
+// other everywhere else.
+struct SetupPage<About: View, Steps: View>: View {
+  var gutter: CGFloat = 22
+  var spacing: CGFloat = 18
+  // Side by side from this width, however tall the page is.
+  var wide = CGFloat.infinity
+  var centered = true
+  var typing = false
+  @ViewBuilder let about: (SetupRoom) -> About
+  @ViewBuilder let steps: () -> Steps
+  @Environment(\.dynamicTypeSize) private var type
+  // Without a keyboard, so opening one doesn't move everything.
+  @State private var height = CGFloat.infinity
+
+  var body: some View {
+    GeometryReader { geo in
+      let room = geo.size.width
+      let split = FoldSplit(from: gutter, to: room - gutter, fold: geo.fold)
+      let beside = split == nil && type <= .xxLarge && (room > wide || (height < 460 && room > 560))
+      let layout =
+        beside
+        ? AnyLayout(HStackLayout(alignment: centered ? .center : .top, spacing: room > wide ? 44 : 28))
+        : AnyLayout(VStackLayout(spacing: spacing))
+      FoldStack(gutter: gutter, column: beside ? 870 : 440, centered: centered || split == nil) {
+        layout {
+          VStack(alignment: .leading, spacing: 18) {
+            about(
+              SetupRoom(
+                roomy: room > wide || split != nil,
+                tight: typing && !beside && split == nil && geo.size.height < 600))
+          }
+          // Buttons need the width more than the picture does.
+          .frame(maxWidth: beside && room <= wide ? room * 0.4 : .infinity, alignment: .leading)
+          .part(.first)
+          VStack(alignment: .leading, spacing: 18, content: steps)
+            .frame(maxWidth: .infinity, alignment: .leading).part(.rest)
+        }
+      }
+      .environment(\.foldSplit, split).environment(\.windowFold, geo.windowFold)
+    }
+    .background {
+      Color.clear.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
+        .ignoresSafeArea(.keyboard)
+    }
+  }
+}
+
+struct SetupRoom {
+  let roomy: Bool
+  // The picture would push the field you're typing in off the screen.
+  let tight: Bool
 }
 
 // How far down each part of a page you were, so opening, closing or turning a phone brings

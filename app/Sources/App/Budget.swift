@@ -47,11 +47,11 @@ struct Root: View {
           session: session, connection: session.connection, edit: $session.editor,
           rail: layout.rail, gutter: layout.gutter, width: layout.width
         )
-        .environment(\.compactCanvas, layout.compact)
-        .environment(\.foldSplit, layout.split).environment(\.windowFold, geo.windowFold)
+        .environment(\.compactCanvas, layout.compact).environment(\.foldSplit, layout.split)
+        .environment(\.windowFold, geo.windowFold)
         .id(session.book.plan.isDemo)
       } else {
-        StartBudget(session: session)
+        StartBudget(session: session).environment(\.windowFold, geo.windowFold)
       }
     }
     .background(Color.paper.ignoresSafeArea())

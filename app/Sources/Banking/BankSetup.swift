@@ -67,23 +67,39 @@ struct BankSetup: View {
   }
 
   private var start: some View {
-    ScrollView {
+    SetupPage(centered: false, typing: tokenFieldFocused) { room in
+      HStack {
+        Button {
+          if enteringToken {
+            model.problem = nil
+            typedToken = ""
+            enteringToken = false
+          } else {
+            onBack()
+          }
+        } label: {
+          Label("Back", systemImage: "chevron.left").setupTarget()
+        }.keyboardShortcut(.cancelAction)
+        Spacer()
+        Text("Connect").foregroundStyle(Color.subtle)
+      }.buttonStyle(.borderless).disabled(locked)
+      if !model.restoreFailed {
+        Coast().frame(height: 130).background(Color.tide)
+          .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
+        if enteringToken {
+          heading(
+            "Connect with a setup token",
+            "Copy your one-time setup token from SimpleFIN Bridge. Paste or enter it here to see accounts at all your linked banks."
+          )
+        } else {
+          heading(
+            "Connect your banks",
+            "Sign in to SimpleFIN Bridge in your browser and link your banks. Copy one setup token for all of them, then come back here."
+          )
+        }
+      }
+    } steps: {
       VStack(alignment: .leading, spacing: 18) {
-        HStack {
-          Button {
-            if enteringToken {
-              model.problem = nil
-              typedToken = ""
-              enteringToken = false
-            } else {
-              onBack()
-            }
-          } label: {
-            Label("Back", systemImage: "chevron.left").setupTarget()
-          }.keyboardShortcut(.cancelAction)
-          Spacer()
-          Text("Connect").foregroundStyle(Color.subtle)
-        }.buttonStyle(.borderless)
         if model.restoreFailed {
           status
           Button("Retry") {
@@ -91,21 +107,17 @@ struct BankSetup: View {
             if feed.linked && feed.accounts.isEmpty { refresh() }
           }
           Button("Discard bank setup…", role: .destructive, action: onDiscard)
+        } else if enteringToken {
+          token
         } else {
-          Coast().frame(height: 130).background(Color.tide)
-            .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
-          if enteringToken { token } else { connect }
+          connect
         }
         Button(updating || model.existing ? "Cancel" : "Set up manually", action: onManual)
           .buttonStyle(.borderless).frame(maxWidth: .infinity).setupTarget()
-      }
-      .disabled(busy || plan.isDemo)
-      .controlSize(.large)
-      .frame(maxWidth: 440).padding(22).frame(maxWidth: .infinity)
-    }
-    .scrollDismissesKeyboard(.interactively)
-    .defaultScrollAnchor(.center, for: .alignment)
+      }.disabled(locked)
+    }.controlSize(.large)
   }
+  private var locked: Bool { busy || plan.isDemo }
 
   private func review() {
     model.acceptSuggestions()
@@ -161,10 +173,6 @@ struct BankSetup: View {
   }
 
   @ViewBuilder private var connect: some View {
-    heading(
-      "Connect your banks",
-      "Sign in to SimpleFIN Bridge in your browser and link your banks. Copy one setup token for all of them, then come back here."
-    )
     VStack(alignment: .leading, spacing: 14) {
       detail(
         "Read-only access",
@@ -205,10 +213,6 @@ struct BankSetup: View {
   }
 
   @ViewBuilder private var token: some View {
-    heading(
-      "Connect with a setup token",
-      "Copy your one-time setup token from SimpleFIN Bridge. Paste or enter it here to see accounts at all your linked banks."
-    )
     PasteButton(payloadType: String.self) { strings in claim(strings, from: .pasted) }
     .labelStyle(ConnectLabel()).buttonStyle(.primary).buttonBorderShape(.capsule)
     .accessibilityHint("Pastes your setup token and connects.")
