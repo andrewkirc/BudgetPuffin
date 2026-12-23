@@ -214,6 +214,10 @@ struct WealthChart: View {
       }
       .chartXSelection(value: $selected)
       .frame(height: compact ? 152 : 178)
+      .accessibilityLabel("Forecast")
+      .accessibilityValue(
+        "\(values[0].wholeUSD) in \(label(0)), \(values[values.count - 1].wholeUSD) in \(label(values.count - 1))"
+      )
     }
   }
 

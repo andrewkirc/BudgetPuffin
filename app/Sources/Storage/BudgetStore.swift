@@ -9,6 +9,20 @@ struct BudgetBook: Codable {
   var finances: Finances
   var ledgers: [Ledger]
 
+  // True when an edit took something out, so the message can say so.
+  func holdsLess(than old: Self) -> Bool {
+    func parts(_ book: Self) -> [Int] {
+      [
+        book.finances.accounts.count, book.finances.debts.count, book.ledgers.count,
+        book.ledgers.reduce(0) { $0 + $1.entries.count }, book.plan.rules.count,
+        book.plan.cardSplits.count,
+      ]
+    }
+    let now = parts(self)
+    let before = parts(old)
+    return zip(now, before).contains { $0 < $1 } && !zip(now, before).contains { $0 > $1 }
+  }
+
   static var demo: Self { Self(plan: .demo, finances: .sample, ledgers: Ledger.samples()) }
 
   static func personal(on date: Date = .now) -> Self {

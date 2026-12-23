@@ -202,6 +202,20 @@ extension Finances {
   // Add a bank account, or let it update one that's here. An account follows one bank
   // account at a time, so a second one is refused and nothing changes.
   @discardableResult
+  // Save an edited account. A bank refresh or a cleared transfer can change the balance
+  // while the editor is open, so the newer one stays unless you typed a different amount.
+  mutating func save(_ draft: Account, opened: Account) {
+    guard let i = accounts.firstIndex(where: { $0.id == draft.id }) else {
+      accounts.append(draft)
+      return
+    }
+    var next = draft
+    if draft.balance == opened.balance { next.balance = accounts[i].balance }
+    next.bankAccount = accounts[i].bankAccount
+    next.bankUpdated = accounts[i].bankUpdated
+    accounts[i] = next
+  }
+
   mutating func track(
     _ bank: BankAccount, as role: BankPreference, linking id: UUID? = nil, _ feed: BankFeed
   ) -> Bool {
@@ -508,6 +522,13 @@ extension BudgetBook {
             ?? target.schedule.rule.amount
           guard amount < 0 else { continue }
           if let old { transfers.remove(at: old) }
+          // Posted before you entered this balance, so the balance already has it.
+          if old == nil, let entry,
+            cal.startOfDay(for: entry.date) < finances.lastEntered(target.account.id)
+          {
+            transfers.append(SavingsTransfer(id: key, account: target.account.id, amount: 0))
+            continue
+          }
           transfers.append(
             SavingsTransfer(
               id: key, account: target.account.id, amount: -amount,

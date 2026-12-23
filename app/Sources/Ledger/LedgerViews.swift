@@ -247,7 +247,7 @@ extension Workspace {
       VStack(alignment: .leading, spacing: 14) {
         Text("Start a shared event").font(.editorial(23))
         hint("Set a budget, share costs and track who owes whom.")
-        newLedgerButton.buttonStyle(.borderedProminent)
+        newLedgerButton.buttonStyle(.primary)
       }.folio()
     }
   }

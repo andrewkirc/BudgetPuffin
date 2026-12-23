@@ -34,6 +34,15 @@ struct SavingsChart: View {
     line.plotted.map { Point(id: date($0), cents: line.balances[$0]) }
   }
 
+  private var spoken: String {
+    func ending(_ line: SavingsOutlook) -> String {
+      "\(line.balances.last?.wholeUSD ?? "") by \(date(months).formatted(.dateTime.month(.wide).year()))"
+    }
+    let now = "\(outlook.balances.first?.wholeUSD ?? "") now, about \(ending(outlook))"
+    guard let alternative else { return now }
+    return "\(now). \(alternativeName): about \(ending(alternative))"
+  }
+
   private var ticks: [Date] {
     let years = Double(cal.dateComponents([.month], from: first, to: date(months)).month ?? 12) / 12
     let room = compact ? 4.0 : 7.0
@@ -163,6 +172,7 @@ struct SavingsChart: View {
       .frame(height: compact ? 210 : 252)
       .padding(.top, labelRoom)
       .accessibilityLabel("Recorded balance and forecast")
+      .accessibilityValue(spoken)
       key(recorded: shown.count > 1)
     }
   }
