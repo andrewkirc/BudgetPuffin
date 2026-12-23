@@ -285,6 +285,32 @@ import Foundation
       precondition(added(12) == all)
       book.finances.transfers = nil
     }
+    // The first or last one of a series that ends counts once too, even when another
+    // payment lands in the same month. A skipped month doesn't fall back to typed amounts.
+    func ending(_ frequency: Frequency, _ first: Date, _ last: Date, skip: [Date]) -> [Int] {
+      book.plan.today = day(1, 15)
+      book.plan.schedules = [schedule(40_000, frequency, from: first, into: id)]
+      book.plan.schedules[0].rule.until = last
+      book.plan.skipped = Set(skip.map(book.plan.schedules[0].key))
+      defer { book.plan.skipped = [] }
+      return [added(1), added(12)]
+    }
+    let all = ending(.biweekly, day(1, 16), day(5, 31), skip: [])[1]
+    for (skip, count) in [
+      ([day(1, 16)], 1), ([day(1, 16), day(1, 30)], 2), ([day(5, 22)], 1), ([day(3, 13)], 1),
+    ] {
+      let after = ending(.biweekly, day(1, 16), day(5, 31), skip: skip)[1]
+      precondition(after == all - count * 40_000, "\(skip)")
+    }
+    book.finances.accounts[0].contribution = 10_000
+    precondition(ending(.monthly, day(1, 16), day(4, 16), skip: [day(1, 16)])[0] == 0)
+    book.finances.accounts[0].contribution = nil
+    // Leaving out a payment never takes money out of the account.
+    for frequency in [Frequency.weekly, .biweekly, .five] {
+      let one = ending(frequency, day(1, 20), day(1, 20).plus(1826), skip: [])
+      let less = ending(frequency, day(1, 20), day(1, 20).plus(1826), skip: [day(1, 20)])
+      precondition(less[0] >= 0 && one[1] - less[1] == 40_000, "\(frequency)")
+    }
   }
 
   // A payment changed once counts on its new day for its new amount, as in the Ledger.
@@ -335,6 +361,52 @@ import Foundation
         precondition(added(4, 5, 7, 8, 24) == [160_000, 160_000, 160_000, 200_000, 200_000])
       }
     }
+    // A yearly payment is spread over its year. Skipping it leaves out that year, and
+    // never takes money out of the account.
+    for (frequency, times) in [(Frequency.yearly, 5), (.semiannual, 10), (.quarterly, 20)] {
+      book.plan.schedules = [schedule(120_000, frequency, from: day(2, 1), into: id)]
+      let cycle = 60 / times
+      let whole = added(cycle)[0]
+      book.plan.skipped = [book.plan.schedules[0].key(day(2, 1))]
+      let left = book.finances.contributions(to: book.finances.accounts[0], book.plan)
+      precondition((1...cycle).allSatisfy { left.total(in: $0) == 0 }, "\(frequency)")
+      precondition(whole == 120_000 && left.total(in: cycle + 1) == 120_000 / cycle)
+      book.plan.skipped = []
+      edit(day(2, 1), to: day(2, 20), -90_000)
+      precondition(added(cycle) == [90_000] && added(2) == [90_000], "\(frequency)")
+    }
+    // Paid the Friday before, a payment counts in the month of that Friday.
+    func weekend(_ start: Date, on today: Date) -> [Int] {
+      book.plan.today = today
+      book.plan.schedules = [schedule(40_000, from: start, into: id)]
+      book.plan.schedules[0].beforeWeekend = true
+      return added(1, 2)
+    }
+    precondition(weekend(day(2, 14), on: day(1, 13)) == [40_000, 80_000])
+    precondition(weekend(day(1, 17), on: day(1, 16)) == [0, 40_000])
+    book.plan.today = day(1, 15)
+    // One taken out of the series for good.
+    book.plan.schedules = [schedule(40_000, from: day(1, 20), into: id)]
+    book.plan.schedules[0].exceptions = [day(2, 20)]
+    precondition(added(1, 2, 3) == [40_000, 40_000, 80_000])
+    // A twice-a-month payment the bank posted early, next to one that was moved.
+    var linked = linked([])
+    after(&linked) { $0.finances.accounts = [fund(.cash, 0)] }
+    after(&linked) { $0.plan.today = day(1, 10) }
+    var twice = schedule(40_000, .twice, into: linked.finances.accounts[0].id)
+    twice.rule.monthDays = [10, 12]
+    twice.rule.until = day(5, 31)
+    after(&linked) { $0.plan.schedules = [twice] }
+    func total() -> Int {
+      linked.finances.outlook(linked.plan, owner: nil, months: 12).added[12]
+    }
+    precondition(total() == 400_000)
+    after(&linked) {
+      $0.plan.schedules[0].setEdit(OccurrenceEdit(date: day(1, 20)), on: day(1, 10))
+    }
+    precondition(total() == 400_000)
+    post(&linked, "early", -40_000, day(1, 10), checking: 160_000)
+    precondition(total() == 360_000)
     // The goal and the forecast agree on when it's reached.
     book.plan.schedules = [schedule(40_000, into: id)]
     edit(day(2, 10), -140_000)
@@ -688,7 +760,10 @@ import Foundation
     var demo = BudgetBook.demo
     let total = demo.finances.summary(demo.plan, owner: nil).worth
     after(&demo) { $0.plan.schedules[6].saveTo = $0.finances.accounts[0].id }
+    func ahead() -> Int { demo.finances.outlook(demo.plan, owner: nil, months: 12).added[12] }
+    let coming = ahead()
     after(&demo) { $0.plan.clearCash($0.plan.schedules[6], date: day(12, 26)) }
+    precondition(ahead() == coming, "So it's still counted as money to come")
     precondition(demo.finances.summary(demo.plan, owner: nil).worth == total)
   }
 
@@ -828,6 +903,10 @@ import Foundation
           &once, "a", -40_000, day(1, 10), checking: 160_000,
           savings: savings.map { bank($0.id, $0.name, 140_000, day(1, 10)) })
         precondition(coming().isEmpty, "The posted transfer counted twice")
+        // The same for one payment of a series. Its month adds nothing more.
+        once.plan.schedules[0].rule.frequency = .monthly
+        let plan = once.finances.contributions(to: once.finances.accounts[0], once.plan)
+        precondition(plan.total(in: 1) == 0 && plan.total(in: 2) == 40_000)
       }
     }
   }
@@ -1420,6 +1499,8 @@ import Foundation
     precondition(outlook().needed == 20_000 && outlook().stops == 12)
     account.contribution = 20_000
     precondition(outlook().status == .onTrack && outlook().arrival == 12)
+    account.contribution = nil
+    precondition(outlook().needed == 20_000 && outlook().stops == 12, "Say why it's so much")
     precondition(centsOrZero("  ") == 0 && centsOrZero("") == 0 && centsOrZero("abc") == nil)
     precondition(centsOrZero("-250") == -25_000)
   }
