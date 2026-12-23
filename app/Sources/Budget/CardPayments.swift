@@ -181,7 +181,7 @@ struct CardNameButton: View {
             saved(id)
             editing = false
           }.disabled(!plan.canNameCard(name, replacing: existing))
-            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            .buttonStyle(.primary).keyboardShortcut(.defaultAction)
         }
       }.padding(20).controlSize(.large)
         #if os(macOS)

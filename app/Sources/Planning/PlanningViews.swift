@@ -120,7 +120,7 @@ struct EditFooter: View {
       Button("Save") {
         save()
         dismiss()
-      }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid)
+      }.buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(!valid)
     }
   }
 }

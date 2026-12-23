@@ -219,7 +219,7 @@ struct StatementPreview: View {
                 self.invitation = nil
                 incoming = [entry] + (incoming ?? []).filter { $0.id != entry.id }
               }
-            }.buttonStyle(.borderedProminent)
+            }.buttonStyle(.primary)
             Button("Dismiss") {
               if invitation == sharing.pending { sharing.pending = nil }
               self.invitation = nil

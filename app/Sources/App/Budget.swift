@@ -163,6 +163,8 @@ struct Workspace: View {
     @State private var pendingEditor: Editor?
   #endif
   @State var note = ""
+  // The message that came with Undo. Later messages about something else don't show it.
+  @State private var undoNote: String?
   @State private var beforeEdit: (book: BudgetBook, revision: Int, note: String)?
   @State var focusLow = false
   @State var bank = BankDemo()
@@ -179,6 +181,14 @@ struct Workspace: View {
   var current: Page { page == .groups ? .shared : page ?? .today }
   var phone: Bool { rail == 0 }
   let tabs: [Page] = [.today, .cash, .shared, .worth]
+  // The buttons already add height for a fingertip.
+  private var toastInset: CGFloat {
+    #if os(iOS)
+      5
+    #else
+      13
+    #endif
+  }
   var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
   var body: some View {
@@ -241,10 +251,11 @@ struct Workspace: View {
       } else if let start = beforeEdit {
         beforeEdit = nil
         // Not every editor writes its own message. Never leave an older one up.
-        if session.offerUndo(to: start.book, from: start.revision),
-          note.isEmpty || note == start.note
-        {
-          note = "Saved."
+        if session.offerUndo(to: start.book, from: start.revision) {
+          if note.isEmpty || note == start.note {
+            note = session.book.holdsLess(than: start.book) ? "Removed." : "Saved."
+          }
+          undoNote = note
         }
       }
     }
@@ -254,29 +265,34 @@ struct Workspace: View {
     .householdInvitations(plan: session.failure == nil ? p : nil)
     .overlay(alignment: .bottom) {
       if !note.isEmpty {
-        let undo = session.canUndo
+        let undo = session.canUndo && note == undoNote
         HStack(spacing: 12) {
           Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
           Text(note).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 0)
           if undo {
-            Button("Undo") {
+            Button {
               session.undo()
               note = ""
-            }.buttonStyle(.plain).font(.callout.weight(.bold)).underline()
-              .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
+            } label: {
+              Text("Undo").font(.callout.weight(.bold)).underline().tappable()
+            }.buttonStyle(.plain)
               .keyboardShortcut("z").accessibilityHint("Puts your budget back as it was")
           }
-          Button("Dismiss", systemImage: "xmark") {
+          Button {
             session.clearUndo()
             note = ""
-          }.labelStyle(.iconOnly).buttonStyle(.plain).padding(6)
-        }.padding(13).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
+          } label: {
+            Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).padding(6).tappable()
+          }.buttonStyle(.plain)
+        }.padding(.horizontal, 13).padding(.vertical, toastInset).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
           .foregroundStyle(Color.paper).frame(maxWidth: 560).padding(.horizontal)
           .padding(.bottom, phone ? 62 : 18)
           .shadow(color: .black.opacity(0.14), radius: 10, y: 7)
           .transition(.move(edge: .bottom).combined(with: .opacity))
-          .task(id: "\(session.revision) \(undo) \(note)") {
+          // A sheet can cover the message. Start the clock when it closes.
+          .task(id: "\(session.revision) \(undo) \(note) \(edit == nil)") {
+            guard edit == nil else { return }
             // Leave time to read the message and change your mind.
             do {
               try await Task.sleep(for: .seconds(undo ? 9 : 5))
@@ -288,6 +304,7 @@ struct Workspace: View {
     }
     .animation(animation, value: note)
     .sensoryFeedback(.selection, trigger: p.phase)
+    .environment(\.change, ChangeAction { change($0, $1) })
   }
 
   var desktop: some View {
@@ -549,7 +566,7 @@ struct Workspace: View {
           Button("Bill or income", systemImage: "banknote") { newSchedule() }
             .keyboardShortcut("b").help("Bill or income")
           Button("Add purchase", systemImage: "plus") { newPurchase() }
-            .buttonStyle(.borderedProminent).keyboardShortcut("n").help("Add purchase")
+            .buttonStyle(.primary).keyboardShortcut("n").help("Add purchase")
         }
       }
     }
@@ -571,6 +588,7 @@ struct Workspace: View {
     work()
     session.offerUndo(to: before, from: start)
     note = message
+    undoNote = message
   }
 
   @ViewBuilder func editor(_ e: Editor) -> some View {
@@ -696,8 +714,9 @@ struct Workspace: View {
     HStack {
       Text(name).font(.editorial(compact ? 22 : 25)).accessibilityAddTraits(.isHeader)
       Spacer()
-      Button(action, action: work).buttonStyle(.plain).foregroundStyle(Color.inkAccent).font(
-        .callout.weight(.semibold))
+      Button(action: work) {
+        Text(action).font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent).tappable()
+      }.buttonStyle(.plain)
     }
   }
   func line(_ name: String, _ value: String, _ strong: Bool = false) -> some View {

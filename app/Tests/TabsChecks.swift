@@ -514,6 +514,18 @@ import Foundation
     after.removeSettlement(matched.settlements[0].id)
     precondition(before.currentChecking == 198_000 && after.currentChecking == 198_000)
     precondition(before.automaticBudget == after.automaticBudget)
+
+    // Only a hold when you disconnected. Removing the payment leaves one hold behind.
+    var held = owing()
+    link(&held, balance: 100_000)
+    held.settle(paid(1))
+    post(&held, "h", -2_000, pending: true)
+    precondition(held.settlements[0].bankEntry == "h")
+    held.unlinkBank()
+    precondition(held.currentChecking == 98_000)
+    let low = held.flows.map(\.balance).min()
+    held.removeSettlement(held.settlements[0].id)
+    precondition(held.currentChecking == 100_000 && held.flows.map(\.balance).min() == low)
   }
 
   static func netting() {
@@ -1309,6 +1321,9 @@ import Foundation
     d.amount = 6_001
     d.save(to: &p, &ledgers)
     precondition(p.canEditAsSplit(p.charges[0]) && p.currentChecking == 193_999)
+    // Nobody shares this one, and the split form can't save without someone.
+    let own = p.newCharge(on: .checking, name: "Lunch", amount: 900)
+    precondition(!p.canEditAsSplit(own) && ExpenseDraft(p, editing: own).problem == .nobody)
 
     precondition(d.duplicate(p) == "Dinner" && ExpenseDraft(p, editing: p.charges[0]).duplicate(p) == nil)
 

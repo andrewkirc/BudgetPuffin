@@ -228,7 +228,10 @@ extension Workspace {
                   "creditcard"
                 ) { edit = .split(card) }
               }
-              if !p.isDemo { CardNameButton(plan: $p) }
+              if !p.isDemo {
+                CardNameButton(
+                  plan: Binding(get: { p }, set: { plan in change("Card added.") { p = plan } }))
+              }
             }.padding(.top, 10)
           } label: {
             VStack(alignment: .leading, spacing: 3) {
