@@ -301,7 +301,8 @@ extension Workspace {
         (s.assets.usd, "Assets", "Includes property"),
         (s.liabilities.usd, "Liabilities", "Includes mortgage"), warning: s.worth < 0)
       if s.assets > 0 && s.liabilities >= 0 {
-        WealthTrack(part: s.worth, total: s.assets, reserved: s.liabilities)
+        WealthTrack(
+          part: s.worth, total: s.assets, reserved: s.liabilities, reservedColor: .sea)
         HStack {
           Label("Net worth", systemImage: "circle.fill").foregroundStyle(Color.inkAccent)
           Spacer()
@@ -581,10 +582,11 @@ extension Workspace {
             let scale = max(6, Int(ceil(full)))
             let core = Int((basic * 100).rounded())
             WealthTrack(
-              part: core, total: scale * 100, reserved: Int((full * 100).rounded()) - core)
+              part: core, total: scale * 100, reserved: Int((full * 100).rounded()) - core,
+              reservedColor: .sea)
             HStack {
               Label("Cash", systemImage: "circle.fill").foregroundStyle(Color.inkAccent)
-              Label("Benefits", systemImage: "circle.fill").foregroundStyle(Color.coral)
+              Label("Benefits", systemImage: "circle.fill").foregroundStyle(Color.sea)
               Spacer()
               hint("\(scale) months")
             }.font(.callout)

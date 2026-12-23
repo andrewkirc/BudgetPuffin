@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MPL-2.0
+import SwiftUI
+
+// Small pieces every page shares, so forms and empty pages behave the same way.
+
+// A labeled dollar amount with the right keypad and a reason when it can't be used.
+struct MoneyField: View {
+  let title: String
+  @Binding var text: String
+  var note: String?
+  var allowsNegative = false
+  var allowsZero = true
+
+  init(
+    _ title: String, text: Binding<String>, note: String? = nil, allowsNegative: Bool = false,
+    allowsZero: Bool = true
+  ) {
+    self.title = title
+    _text = text
+    self.note = note
+    self.allowsNegative = allowsNegative
+    self.allowsZero = allowsZero
+  }
+
+  private var problem: String? {
+    guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+    guard let cents = parse(text) else { return "Enter an amount such as 1,250.50." }
+    if cents < 0 && !allowsNegative { return "Enter zero or a positive amount." }
+    if cents == 0 && !allowsZero { return "Enter an amount above zero." }
+    return nil
+  }
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 5) {
+      LabeledContent {
+        HStack(spacing: 3) {
+          Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
+          TextField(title, text: $text, prompt: Text("0.00"))
+            .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
+            .frame(minWidth: 90, maxWidth: 150)
+            #if os(iOS)
+              .keyboardType(allowsNegative ? .numbersAndPunctuation : .decimalPad)
+            #endif
+        }
+      } label: {
+        Text(title)
+      }
+      if let problem {
+        Label(problem, systemImage: "exclamationmark.circle").font(.callout)
+          .foregroundStyle(Color.coral)
+      } else if let note {
+        Text(note).font(.callout).foregroundStyle(Color.subtle)
+      }
+    }
+  }
+}
+
+// Labels on the left, switches in one column on the right, on every platform.
+struct RowToggleStyle: ToggleStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 12) {
+      configuration.label.accessibilityHidden(true)
+      Spacer(minLength: 8)
+      Toggle(isOn: configuration.$isOn) { configuration.label }
+        .toggleStyle(.switch).labelsHidden()
+    }
+  }
+}
+extension ToggleStyle where Self == RowToggleStyle {
+  static var row: RowToggleStyle { RowToggleStyle() }
+}
+
+// One sentence and one next step in place of a page of zeros.
+struct PuffinEmptyState<Actions: View>: View {
+  let title: String
+  let message: String
+  @ViewBuilder var actions: () -> Actions
+
+  var body: some View {
+    VStack(spacing: 14) {
+      Coast(portrait: true).frame(width: 104, height: 92)
+        .background(Color.tide).clipShape(Circle())
+      Text(title).font(.editorial(25)).multilineTextAlignment(.center)
+        .accessibilityAddTraits(.isHeader)
+      Text(message).foregroundStyle(Color.subtle).multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 430)
+      actions().controlSize(.large)
+    }.padding(.vertical, 18).frame(maxWidth: .infinity).folio()
+  }
+}
+
+// Initials on a steady color, so a person looks the same on every page.
+struct PersonBadge: View {
+  let name: String
+  let id: Int
+  var size: CGFloat = 34
+  private static let colors = [
+    Color.adaptive(0x00664F, 0x80E4BC), .adaptive(0x2F6690, 0x8FC7EE),
+    .adaptive(0x8A5A12, 0xF9C574), .adaptive(0x7A3E78, 0xE3B4E1),
+    .adaptive(0x9A3B52, 0xFFB0BF), .adaptive(0x4F5D1E, 0xCBDD8B),
+  ]
+  private var initials: String {
+    let words = name.split(whereSeparator: \.isWhitespace)
+    let letters = words.count > 1 ? words.prefix(2).compactMap(\.first) : Array(name.prefix(1))
+    return String(letters).uppercased()
+  }
+  var body: some View {
+    Text(initials)
+      .font(.system(size: size * (initials.count > 1 ? 0.38 : 0.46), weight: .semibold))
+      .foregroundStyle(Color.paper).frame(width: size, height: size)
+      .background(Self.colors[abs(id) % Self.colors.count], in: Circle())
+      .accessibilityHidden(true)
+  }
+}

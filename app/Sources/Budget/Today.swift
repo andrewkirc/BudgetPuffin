@@ -18,7 +18,7 @@ extension Workspace {
         } label: {
           Label(
             p.feed.reviewCount > 0
-              ? "Review \(p.feed.reviewCount) bank entries before relying on this budget"
+              ? "Review \(plural(p.feed.reviewCount, "bank entry", "bank entries")) before relying on this budget"
               : "Check your bank connection in Activity", systemImage: "exclamationmark.circle")
         }.foregroundStyle(Color.coral)
       }
@@ -89,7 +89,7 @@ extension Workspace {
             )
             .foregroundStyle(Color.coral)
           } else if estimate.income == 0 {
-            Text("No income counts toward this period yet. Check your pay dates in Cash flow.")
+            Text("No income counts toward this period yet. Check your pay dates in Ledger.")
           } else if estimate.remaining < 0 {
             Text("Your spending and commitments exceed this period’s income.")
               .foregroundStyle(Color.coral)
@@ -135,12 +135,12 @@ extension Workspace {
         HStack(spacing: 0) {
           Color.inkAccent.frame(width: proxy.size.width * CGFloat(max(0, available)) / scale)
           Color.amber.frame(width: proxy.size.width * CGFloat(max(0, reserve)) / scale)
-          Color.coral.frame(width: proxy.size.width * CGFloat(max(0, holds)) / scale)
+          Color.sea.frame(width: proxy.size.width * CGFloat(max(0, holds)) / scale)
           Color.secondary.opacity(0.46)
         }.clipShape(Capsule())
       }.frame(height: 11).accessibilityHidden(true)
-      summaryRow("Posted", spent, .secondary.opacity(0.65))
-      summaryRow("Pending", holds, .coral)
+      summaryRow("Posted", spent, .secondary.opacity(0.46))
+      summaryRow("Pending", holds, .sea)
       summaryRow("Reserved", reserve, .amber)
       Divider()
       HStack {
@@ -194,7 +194,7 @@ extension Workspace {
   }
   var sharedPreview: some View {
     VStack(alignment: .leading, spacing: 12) {
-      jump("Household", .shared)
+      jump("Tabs", .shared)
       line("Outstanding", p.tab.usd, true)
       if let due = p.receivables.first {
         line(due.date.brief, due.amount.usd)

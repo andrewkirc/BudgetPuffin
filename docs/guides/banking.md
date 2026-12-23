@@ -6,7 +6,7 @@ The personal budget supports read-only SimpleFIN Bridge connections and local Ap
 
 A new manual budget starts with **Card 1**. During first-time bank setup, the first new credit card takes the place of that empty starter card. Open **Activity → Card payments** to rename it or add more cards. Use a distinct nickname for each card. Renaming a card keeps its transactions, payment settings, bank connection and split rules together.
 
-Adding household members leaves purchases personal. To share future purchases, choose a card in **Household → Card defaults** before importing. To stop sharing new charges, select the card and choose **Turn off auto-split**.
+Adding household members leaves purchases personal. To share future purchases, choose a card in **Tabs → Card defaults** before importing. To stop sharing new charges, select the card and choose **Turn off auto-split**.
 
 ## Connect checking and cards
 

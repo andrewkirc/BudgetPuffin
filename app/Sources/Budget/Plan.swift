@@ -73,6 +73,8 @@ struct Charge: Identifiable, Codable, Equatable {
   var refundShares: Amounts?
   var match: String?
   var items = [ReceiptItem]()
+  // True when this purchase lowered a manual checking balance. Older saves have no value.
+  var debitsChecking: Bool?
   var autoSplit: Bool { items.isEmpty && cardShare != nil && overrideShare == nil }
   var mine: Int { allocations[Member.owner] ?? 0 }
   var owed: Int { amount - mine }
@@ -285,11 +287,14 @@ struct Plan: Codable {
         }
       }
     }
+    for purchase in offCard where purchase.card == .checking {
+      add(max(snapshot, purchase.purchaseDate), purchase.name, -purchase.amount, done: true)
+    }
     // The issuer still collects other members’ shares on the statement date,
     // even when their reimbursement is due later.
-    add(day(1, 21), "Shared card spending", -split)
+    add(day(1, 21), "Shared card spending", -(split - offCard.reduce(0) { $0 + $1.owed }))
     let count = (1...6).filter { day($0, 21) <= end }.count
-    let payments = max(cap, spent + planned)
+    let payments = max(0, max(cap, spent + planned) - offCard.reduce(0) { $0 + $1.mine })
     for m in 0..<count {
       add(
         day(m + 1, 21), "Card payment",
@@ -560,6 +565,10 @@ extension Plan {
     }
     for entry in cashHistory where entry.date >= checkingDate {
       balance += entry.amount
+    }
+    for purchase in charges
+    where purchase.debitsChecking == true && purchase.purchaseDate >= checkingDate {
+      balance -= purchase.amount
     }
     return balance
   }

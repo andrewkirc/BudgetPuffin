@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.6.0",
+    "changes": [
+      "Record purchases you paid for from checking or with cash, not just by card.",
+      "Undo your last change from the message that appears after you save, remove or skip something.",
+      "Find your Ledger, Tabs and Savings in the main navigation. The page title and Add button stay in view as you scroll.",
+      "Type amounts the way you write them, such as $1,200. If an amount can’t be used, you’ll see why.",
+      "Headings grow with your text size, and colors are easier to read and mean the same thing on every page."
+    ]
+  },
+  {
     "version": "0.5.0",
     "changes": [
       "Go back or reopen BudgetPuffin and continue bank setup on this device without entering another SimpleFIN token.",

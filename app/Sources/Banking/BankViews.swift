@@ -209,7 +209,7 @@ private struct ActivityJournal: View {
               ? "Refunded" : charge.pending ? "Pending" : charge.amount < 0 ? "Credit" : "Posted"
           )
           .fontWeight(.semibold)
-          .foregroundStyle(charge.pending ? Color.coral : Color.inkAccent)
+          .foregroundStyle(charge.pending ? Color.amber : Color.inkAccent)
           Text("You \(charge.mine.usd) · Others \(charge.owed.usd)").monospacedDigit()
         }.font(.callout)
         let details = [
@@ -539,7 +539,7 @@ struct ChargeForm: View {
     VStack(alignment: .leading, spacing: 0) {
       Text(
         charge.amount < 0
-          ? "Credit" : current == nil ? "Add charge" : hold ? "Review hold" : "Edit charge"
+          ? "Credit" : current == nil ? "Add purchase" : hold ? "Review hold" : "Edit purchase"
       )
       .font(.editorial(28)).padding(20)
       ScrollView {
@@ -563,18 +563,18 @@ struct ChargeForm: View {
           if charge.amount >= 0 {
             details
             planMatch
-            allocation
+            if !model.isSolo || !charge.items.isEmpty { allocation }
           }
           if current != nil && !locked {
-            Button(hold ? "Release hold" : "Remove charge", role: .destructive) {
+            Button(hold ? "Release hold" : "Remove purchase", role: .destructive) {
               removing = true
             }.confirmationDialog(
-              hold ? "Release this hold?" : "Remove this charge?",
+              hold ? "Release this hold?" : "Remove this purchase?",
               isPresented: $removing, titleVisibility: .visible
             ) {
-              Button(hold ? "Release hold" : "Remove charge", role: .destructive) {
+              Button(hold ? "Release hold" : "Remove purchase", role: .destructive) {
                 guard current == original else { return }
-                notice = hold ? "Hold released." : "Charge removed."
+                notice = hold ? "Hold released." : "Purchase removed."
                 model.removeActivity(charge.id)
                 dismiss()
               }
@@ -601,7 +601,7 @@ struct ChargeForm: View {
             Button("Go back", role: .cancel) {}
           } message: { entry in
             Text(
-              "\(entry.name) · \(entry.amount.usd) is already on this card. Edit the original in Card activity if this is the same purchase."
+              "\(entry.name) · \(entry.amount.usd) is already saved. Edit the original in Card activity if this is the same purchase."
             )
           }
       }.controlSize(.large).padding(18)
@@ -617,26 +617,24 @@ struct ChargeForm: View {
         Label(source, systemImage: "lock").foregroundStyle(Color.subtle)
       }
       TextField("Merchant", text: $charge.name)
-      HStack {
-        Text(hold && !charge.pending ? "Final amount" : "Amount")
-        Spacer()
-        Text("$")
-        TextField("Amount", text: $amount, prompt: Text("0.00"))
-          .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
-          .frame(width: 122).disabled(!hold && (!charge.items.isEmpty || charge.source != nil))
-          #if os(iOS)
-            .keyboardType(.decimalPad)
-          #endif
-      }
-      if !amount.isEmpty && cents <= 0 {
-        Text("Enter a positive amount, such as 19.95.").foregroundStyle(Color.coral)
-      }
-      Picker("Card", selection: $charge.card) {
-        ForEach(model.cards) { card in Text(model.cardName(card)).tag(card) }
+      MoneyField(
+        hold && !charge.pending ? "Final amount" : "Amount", text: $amount, allowsZero: false
+      ).disabled(!hold && (!charge.items.isEmpty || charge.source != nil))
+      LabeledContent("Paid with") {
+        Picker("Paid with", selection: $charge.card) {
+          Section {
+            Text("Checking").tag(Card.checking)
+            Text("Cash").tag(Card.cash)
+          }
+          Section("Cards") {
+            ForEach(model.cards) { card in Text(model.cardName(card)).tag(card) }
+          }
+        }.labelsHidden()
       }.disabled(!charge.items.isEmpty || charge.source != nil)
         .onChange(of: charge.card) { _, card in
           charge.cardShare = model.cardSplits[card]
           charge.overrideShare = nil
+          if !card.isCredit { charge.pending = false }
           if current == nil && !model.isDemo {
             charge.dueDate = max(charge.purchaseDate, model.nextPayment(for: card))
           }
@@ -644,7 +642,7 @@ struct ChargeForm: View {
       if !model.isDemo && charge.source == nil && charge.items.isEmpty {
         CardNameButton(plan: $model) { charge.card = $0 }
       }
-      if charge.source == nil || hold {
+      if charge.card.isCredit && (charge.source == nil || hold) {
         Picker("Status", selection: $charge.pending) {
           Text("Pending").tag(true)
           Text("Posted").tag(false)
@@ -665,10 +663,12 @@ struct ChargeForm: View {
       .onChange(of: charge.purchaseDate) { _, date in
         if charge.dueDate < date { charge.dueDate = date }
       }
-      DatePicker(
-        "Shares due", selection: $charge.dueDate,
-        in: charge.purchaseDate...max(model.limit, charge.purchaseDate),
-        displayedComponents: .date)
+      if !model.isSolo {
+        DatePicker(
+          "Shares due", selection: $charge.dueDate,
+          in: charge.purchaseDate...max(model.limit, charge.purchaseDate),
+          displayedComponents: .date)
+      }
     }.textFieldStyle(.roundedBorder).folio()
   }
 
@@ -728,13 +728,13 @@ struct ChargeForm: View {
   private func save() {
     guard !locked else { return }
     let entry = draft
-    if let index = model.charges.firstIndex(where: { $0.id == entry.id }) {
-      model.charges[index] = entry
-      if entry.id == model.meal && model.phase == 1 && !entry.pending { model.phase = 2 }
-    } else {
-      model.charges.insert(entry, at: 0)
-    }
-    notice = "\(entry.name) · Your share \(entry.mine.usd), other shares \(entry.owed.usd)."
+    let settles = current != nil && entry.id == model.meal && !entry.pending
+    model.record(entry)
+    if settles && model.phase == 1 { model.phase = 2 }
+    notice =
+      entry.owed == 0
+      ? "\(entry.name) · \(entry.amount.usd) saved."
+      : "\(entry.name) · Your share \(entry.mine.usd), other shares \(entry.owed.usd)."
     dismiss()
   }
 }

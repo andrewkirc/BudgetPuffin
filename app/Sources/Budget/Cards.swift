@@ -9,6 +9,11 @@ struct Card: Identifiable, Hashable, Codable {
   static let primary = Card(id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1)))
   static let sampleShared = Card()
   static let apple = Card()
+  // Purchases can also come straight from checking or from cash. These fixed
+  // sources never carry a balance, a payment date or a linked account.
+  static let checking = Card(id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2)))
+  static let cash = Card(id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3)))
+  var isCredit: Bool { self != .checking && self != .cash }
 
   var opening: Int { BudgetSeed.cardBalances[self, default: 0] }
 }
@@ -20,9 +25,33 @@ struct CardAccount: Identifiable, Codable {
 
 extension Plan {
   var cards: [Card] { cardAccounts.map(\.id) }
+  var paymentSources: [Card] { [.checking, .cash] + cards }
   func cardName(_ card: Card) -> String {
-    cardAccounts.first { $0.id == card }?.name ?? "Card"
+    if card == .checking { return "Checking" }
+    if card == .cash { return "Cash" }
+    return cardAccounts.first { $0.id == card }?.name ?? "Card"
   }
+
+  // The bank already subtracts a linked purchase. Without a link, lower the
+  // manual checking balance once, on the purchase date.
+  mutating func record(_ charge: Charge) {
+    var entry = charge
+    let old = charges.firstIndex { $0.id == entry.id }
+    if old.map({ charges[$0].card != entry.card }) ?? true {
+      entry.debitsChecking = entry.card == .checking ? !feed.checkingLinked : nil
+    }
+    if let old { charges[old] = entry } else { charges.insert(entry, at: 0) }
+  }
+
+  // Start with whatever paid for the last manual purchase. A new budget starts
+  // with checking, because everyone has it and not everyone has a card.
+  var usualSource: Card {
+    if let last = charges.first(where: { $0.source == nil && $0.amount > 0 }) { return last.card }
+    return isDemo || feed.linkedCards.contains(.primary) ? .primary : .checking
+  }
+
+  // Everything bought from checking or with cash, never owed to a card.
+  var offCard: [Charge] { charges.filter { !$0.card.isCredit } }
 
   static let cardLimit = 256
 
@@ -30,6 +59,7 @@ extension Plan {
     guard cardAccounts.count <= Self.cardLimit else { return false }
     let ids = Set(cards)
     return ids.contains(.primary) && ids.count == cardAccounts.count
+      && ids.allSatisfy(\.isCredit)
       && cardAccounts.allSatisfy {
         $0.name == $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
           && canNameCard($0.name, replacing: $0.id)
@@ -38,7 +68,7 @@ extension Plan {
       && ids.isSuperset(of: paymentDay.keys) && ids.isSuperset(of: manualSchedules)
       && ids.isSuperset(of: cardSplits.keys) && ids.isSuperset(of: feed.linkedCards)
       && feed.statementCard.map(ids.contains) != false
-      && charges.allSatisfy { ids.contains($0.card) }
+      && charges.allSatisfy { ids.contains($0.card) || !$0.card.isCredit }
       && payments.allSatisfy { ids.contains($0.card) }
       && feed.records.values.allSatisfy {
         if case .card(let card) = $0.destination { return ids.contains(card) }

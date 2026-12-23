@@ -9,8 +9,9 @@ colors:
   tide: "#CCECDD"
   ink: "#0C392F"
   subtle: "#4B5E57"
-  shortfall: "#B54225"
-  reserved: "#B47623"
+  shortfall: "#AB3C20"
+  reserved: "#8A5A12"
+  comparison: "#2F6690"
   primary-dark: "#80E4BC"
   paper-dark: "#101B1A"
   surface-dark: "#192927"
@@ -20,6 +21,7 @@ colors:
   subtle-dark: "#BFD0C9"
   shortfall-dark: "#FF9777"
   reserved-dark: "#F9C574"
+  comparison-dark: "#8FC7EE"
 typography:
   allowance:
     fontFamily: "New York, ui-serif"
@@ -65,11 +67,11 @@ A coastal field guide for a daily money decision. The first spread pairs a spend
 
 ## Colors
 
-Green marks spendable money and actions. Amber means reserved, coral signals a hold or shortfall. Pair every state with words, amounts or symbols. Use the adaptive colors in [Coast.swift](../app/Sources/App/Coast.swift) for both appearances. A second series uses a dashed line for distinction without color.
+Green marks spendable money and actions. Amber means money already spoken for: holds, planned costs and reserves. Coral is only for problems, such as a shortfall, an overdue bill or an error. Sea blue marks a second series or a helpful extra, such as an alternative return or a benefit. Pair every state with words, amounts or symbols. Use the adaptive colors in [Coast.swift](../app/Sources/App/Coast.swift) for both appearances. A second series uses a dashed line for distinction without color.
 
 ## Typography
 
-Use the system serif for section headings and the lead figure. Set rows, dates and controls in the system sans. Use tabular digits in financial columns. The allowance gets the strongest size change across devices. Measurements above map to Apple points and body text follows platform defaults.
+Use the system serif for section headings and the lead figure. Set rows, dates and controls in the system sans. Use tabular digits in financial columns. The allowance gets the strongest size change across devices. Measurements above map to Apple points and body text follows platform defaults. Serif sizes grow with Dynamic Type up to 1.5 times.
 
 ## Layout
 
@@ -82,3 +84,5 @@ Use a fine inset border for a ledger panel. Reserve the offset shadow for transi
 ## Components
 
 The date control opens the budget editor. The allowance strip distinguishes a two-day weekend from a daily average. The checking chart steps on dates with activity, marks the minimum, and reveals balances with pointer or touch. The bank feed, receipt and settlement controls update a single in-memory plan.
+
+Shared pieces live in [Kit.swift](../app/Sources/App/Kit.swift). Use `MoneyField` for every dollar amount, the `.row` toggle style for settings, `PersonBadge` for people and `PuffinEmptyState` instead of a page of zeros. Editors don’t close on a stray swipe. After an edit, a message at the bottom offers Undo. Call `change(_:_:)` for quick edits made from a list.

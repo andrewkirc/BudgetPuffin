@@ -36,7 +36,7 @@ struct CardPaymentsEditor: View {
           LabeledContent("Posted balance", value: model.posted(card).usd)
           LabeledContent("Pending", value: model.pending(card).usd)
           if !linked {
-            TextField("Balance before first purchase ($)", text: $opening)
+            MoneyField("Balance before first purchase", text: $opening, allowsNegative: true)
             Button("Set opening balance") {
               guard let cents = parse(opening) else { return }
               model.manualOpening[card] = cents
@@ -74,12 +74,12 @@ struct CardPaymentsEditor: View {
               "Includes current holds. Turn this off if you schedule the statement amount as a checking bill."
             ).font(.callout)
           } else {
-            Text("Add your own payment in Cash flow → Schedules.").font(.callout)
+            Text("Add your own payment in Ledger → Schedules.").font(.callout)
           }
         }
         if !linked {
           Section {
-            TextField("Payment ($)", text: $amount)
+            MoneyField("Payment", text: $amount, allowsZero: false)
             DatePicker("Paid", selection: $date, in: ...model.today, displayedComponents: .date)
             if !model.feed.checkingLinked {
               Toggle("Paid from checking", isOn: $debit)

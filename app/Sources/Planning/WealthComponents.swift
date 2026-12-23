@@ -97,6 +97,7 @@ struct WealthTrack: View {
   let total: Int
   var reserved = 0
   var color = Color.inkAccent
+  var reservedColor = Color.amber
 
   var body: some View {
     GeometryReader { geo in
@@ -104,7 +105,7 @@ struct WealthTrack: View {
       let next = min(1 - fraction, CGFloat(max(0, reserved)) / CGFloat(max(1, total)))
       HStack(spacing: 0) {
         color.frame(width: geo.size.width * fraction)
-        Color.coral.frame(width: geo.size.width * next)
+        reservedColor.frame(width: geo.size.width * next)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(.secondary.opacity(0.14))
@@ -162,7 +163,7 @@ struct WealthChart: View {
             x: .value("Period", i), y: .value("Alternative", amount(comparison[i])),
             series: .value("Scenario", "Alternative")
           )
-          .foregroundStyle(Color.coral)
+          .foregroundStyle(Color.sea)
           .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round, dash: [5, 4]))
         }
         if selected != nil {
@@ -172,7 +173,7 @@ struct WealthChart: View {
           .foregroundStyle(Color.inkAccent)
         if comparison.indices.contains(index) {
           PointMark(x: .value("Period", index), y: .value("Alternative", amount(comparison[index])))
-            .foregroundStyle(Color.coral)
+            .foregroundStyle(Color.sea)
         }
       }
       .chartXAxis {
@@ -209,7 +210,7 @@ struct WealthChart: View {
     Text((comparison.isEmpty ? "" : "Base  ") + values[index].usd)
       .monospacedDigit().foregroundStyle(Color.inkAccent)
     if comparison.indices.contains(index) {
-      Text("Alt.  " + comparison[index].usd).monospacedDigit().foregroundStyle(Color.coral)
+      Text("Alt.  " + comparison[index].usd).monospacedDigit().foregroundStyle(Color.sea)
     }
   }
 }
@@ -239,6 +240,7 @@ struct WealthSheet<Content: View>: View {
     .background(Color.paper)
     .tint(Color.inkAccent)
     .textFieldStyle(.roundedBorder)
+    .interactiveDismissDisabled()  // A stray swipe never discards an edit.
     #if os(macOS)
       .frame(width: 540, height: 570)
     #endif

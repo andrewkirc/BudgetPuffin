@@ -193,7 +193,7 @@ extension Workspace {
         }
       }
       Button("See checking forecast", systemImage: "chart.xyaxis.line") { page = .cash }
-    }.toggleStyle(.switch).folio()
+    }.toggleStyle(.row).folio()
   }
   var cardRules: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -239,7 +239,7 @@ struct DraftSheet<Content: View>: View {
           dismiss()
         }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(!valid)
       }.controlSize(.large).padding(18)
-    }
+    }.interactiveDismissDisabled()  // A stray swipe never discards an edit.
     #if os(macOS)
       .frame(width: 510, height: 580)
     #endif
@@ -264,7 +264,7 @@ struct SettleForm: View {
     } content: {
       Section {
         LabeledContent("Outstanding", value: owed.usd)
-        TextField(owed < 0 ? "Paid back ($)" : "Received ($)", text: $amount)
+        MoneyField(owed < 0 ? "Paid back" : "Received", text: $amount, allowsZero: false)
         LabeledContent("Remaining", value: (owed - signed).usd)
       } footer: {
         Text(
@@ -324,13 +324,7 @@ struct BudgetForm: View {
     } content: {
       if !model.isDemo {
         Section {
-          LabeledContent("Checking cushion ($)") {
-            TextField("Checking cushion ($)", text: $cushion)
-              .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
-          }
-          if (parse(cushion) ?? -1) < 0 {
-            Text("Enter zero or a positive amount.").foregroundStyle(Color.coral)
-          }
+          MoneyField("Always keep in checking", text: $cushion)
         } footer: {
           Text("Keep at least this much in checking after upcoming bills and card payments.")
         }
@@ -348,14 +342,11 @@ struct BudgetForm: View {
         Text("Spending split")
       }
       Section {
-        if model.isDemo { TextField("Budget ($)", text: $cap) }
+        if model.isDemo { MoneyField("Budget", text: $cap, allowsZero: false) }
         if model.feed.checkingLinked {
           LabeledContent("SimpleFIN checking", value: model.checking.usd)
         } else {
-          LabeledContent("Opening checking ($)") {
-            TextField("Opening checking ($)", text: $checking)
-              .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
-          }
+          MoneyField("Opening checking", text: $checking, allowsNegative: true)
           if !model.isDemo {
             DatePicker(
               "Opening date", selection: $opening, in: ...model.today, displayedComponents: .date)
@@ -473,7 +464,7 @@ struct RuleForm: View {
           model.rules.append(rule)
         }
       }
-      notice = "\(rule.name) · \(count) payments totaling \((count*cents).usd)."
+      notice = "\(rule.name) · \(plural(count, "payment")) totaling \((count*cents).usd)."
     } content: {
       Section {
         if cash {
@@ -483,7 +474,7 @@ struct RuleForm: View {
           }.pickerStyle(.segmented)
         }
         TextField("Name", text: $rule.name)
-        TextField("Amount ($)", text: $amount)
+        MoneyField("Amount", text: $amount, allowsNegative: !cash, allowsZero: false)
         Picker("Repeat", selection: $rule.frequency) {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
         }

@@ -14,8 +14,16 @@ import SwiftUI
   private(set) lazy var pendingSetup = PendingBankSetup(store: store)
   @Published var editor: Editor?
   @Published private(set) var erasing = false
+  // Every edit moves this forward, so Undo never overwrites newer work.
+  private(set) var revision = 0
+  private struct UndoPoint {
+    let book: BudgetBook
+    let revision: Int
+  }
+  @Published private var undoPoint: UndoPoint?
   @Published var book = BudgetBook.demo {
     didSet {
+      revision += 1
       if screen == .book && !book.plan.isDemo { save() }
     }
   }
@@ -44,6 +52,30 @@ import SwiftUI
   }
 
   var hasPersonalBook: Bool { store.exists }
+
+  var canUndo: Bool { undoPoint?.revision == revision }
+
+  // Offer one step back to the book as it was before an edit. A bank refresh in
+  // between brings new transactions, and restoring the old copy would drop them.
+  func offerUndo(to before: BudgetBook, from start: Int) {
+    let changed = revision != start
+    let refreshed = before.plan.feed.lastSync != book.plan.feed.lastSync
+      || before.plan.feed.id != book.plan.feed.id
+      || before.plan.feed.records.count != book.plan.feed.records.count
+    undoPoint =
+      changed && !refreshed && before.plan.isDemo == book.plan.isDemo && !erasing
+      ? UndoPoint(book: before, revision: revision) : nil
+  }
+
+  func undo() {
+    guard canUndo, let point = undoPoint else { return }
+    undoPoint = nil
+    var restored = point.book
+    restored.plan.advance(to: book.plan.isDemo ? restored.plan.today : book.plan.today)
+    book = restored
+  }
+
+  func clearUndo() { undoPoint = nil }
   func load(recover: Bool = false) {
     screen = .locked
     canRecover = false
@@ -102,6 +134,7 @@ import SwiftUI
     UserDefaults.standard.removeObject(forKey: "appearance")
     screen = .start
     editor = nil
+    undoPoint = nil
     book = .demo
     failure = nil
     canRecover = false

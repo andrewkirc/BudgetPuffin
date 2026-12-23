@@ -154,7 +154,7 @@ extension Workspace {
           ? "Transfers are simulations. The full budget or committed spending, whichever is higher, is divided across the 21sts from January. Shared card spending is due in January."
           : "A simulated transfer only changes this forecast. Edit your income, bills or checking cushion to change your spending estimate. Card balances and holds are due on the selected payment day."
       ).font(.callout).foregroundStyle(Color.subtle)
-    }.toggleStyle(.switch).folio()
+    }.toggleStyle(.row).folio()
   }
 
   var running: some View {

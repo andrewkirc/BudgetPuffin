@@ -62,33 +62,33 @@ struct Root: View {
 
 enum Page: String, CaseIterable, Identifiable {
   case today = "Today"
+  case cash = "Ledger"
   case bank = "Activity"
-  case cash = "Cash flow"
   case plan = "Spending plan"
-  case shared = "Household"
+  case shared = "Tabs"
   case groups = "Group ledgers"
-  case worth = "Net worth"
-  case goals = "Savings goals"
-  case debt = "Debt payoff"
+  case worth = "Savings"
+  case goals = "Goals"
   case reserves = "Emergency fund"
+  case debt = "Debt payoff"
   case mortgage = "Mortgage"
   case retire = "Retirement"
   var everyday: Bool { [.today, .bank, .plan, .shared, .cash].contains(self) }
   var id: String { rawValue }
   var icon: String {
     switch self {
-    case .worth: "chart.pie"
+    case .worth: "chart.line.uptrend.xyaxis"
     case .goals: "target"
     case .debt: "percent"
     case .reserves: "umbrella"
     case .mortgage: "house"
     case .retire: "sun.horizon"
-    case .groups: "person.3"
+    case .groups: "airplane"
     case .today: "sun.max"
     case .bank: "creditcard"
     case .plan: "calendar"
     case .shared: "person.2"
-    case .cash: "chart.xyaxis.line"
+    case .cash: "list.bullet.rectangle"
     }
   }
 }
@@ -127,6 +127,13 @@ enum Editor: Identifiable {
     case .erase: 19
     }
   }
+  // Bank access, backups and erasing have their own confirmations.
+  var canUndo: Bool {
+    switch self {
+    case .bridge, .bankSetup, .backup, .erase, .reset, .examples: false
+    default: true
+    }
+  }
 }
 struct Workspace: View {
   @Binding var p: Plan
@@ -145,6 +152,7 @@ struct Workspace: View {
     @State private var pendingEditor: Editor?
   #endif
   @State var note = ""
+  @State private var beforeEdit: (book: BudgetBook, revision: Int)?
   @State var focusLow = false
   @State var bank = BankDemo()
   @State var cashMode = 0
@@ -152,13 +160,14 @@ struct Workspace: View {
   @State var activeDay: Date?
   @State var showMore = false
   @Environment(\.compactCanvas) var compact
+  @Environment(\.dynamicTypeSize) var type
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   let rail: CGFloat
   let gutter: CGFloat
   let width: CGFloat
   var current: Page { page ?? .today }
   var phone: Bool { rail == 0 }
-  let tabs: [Page] = [.today, .bank, .cash, .shared]
+  let tabs: [Page] = [.today, .cash, .shared, .worth]
   var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
   var body: some View {
@@ -211,25 +220,48 @@ struct Workspace: View {
       showMore = false
       activeDay = nil
     }
+    .onChange(of: edit?.id) { _, id in
+      if id != nil {
+        if beforeEdit == nil, edit?.canUndo == true { beforeEdit = (session.book, session.revision) }
+      } else if let start = beforeEdit {
+        beforeEdit = nil
+        guard session.revision != start.revision else { return }
+        session.offerUndo(to: start.book, from: start.revision)
+        if note.isEmpty { note = "Saved." }
+      }
+    }
     .sheet(item: $edit) { e in
       editor(e).tint(Color.inkAccent)
     }
     .householdInvitations(plan: session.failure == nil ? p : nil)
-    .overlay(alignment: .top) {
+    .overlay(alignment: .bottom) {
       if !note.isEmpty {
+        let undo = session.canUndo
         HStack(spacing: 12) {
-          Image(systemName: "bell.badge.fill")
+          Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
           Text(note).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+          Spacer(minLength: 0)
+          if undo {
+            Button("Undo") {
+              session.undo()
+              note = ""
+            }.buttonStyle(.plain).font(.callout.weight(.bold)).underline()
+              .frame(minWidth: 44, minHeight: 32).contentShape(Rectangle())
+              .keyboardShortcut("z").accessibilityHint("Puts your budget back as it was")
+          }
           Button("Dismiss", systemImage: "xmark") { note = "" }
             .labelStyle(.iconOnly).buttonStyle(.plain).padding(6)
         }.padding(13).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
-          .foregroundStyle(Color.paper).frame(maxWidth: 560).padding()
+          .foregroundStyle(Color.paper).frame(maxWidth: 560).padding(.horizontal)
+          .padding(.bottom, phone ? 62 : 18)
           .shadow(color: .black.opacity(0.14), radius: 10, y: 7)
-          .transition(.move(edge: .top).combined(with: .opacity))
+          .transition(.move(edge: .bottom).combined(with: .opacity))
           .task(id: note) {
+            // Leave time to read the message and change your mind.
             do {
-              try await Task.sleep(for: .seconds(5))
+              try await Task.sleep(for: .seconds(undo ? 9 : 5))
               note = ""
+              session.clearUndo()
             } catch {}
           }
       }
@@ -261,7 +293,7 @@ struct Workspace: View {
           })
       ) {
         ForEach(tabs.indices, id: \.self) { i in
-          Tab(tabs[i] == .shared ? "Shared" : tabs[i].rawValue, systemImage: tabs[i].icon, value: i)
+          Tab(tabs[i].rawValue, systemImage: tabs[i].icon, value: i)
           {
             if tabs[i] == current { detail(tabs[i]) }
           }
@@ -281,7 +313,8 @@ struct Workspace: View {
     let full = rail > 100
     return VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
-        Coast(portrait: true).frame(width: 39, height: 36).clipShape(Circle())
+        Coast(portrait: true).frame(width: 39, height: 36).background(Color.tide)
+          .clipShape(Circle())
         if full {
           Text("BudgetPuffin").font(.editorial(22)).tracking(-0.7).lineLimit(1).minimumScaleFactor(
             0.75)
@@ -421,7 +454,7 @@ struct Workspace: View {
   func detail(_ item: Page) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: compact ? 16 : 22) {
-        topBar(item)
+        if type.isAccessibilitySize { topBar(item) }
         switch item {
         case .today: today
         case .plan: plans
@@ -436,9 +469,18 @@ struct Workspace: View {
         case .retire: retirementPage
         case .groups: groupsPage
         }
-      }.padding(.horizontal, gutter).padding(.top, phone ? 8 : 22).padding(.bottom, 32)
+      }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
         .frame(maxWidth: .infinity, alignment: .leading)
     }.scrollDismissesKeyboard(.interactively)
+      // Keep the title and Add within reach on a long page. Very large text
+      // needs the whole screen, so the bar scrolls away there.
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if !type.isAccessibilitySize {
+          topBar(item).padding(.horizontal, gutter).padding(.top, phone ? 4 : 18)
+            .padding(.bottom, 10)
+            .background(Color.paper.opacity(0.97).ignoresSafeArea(edges: .top))
+        }
+      }
       .background(Color.paper.ignoresSafeArea()).id(item)
   }
 
@@ -466,9 +508,8 @@ struct Workspace: View {
             minWidth: 44, minHeight: 44
           ).font(.title2)
         Menu("Add", systemImage: "plus.circle.fill") {
-          Button("Add charge", systemImage: "creditcard") { edit = .charge(p.newCharge()) }
-          Button("Plan expense", systemImage: "calendar.badge.plus") { newRule() }
-          Button("Income or bill", systemImage: "banknote") { newSchedule() }
+          addActions
+          Divider()
           Button(updateTitle, systemImage: "arrow.clockwise") { sync() }
           Divider()
           settingsButton
@@ -478,19 +519,36 @@ struct Workspace: View {
       } else {
         if item.everyday {
           Button(updateTitle, systemImage: "arrow.triangle.2.circlepath") { sync() }
-            .accessibilityLabel(updateTitle)
+            .labelStyle(.iconOnly).accessibilityLabel(updateTitle)
             .keyboardShortcut("u").help(updateTitle)
           Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
             .accessibilityLabel("Itemize receipt").keyboardShortcut("r")
-          Button("Plan expense", systemImage: "calendar.badge.plus") { newRule() }
-            .accessibilityLabel("Plan expense").keyboardShortcut("p")
-          Button("Add charge", systemImage: "plus") { edit = .charge(p.newCharge()) }
-            .buttonStyle(.borderedProminent).accessibilityLabel("Add charge").keyboardShortcut("n")
+          Button("Plan purchase", systemImage: "calendar.badge.plus") { newRule() }
+            .keyboardShortcut("p")
+          Button("Bill or income", systemImage: "banknote") { newSchedule() }
+            .keyboardShortcut("b")
+          Button("Add purchase", systemImage: "plus") { newPurchase() }
+            .buttonStyle(.borderedProminent).keyboardShortcut("n")
         }
       }
     }
     .labelStyle(AdaptiveLabels(iconOnly: width < 830 && !phone))
     .buttonStyle(.bordered).controlSize(phone ? .regular : .large)
+  }
+
+  @ViewBuilder var addActions: some View {
+    Button("Purchase", systemImage: "cart") { newPurchase() }
+    Button("Bill or income", systemImage: "banknote") { newSchedule() }
+    Button("Plan a purchase", systemImage: "calendar.badge.plus") { newRule() }
+  }
+
+  // Make a quick change from a list and offer to take it back.
+  func change(_ message: String, _ work: () -> Void) {
+    let before = session.book
+    let start = session.revision
+    work()
+    session.offerUndo(to: before, from: start)
+    note = message
   }
 
   @ViewBuilder func editor(_ e: Editor) -> some View {
@@ -590,6 +648,7 @@ struct Workspace: View {
       refreshBank(automatic: false)
     }
   }
+  func newPurchase() { edit = .charge(p.newCharge(on: p.usualSource)) }
   func newRule() {
     edit = .rule(
       Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit))
@@ -627,11 +686,3 @@ struct AdaptiveLabels: LabelStyle {
     }
   }
 }
-func parse(_ s: String) -> Int? {
-  let str = s.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard str.range(of: "^-?[0-9]{1,7}([.][0-9]{1,2})?$", options: .regularExpression) != nil,
-    let n = Double(str)
-  else { return nil }
-  return Int((n * 100).rounded())
-}
-func raw(_ n: Int) -> String { n == 0 ? "" : String(format: "%.2f", Double(n) / 100) }

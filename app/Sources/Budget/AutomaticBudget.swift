@@ -620,7 +620,37 @@ extension AutomaticBudget {
       }
     }
 
-    // 6f: Remaining unconsumed checking debits are other checking spending.
+    // 6f: A purchase entered as paid from checking and its bank entry are one purchase.
+    // Until the bank reports it, hold the amount so the balance isn't spent twice.
+    for purchase in plan.charges
+    where purchase.card == .checking && purchase.amount > 0 && purchase.debitsChecking != true {
+      let bought = cal.startOfDay(for: purchase.purchaseDate)
+      if let entry =
+        checkingEntries
+        .filter({
+          !consumedTxIDs.contains($0.tx.id) && $0.tx.amount == -purchase.amount
+            && abs(daysBetween(bought, $0.day)) <= 5
+        })
+        .min(by: { abs(daysBetween(bought, $0.day)) < abs(daysBetween(bought, $1.day)) })
+      {
+        consumedTxIDs.insert(entry.tx.id)
+        if entry.tx.pending && !useAvailableBalance {
+          events.append(
+            CashEvent(
+              date: today, name: "Pending · " + purchase.name, amount: entry.tx.amount,
+              schedule: nil))
+        }
+      } else if plan.feed.checkingLinked && bought <= today && daysBetween(bought, today) <= 5
+        && !plan.hasRefund(purchase)
+      {
+        events.append(
+          CashEvent(
+            date: today, name: "Waiting for bank · " + purchase.name, amount: -purchase.amount,
+            schedule: nil))
+      }
+    }
+
+    // 6g: Remaining unconsumed checking debits are other checking spending.
     var checkingSpending = 0
     var checkingSpentToday = 0
     var checkingSpentTodayAlreadyInStart = 0
@@ -684,6 +714,7 @@ extension AutomaticBudget {
       plan.charges.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
     var cardSpentToday = 0
+    var debitSpentToday = 0
     var cardSpentTodayInPayoff = [Card: Int]()
     for charge in periodCharges where cal.startOfDay(for: charge.purchaseDate) == today {
       // Matched planned purchases release a reserve instead of consuming today's allowance.
@@ -695,7 +726,8 @@ extension AutomaticBudget {
         else { continue }
       }
       cardSpentToday += charge.mine
-      if !plan.manualSchedules.contains(charge.card) {
+      if charge.card == .checking { debitSpentToday += charge.mine }
+      if charge.card.isCredit && !plan.manualSchedules.contains(charge.card) {
         let inBalance =
           plan.cardBalances[charge.card] == nil || charge.pending || charge.source != nil
         if inBalance {
@@ -730,7 +762,8 @@ extension AutomaticBudget {
     if spentToday > 0 && activeDays.first == today {
       // Compute what today's plan looked like before today's discretionary purchases.
       var beforeBase = base
-      let checkingRestore = checkingSpentTodayAlreadyInStart + checkingSpentTodayPending
+      let checkingRestore =
+        checkingSpentTodayAlreadyInStart + checkingSpentTodayPending + debitSpentToday
       if checkingRestore != 0 {
         for i in beforeBase.indices { beforeBase[i] += checkingRestore }
       }

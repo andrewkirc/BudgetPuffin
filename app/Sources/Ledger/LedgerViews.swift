@@ -269,7 +269,7 @@ extension Workspace {
       WealthTrack(part: l.spent, total: l.budget, reserved: l.planned)
       HStack(spacing: 14) {
         Label("Spent", systemImage: "circle.fill").foregroundStyle(Color.inkAccent)
-        Label("Planned", systemImage: "circle.fill").foregroundStyle(Color.coral)
+        Label("Planned", systemImage: "circle.fill").foregroundStyle(Color.amber)
         Spacer()
         hint("\(l.people.count) people")
       }.font(.callout)
@@ -320,7 +320,6 @@ extension Workspace {
           Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)
         }
         .frame(minHeight: 44).contentShape(Rectangle())
-        .opacity(e.included ? 1 : 0.65)
       }.buttonStyle(.plain).accessibilityHint("Edit entry").help("Edit \(e.name)")
     }
   }

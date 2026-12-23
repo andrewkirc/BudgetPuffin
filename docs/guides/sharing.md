@@ -4,7 +4,7 @@ The cardholder can give each household member a read-only statement. Each recipi
 
 ## Review what someone sees
 
-1. Open **Household → Set up** on Mac or iPad, or **Shared → Set up** on iPhone. Add the member and save any name changes first.
+1. Open **Tabs → Set up**. Add the member and save any name changes first.
 2. Open **Set up → Statements**. Select a member if there are several. Expand **Purchases** and **Payments** to review the exact rows.
 3. Check the names carefully. Purchase names can contain private information typed by the cardholder or imported from a bank. The statement includes the member’s display name, each nonzero share with its purchase and due dates, pending status, refunds, payments, the balance in US dollars and a creation timestamp. It includes all recorded history for this member. Pending amounts can change.
 
