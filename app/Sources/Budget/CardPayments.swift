@@ -4,7 +4,7 @@ import SwiftUI
 struct CardPaymentsEditor: View {
   @Binding var model: Plan
   @Environment(\.dismiss) private var dismiss
-  @State private var card = Card.primary
+  @State private var card: Card
   @State private var amount = ""
   @State private var date = Date()
   @State private var debit = true
@@ -13,6 +13,12 @@ struct CardPaymentsEditor: View {
   @State private var message = ""
 
   private var linked: Bool { model.feed.linkedCards.contains(card) }
+
+  // Opened from a payment row, it starts on that row's card.
+  init(model: Binding<Plan>, card: Card? = nil) {
+    _model = model
+    _card = State(initialValue: card ?? .primary)
+  }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
@@ -24,7 +30,7 @@ struct CardPaymentsEditor: View {
       PaperForm {
         Section {
           Picker("Card", selection: $card) {
-            ForEach(model.cards) { Text(model.cardName($0)).tag($0) }
+            ForEach(model.cards) { Text(model.shortCardName($0)).tag($0) }
           }
           if !model.isDemo {
             HStack {

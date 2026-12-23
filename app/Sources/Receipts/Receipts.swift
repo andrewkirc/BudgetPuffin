@@ -349,7 +349,7 @@ struct ReceiptEditor: View {
       ) {
         Text("New purchase").tag(UUID?.none)
         ForEach(eligible) { c in
-          Text("\(c.name) · \(c.amount.usd) · \(model.cardName(c.card))\(c.pending ? " · Pending":"")")
+          Text("\(c.name) · \(c.amount.usd) · \(model.shortCardName(c.card))\(c.pending ? " · Pending":"")")
             .tag(Optional(c.id))
         }
       }
@@ -357,7 +357,7 @@ struct ReceiptEditor: View {
       VStack(alignment: .leading) {
         TextField("Merchant", text: $draft.name)
         Picker("Paid with", selection: $draft.card) {
-          ForEach(model.paymentSources) { card in Text(model.cardName(card)).tag(card) }
+          ForEach(model.paymentSources) { card in Text(model.shortCardName(card)).tag(card) }
         }.pickerStyle(.menu).disabled(target != nil)
           .onChange(of: draft.card) { _, card in
             if target == nil {
@@ -390,7 +390,7 @@ struct ReceiptEditor: View {
           } else {
             Menu("Match one of \(matches.count) purchases") {
               ForEach(matches) { c in
-                Button("\(c.name) · \(model.cardName(c.card)) · \(c.amount.usd)") { use(c) }
+                Button("\(c.name) · \(model.shortCardName(c.card)) · \(c.amount.usd)") { use(c) }
               }
             }.fixedSize()
           }

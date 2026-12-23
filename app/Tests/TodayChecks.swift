@@ -12,6 +12,9 @@ import Foundation
     availableBalance()
     recentAndSearch()
     deleting()
+    searchingBankWords()
+    cardNames()
+    repeats()
     print("Today checks passed")
   }
 
@@ -242,5 +245,78 @@ import Foundation
     precondition(p.currentChecking == 498_800)
     p.removeActivity(p.charges[0].id)
     precondition(p.charges.isEmpty && p.currentChecking == 500_000)
+  }
+
+  // Search finds what the bank wrote, the amount and a typed date.
+  static func searchingBankWords() {
+    var p = plan(on: day(12, 23))
+    var bought = p.newCharge(on: .primary, name: "Corner Bakery", amount: 1_850)
+    bought.source = "SimpleFIN"
+    bought.purchaseDate = day(12, 1)
+    p.record(bought)
+    p.feed.records["t1"] = BankRecord(
+      transaction: BankTransaction(
+        id: "t1", account: "c", date: day(12, 1), name: "SQ *CRNR BKRY 0417", amount: -1_850,
+        pending: false, payee: "Corner Bakery"),
+      destination: .card(.primary), status: .charge(bought.id))
+    for query in ["corner", "CRNR", "18.50", "Dec 1", "December 1", "dec", "12/1", "2026-12-01"] {
+      precondition(p.purchases(matching: query).count == 1, "\(query)")
+    }
+    for query in ["Dec 2", "Nov", "1/1", "185"] {
+      precondition(p.purchases(matching: query).isEmpty, "\(query)")
+    }
+    precondition(!foundDate("Jan 1", day(1, 15)) && foundDate("jan", day(1, 15)))
+    // The newest by date, whatever order they arrived in.
+    var older = bought
+    older.id = UUID()
+    older.purchaseDate = day(12, 1).plus(-30)
+    p.charges.insert(older, at: 0)
+    precondition(p.newestPurchase?.id == bought.id)
+  }
+
+  // Short enough for a phone, and never two cards that read the same.
+  static func cardNames() {
+    precondition(Plan.shortName("Big Bank · Big Bank Gold Card (51003)") == "Gold ·1003")
+    precondition(Plan.shortName("Big Bank · CREDIT CARD (7781)") == "Big Bank ·7781")
+    precondition(Plan.shortName("Harbor · Rewards Visa Signature ...2210") == "Rewards ·2210")
+    precondition(Plan.shortName("Big Bank · Credit Card - 7781 (7781)") == "Big Bank ·7781")
+    precondition(Plan.shortName("Big Bank · 7781 (7781)") == "Big Bank ·7781")
+    precondition(Plan.shortName("Card 1") == "Card 1" && Plan.shortName("Blue card") == "Blue card")
+    var p = plan(on: day(12, 23))
+    let one = p.saveCard(name: "North Bank · Cash Back (1111)")!
+    let two = p.saveCard(name: "South Bank · Cash Back Card (1111)")!
+    precondition(p.shortCardName(one) == p.cardName(one) && p.shortCardName(two) == p.cardName(two))
+    let three = p.saveCard(name: "North Bank · Travel (2222)")!
+    precondition(p.shortCardName(three) == "Travel ·2222")
+    // Filters list only what paid for something. New purchases offer the last ones used.
+    precondition(p.usedSources.isEmpty)
+    p.record(p.newCharge(on: three, name: "Taxi", amount: 900))
+    precondition(p.usedSources == [three] && p.recentCards(2) == [three, .primary])
+  }
+
+  // Only purchases that really repeat are offered, and at most three.
+  static func repeats() {
+    var p = plan(on: day(12, 23))
+    func ago(_ days: Int) -> Date { day(12, 23).plus(-days) }
+    func buy(_ name: String, _ amount: Int, _ date: Date) {
+      var charge = p.newCharge(on: .primary, name: name, amount: amount)
+      charge.purchaseDate = date
+      p.record(charge)
+    }
+    buy("Market", 5_000, ago(52))
+    buy("Market", 8_200, ago(33))
+    buy("Market", 5_000, ago(22))  // Same price a month apart, with another trip between.
+    buy("Orders", 2_300, ago(15))
+    buy("Orders", 2_300, ago(8))  // A week apart.
+    buy("Once", 9_900, ago(13))
+    buy("Old club", 1_000, ago(140))
+    buy("Old club", 1_000, ago(110))  // Stopped.
+    precondition(p.suggestions.isEmpty)
+    for (i, name) in ["Stream", "Music", "Gym", "News"].enumerated() {
+      buy(name, 1_000 + i * 500, ago(43))
+      buy(name, 1_000 + i * 500, ago(13))
+    }
+    precondition(p.suggestions.map(\.name) == ["News", "Gym", "Music"])
+    precondition(p.suggestions.allSatisfy { $0.frequency == .monthly && $0.start > p.today })
   }
 }

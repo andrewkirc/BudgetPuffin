@@ -60,7 +60,7 @@ struct BudgetSettings: View {
             action("Edit budget", "slider.horizontal.3", .budget)
             action("People you share with", "person.2", .household)
             if !plan.isDemo {
-              action("Card payments", "creditcard", .cardPayments)
+              action("Card payments", "creditcard", .cardPayments())
               action(
                 plan.feed.linked ? "Manage accounts" : "Connect accounts",
                 "building.columns", plan.feed.linked ? .bridge : .bankSetup
