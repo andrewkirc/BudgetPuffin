@@ -737,7 +737,9 @@ private struct PaymentEditor: View {
             Text(account.label)
           }
           // The bank's own words, for checking against a statement.
-          if transaction.title != transaction.name { Text(transaction.name) }
+          if transaction.title != transaction.name {
+            Text(transaction.name).foregroundStyle(Color.subtle)
+          }
           if transaction.pending { Text("Pending") }
         }
       }
