@@ -174,6 +174,18 @@ extension FeedChecks {
     while connection.busy { await Task.yield() }
     precondition(f().home.loan.amount == 19_950_000 && f().debts.map(\.amount) == [865_000], notice)
     precondition(owing.value.plan.charges.isEmpty && f().accounts[0].bankHoldings?.count == 1)
+    // Changing accounts keeps both when this reply leaves out holdings and loan payments.
+    bridge.json = bridge.json.replacingOccurrences(of: "\"holdings\":[\(fund)]", with: "\"extra\":{}")
+      .replacingOccurrences(of: "\"amount\":\"350\"", with: "\"amount\":\"-350\"")
+    let manage = BankSetupModel(client: client, vault: vault)
+    manage.start(owing.value.plan, updating: true)
+    await manage.discover(now: clock)
+    var managed: Plan?
+    await manage.review(now: clock) { plan, _, _ in managed = plan }
+    let kept = managed?.feed.accounts ?? []
+    precondition(kept.count == 4, manage.problem ?? "")
+    precondition(kept.compactMap(\.holdings).contains { $0.count == 1 })
+    precondition(kept.compactMap(\.loanPayment) == [35_000])
     connection.disconnect(plan: owing.plan, notice: Binding(get: { notice }, set: { notice = $0 }))
     while connection.busy { await Task.yield() }
     precondition(f().home.loan.amount == 19_950_000 && f().debts.map(\.amount) == [865_000])

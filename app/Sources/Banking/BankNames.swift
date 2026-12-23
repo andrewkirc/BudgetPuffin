@@ -52,7 +52,7 @@ enum BankName {
     let text = tidySpaces(raw)
     let payee = withoutWallet(tidySpaces(payee ?? ""))
     if let app = paymentApp(text, payee: payee) { return app }
-    if isGeneric(payee) || isBareTransfer(payee, in: text) {
+    if isGeneric(payee) || isService(payee) || isBareTransfer(payee, in: text) {
       if isCardThanks(text) { return "Card payment" }
       if let memo = memo.map(tidySpaces), words(memo).count > 1 { return calmed(memo) }
       return tidied(text)
@@ -89,7 +89,9 @@ enum BankName {
 
   private static func makeKey(_ raw: String, payee: String?) -> String {
     let payee = withoutWallet(tidySpaces(payee ?? ""))
-    guard !isGeneric(payee), !isBareTransfer(payee, in: raw) else { return rawKey(raw) }
+    guard !isGeneric(payee), !isService(payee), !isBareTransfer(payee, in: raw) else {
+      return rawKey(raw)
+    }
     let base = withoutMonth(words(payee).filter { !isCode($0) }).joined(separator: " ")
     guard !base.isEmpty else { return rawKey(raw) }
     // Two loans or cards at one bank share a payee. Their account numbers tell them apart.
@@ -149,7 +151,7 @@ enum BankName {
   // reference that changes every time.
   private static let account = regex(#"(?:\bending in\s+|\.{3}\s?|\*{4,})(\d{4})\b"#)
   private static let app = regex(#"^(paypal|venmo|cash app)\s?\*\s*(.+)$"#)
-  private static let zelle = regex(#"^zelle (?:payment|transfer) (from|to)\s+(.+)$"#)
+  private static let zelle = regex(#"^zelle (?:payment |transfer )?(from|to)\s+(.+)$"#)
 
   private static func tidySpaces(_ text: String) -> String {
     text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -191,6 +193,15 @@ enum BankName {
     return words(payee).allSatisfy { generic.contains($0) }
   }
 
+  // "Zelle" or "PayPal transfer" says how it was paid. Who it went to is in the bank's text.
+  private static func isService(_ payee: String) -> Bool {
+    let services: Set<String> = ["zelle", "paypal", "venmo", "cashapp"]
+    let words = words(payee)
+    let rest = words.filter { !services.contains($0) && !["app", "inst", "instant", "xfer"].contains($0) }
+    return (words.contains(where: services.contains) || words.starts(with: ["cash", "app"]))
+      && isGeneric(rest.joined(separator: " "))
+  }
+
   // Some payees keep the end of the bank's text: the "WEB" of "WEB ID", the state, or the
   // website, which is the same name again.
   private static func withoutTail(_ payee: String, in raw: String) -> String {
@@ -228,7 +239,7 @@ enum BankName {
   private static func paymentApp(_ raw: String, payee: String) -> String? {
     if let parts = groups(app, raw) {
       let service = ["paypal": "PayPal", "venmo": "Venmo"][parts[0].lowercased()] ?? "Cash App"
-      let who = isGeneric(payee) ? tidied(parts[1]) : calmed(payee)
+      let who = isGeneric(payee) || isService(payee) ? tidied(parts[1]) : calmed(payee)
       return service + " · " + who
     }
     guard let parts = groups(zelle, raw) else { return nil }

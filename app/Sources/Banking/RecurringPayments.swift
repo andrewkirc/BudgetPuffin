@@ -39,6 +39,31 @@ struct PaymentSuggestion: Identifiable {
   // What a card owes in all, when `amount` is a smaller payment made every month.
   var balance: Int? = nil
 
+  // One paycheck doesn't say when the next one comes, so a yes isn't enough.
+  var needsDates: Bool { kind == .income && uncertain && history.count == 1 }
+
+  // How someone chose to pay a card in review. Nil keeps our estimate.
+  fileprivate(set) var payoff: CardPayoff? = nil
+
+  func paying(_ choice: CardPayoff) -> PaymentSuggestion {
+    var item = self
+    let owed = balance ?? amount
+    item.payoff = choice
+    item.variable = false
+    item.note = nil
+    switch choice {
+    case .full:
+      item.amount = owed
+      item.balance = nil
+      item.frequency = .once
+    case .fixed(let cents):
+      item.amount = cents
+      item.balance = owed
+      item.frequency = .monthly
+    }
+    return item
+  }
+
   // This account's side of the payment. Savings also keep the matching deposits.
   fileprivate var ownRows: [BankTransaction] {
     history.filter { ($0.amount > 0) == (kind == .income) }
@@ -258,6 +283,7 @@ extension Plan {
 
     // 3. Mapped card payoff estimates (posted issuer balance + pending holds).
     let mappedCards = cards.filter { cardByAccount.values.contains($0) }
+    let forecasts = mappedCards.isEmpty ? [:] : CardForecast.all(self)
     for card in mappedCards {
       let outstanding = max(0, saturatingAdd(self.posted(card), self.pending(card)))
       guard outstanding > 0 else { continue }
@@ -270,7 +296,9 @@ extension Plan {
       let evidence = ((cardPairings.checkingPaymentsByCard[card] ?? []) + cardCredits)
         .sorted(by: chronological)
       result.append(
-        payoffSuggestion(card, outstanding: outstanding, evidence: evidence, today: currentDay))
+        payoffSuggestion(
+          card, outstanding: outstanding, set: forecasts[card]?.repeated, evidence: evidence,
+          today: currentDay))
     }
 
     let kindOrder = Dictionary(
@@ -304,7 +332,7 @@ extension Plan {
   }
 
   private func payoffSuggestion(
-    _ card: Card, outstanding: Int, evidence: [BankTransaction], today: Date
+    _ card: Card, outstanding: Int, set: Int?, evidence: [BankTransaction], today: Date
   ) -> PaymentSuggestion {
     let amounts = evidence.compactMap { safeMagnitude($0.amount) }
     let known = paymentDay[card] ?? evidence.last.map { dayOfMonth($0.date) }
@@ -316,7 +344,7 @@ extension Plan {
     }
     var item = PaymentSuggestion(
       kind: .payoff,
-      name: "\(cardName(card)) payoff",
+      name: "\(cardName(card)) payment",
       amount: outstanding,
       date: date,
       frequency: .once,
@@ -326,17 +354,15 @@ extension Plan {
       card: card,
       variable: Set(amounts).count > 1 || amounts.isEmpty,
       note: known == nil ? "We don’t know when this card is due. Pick the date you pay it." : nil)
-    // Someone paying the same small amount each month is paying the card down, not off.
-    if let last = amounts.last, amounts.count >= 2, amounts[amounts.count - 2] == last,
-      last <= outstanding / 2
-    {
-      item.name = "\(cardName(card)) payment"
-      item.amount = last
-      item.balance = outstanding
-      item.frequency = .monthly
-      item.variable = false
-      item.note =
-        "Your last two payments were \(last.usd). We planned that instead of the full \(outstanding.usd)."
+    // Paying the same amount while more stays on the card is paying it down, not off. Without
+    // the card's own rows nobody can tell, so expect the full balance.
+    if let set, set < outstanding {
+      let unsure = item.note
+      item = item.paying(.fixed(set))
+      item.payoff = nil
+      item.note = unsure ?? (cardPayoffs?[card] == nil
+        ? "Your last two payments were \(set.usd). We planned that instead of the full \(outstanding.usd)."
+        : "You chose this instead of the full \(outstanding.usd).")
     }
     return item
   }
@@ -382,10 +408,9 @@ extension Plan {
           manualSchedules.remove(card)
           // A set amount each month stays with the card, so it stops once the card is paid off
           // and is never a bill on top of the purchases it pays for.
-          if suggestion.frequency == .monthly, suggestion.amount > 0 {
-            cardPayoffs = (cardPayoffs ?? [:]).merging([card: .fixed(suggestion.amount)]) { $1 }
-          } else if case .fixed = cardPayoffs?[card] {
-            cardPayoffs?[card] = nil
+          let set = suggestion.frequency == .monthly && suggestion.amount > 0
+          if let choice = suggestion.payoff ?? (set ? .fixed(suggestion.amount) : nil) {
+            cardPayoffs = (cardPayoffs ?? [:]).merging([card: choice]) { $1 }
           }
         } else {
           manualSchedules.insert(card)
@@ -872,7 +897,7 @@ extension PaymentSuggestion {
     kind == other.kind && name == other.name && amount == other.amount && date == other.date
       && frequency == other.frequency && included == other.included
       && uncertain == other.uncertain && variable == other.variable && card == other.card
-      && reviewedTransfer == other.reviewedTransfer
+      && reviewedTransfer == other.reviewedTransfer && payoff == other.payoff
   }
 
   fileprivate var markedForReview: PaymentSuggestion {
@@ -1042,12 +1067,15 @@ extension Plan {
           merged.uncertain = true
         }
         if found.kind == .payoff {
-          // The card balance sets a payoff. The user sets its day and inclusion.
-          merged.name = found.name
-          merged.amount = found.amount
-          merged.frequency = found.frequency
-          merged.balance = found.balance
-          merged.variable = found.variable
+          // The card balance sets a payoff. The user sets its day and inclusion, and can choose
+          // to pay it all or a set amount.
+          let paid = item.payoff.map(found.paying) ?? found
+          merged.name = paid.name
+          merged.amount = paid.amount
+          merged.frequency = paid.frequency
+          merged.balance = paid.balance
+          merged.variable = paid.variable
+          merged.note = paid.note
         }
         replaced[found.id] = merged
         continue
@@ -1387,21 +1415,35 @@ extension Plan {
     return suggestions
   }
 
+  // Someone's pay, expense repayments and refunds can come from one place. Each kind is judged
+  // by its own rows.
   private func detectCheckingInflow(
     _ list: [BankTransaction], posted: [BankTransaction], today: Date
+  ) -> [PaymentSuggestion] {
+    let kinds = Dictionary(grouping: list, by: \.inflow)
+    return [Inflow.pay, .repaid, .transfer].flatMap { kind -> [PaymentSuggestion] in
+      let others = Set(list.filter { $0.inflow != kind }.map(\.id))
+      return detectInflow(
+        kinds[kind] ?? [], kind, posted: posted.filter { !others.contains($0.id) }, today: today)
+    }
+  }
+
+  private func detectInflow(
+    _ list: [BankTransaction], _ kind: Inflow, posted: [BankTransaction], today: Date
   ) -> [PaymentSuggestion] {
     guard let last = list.last, list.allSatisfy({ safeMagnitude($0.amount) != nil }) else {
       return []
     }
-    let payroll = isPayrollDescription(last.wording)
-    if isRefundDescription(last.wording) { return [] }
+    let paychecks = kind == .pay ? list.filter { isPayrollDescription($0.wording) } : []
     // Money from an app or paid back by someone may not come again, so it waits for a yes.
     var doubt: String?
-    if isSelfOrAmbiguousInflowTransfer(last.wording) {
+    switch kind {
+    case .transfer:
       guard let app = paymentAppName(last.wording) else { return [] }
       doubt = "This comes through \(app). Include it only if you can count on it."
-    } else if !payroll && isReimbursement(last.wording) {
+    case .repaid:
       doubt = "This looks like money paid back to you. Include it only if you can count on it."
+    case .pay, .refund: break
     }
 
     func suggest(
@@ -1415,16 +1457,23 @@ extension Plan {
     }
 
     let series = repeatingSeries(
-      list, payroll ? .confirmed : doubt == nil ? .payment : .purchase)
+      list, !paychecks.isEmpty ? .confirmed : doubt == nil ? .payment : .purchase)
     if series.isEmpty {
       // Pay with no rhythm yet. Ask for the next date instead of saying nothing.
-      guard payroll, daysBetween(last.date, today) <= 35, last.amount >= smallestIncome,
+      guard let last = paychecks.last, daysBetween(last.date, today) <= 35,
+        last.amount >= smallestIncome,
         !schedules.contains(where: {
           $0.rule.amount > 0 && matchesIncomeAccount($0, last.account)
             && isPlanned($0.rule, as: list, named: suggestedDisplayName(for: list))
         })
       else { return [] }
-      return [suggest([last], last.amount, max(today, last.date.plus(14)), .once, sure: false)]
+      return [
+        suggest(
+          [last], last.amount, max(today, last.date.plus(14)), .biweekly,
+          note: paychecks.count == 1
+            ? "We found only one paycheck." : "We couldn’t tell how often this comes.",
+          sure: false)
+      ]
     }
     return series.compactMap { part in
       let (amount, averaged) = expectedAmount(part.rows, .confirmed, income: true)
@@ -1436,7 +1485,8 @@ extension Plan {
           today: today)
       else { return nil }
       // Two deposits that aren't pay could be anything.
-      let twice = !payroll && part.rows.count == 2 && doubt == nil
+      let twice = part.rows.count == 2 && doubt == nil
+        && !part.rows.contains { row in paychecks.contains { $0.id == row.id } }
       return suggest(
         part.rows, amount, next, part.frequency, variable: averaged,
         note: doubt ?? (twice ? "We’ve seen this only twice." : nil),
@@ -1898,6 +1948,18 @@ extension BankTransaction {
     names.contains(merchant) || names.contains(normalizedRecurringName(name))
       || names.contains(normalizedRecurringName(title))
       || names.contains(BankName.key(name, payee: nil))
+  }
+}
+
+// What a deposit is, by its own words.
+private enum Inflow { case pay, repaid, transfer, refund }
+
+extension BankTransaction {
+  fileprivate var inflow: Inflow {
+    if isRefundDescription(wording) { return .refund }
+    if isSelfOrAmbiguousInflowTransfer(wording) { return .transfer }
+    // The payee can say "payroll" on an employer's other deposits too.
+    return isReimbursement(wording) && !isPayrollDescription(name) ? .repaid : .pay
   }
 }
 
@@ -2596,7 +2658,7 @@ private func safeMagnitude(_ cents: Int) -> Int? {
   return abs(cents)
 }
 
-private func saturatingAdd(_ a: Int, _ b: Int) -> Int {
+func saturatingAdd(_ a: Int, _ b: Int) -> Int {
   let (sum, overflow) = a.addingReportingOverflow(b)
   if overflow { return a >= 0 ? Int.max : Int.min }
   return sum
@@ -2691,11 +2753,17 @@ private func merchantsRelated(_ a: String, _ b: String) -> Bool {
   let keyA = normalizedRecurringName(a)
   let keyB = normalizedRecurringName(b)
   if !keyA.isEmpty && keyA == keyB { return true }
-  let stopWords: Set<String> = [
+  var stopWords: Set<String> = [
     "refund", "refunded", "return", "returned", "reversal", "reversed", "credit",
     "debit", "pos", "ach", "purchase", "adjustment", "the", "inc", "llc", "com", "www",
     "payment", "store", "shop", "online", "card", "bank", "charge", "from", "for", "and",
   ]
+  // How it was paid isn't who it's from. Money from one person doesn't undo a payment to another.
+  if paymentAppName(a) != nil {
+    stopWords.formUnion([
+      "zelle", "paypal", "venmo", "cash", "app", "cashapp", "transfer", "xfer", "inst",
+    ])
+  }
   let tokensA = normalizedWords(keyA).tokens.filter { $0.count >= 3 && !stopWords.contains($0) }
   let tokensB = normalizedWords(keyB).tokens.filter { $0.count >= 3 && !stopWords.contains($0) }
   if !tokensA.isEmpty && !tokensB.isEmpty {
