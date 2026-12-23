@@ -40,6 +40,7 @@ struct BankHolding: Codable, Equatable {
   let name: String
   let shares: Double?
   let value: Int
+  var listed: Date?  // When the bank last put this list together.
 }
 
 struct BankTransaction: Identifiable, Codable, Equatable {
@@ -322,6 +323,8 @@ extension Plan {
         account.since = old.since
         account.through = old.through
         account.observedPending = old.observedPending
+        // Nil means this reply left them out, not that there are none.
+        account.holdings = account.holdings ?? old.holdings
       }
       if let window, let target = feed.mapping[account.id], account.issue == nil,
         account.currency == "USD"

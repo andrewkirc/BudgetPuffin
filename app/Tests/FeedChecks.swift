@@ -115,7 +115,10 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
          "balance-date":\(timestamp),"transactions":[],"holdings":[
           {"id":"h1","symbol":"AAA","description":"Sample Fund","shares":"1.5","market_value":"60.00"},
           {"id":"h2","symbol":"BBB","description":"No price","shares":"2","market_value":"0.00"},
-          {"id":"h3","symbol":7,"description":"Bond Fund","shares":null,"market_value":"39.50"}]},
+          {"id":"h3","symbol":7,"description":"Bond Fund","shares":null,"market_value":"39.50"},
+          {"id":"h4","symbol":"CCC","description":"Fine prices","shares":"inf",
+           "market_value":"12.34567","created":\(timestamp)},
+          {"id":"h5","symbol":"DDD","description":"Not a price","market_value":"nan"}]},
         {"conn_id":"x","id":"3","currency":"USD","name":"Odd","balance":"1.00",
          "balance-date":\(timestamp),"transactions":[],"holdings":"none"}]}
       """
@@ -131,7 +134,15 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
       batch.accounts[1].holdings == [
         BankHolding(symbol: "AAA", name: "Sample Fund", shares: 1.5, value: 6_000),
         BankHolding(symbol: "", name: "Bond Fund", shares: nil, value: 3_950),
+        // Shares times a price can have more decimals than a balance.
+        BankHolding(
+          symbol: "CCC", name: "Fine prices", shares: nil, value: 1_235,
+          listed: Date(timeIntervalSince1970: Double(timestamp))),
       ])
+    // A balances-only reply lists nothing for every account, which isn't an answer.
+    let quick = try await SimpleFIN { _ in (Data(json.utf8), 200) }
+      .accounts(access, window: nil, now: now)
+    precondition(quick.accounts.allSatisfy { $0.holdings == nil })
   }
 
   static func verifyProtocol() async throws {
