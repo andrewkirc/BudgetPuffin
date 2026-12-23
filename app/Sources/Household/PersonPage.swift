@@ -56,17 +56,12 @@ extension Workspace {
         Divider()
         VStack(alignment: .leading, spacing: 8) {
           Text(
-            "You’re even overall, but Home and an event still cancel each other. Your Ledger forecast shows the Home part until you clear both."
+            "You’re even overall, because amounts in different places cancel out. Your Ledger forecast can still show some of them until you clear them."
           ).font(.callout).fixedSize(horizontal: false, vertical: true)
-          Button("Clear both") {
-            let covered = book.cover(0, with: person)
-            change("Cleared both sides with \(person.name).") {
-              var payment = Settlement(
-                date: p.today, toChecking: false,
-                member: p.join(person.id, name: person.name), amount: 0)
-              payment.events = covered.events
-              payment.entries = covered.entries
-              p.settlements.append(payment)
+          Button("Clear them") {
+            change("Cleared what cancels out with \(person.name).") {
+              SettleTerms(p, ledgers, with: person).save(
+                Settlement(date: p.today, toChecking: false, member: 0, amount: 0), to: &p)
               finances.reconcile(p.members.map(\.id))
             }
           }.buttonStyle(.bordered)
@@ -135,8 +130,11 @@ extension Workspace {
 
   func openPayment(_ id: UUID) {
     guard let payment = p.settlements.first(where: { $0.id == id }) else { return }
-    if payment.amount == 0 {
-      change("The two sides are open again.") { p.removeSettlement(id) }
+    if payment.method == .group, let event = ledgers.first(where: { payment.places.contains($0.id) })
+    {
+      tabFocus = .event(event.id)
+    } else if payment.amount == 0 {
+      change("Those amounts are open again.") { p.removeSettlement(id) }
     } else if let member = p.members.first(where: { $0.id == payment.member }),
       let person = tabBook.person(member.sharingID)
     {
@@ -161,7 +159,9 @@ extension Workspace {
 
   private func removeRow(_ row: TabRow) {
     guard case .payment(let id) = row.source else { return }
-    change("Payment removed.") { p.removeSettlement(id) }
+    change(row.kind == .payment ? "Payment removed." : "Those amounts are open again.") {
+      p.removeSettlement(id)
+    }
   }
 }
 
@@ -243,8 +243,11 @@ struct PersonHistory: View {
       .accessibilityLabel(spoken(row))
       .contextMenu {
         if !fixed { Button("Open", systemImage: "pencil") { open(row) } }
-        if row.isPayment {
-          Button("Remove payment", systemImage: "trash", role: .destructive) { remove(row) }
+        if case .payment = row.source {
+          Button(
+            row.kind == .payment ? "Remove payment" : "Open these amounts again",
+            systemImage: "trash", role: .destructive
+          ) { remove(row) }
         }
       }
   }

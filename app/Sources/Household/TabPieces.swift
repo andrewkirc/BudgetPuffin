@@ -70,30 +70,29 @@ struct Chip: View {
   }
 }
 
-extension TabPerson {
-  // Say the direction in words everywhere a balance appears.
-  func standing(_ balance: Int) -> String {
-    balance == 0 ? "Settled up" : balance > 0 ? "Owes you \(balance.usd)" : "You owe \((-balance).usd)"
-  }
-}
 extension Int {
   var tabColor: Color { self > 0 ? .inkAccent : self < 0 ? .amber : .subtle }
 }
 
 struct AddPersonForm: View {
   @Binding var plan: Plan
+  let book: TabBook
   let added: (Member) -> Void
   @Environment(\.dismiss) private var dismiss
   @State private var name = ""
   @FocusState private var focused: Bool
 
   private var clean: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+  // Someone from an event joins your people as the same person, with their balance.
+  private var known: TabPerson? { book.person(named: clean) }
   private var taken: Bool {
-    plan.members.contains { $0.name.lowercased() == clean.lowercased() }
+    known?.member != nil || plan.members[0].name.lowercased() == clean.lowercased()
   }
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
+    let taken = taken
+    let known = known
+    return VStack(alignment: .leading, spacing: 16) {
       Text("Add someone").font(.editorial(27)).accessibilityAddTraits(.isHeader)
       TextField("Name", text: $name).textFieldStyle(.roundedBorder).font(.title3)
         .focused($focused).onSubmit(save)
@@ -103,7 +102,9 @@ struct AddPersonForm: View {
       Text(
         taken
           ? "You already have someone called \(clean). Use a different name."
-          : "Only you see this. They don’t get a message or an account."
+          : known != nil
+            ? "\(clean) is already in one of your events. This adds the same person."
+            : "Only you see this. They don’t get a message or an account."
       )
       .font(.callout).foregroundStyle(taken ? Color.coral : Color.subtle)
       .fixedSize(horizontal: false, vertical: true)
@@ -124,7 +125,7 @@ struct AddPersonForm: View {
 
   private func save() {
     guard !clean.isEmpty, !taken else { return }
-    let id = plan.join(UUID(), name: clean)
+    let id = plan.join(known?.id ?? UUID(), name: known?.name ?? clean)
     if let member = plan.members.first(where: { $0.id == id }) { added(member) }
     dismiss()
   }

@@ -16,6 +16,8 @@ struct ExpenseForm: View {
   @State private var newName = ""
   @State private var removing = false
   @State private var dueEdited: Bool
+  // Balances don't change while you type, so work them out once.
+  @State private var book: TabBook
   @Environment(\.dismiss) private var dismiss
   @FocusState private var focus: Field?
   private enum Field: Hashable { case amount, name, person, share(UUID) }
@@ -32,15 +34,11 @@ struct ExpenseForm: View {
     _rate = State(initialValue: decimalText(draft.rate, 4))
     _details = State(initialValue: draft.currency != "USD")
     _dueEdited = State(initialValue: draft.existing)
+    _book = State(initialValue: TabBook(plan.wrappedValue, ledgers.wrappedValue))
   }
-
-  private var others: [TabPerson] {
-    draft.roster(plan, ledgers).filter { $0.id != draft.you && draft.people.contains($0.id) }
-  }
-  private var theirName: String { others.count == 1 ? others[0].name : "They" }
 
   var body: some View {
-    let roster = draft.roster(plan, ledgers)
+    let roster = draft.roster(book)
     VStack(alignment: .leading, spacing: 0) {
       Text(draft.existing ? "Edit expense" : "Split an expense").font(.editorial(27))
         .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
@@ -139,7 +137,9 @@ struct ExpenseForm: View {
   }
 
   private func split(_ roster: [TabPerson]) -> some View {
-    VStack(alignment: .leading, spacing: 14) {
+    let others = roster.filter { $0.id != draft.you && draft.people.contains($0.id) }
+    let theirName = others.count == 1 ? others[0].name : "They"
+    return VStack(alignment: .leading, spacing: 14) {
       Text("Split with").font(.headline)
       FlowLayout {
         ForEach(roster) { person in
@@ -192,30 +192,30 @@ struct ExpenseForm: View {
 
   private func newPerson(_ roster: [TabPerson]) -> some View {
     let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-    let taken = roster.contains { $0.name.lowercased() == name.lowercased() }
+    let known =
+      roster.first { $0.name.lowercased() == name.lowercased() } ?? book.person(named: name)
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
         TextField("Their name", text: $newName).textFieldStyle(.roundedBorder)
           .focused($focus, equals: .person)
-          .onSubmit { addPerson(name, taken) }
+          .onSubmit { addPerson(name, known) }
           #if os(iOS)
             .textInputAutocapitalization(.words).submitLabel(.done)
           #endif
-        Button("Add") { addPerson(name, taken) }.buttonStyle(.bordered)
-          .disabled(name.isEmpty || taken)
+        Button("Add") { addPerson(name, known) }.buttonStyle(.bordered).disabled(name.isEmpty)
       }
-      if taken && !name.isEmpty {
-        Text("Someone here already uses that name.").font(.callout).foregroundStyle(Color.coral)
+      if let known {
+        Text("You already know \(known.name), so this adds the same person.").font(.callout)
+          .foregroundStyle(Color.subtle)
       }
     }
   }
 
-  private func addPerson(_ name: String, _ taken: Bool) {
-    guard !name.isEmpty, !taken else { return }
-    let person = TabPerson(
-      id: UUID(), name: name, member: nil)
-    draft.added.append(person)
-    draft.people.insert(person.id)
+  private func addPerson(_ name: String, _ known: TabPerson?) {
+    guard !name.isEmpty else { return }
+    let person = known ?? TabPerson(id: UUID(), name: name)
+    if known == nil { draft.added.append(person) }
+    if !draft.people.contains(person.id) { toggle(person.id) }
     newName = ""
     naming = false
     focus = nil
@@ -228,7 +228,7 @@ struct ExpenseForm: View {
   @ViewBuilder private func shares(_ roster: [TabPerson]) -> some View {
     let sharing = roster.filter { draft.people.contains($0.id) }
     let ready = draft.problem == nil || draft.problem == .name || draft.problem == .nobody
-    let amounts = ready ? draft.shares(in: plan, ledgers) : [:]
+    let amounts = ready ? draft.shares(plan) : [:]
     if draft.mode != .equal || sharing.count > 2 {
       ForEach(sharing) { person in
         HStack(spacing: 10) {
@@ -274,7 +274,7 @@ struct ExpenseForm: View {
       if draft.left != 0 && draft.amount > 0 {
         HStack {
           Label(
-            draft.sentence(plan, ledgers), systemImage: "exclamationmark.circle"
+            draft.sentence(book), systemImage: "exclamationmark.circle"
           ).foregroundStyle(Color.amber).font(.callout.weight(.medium))
           Spacer()
           if draft.left > 0 {
@@ -293,7 +293,7 @@ struct ExpenseForm: View {
       VStack(alignment: .leading, spacing: 12) {
         DatePicker(
           "Date", selection: $draft.date,
-          in: (plan.isDemo ? snapshot : .distantPast)...max(plan.today, draft.date),
+          in: (plan.isDemo ? snapshot : Limits.earliest)...max(plan.today, draft.date),
           displayedComponents: .date
         )
         .onChange(of: draft.date) { _, date in
@@ -309,7 +309,7 @@ struct ExpenseForm: View {
               draft.due = $0
               dueEdited = true
             }), in: draft.date...max(plan.limit, draft.due), displayedComponents: .date)
-        let events = ledgers.filter { TabBook(plan, ledgers).you(in: $0) != nil }
+        let events = ledgers.filter { book.you(in: $0) != nil }
         if !events.isEmpty {
           LabeledContent("Event") {
             Picker("Event", selection: $draft.event) {
@@ -357,7 +357,7 @@ struct ExpenseForm: View {
     let problem = draft.problem
     return VStack(alignment: .leading, spacing: 12) {
       VStack(alignment: .leading, spacing: 4) {
-        Text(draft.sentence(plan, ledgers))
+        Text(draft.sentence(book))
           .font(.headline).foregroundStyle(
             problem == nil || problem == .name ? Color.primary : Color.subtle
           )
@@ -417,11 +417,11 @@ struct ExpenseForm: View {
   private func save() {
     guard draft.problem == nil else { return }
     // Say what happened before the save changes who is on the list.
-    let message = draft.sentence(plan, ledgers)
-    var book = (plan, ledgers)
-    draft.save(to: &book.0, &book.1)
-    plan = book.0
-    if draft.event != nil { ledgers = book.1 }
+    let message = draft.sentence(book)
+    var next = (plan, ledgers)
+    draft.save(to: &next.0, &next.1)
+    plan = next.0
+    if draft.event != nil { ledgers = next.1 }
     notice = "\(draft.name.trimmingCharacters(in: .whitespacesAndNewlines)) saved. \(message)"
     dismiss()
   }

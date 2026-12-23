@@ -133,7 +133,7 @@ extension Workspace {
 
   func dueLine(_ person: TabPerson, _ book: TabBook) -> (text: String, late: Bool)? {
     guard book.balance(person) != 0, let due = book.nextDue(person) else {
-      return book.offsets(person) ? ("Home and events cancel out", false) : nil
+      return book.offsets(person) ? ("Different amounts cancel out", false) : nil
     }
     let late = !p.isDemo && due.date < p.today
     return (late ? "Late since \(due.date.brief)" : "Next due \(due.date.brief)", late)

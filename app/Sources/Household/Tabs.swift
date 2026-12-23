@@ -9,6 +9,10 @@ struct TabPerson: Identifiable, Equatable {
   var member: Int?
   // A steady color for the badge.
   var tint: Int { member ?? Int(id.uuid.0) }
+  // Say the direction in words everywhere a balance appears.
+  func standing(_ balance: Int) -> String {
+    balance == 0 ? "Settled up" : balance > 0 ? "Owes you \(balance.usd)" : "You owe \((-balance).usd)"
+  }
 }
 
 enum TabScope: Hashable {
@@ -26,8 +30,11 @@ struct TabRow: Identifiable, Equatable {
     case payment(UUID)
     case evened(UUID)
   }
+  // Amounts that cancel out are neither a cost nor money someone paid.
+  enum Kind { case cost, payment, evened }
   enum Paid: Equatable { case you, them, none }
   let source: Source
+  var kind = Kind.cost
   var date: Date
   var name: String
   var total: Int
@@ -39,15 +46,12 @@ struct TabRow: Identifiable, Equatable {
   var note: String?
   var running = 0
   var id: String { "\(source)" }
-  var isPayment: Bool {
-    if case .payment = source { return true }
-    return false
-  }
 }
 
 // Everything between you and each person: purchases, bills they paid, payments
-// and events. Each item lives in one place and is counted once.
-struct TabBook {
+// and events. Each item lives in one place and is counted once. One book answers
+// for a whole page, so it works out each part once and remembers it.
+final class TabBook {
   let plan: Plan
   let ledgers: [Ledger]
 
@@ -65,8 +69,13 @@ struct TabBook {
     self.ledgers = ledgers
   }
 
-  private var me: UUID { plan.members[0].sharingID }
-  private var eventIDs: Set<UUID> { Set(ledgers.map(\.id)) }
+  private lazy var me = plan.members[0].sharingID
+  private lazy var allocations = plan.charges.map(\.allocations)
+  private lazy var receivables = plan.receivables
+  private lazy var events = Dictionary(
+    ledgers.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { first, _ in first })
+  // Home, then each event in order.
+  private lazy var places = [Part(scope: .home)] + ledgers.map { Part(scope: .event($0.id)) }
 
   // Identity decides who is who. The numbers inside an event are its own.
   func number(of person: UUID, in ledger: Ledger) -> Int? {
@@ -77,13 +86,11 @@ struct TabBook {
   var unlinked: [Ledger] { ledgers.filter { you(in: $0) == nil } }
 
   // Your people, then anyone from an event who still has something open.
-  var people: [TabPerson] {
-    let known = plan.members.dropFirst().map {
-      TabPerson(id: $0.sharingID, name: $0.name, member: $0.id)
-    }
-    return known + guests.filter { balance($0) != 0 }
-  }
-  var guests: [TabPerson] {
+  private(set) lazy var people = everyone.filter { $0.member != nil || balance($0) != 0 }
+  private lazy var everyone =
+    plan.members.dropFirst().map { TabPerson(id: $0.sharingID, name: $0.name, member: $0.id) }
+    + guests
+  private(set) lazy var guests: [TabPerson] = {
     var seen = Set(plan.members.map(\.sharingID))
     var result = [TabPerson]()
     for ledger in ledgers where you(in: ledger) != nil {
@@ -92,51 +99,58 @@ struct TabBook {
       }
     }
     return result
-  }
-  func person(_ id: UUID) -> TabPerson? {
-    if let member = plan.members.dropFirst().first(where: { $0.sharingID == id }) {
-      return TabPerson(id: id, name: member.name, member: member.id)
-    }
-    return guests.first { $0.id == id }
-  }
-
-  private func scope(_ event: UUID?) -> TabScope {
-    event.flatMap { eventIDs.contains($0) ? TabScope.event($0) : nil } ?? .home
+  }()
+  func person(_ id: UUID) -> TabPerson? { everyone.first { $0.id == id } }
+  // Look here before adding a name, so nobody ends up on two tabs.
+  func person(named name: String) -> TabPerson? {
+    let name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    return everyone.first { $0.name.lowercased() == name }
   }
 
-  // Home first, then each event, so a partial payment covers Home before events.
-  func parts(_ person: TabPerson) -> [Part] {
-    var home = Part(scope: .home)
-    var events = ledgers.map { Part(scope: .event($0.id)) }
-    func add(_ amount: Int, to event: UUID?) {
-      if let i = ledgers.firstIndex(where: { $0.id == event }) {
-        events[i].plan += amount
-      } else {
-        home.plan += amount
-      }
+  private lazy var evened = ledgers.map(\.evened)
+  // Every balance comes from here: purchases, bills and payments from the plan, and
+  // each event's own entries.
+  private lazy var open: [UUID: [Part]] = {
+    let ids = Dictionary(uniqueKeysWithValues: plan.members.map { ($0.id, $0.sharingID) })
+    var result = [UUID: [Part]]()
+    func add(_ cents: Int, to event: UUID?, for member: Int) {
+      guard cents != 0, member != Member.owner, let person = ids[member] else { return }
+      let place = event.flatMap { events[$0] }.map { $0 + 1 } ?? 0
+      result[person, default: places][place].plan += cents
     }
-    if let member = person.member {
-      home.plan += plan.openingTab(for: member)
-      for charge in plan.charges { add(charge.allocations[member] ?? 0, to: charge.event) }
-      for bill in plan.expenses where bill.payer == member { add(-bill.mine, to: bill.event) }
-      for payment in plan.settlements where payment.member == member {
-        home.plan -= payment.home
-        for (event, amount) in payment.events ?? [:] { add(-amount, to: event) }
-        for (event, amount) in payment.entries ?? [:] {
-          if let i = ledgers.firstIndex(where: { $0.id == event }) { events[i].entries -= amount }
-        }
+    for member in plan.members.dropFirst() {
+      add(plan.openingTab(for: member.id), to: nil, for: member.id)
+    }
+    for (charge, shares) in zip(plan.charges, allocations) {
+      for (member, cents) in shares { add(cents, to: charge.event, for: member) }
+    }
+    for bill in plan.expenses { add(-bill.mine, to: bill.event, for: bill.payer) }
+    for payment in plan.settlements {
+      add(-payment.home, to: nil, for: payment.member)
+      for (event, cents) in payment.events ?? [:] { add(-cents, to: event, for: payment.member) }
+      guard let person = ids[payment.member] else { continue }
+      for (event, cents) in payment.entries ?? [:] {
+        if let i = events[event] { result[person, default: places][i + 1].entries -= cents }
       }
     }
     for (i, ledger) in ledgers.enumerated() {
-      guard let mine = you(in: ledger), let theirs = number(of: person.id, in: ledger) else {
-        continue
+      guard let mine = you(in: ledger) else { continue }
+      // Only the event's own entries can even out here. A purchase or a bill also
+      // counts in your budget, so it stays open until you clear it.
+      let owed = Ledger.owed(to: mine, in: ledger.entries.dropLast(evened[i].count))
+      for person in ledger.people {
+        guard let cents = owed[person.id], cents != 0 else { continue }
+        result[person.sharingID, default: places][i + 1].entries += cents
       }
-      events[i].entries += ledger.owed(to: mine, by: theirs)
-      if settled(ledger) { events[i].entries -= events[i].total }
     }
-    return [home] + events
-  }
+    return result
+  }()
 
+  // Home first, then each event, so a partial payment covers Home before events.
+  func parts(_ person: TabPerson) -> [Part] { open[person.id] ?? places }
+  func part(_ person: TabPerson, in scope: TabScope) -> Part {
+    parts(person).first { $0.scope == scope } ?? Part(scope: scope)
+  }
   func balance(_ person: TabPerson) -> Int { parts(person).reduce(0) { $0 + $1.total } }
 
   // Even overall, but only because one place cancels another. Until that is recorded,
@@ -154,40 +168,37 @@ struct TabBook {
     }
   }
 
-  // A group can settle by passing money through each other. When everyone in an
-  // event is even, nobody owes anybody there, whoever paid whom.
-  private func settled(_ ledger: Ledger) -> Bool {
-    !ledger.entries.isEmpty && view(ledger).balances.values.allSatisfy { $0 == 0 }
-  }
+  // MARK: Events
 
   // The event as people see it: its own entries plus purchases and payments that
   // carry its label. Nothing here is saved back.
-  func view(_ ledger: Ledger) -> Ledger {
+  func view(_ ledger: Ledger) -> Ledger { events[ledger.id].map { views[$0] } ?? ledger }
+  private lazy var views = ledgers.map { ledger -> Ledger in
     var result = ledger
-    func number(_ member: Int) -> Int {
-      let known = plan.members.first { $0.id == member }
-      if let known, let id = result.people.first(where: { $0.sharingID == known.sharingID })?.id {
-        return id
-      }
-      let id = (result.people.map(\.id).max() ?? 0) + 1
-      result.people.append(
-        Member(id: id, name: known?.name ?? "Someone", sharingID: known?.sharingID ?? UUID()))
-      return id
-    }
+    var numbers = [Int: Int]()
     for i in result.people.indices {
       if let known = plan.members.first(where: { $0.sharingID == result.people[i].sharingID }) {
         result.people[i].name = known.id == Member.owner ? "You" : known.name
+        numbers[known.id] = result.people[i].id
       }
     }
+    func number(_ member: Int) -> Int {
+      if let id = numbers[member] { return id }
+      let known = plan.members.first { $0.id == member }
+      let id = (result.people.map(\.id).max() ?? 0) + 1
+      result.people.append(
+        Member(id: id, name: known?.name ?? "Someone", sharingID: known?.sharingID ?? UUID()))
+      numbers[member] = id
+      return id
+    }
     var added = [Entry]()
-    for charge in plan.charges where charge.event == ledger.id {
-      let shares = Dictionary(
-        charge.allocations.map { (number($0.key), $0.value) }, uniquingKeysWith: +)
+    for (charge, shares) in zip(plan.charges, allocations) where charge.event == ledger.id {
       added.append(
         Entry(
           id: charge.id, date: charge.purchaseDate, name: charge.name,
           kind: charge.amount < 0 ? .refund : .charge, payer: number(Member.owner),
-          amount: abs(charge.amount), exact: shares))
+          amount: abs(charge.amount),
+          exact: Dictionary(shares.map { (number($0.key), $0.value) }, uniquingKeysWith: +)))
     }
     for bill in plan.expenses where bill.event == ledger.id {
       added.append(
@@ -196,9 +207,9 @@ struct TabBook {
           amount: bill.amount,
           exact: Dictionary(bill.shares.map { (number($0.key), $0.value) }, uniquingKeysWith: +)))
     }
-    for payment in plan.settlements {
-      let amount =
-        (payment.events?[ledger.id] ?? 0) + (payment.entries?[ledger.id] ?? 0)
+    // Evening out the group changes nobody's place in it, so it isn't a payment here.
+    for payment in plan.settlements where payment.method != .group {
+      let amount = payment.covered(in: ledger.id)
       guard amount != 0 else { continue }
       let you = number(Member.owner)
       let them = number(payment.member)
@@ -210,11 +221,32 @@ struct TabBook {
     result.entries = (added + result.entries).sorted { $0.date > $1.date }
     return result
   }
+  private lazy var groupBalances = views.map(\.balances)
 
   // Your position in an event. Positive means the group owes you.
   func position(_ ledger: Ledger) -> Int? {
-    guard let mine = you(in: ledger) else { return nil }
-    return view(ledger).balances[mine] ?? 0
+    guard let i = events[ledger.id], let mine = you(in: ledger) else { return nil }
+    return groupBalances[i][mine] ?? 0
+  }
+  func isEven(_ ledger: Ledger) -> Bool {
+    events[ledger.id].map { groupBalances[$0].values.allSatisfy { $0 == 0 } } ?? true
+  }
+  // What stands between you and each person in one event. It is the same amount as on
+  // that person's page, and together they add up to your position.
+  func pairs(_ ledger: Ledger) -> [(person: TabPerson, amount: Int)] {
+    guard you(in: ledger) != nil else { return [] }
+    return everyone.compactMap { person in
+      let amount = part(person, in: .event(ledger.id)).total
+      return amount == 0 ? nil : (person, amount)
+    }
+  }
+  // What the others still owe each other.
+  func between(_ ledger: Ledger) -> [Entry] {
+    let view = view(ledger)
+    let pairs = pairs(ledger).compactMap { pair in
+      number(of: pair.person.id, in: view).map { ($0, pair.amount) }
+    }
+    return view.suggestions(besides: Dictionary(uniqueKeysWithValues: pairs), with: you(in: view))
   }
 
   // The next date that matches the direction of the whole balance. A date for money
@@ -222,18 +254,21 @@ struct TabBook {
   func nextDue(_ person: TabPerson) -> Receivable? {
     guard let member = person.member else { return nil }
     let net = balance(person).signum()
-    return plan.receivables.first { $0.member == member && $0.amount.signum() == net }
+    return receivables.first { $0.member == member && $0.amount.signum() == net }
   }
+
+  // MARK: History
 
   // Oldest first, with a running balance. A filter restarts the balance for that place.
   func rows(_ person: TabPerson, in filter: TabScope? = nil) -> [TabRow] {
     var rows = [TabRow]()
-    let names = Dictionary(ledgers.map { ($0.id, $0.name) }, uniquingKeysWith: { a, _ in a })
-    func add(_ row: TabRow, event: UUID?) {
+    func add(_ row: TabRow, event: UUID? = nil) {
       guard row.effect != 0 else { return }
       var row = row
-      row.scope = scope(event)
-      row.event = event.flatMap { names[$0] }
+      if let ledger = event.flatMap({ events[$0] }).map({ ledgers[$0] }) {
+        row.scope = .event(ledger.id)
+        row.event = ledger.name
+      }
       if filter == nil || filter == row.scope { rows.append(row) }
     }
     if let member = person.member {
@@ -241,13 +276,14 @@ struct TabBook {
       add(
         TabRow(
           source: .opening, date: plan.isDemo ? snapshot : plan.periodStart, name: "Earlier balance",
-          total: opening, paid: .none, effect: opening), event: nil)
-      for charge in plan.charges.reversed() {
+          total: opening, paid: .none, effect: opening))
+      for (charge, shares) in zip(plan.charges, allocations).reversed() {
+        guard let share = shares[member] else { continue }
         add(
           TabRow(
             source: .charge(charge.id), date: charge.purchaseDate, name: charge.name,
-            total: charge.amount, paid: .you, effect: charge.allocations[member] ?? 0,
-            pending: charge.pending, note: charge.note), event: charge.event)
+            total: charge.amount, paid: .you, effect: share, pending: charge.pending,
+            note: charge.note), event: charge.event)
       }
       for bill in plan.expenses.reversed() where bill.payer == member {
         add(
@@ -256,38 +292,54 @@ struct TabBook {
             paid: .them, effect: -bill.mine, note: bill.note), event: bill.event)
       }
     }
-    for ledger in ledgers {
+    for (ledger, evened) in zip(ledgers, evened) {
       guard let mine = you(in: ledger), let theirs = number(of: person.id, in: ledger) else {
         continue
       }
       for entry in ledger.entries.reversed() {
         add(
           TabRow(
-            source: .entry(ledger.id, entry.id), date: entry.date, name: entry.name,
-            total: entry.total, paid: entry.payer == mine ? .you : .them,
-            effect: entry.effect(on: theirs, with: mine)), event: ledger.id)
+            source: .entry(ledger.id, entry.id), kind: entry.kind == .transfer ? .payment : .cost,
+            date: entry.date, name: entry.name, total: entry.total,
+            paid: entry.payer == mine ? .you : .them, effect: entry.effect(on: theirs, with: mine)),
+          event: ledger.id)
       }
+      // The rest of the group evened this out between them.
+      add(
+        TabRow(
+          source: .evened(ledger.id), kind: .evened,
+          date: evened.map(\.date).max() ?? plan.today,
+          name: "\(ledger.name) is settled for everyone", total: 0, paid: .none,
+          effect: -(Ledger.owed(to: mine, in: evened)[theirs] ?? 0)), event: ledger.id)
     }
     if let member = person.member {
       for payment in plan.settlements where payment.member == member {
         // Leave out the part that covered an event you've since deleted.
-        var places = [TabScope: Int]()
-        places[.home] = payment.home
-        for (event, amount) in payment.events ?? [:] { places[scope(event), default: 0] += amount }
-        for (event, amount) in payment.entries ?? [:] where eventIDs.contains(event) {
-          places[.event(event), default: 0] += amount
+        var used = [TabScope: Int]()
+        used[.home] = payment.home
+        for (event, cents) in payment.events ?? [:] {
+          used[events[event] == nil ? .home : .event(event), default: 0] += cents
         }
-        let used = places.filter { $0.value != 0 }
+        for (event, cents) in payment.entries ?? [:] where events[event] != nil {
+          used[.event(event), default: 0] += cents
+        }
+        used = used.filter { $0.value != 0 }
         let amount = filter.map { used[$0] ?? 0 } ?? used.values.reduce(0, +)
         guard amount != 0 || (payment.amount == 0 && filter == nil) else { continue }
-        let only = used.count == 1 ? used.keys.first! : .home
+        let moved = payment.amount != 0 && payment.method != .group
         var row = TabRow(
-          source: .payment(payment.id), date: payment.date,
-          name: payment.amount == 0
-            ? "Evened out" : payment.amount > 0 ? "\(person.name) paid you" : "You paid \(person.name)",
-          total: abs(payment.amount), paid: payment.amount > 0 ? .them : .you, effect: -amount,
-          scope: only, note: payment.note)
-        if case .event(let id) = only { row.event = names[id] }
+          source: .payment(payment.id), kind: moved ? .payment : .evened, date: payment.date,
+          name: payment.method == .group
+            ? "Evened out with the group"
+            : !moved
+              ? "Evened out"
+              : payment.amount > 0 ? "\(person.name) paid you" : "You paid \(person.name)",
+          total: abs(payment.amount), paid: !moved ? .none : payment.amount > 0 ? .them : .you,
+          effect: -amount, note: payment.note)
+        if used.count == 1, case .event(let id)? = used.keys.first, let i = events[id] {
+          row.scope = .event(id)
+          row.event = ledgers[i].name
+        }
         rows.append(row)
       }
     }
@@ -299,19 +351,6 @@ struct TabBook {
       default: 1
       }
     }
-    for ledger in ledgers
-    where you(in: ledger) != nil && settled(ledger)
-      && (filter == nil || filter == .event(ledger.id))
-    {
-      // The rest of the group evened this out between them.
-      let shown = rowsTotal(person, ledger)
-      guard shown != 0 else { continue }
-      rows.append(
-        TabRow(
-          source: .evened(ledger.id), date: ledger.entries.map(\.date).max() ?? plan.today,
-          name: "\(ledger.name) is settled for everyone", total: 0, paid: .none, effect: -shown,
-          scope: .event(ledger.id), event: ledger.name))
-    }
     rows = rows.enumerated().sorted {
       (cal.startOfDay(for: $0.element.date), order($0.element), $0.offset)
         < (cal.startOfDay(for: $1.element.date), order($1.element), $1.offset)
@@ -322,13 +361,6 @@ struct TabBook {
       rows[i].running = running
     }
     return rows
-  }
-
-  // What stands between you two in one event before treating it as settled.
-  private func rowsTotal(_ person: TabPerson, _ ledger: Ledger) -> Int {
-    let view = view(ledger)
-    guard let mine = you(in: view), let theirs = number(of: person.id, in: view) else { return 0 }
-    return view.owed(to: mine, by: theirs)
   }
 
   // Divide a payment between Home and events. Paying in full clears every place,
@@ -376,15 +408,18 @@ struct TabBook {
       "Hi \(person.name), "
         + (balance > 0 ? "you owe \(balance.usd)." : "I owe you \((-balance).usd).")
     ]
-    let earlier = recent.dropLast(shown.count).filter { !$0.isPayment }.reduce(0) { $0 + $1.effect }
+    let earlier = recent.dropLast(shown.count).filter { $0.kind != .payment }
+      .reduce(0) { $0 + $1.effect }
     if earlier != 0 { lines.append("Earlier items: \(earlier.usd).") }
-    for row in shown where !row.isPayment {
+    for row in shown where row.kind != .payment && row.effect != 0 {
       let label =
         "\(row.name), \(row.date.brief)" + (row.event.map { " (\($0))" } ?? "")
         + (row.pending ? ", not final yet" : "")
       switch (row.source, row.paid) {
       case (.opening, _): lines.append("Earlier balance: \(row.effect.usd).")
-      case (.evened, _): lines.append("\(row.name).")
+      case (_, .none):
+        let side = row.effect < 0 ? "you owe" : "I owe"
+        lines.append("\(row.name): \(abs(row.effect).usd) off what \(side).")
       case (_, .you) where row.effect > 0:
         lines.append("\(label): your share \(row.effect.usd) of \(row.total.usd).")
       case (_, .you): lines.append("\(label): \((-row.effect).usd) back to you.")
@@ -393,11 +428,31 @@ struct TabBook {
       default: lines.append("\(label): \(row.effect.usd) back to me.")
       }
     }
-    let payments = recent.filter(\.isPayment)
+    let payments = recent.filter { $0.kind == .payment }
     let received = -payments.filter { $0.effect < 0 }.reduce(0) { $0 + $1.effect }
     let sent = payments.filter { $0.effect > 0 }.reduce(0) { $0 + $1.effect }
     if balance > 0 || received > 0 { lines.append("Paid so far: \(received.usd).") }
     if sent > 0 { lines.append("I’ve paid you \(sent.usd).") }
     return lines.joined(separator: "\n")
+  }
+}
+
+extension Plan {
+  // Payments can go around a group until everyone is even, while a purchase or a bill
+  // in your budget still says you and someone aren't. Clear those amounts with each
+  // person. Together they come to zero, and no money moves.
+  mutating func evenOut(_ ledger: Ledger, in ledgers: [Ledger]) {
+    let book = TabBook(self, ledgers)
+    guard book.isEven(ledger) else { return }
+    for (person, amount) in book.pairs(ledger) {
+      let part = book.part(person, in: .event(ledger.id))
+      settle(
+        Settlement(
+          date: today, toChecking: false, member: join(person.id, name: person.name),
+          amount: amount, method: .group,
+          note: Limits.note("Everyone in \(ledger.name) was even, so no money moved."),
+          events: part.plan == 0 ? nil : [ledger.id: part.plan],
+          entries: part.entries == 0 ? nil : [ledger.id: part.entries]))
+    }
   }
 }

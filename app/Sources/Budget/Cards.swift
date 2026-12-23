@@ -51,7 +51,7 @@ extension Plan {
     } else {
       charges.insert(entry, at: 0)
     }
-    matchCheckingPurchases()
+    matchBankEntries()
   }
 
   // Start with whatever paid for the last manual purchase. A new budget starts

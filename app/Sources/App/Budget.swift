@@ -604,7 +604,7 @@ struct Workspace: View {
     case .cardPayments: CardPaymentsEditor(model: $p)
     case .household:
       HouseholdEditor(
-        model: $p, people: p.members, opening: p.includeOpening,
+        model: $p, people: p.members, book: tabBook, opening: p.includeOpening,
         protectedMembers: p.isDemo
           ? []
           : Set(finances.accounts.map(\.owner) + finances.debts.map(\.owner)).union(
@@ -621,7 +621,7 @@ struct Workspace: View {
     case .expense(let draft):
       ExpenseForm(plan: $p, ledgers: $ledgers, notice: $note, draft: draft)
     case .person:
-      AddPersonForm(plan: $p) { member in
+      AddPersonForm(plan: $p, book: tabBook) { member in
         note = "\(member.name) added."
         tabFocus = .person(member.sharingID)
       }

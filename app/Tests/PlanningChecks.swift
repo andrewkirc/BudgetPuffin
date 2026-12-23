@@ -142,12 +142,12 @@ import Foundation
     for var event in [trip, wedding, family] {
       precondition(event.valid && event.balances.values.reduce(0, +) == 0)
       let spending = event.spent
-      for transfer in event.suggestions {
+      for transfer in event.suggestions() {
         event.save(transfer)
         event.save(transfer)
       }
       precondition(
-        event.suggestions.isEmpty && event.spent == spending
+        event.suggestions().isEmpty && event.spent == spending
           && event.balances.values.allSatisfy { $0 == 0 })
     }
     for n in 1...500 {
@@ -161,7 +161,7 @@ import Foundation
       e.weights = [0: 100, 1: 50, 2: n]
       group.save(e)
       precondition(e.allocation.values.reduce(0, +) == e.total)
-      for payment in group.suggestions { group.save(payment) }
+      for payment in group.suggestions() { group.save(payment) }
       precondition(group.balances.values.allSatisfy { $0 == 0 })
     }
     print("Group costs, estimates, refunds, reuse and 500 weighted FX settlements passed")

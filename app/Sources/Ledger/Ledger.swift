@@ -60,7 +60,10 @@ struct Entry: Identifiable, Codable {
   }
   func valid(_ ids: Set<Int>) -> Bool {
     guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-      amount > 0, exchange > 0, total != 0, ids.contains(payer),
+      Limits.entry.contains(amount), Limits.rate.contains(exchange), total != 0,
+      Limits.holds(date), (0...Limits.entry.upperBound).contains(treat),
+      weights.values.allSatisfy({ (0...100_000).contains($0) }),
+      (exact ?? [:]).values.allSatisfy(Limits.money.contains), ids.contains(payer),
       currency.count == 3, currency.allSatisfy({ $0.isASCII && $0.isLetter }),
       currency.uppercased() != "USD" || exchange == 10000
     else { return false }
@@ -107,23 +110,55 @@ struct Ledger: Identifiable, Codable {
     }
     return result
   }
-  // What `other` owes `person` directly. Costs and repayments between other
-  // people don't change what stands between these two.
-  func owed(to person: Int, by other: Int) -> Int {
-    entries.reduce(0) { $0 + $1.effect(on: other, with: person) }
+  // What each other person owes `person` directly. Costs and repayments between
+  // other people don't change what stands between two of you.
+  static func owed(to person: Int, in entries: some Sequence<Entry>) -> Amounts {
+    var result = Amounts()
+    for entry in entries where entry.included && entry.kind != .estimate {
+      let split = entry.allocation
+      if entry.payer != person {
+        result[entry.payer, default: 0] -= split[person] ?? 0
+      } else {
+        for (other, cents) in split where other != person { result[other, default: 0] += cents }
+      }
+    }
+    return result
   }
-  // One payment per pair, so an event always agrees with each person's balance.
-  var suggestions: [Entry] {
-    let ids = people.map(\.id)
-    var transfers: [Entry] = []
-    for (i, a) in ids.enumerated() {
-      for b in ids[(i + 1)...] {
-        let value = owed(to: a, by: b)
-        guard value != 0 else { continue }
+  func owed(to person: Int, by other: Int) -> Int {
+    Self.owed(to: person, in: entries)[other] ?? 0
+  }
+  // Friends can settle by passing money around. Once everyone is even, nobody owes
+  // anybody for what came before, and the next cost starts a new count. New entries
+  // go first in the list, so the oldest are last.
+  var evened: ArraySlice<Entry> {
+    var totals = Amounts()
+    var count = 0
+    for (i, entry) in entries.reversed().enumerated()
+    where entry.included && entry.kind != .estimate {
+      totals[entry.payer, default: 0] += entry.total
+      for (id, cents) in entry.allocation { totals[id, default: 0] -= cents }
+      if totals.values.allSatisfy({ $0 == 0 }) { count = i + 1 }
+    }
+    return entries.suffix(count)
+  }
+  // A few payments that make everyone even. Leave out what is already listed
+  // between one person and each of the others.
+  func suggestions(besides pairs: Amounts = [:], with person: Int? = nil) -> [Entry] {
+    var left = balances
+    if let person { left[person] = nil }
+    for (id, cents) in pairs { left[id, default: 0] += cents }
+    var owing = left.filter { $0.value < 0 }.sorted { $0.key < $1.key }
+    var transfers = [Entry]()
+    for (id, cents) in left.sorted(by: { $0.key < $1.key }) where cents > 0 {
+      var open = cents
+      while open > 0, let first = owing.first {
+        let amount = min(open, -first.value)
         transfers.append(
           Entry(
-            name: "Settlement", kind: .transfer, payer: value > 0 ? b : a,
-            recipient: value > 0 ? a : b, amount: abs(value)))
+            name: "Settlement", kind: .transfer, payer: first.key, recipient: id, amount: amount))
+        open -= amount
+        owing[0].value += amount
+        if owing[0].value == 0 { owing.removeFirst() }
       }
     }
     return transfers

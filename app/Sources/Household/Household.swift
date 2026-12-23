@@ -11,6 +11,24 @@ struct Member: Identifiable, Equatable, Codable {
 
 typealias Amounts = [Int: Int]
 
+// What a saved budget may hold. Forms, edits and backups share these, so nothing you
+// can enter is ever refused by a backup later.
+enum Limits {
+  static let money = -100_000_000_000...100_000_000_000
+  static let entry = 1...999_999_999
+  static let rate = 1...9_999_999  // Dollars per unit, to 4 places
+  static let noteBytes = 4096
+  static let earliest = Date(timeIntervalSince1970: -2_208_988_800)  // 1900
+  static let latest = Date(timeIntervalSince1970: 7_258_118_400)  // 2200
+  static func holds(_ date: Date?) -> Bool { date.map { (earliest...latest).contains($0) } ?? true }
+  static func holds(_ note: String?) -> Bool { (note?.utf8.count ?? 0) <= noteBytes }
+  static func note(_ text: String) -> String? {
+    var text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    while text.utf8.count > noteBytes { text.removeLast() }
+    return text.isEmpty ? nil : text
+  }
+}
+
 // An equal split can include any group. A custom percentage goes to the
 // selected recipients collectively, with the balance going to the cardholder.
 // Custom weights give each person their own part, such as 50/30/20 or exact cents.
@@ -35,6 +53,17 @@ struct Split: Equatable, Codable {
       w[Member.owner] = (100 - pct) * others.count
     }
     return w
+  }
+  // Adding or removing someone starts an even split. Old parts don't fit a new group.
+  func toggling(_ person: Int) -> Split { Split(people: people.symmetricDifference([person])) }
+  func valid(_ ids: Set<Int>) -> Bool {
+    guard !people.isEmpty, people.isSubset(of: ids), (1...100).contains(otherPercent ?? 100)
+    else { return false }
+    guard let custom else { return true }
+    // Bound each part before any split adds them up.
+    return people.isSuperset(of: custom.keys)
+      && custom.values.allSatisfy { (0...Limits.money.upperBound).contains($0) }
+      && custom.values.contains { $0 > 0 }
   }
   func title(_ members: [Member]) -> String {
     let selected = members.filter { people.contains($0.id) }
@@ -136,7 +165,7 @@ struct ForeignAmount: Codable, Equatable {
   var rate: Int  // USD per unit, to 4 places
   var usd: Int { Int((Double(amount) * Double(rate) / 10000).rounded()) }
   var valid: Bool {
-    (1...999_999_999).contains(amount) && (1...9_999_999).contains(rate)
+    Limits.entry.contains(amount) && Limits.rate.contains(rate)
       && currency.count == 3 && currency.allSatisfy { $0.isASCII && $0.isUppercase }
   }
 }
@@ -158,7 +187,9 @@ struct SharedExpense: Identifiable, Codable, Equatable {
 
   func valid(_ ids: Set<Int>) -> Bool {
     // Bound each share before adding them, because a backup can hold anything.
-    guard payer != Member.owner, ids.contains(payer), (1...100_000_000_000).contains(amount),
+    guard payer != Member.owner, ids.contains(payer),
+      (1...Limits.money.upperBound).contains(amount), Limits.holds(date), Limits.holds(due),
+      Limits.holds(note), foreign?.valid != false,
       !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !shares.isEmpty,
       shares.allSatisfy({ ids.contains($0.key) && (0...amount).contains($0.value) }),
       shares.count <= 512
@@ -218,18 +249,21 @@ extension Plan {
       if expense.event == id { expense.event = nil }
       return expense
     }
-    for i in settlements.indices { settlements[i].events?[id] = nil }
+    for i in settlements.indices {
+      settlements[i].events?[id] = nil
+      if settlements[i].events?.isEmpty == true { settlements[i].events = nil }
+    }
+    // Clearing Home against this event has nothing left to say.
+    settlements.removeAll(where: \.isEmpty)
   }
-  // Give someone another month on everything that is already late.
+  // Give someone another month on every share that is late and still open.
   mutating func carry(_ member: Int) {
     let next = cal.date(byAdding: .month, value: 1, to: today)!
-    for i in charges.indices
-    where charges[i].dueDate < today && charges[i].allocations[member, default: 0] != 0 {
-      charges[i].dueDate = next
-    }
+    let late = Set(receivables.filter { $0.member == member && $0.date < today }.compactMap(\.item))
+    for i in charges.indices where late.contains(charges[i].id) { charges[i].dueDate = next }
     expenses = expenses.map {
       var expense = $0
-      if expense.payer == member, expense.due ?? expense.date < today { expense.due = next }
+      if late.contains(expense.id) { expense.due = next }
       return expense
     }
   }
@@ -259,92 +293,51 @@ extension Plan {
   }
 }
 
-// A payment you record and the bank's entry for it are one payment. Remember the
-// pair, so edits, disconnecting and backups never count it as spending or cash twice.
+// A payment you record and the bank's entry for it are one payment. `matchBankEntries`
+// remembers the pair, so nothing counts it as spending or cash twice.
 extension Plan {
-  private func daysApart(_ row: BankTransaction, _ payment: Settlement) -> Int {
-    cal.dateComponents(
-      [.day], from: cal.startOfDay(for: payment.date), to: cal.startOfDay(for: row.date)
-    ).day ?? .max
-  }
-
   func bankEntry(for payment: Settlement) -> BankTransaction? {
-    guard payment.method != .cash, let id = payment.bankEntry, let record = feed.records[id],
+    guard payment.reachesBank, let id = payment.bankEntry, let record = feed.records[id],
       record.status == .checking
     else { return nil }
     return record.transaction
   }
 
-  // The bank dropped this hold from its list, often because it posted under a new ID.
-  private func holdVanished(_ payment: Settlement) -> Bool {
-    guard let row = bankEntry(for: payment) else { return false }
-    return row.pending && feed.records[row.id]?.missingSince != nil
-  }
-
-  func bankMatch(for payment: Settlement) -> BankTransaction? {
-    bankMatch(for: payment, in: openEntries(except: payment.id))
-  }
-
-  // The closest entry for the same amount. One that names the person comes first, and
-  // one that names a bill or could be a card payment is left for that.
-  private func bankMatch(for payment: Settlement, in rows: [BankTransaction]) -> BankTransaction? {
-    guard payment.method != .cash, payment.amount != 0 else { return nil }
-    let name = memberName(payment.member)
-    func rank(_ row: BankTransaction) -> Int? {
-      if sameMerchant(row.name, name) { return 0 }
-      return paysSchedule(row) || paysCard(row) ? nil : 1
-    }
-    return rows.compactMap { row -> (row: BankTransaction, rank: Int, gap: Int)? in
-      let gap = abs(daysApart(row, payment))
-      guard row.amount == payment.amount, gap <= 7, let rank = rank(row) else { return nil }
-      return (row, rank, gap)
-    }.min { ($0.rank, $0.gap, $0.row.id) < ($1.rank, $1.gap, $1.row.id) }?.row
-  }
-
-  mutating func matchSettlements() {
-    guard !isDemo, feed.checkingLinked else { return }
-    let open = settlements.indices.filter {
-      bankEntry(for: settlements[$0]) == nil || holdVanished(settlements[$0])
-    }
-    guard !open.isEmpty else { return }
-    var rows = openEntries()
-    for i in open {
-      guard let row = bankMatch(for: settlements[i], in: rows) else { continue }
-      // The final entry takes the place of its hold.
-      if let hold = bankEntry(for: settlements[i]) {
-        feed.records[hold.id]?.status = .superseded
-      }
-      settlements[i].bankEntry = row.id
-      rows.removeAll { $0.id == row.id }
-    }
-  }
-
-  // Save a payment and look for the bank's copy of it. Without a connection, the
-  // manual balance already moves, so an older bank entry can't be this payment.
   mutating func settle(_ payment: Settlement) {
-    var entry = payment
-    let old = settlements.firstIndex { $0.id == entry.id }
-    // A form can hold an older copy from before the bank was disconnected.
-    if let old { entry.leftChecking = settlements[old].leftChecking }
-    if entry.method == .cash {
-      entry.bankEntry = nil
-    } else if let row = bankEntry(for: entry), abs(daysApart(row, entry)) > 14 {
-      // A new date can leave the old match behind.
-      entry.bankEntry = nil
-    } else if let old, settlements[old].amount != entry.amount, feed.checkingLinked,
-      let better = bankMatch(for: entry)
-    {
-      entry.bankEntry = better.id
+    guard payment.valid(Set(members.map(\.id))) else { return }
+    var payment = payment
+    let old = settlements.firstIndex { $0.id == payment.id }
+    if let old {
+      // A form can hold an older copy from before the bank changed something.
+      payment.leftChecking = settlements[old].leftChecking
+      payment.bankEntry = settlements[old].bankEntry
     }
-    if let old { settlements[old] = entry } else { settlements.append(entry) }
-    matchSettlements()
+    if !keepsBankEntry(payment) {
+      if let old { releaseBankEntry(of: settlements[old]) }
+      payment.bankEntry = nil
+    }
+    if let old { settlements[old] = payment } else { settlements.append(payment) }
+    matchBankEntries()
   }
 
-  // Its bank entry can belong to another payment or a purchase.
   mutating func removeSettlement(_ id: UUID) {
-    settlements.removeAll { $0.id == id }
-    matchCheckingPurchases()
-    matchSettlements()
+    guard let payment = settlements.first(where: { $0.id == id }) else { return }
+    // Evening out a group is one step for everyone in it.
+    let group = payment.method == .group ? payment.places : []
+    releaseBankEntry(of: payment)
+    settlements.removeAll {
+      $0.id == id || ($0.method == .group && !$0.places.isDisjoint(with: group))
+    }
+    matchBankEntries()
+  }
+
+  // The bank's entry really left checking, whatever it was for. After disconnecting,
+  // only the payment was taking it out of the balance.
+  private mutating func releaseBankEntry(of payment: Settlement) {
+    guard !feed.checkingLinked, payment.toChecking, payment.leaves >= checkingDate,
+      let row = bankEntry(for: payment)
+    else { return }
+    checking += row.amount
   }
 
   // Money you paid from linked checking that the bank hasn't listed yet. After five
