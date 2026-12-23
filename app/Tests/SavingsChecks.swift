@@ -369,6 +369,18 @@ import Foundation
       book.plan.schedules[1].rule.until = last
       precondition([added(1), added(2)] == months, "\(last)")
     }
+    // An older payment that goes on, or a new one of its own, doesn't replace the one that
+    // ends. The deposit fills up what's left of $7,500.
+    book.finances.profiles = [0: Profile(age: 40, stop: 60, monthly: 750_000)]
+    for start in [day(1, 1).plus(-364), day(1, 1)] {
+      book.plan.schedules = [
+        schedule(75_000, .weekly, from: start, into: id),
+        schedule(100_000, .weekly, from: day(1, 3), into: id),
+      ]
+      book.plan.schedules[1].rule.until = day(1, 24)
+      precondition(added(1) == 800_000, "\(start)")
+      precondition(book.finances.unassignedDeposit(book.plan, owner: 0) == 25_000)
+    }
     // The amount someone typed counts until the payments start, and the account says so.
     book.finances.profiles = [:]
     book.finances.accounts[0].contribution = 10_000
