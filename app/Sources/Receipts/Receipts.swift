@@ -371,7 +371,7 @@ struct ReceiptEditor: View {
           DatePicker(
             "Purchased", selection: $draft.purchaseDate, in: ...model.today,
             displayedComponents: .date)
-          Toggle("Pending", isOn: $draft.pending)
+          if draft.card.isCredit { Toggle("Pending", isOn: $draft.pending) }
         }
         LabeledContent("Total ($)") {
           TextField("0.00", text: $amount).frame(width: 115).multilineTextAlignment(.trailing)
