@@ -658,6 +658,7 @@ extension Plan {
     if checkingWasLinked && !feed.checkingLinked {
       // Purchases the bank hadn't reported yet still have to leave the balance. Start the
       // manual balance no later than the first of them, so editing one still counts.
+      balanceEntered = true  // Zero from the bank is an answer too.
       let balance = checking - waiting.reduce(0) { $0 + $1.amount }
       checkingDate = waiting.map { cal.startOfDay(for: $0.purchaseDate) }.reduce(today, min)
       checking += balance - currentChecking

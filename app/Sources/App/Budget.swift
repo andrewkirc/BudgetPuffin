@@ -676,11 +676,17 @@ struct Workspace: View {
     }
   }
   func line(_ name: String, _ value: String, _ strong: Bool = false) -> some View {
-    HStack {
+    // Very large text puts the amount under its label.
+    let layout =
+      type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+      : AnyLayout(HStackLayout())
+    return layout {
       Text(name)
-      Spacer()
+      if !type.isAccessibilitySize { Spacer() }
       Text(value).monospacedDigit().fixedSize()
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .fontWeight(strong ? .semibold : .regular)
   }
 }

@@ -140,6 +140,8 @@ struct Plan: Codable {
   var skipped = Set<String>()
   var members = Member.sample
   var includeOpening = true
+  // Set once a checking balance is typed in, so $0 counts as an answer.
+  var balanceEntered: Bool?
   var cardSplits: [Card: Split] = [.sampleShared: Split(people: [0, 1])]
   func newCharge(
     on card: Card = .primary, id: UUID = UUID(), name: String = "",
