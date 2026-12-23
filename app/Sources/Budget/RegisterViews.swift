@@ -87,7 +87,9 @@ struct RegisterRow: View {
 
   private var title: some View {
     VStack(alignment: .leading, spacing: 3) {
-      Text(entry.name).fontWeight(.medium).lineLimit(2).strikethrough(entry.state == .skipped)
+      // A phone's narrow column needs a third line for "Chase Credit Card ·1234 payment".
+      Text(entry.name).fontWeight(.medium).lineLimit(compact ? 3 : 2)
+        .strikethrough(entry.state == .skipped)
         .foregroundStyle(entry.state == .skipped ? Color.subtle : Color.primary)
         .multilineTextAlignment(.leading)
       if let detail {
@@ -297,15 +299,21 @@ struct RegisterList: View {
     return line {
       HStack(spacing: 8) {
         Image(systemName: "sun.max.fill").accessibilityHidden(true)
-        Text("Today").fontWeight(.bold)
-        Text(register.today.brief)
+        VStack(alignment: .leading, spacing: 1) {
+          HStack(spacing: 8) {
+            Text("Today").fontWeight(.bold)
+            Text(register.today.brief)
+          }
+          // A phone has no room for this beside the date and the amount.
+          if compact, let stale {
+            Text("Balance as of \(stale.brief)").font(.caption).foregroundStyle(Color.subtle)
+          }
+        }
       }
       if !type.isAccessibilitySize { Spacer(minLength: 0) }
-      if let stale {
-        Text(compact ? "As of \(stale.brief)" : "In checking as of \(stale.brief)")
+      if !compact {
+        Text(stale.map { "In checking as of \($0.brief)" } ?? "In checking now")
           .foregroundStyle(Color.subtle)
-      } else if !compact {
-        Text("In checking now").foregroundStyle(Color.subtle)
       }
       Text(register.current.usd).fontWeight(.bold).monospacedDigit()
         .foregroundStyle(register.current < 0 ? Color.coral : Color.deep)

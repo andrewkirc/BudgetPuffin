@@ -172,10 +172,10 @@ actor BankKeychain: BankCredentials {
           let count = plan.wrappedValue.feed.reviewCount
           notice.wrappedValue =
             plan.wrappedValue.feed.issue != nil
-            ? "Check SimpleFIN in Activity."
+            ? "We couldn’t update everything. See Activity."
             : mapping.isEmpty
               ? "Choose the accounts to import in Activity."
-              : count > 0 ? "Updated. Review \(count) entries in Activity." : "SimpleFIN refreshed."
+              : count > 0 ? "Updated. Review \(plural(count, "entry", "entries")) in Activity." : "Your accounts are up to date."
         }
       } catch is CancellationError {
         return

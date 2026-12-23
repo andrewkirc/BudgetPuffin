@@ -177,7 +177,9 @@ struct AccountList: View {
       }
       if left > 1 {
         Divider()
-        Button("Skip the other \(left)") { model.skipRemaining() }
+        Button(left == questions.count ? "Skip all \(left)" : "Skip the other \(left)") {
+          model.skipRemaining()
+        }
           .buttonStyle(.borderless).frame(minHeight: 44)
           .accessibilityHint("Leaves them out. You can change each one.")
       }

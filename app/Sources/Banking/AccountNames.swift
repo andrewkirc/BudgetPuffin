@@ -58,6 +58,10 @@ enum AccountName {
   static func label(_ raw: String, bank: String?) -> String {
     let parts = parts(raw)
     var name = withoutBank(BankName.calmed(parts.name), Self.bank(bank))
+    // Everyone writes these plans with a small letter: 401(k), 403b.
+    if let plan = name.range(of: #"\b4(01|03|57)\(?[A-Z]\b"#, options: .regularExpression) {
+      name.replaceSubrange(plan, with: name[plan].lowercased())
+    }
     // "Nest Egg - Steady Mix - Employer 403b" says what it is only at the end.
     if name.count > 30, let last = name.components(separatedBy: " - ").last,
       !Set(words(last)).isDisjoint(with: ["ira", "roth", "401k", "403b"])

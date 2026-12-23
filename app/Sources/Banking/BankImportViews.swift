@@ -261,7 +261,7 @@ struct BankDecided: View {
               .font(.callout).foregroundStyle(Color.subtle)
             Button("Change") {
               change("\(row.title) is back in the review list.") { plan.reopenBank(record.id) }
-            }.accessibilityLabel("Change \(row.title)")
+            }.accessibilityLabel("Change \(row.title), \(abs(row.amount).usd)")
               .disabled(!plan.canReopen(record))
           }
         }.padding(.top, 12)
@@ -308,7 +308,7 @@ struct CheckingActivity: View {
               if !options.isEmpty {
                 Menu("Match to schedule") {
                   ForEach(options, id: \.key) { item in
-                    Button("\(item.name) · \(item.date.brief) · \(item.amount.usd)") {
+                    Button("\(item.name) · \(item.date.unbroken) · \(abs(item.amount).usd)") {
                       change("Matched to \(item.name).") {
                         plan.matchChecking(row.id, occurrence: item)
                       }
@@ -351,5 +351,5 @@ func bankSource(_ plan: Plan, target: BankDestination) -> String {
   let pending = account.observedPending ? "Includes purchases that aren’t final" : "May not show purchases that aren’t final"
   let available =
     target == .checking ? account.available.map { " · Available \($0.usd)" } ?? "" : ""
-  return "\(account.name) · \(time)\(available) · \(account.issue ?? pending)"
+  return "\(account.bankLabel) · \(account.label) · \(time)\(available) · \(account.issue ?? pending)"
 }

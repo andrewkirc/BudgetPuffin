@@ -240,8 +240,12 @@ extension Plan {
           safe: record.asked != true && alike(row, bought[0]))
       }
       let text = CardText.words(row.name + " " + (row.payee ?? ""))
+      // "Amazon refund" is from the store, even when no purchase here has its price.
+      let rest = text.filter { !$0.hasPrefix("refund") && !$0.hasPrefix("return") }
+      let store = rest.count < text.count && !CardText.isReturning(rest)
+        && !CardText.names(in: rest, bank: []).isEmpty
       return BankQuestion(
-        why: CardText.isReturning(text)
+        why: CardText.isReturning(text) && !store
           ? "This looks like a reward or a credit from the bank. It lowers what you spent."
           : "\(row.title) gave some money back. It lowers what you spent.",
         main: back, others: [paid], safe: record.asked != true)

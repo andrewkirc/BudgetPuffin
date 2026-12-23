@@ -50,10 +50,7 @@ struct CardPaymentsEditor: View {
       })
   }
 
-  private var nextPayment: CardForecast.Due? {
-    let early = AutomaticBudget.cardCash(for: model).early
-    return CardForecast.all(model, early: early)[card]?.dues(through: model.today.plus(70)).first
-  }
+  private var nextPayment: CardForecast.Due? { model.likelyDues()[card] }
 
   private var explanation: String {
     switch plan.wrappedValue {
@@ -106,7 +103,7 @@ struct CardPaymentsEditor: View {
         } footer: {
           Text(
             linked
-              ? "SimpleFIN provides this balance. Refresh after a payment posts."
+              ? "Your bank sends this balance. Refresh after a payment posts."
               : "The opening amount is debt carried in before recorded activity. Payments lower debt without increasing your spending allowance."
           )
         }
@@ -239,11 +236,12 @@ struct CardOnItsWay: View {
         Spacer()
         Button("Done") { dismiss() }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
       }
-    }.padding(20).controlSize(.large).background(Color.paper)
+    }.padding(20).controlSize(.large)
       #if os(macOS)
-        .frame(width: 420)
+        .background(Color.paper).frame(width: 420)
       #else
-        .presentationDetents([.medium, .large])
+        // The whole sheet, also below the button.
+        .presentationBackground(Color.paper).presentationDetents([.medium, .large])
       #endif
   }
 }
