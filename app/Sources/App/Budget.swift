@@ -22,6 +22,7 @@ import SwiftUI
       }.defaultSize(width: 1310, height: 875)
         .defaultLaunchBehavior(.presented)
         .restorationBehavior(.disabled)
+        .commands { BudgetCommands(session: session) }
       Settings {
         BudgetSettings(session: session, connection: session.connection) { session.editor = $0 }
       }
@@ -30,6 +31,39 @@ import SwiftUI
     #endif
   }
 }
+
+#if os(macOS)
+  // The top bar's actions, so their shortcuts are listed and work on every page.
+  struct BudgetCommands: Commands {
+    @ObservedObject var session: BudgetSession
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some Commands {
+      let plan = session.book.plan
+      CommandGroup(replacing: .newItem) {
+        Group {
+          Button("Add purchase") { run { session.editor = .newPurchase(plan) } }.keyboardShortcut("n")
+          Button("Add bill or income") { run { session.editor = .newSchedule(plan) } }
+            .keyboardShortcut("b")
+          Button("Plan purchase") { run { session.editor = .newRule(plan) } }.keyboardShortcut("p")
+          Button("Itemize receipt") { run { session.editor = .receipt(nil) } }.keyboardShortcut("r")
+          Divider()
+          Button(plan.isDemo ? "Simulate update" : "Refresh bank") { run { session.refreshes += 1 } }
+            .keyboardShortcut("u")
+        }.disabled(session.screen != .book)
+      }
+      // There is no help book, so the usual item would only say so.
+      CommandGroup(replacing: .help) {}
+    }
+
+    private func run(_ action: () -> Void) {
+      // Finish the open sheet first. Items switched off for it can stay off after it closes.
+      guard session.editor == nil, NSApp.keyWindow?.sheetParent == nil else { return }
+      openWindow(id: "budgetpuffin")
+      action()
+    }
+  }
+#endif
 
 struct Root: View {
   @ObservedObject var session: BudgetSession
@@ -168,6 +202,21 @@ enum Editor: Identifiable {
     }
   }
 }
+
+extension Editor {
+  static func newPurchase(_ p: Plan) -> Editor { .charge(p.newCharge(on: p.usualSource)) }
+  static func newRule(_ p: Plan) -> Editor {
+    .rule(Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit))
+  }
+  static func newSchedule(_ p: Plan, income: Bool = false) -> Editor {
+    .schedule(
+      CashSchedule(
+        rule: Rule(
+          name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: Rule.never,
+          ends: false)),
+      income: income)
+  }
+}
 struct Workspace: View {
   @Binding var p: Plan
   @Binding var finances: Finances
@@ -276,6 +325,7 @@ struct Workspace: View {
       if Set(finances.profiles.keys) != Set(ids) { finances.reconcile(ids) }
       if let owner, !ids.contains(owner) { self.owner = nil }
     }
+    .onChange(of: session.refreshes) { sync() }
     .onChange(of: page) { _, new in
       showMore = false
       // Leaving Tabs closes the person or event that was open there.
@@ -318,6 +368,16 @@ struct Workspace: View {
           Spacer(minLength: 0)
           if undo {
             Button {
+              #if os(macOS)
+                // While someone types, ⌘Z takes back the typing first.
+                if NSApp.currentEvent?.type == .keyDown,
+                  let typed = (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager,
+                  typed.canUndo
+                {
+                  typed.undo()
+                  return
+                }
+              #endif
               session.undo()
               note = ""
             } label: {
@@ -858,19 +918,9 @@ struct Workspace: View {
       refreshBank(automatic: false)
     }
   }
-  func newPurchase() { edit = .charge(p.newCharge(on: p.usualSource)) }
-  func newRule() {
-    edit = .rule(
-      Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit))
-  }
-  func newSchedule(income: Bool = false) {
-    edit = .schedule(
-      CashSchedule(
-        rule: Rule(
-          name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: Rule.never,
-          ends: false)),
-      income: income)
-  }
+  func newPurchase() { edit = .newPurchase(p) }
+  func newRule() { edit = .newRule(p) }
+  func newSchedule(income: Bool = false) { edit = .newSchedule(p, income: income) }
   func heading(_ name: String, _ action: String, _ work: @escaping () -> Void) -> some View {
     HStack {
       Text(name).font(.editorial(compact ? 22 : 25)).accessibilityAddTraits(.isHeader)
