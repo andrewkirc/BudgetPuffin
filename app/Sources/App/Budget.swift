@@ -574,7 +574,7 @@ struct Workspace: View {
     let before = session.book
     let start = session.revision
     work()
-    session.offerUndo(to: before, from: start)
+    session.offerUndo(to: before, from: start, inOneStep: true)
     note = message
     undoNote = message
   }
