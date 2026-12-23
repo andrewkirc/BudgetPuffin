@@ -47,7 +47,7 @@ struct Contributions {
   var payments = [Int: Int]()
   var once = [Int: Int]()
   // What a series that ends has due outside the months it runs, paid early or not. The
-  // month it ends in may not be a whole one.
+  // month it ends in may not be a whole one. A new part that takes over covers that month.
   var due = [Int: Int]()
   var typed = 0
   var scheduled: Bool { !streams.isEmpty || !due.isEmpty }
@@ -58,10 +58,7 @@ struct Contributions {
   func regular(in month: Int) -> Int {
     let running = running(in: month)
     let due = due[month, default: 0]
-    if running.isEmpty { return max(typed, due) }
-    // A new part of the same payment starts in the month the old part ends.
-    let new = running.filter { $0.from == month }.reduce(0) { $0 + $1.monthly }
-    return running.reduce(0) { $0 + $1.monthly } + max(0, due - new)
+    return running.isEmpty ? max(typed, due) : running.reduce(due) { $0 + $1.monthly }
   }
   // What really goes in.
   func total(in month: Int) -> Int {
@@ -169,6 +166,8 @@ private enum PlannedPayments {
 
   private static func count(_ account: UUID) -> Contributions {
     var result = Contributions()
+    var began = [UUID: Contributions.Stream]()
+    var left = [(due: [Int: Int], next: UUID?)]()
     let p = plan
     let today = cal.startOfDay(for: p.today)
     let window = cal.date(byAdding: .month, value: Contributions.counted, to: today)!
@@ -227,13 +226,31 @@ private enum PlannedPayments {
         let next = whole.dates(from: last.plus(1), through: whole.until).first
         stream.through = min(
           month(schedule.usualDate(last)), next.map { month(schedule.usualDate($0)) - 1 } ?? .max)
+        var due = [Int: Int]()
         for date in ahead.map(schedule.usualDate) + waiting.map(\.date)
         where month(date) < stream.from || month(date) > stream.through {
-          result.due[month(date), default: 0] -= rule.amount
+          due[month(date), default: 0] -= rule.amount
         }
+        // The part that takes over, or the same kind of payment added by hand from the day
+        // the next one would have been due.
+        let after =
+          p.follower(of: schedule.id)
+          ?? p.schedules.first {
+            $0.saveTo == account && $0.rule.start == next && $0.continues == nil
+              && $0.rule.frequency == rule.frequency
+          }
+        left.append((due, after?.id))
         if stream.through < stream.from { continue }
       }
       result.streams.append(stream)
+      began[schedule.id] = stream
+    }
+    for (due, next) in left {
+      let new = next.flatMap { began[$0] }
+      for (month, amount) in due {
+        let covered = new.map { $0.from <= month && month <= $0.through ? $0.monthly : 0 } ?? 0
+        if amount > covered { result.due[month, default: 0] += amount - covered }
+      }
     }
     return result
   }
