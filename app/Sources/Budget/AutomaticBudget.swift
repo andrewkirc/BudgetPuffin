@@ -84,6 +84,7 @@ extension AutomaticBudget {
     // How the bank's entries were read. Showing them must never guess again.
     let settled: [SettledCash]
     let settledKeys: Set<String>
+    let matches: [PaymentStatus.Match]
     let paid: [UUID: String]
     let moved: Set<String>
     let bills: Set<String>
@@ -137,7 +138,8 @@ extension AutomaticBudget {
       near: rows(for: plan, result, events: result.events, through: result.horizonEnd),
       flows: rows(for: plan, result, events: events, through: end), overdue: result.overdue,
       suggested: suggested, fromPlan: fromPlan, monthly: monthly, laterFrom: from,
-      settled: result.settled, settledKeys: result.status.settled, paid: result.paid,
+      settled: result.settled, settledKeys: result.status.settled,
+      matches: result.status.matches, paid: result.paid,
       moved: result.moved,
       bills: Set(
         result.entries.filter {
@@ -1222,7 +1224,7 @@ extension AutomaticBudget {
       status: PaymentStatus(
         settled: accounted,
         overdue: Set(overdue.map { CashSchedule.key(scheduleID: $0.id, date: $0.due) }),
-        matches: bankMatches),
+        matches: bankMatches, explained: consumedTxIDs),
       settled: settled,
       refunded: refunded,
       paid: paid,

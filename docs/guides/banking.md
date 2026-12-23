@@ -88,7 +88,7 @@ To link another institution, choose **Add another bank** in the account list and
 
 ## Find and open bank entries
 
-BudgetPuffin shows the name of the store or person when it can work it out. Select a bank entry in **Ledger**, or a checking entry in **Activity**, to see its details and **Your bank’s own words**. If nothing else explains the entry, you can make it a bill or repeating income there, match it to one you already have, or add it to someone’s tab.
+BudgetPuffin shows the name of the store or person when it can work it out. Select a bank entry in **Ledger**, or a checking entry in **Activity**, to see its details and **Your bank’s own words**. If nothing else explains the entry, you can make it a bill or repeating income there, match it to one you already have, or add it to someone’s tab. If the app already counts it as a bill, income or a card payment, it says which. You can match it to another bill or income there, or count it as a purchase when it wasn’t a bill.
 
 Search **Activity** or **Ledger** by name, amount, date or the bank’s own words. Dates such as “Jul 1”, “7/1” and “July” all work. Activity lists matching checking entries under the purchases.
 

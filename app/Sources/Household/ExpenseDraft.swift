@@ -499,9 +499,12 @@ extension Plan {
       Splittable(
         id: $0.id.uuidString, name: $0.name, amount: $0.amount, date: $0.purchaseDate, charge: $0)
     }
-    // Bills and card payments aren't things you split at the table.
+    // Bills and card payments aren't things you split at the table. The forecast knows some
+    // by their amount alone.
+    let explained = paymentStatus.explained
     found += openEntries().filter {
-      $0.amount < 0 && !$0.pending && $0.date >= since && !paysSchedule($0) && !paysCard($0)
+      $0.amount < 0 && !$0.pending && $0.date >= since && !explained.contains($0.id)
+        && !paysSchedule($0) && !paysCard($0)
     }.map { Splittable(id: $0.id, name: $0.title, amount: -$0.amount, date: $0.date, row: $0) }
     return Array(found.sorted { ($0.date, $1.id) > ($1.date, $0.id) }.prefix(limit))
   }
