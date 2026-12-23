@@ -858,7 +858,7 @@ extension Workspace {
           Button("Not for this home. Move it to Debt payoff") {
             let bank = p.feed.accounts.first { $0.id == h.loan.bankAccount }
             change("Moved to Debt payoff.") {
-              finances.moveHomeLoan(named: bank?.tidyName ?? "Loan")
+              finances.moveHomeLoan(named: bank?.title ?? "Loan")
             }
           }
         }.fixedSize()

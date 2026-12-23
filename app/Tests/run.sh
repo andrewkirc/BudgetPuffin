@@ -17,6 +17,7 @@ for test in PlanningChecks SpendingChecks BankChecks ForecastChecks LiveChecks S
     "$APP_DIR/Sources/Budget/Cards.swift" \
     "$APP_DIR/Sources/Budget/TodayFacts.swift" \
     "$APP_DIR/Sources/Banking/BankModel.swift" \
+    "$APP_DIR/Sources/Banking/AccountNames.swift" \
     "$APP_DIR/Sources/Banking/BankNames.swift" \
     "$APP_DIR/Sources/Banking/BankFeed.swift" \
     "$APP_DIR/Sources/Banking/RecurringPayments.swift" \

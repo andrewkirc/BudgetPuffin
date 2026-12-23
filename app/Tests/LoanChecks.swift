@@ -627,30 +627,30 @@ import Foundation
   }
 
   static func names() {
-    func tidy(_ name: String) -> String { bank("x", name, 0).tidyName }
+    func tidy(_ name: String) -> String { bank("x", name, 0).title }
     func origin(_ name: String) -> String? { bank("x", name, 0).origin }
     precondition(tidy("HOME LOAN - 0001 (0001)") == "Home Loan")
-    precondition(origin("HOME LOAN - 0001 (0001)") == "Harbor ••0001")
+    precondition(origin("HOME LOAN - 0001 (0001)") == "Harbor ·0001")
     precondition(tidy("Everyday Savings ...0002") == "Everyday Savings")
-    precondition(origin("Everyday Savings xx0002") == "Harbor ••0002")
-    precondition(origin("Sample Card (90001)") == "Harbor ••0001", "The last four digits")
+    precondition(origin("Everyday Savings xx0002") == "Harbor ·0002")
+    precondition(origin("Sample Card (90001)") == "Harbor ·0001", "The last four digits")
     precondition(tidy("Rewards® Savings") == "Rewards Savings" && origin("Savings") == "Harbor")
     // A year or a number that's part of the name stays.
     precondition(tidy("Vacation 2027 (0003)") == "Vacation 2027")
     precondition(tidy("Vacation 2027") == "Vacation 2027" && tidy("529 Plan") == "529 Plan")
-    precondition(tidy("(0004)") == "(0004)")
+    precondition(tidy("(0004)") == "Account")
     precondition(tidy("Someday money - Long range mix - Roth IRA (0005)") == "Roth IRA")
     precondition(tidy("Trip - Spain") == "Trip - Spain")
     var account = bank("x", "Savings (0006)", 0)
     account.institution = "Harbor (Personal login) "
-    precondition(account.origin == "Harbor ••0006")
+    precondition(account.origin == "Harbor ·0006")
     account.institution = nil
-    precondition(account.origin == "••0006")
+    precondition(account.origin == "·0006")
     var book = linked([], [bank("s", "RAINY DAY SAVINGS (0007)", 5_000)])
     book.plan.feed.setPreferences(["s": .savings])
     book.settleSavings(after: nil)
     precondition(book.finances.accounts[0].name == "Rainy Day Savings")
-    precondition(book.plan.feed.origin(of: "s") == "Harbor ••0007")
+    precondition(book.plan.feed.origin(of: "s") == "Harbor ·0007")
     precondition(book.plan.feed.origin(of: nil) == nil)
   }
 

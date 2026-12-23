@@ -34,7 +34,7 @@ extension BankAccount {
       "auto", "car", "vehicle", "truck", "boat", "rv", "student", "personal",
       "heloc", "equity", "second", "2nd", "line of credit",
     ]
-    return !has(shortName, other) && has(name, ["mortgage", "mortgages", "mtg", "home loan"])
+    return !has(accountName, other) && has(name, ["mortgage", "mortgages", "mtg", "home loan"])
   }
 }
 
@@ -107,7 +107,7 @@ extension Finances {
   func loanOffers(_ feed: BankFeed) -> [LoanOffer] {
     feed.loanBalances.compactMap { bank in
       guard leftOut?.contains(bank.id) != true, place(of: bank.id) == nil else { return nil }
-      let names = [bank.name, bank.shortName, bank.tidyName].map { $0.lowercased() }
+      let names = [bank.name, bank.accountName, bank.title].map { $0.lowercased() }
       func near(_ place: LoanPlace) -> Bool {
         let amount = self[place]?.amount ?? 0
         return abs(amount - bank.owed) <= max(amount, bank.owed) / 20
@@ -151,7 +151,7 @@ extension Finances {
       if home.months == 360 { home.term = nil }
     } else {
       let taken = Set(debts.map { $0.name.lowercased() })
-      let name = taken.contains(bank.tidyName.lowercased()) ? bank.name : bank.tidyName
+      let name = taken.contains(bank.title.lowercased()) ? bank.name : bank.title
       var debt = Debt(
         name: String(name.prefix(80)), owner: Member.owner, amount: 0, apr: 0, payment: 0,
         rateUnknown: true)

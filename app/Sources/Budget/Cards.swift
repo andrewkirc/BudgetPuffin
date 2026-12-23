@@ -86,45 +86,15 @@ extension Plan {
     return Array((used + cards.filter { !seen.contains($0) }).prefix(limit))
   }
 
-  // "Big Bank · Big Bank Gold Card (51003)" doesn't fit a phone. It reads "Gold ·1003",
-  // unless another card would read the same.
+  // Short enough for a phone, unless another card would then read the same.
   func shortCardName(_ card: Card) -> String {
     let full = cardName(card)
     guard card.isCredit else { return full }
-    let short = Self.shortName(full)
+    let short = AccountName.saved(full)
     let clash = cardAccounts.contains {
-      $0.id != card && Self.shortName($0.name).caseInsensitiveCompare(short) == .orderedSame
+      $0.id != card && AccountName.saved($0.name).caseInsensitiveCompare(short) == .orderedSame
     }
     return clash ? full : short
-  }
-
-  static func shortName(_ name: String) -> String {
-    let parts = name.components(separatedBy: " · ")
-    let bank = parts.count > 1 ? parts[0] : nil
-    var rest = parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : name
-    var digits: String?
-    // Account digits at the end: "(1234)", "...1234", "- 1234" or "ending in 1234".
-    let pattern = #"\s*(?:\(\s*[x*.]*\d{4,6}\s*\)|(?:\.{2,}|…|x{2,}|\*{2,}|[-–#·]|ending in)\s*\d{4,6})\s*$"#
-    if let found = rest.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
-      digits = String(rest[found].filter(\.isNumber).suffix(4))
-      rest.removeSubrange(found)
-    }
-    guard bank != nil || digits != nil else { return name }
-    rest = rest.filter { !"®™℠".contains($0) }
-    if let bank, let found = rest.range(of: bank, options: [.caseInsensitive, .anchored]) {
-      rest.removeSubrange(found)
-    }
-    let filler: Set<String> = ["card", "credit", "visa", "mastercard", "signature", "world", "elite"]
-    // Some banks repeat the account number in the name.
-    var words = rest.split(separator: " ").map(String.init).filter { word in
-      !filler.contains(word.lowercased())
-        && !(digits.map { word.allSatisfy(\.isNumber) && word.hasSuffix($0) } ?? false)
-    }
-    if !rest.contains(where: \.isLowercase) { words = words.map(\.capitalized) }
-    var short = words.joined(separator: " ").trimmingCharacters(
-      in: CharacterSet(charactersIn: " -–·,"))
-    if short.isEmpty { short = bank ?? "Card" }
-    return digits.map { short + " ·" + $0 } ?? short
   }
 
   // Everything bought from checking or with cash, never owed to a card.

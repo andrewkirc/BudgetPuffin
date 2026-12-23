@@ -276,15 +276,15 @@ import Foundation
 
   // Short enough for a phone, and never two cards that read the same.
   static func cardNames() {
-    precondition(Plan.shortName("Big Bank · Big Bank Gold Card (51003)") == "Gold ·1003")
-    precondition(Plan.shortName("Big Bank · CREDIT CARD (7781)") == "Big Bank ·7781")
-    precondition(Plan.shortName("Harbor · Rewards Visa Signature ...2210") == "Rewards ·2210")
-    precondition(Plan.shortName("Big Bank · Credit Card - 7781 (7781)") == "Big Bank ·7781")
-    precondition(Plan.shortName("Big Bank · 7781 (7781)") == "Big Bank ·7781")
-    precondition(Plan.shortName("Card 1") == "Card 1" && Plan.shortName("Blue card") == "Blue card")
+    precondition(AccountName.saved("Big Bank · Big Bank Gold Card (51003)") == "Gold Card ·1003")
+    precondition(AccountName.saved("Big Bank · CREDIT CARD (7781)") == "Big Bank Credit Card ·7781")
+    precondition(AccountName.saved("Harbor · Rewards Visa Signature ...2210") == "Harbor Rewards Visa Signature ·2210")
+    precondition(AccountName.saved("Big Bank · Credit Card - 7781 (7781)") == "Big Bank Credit Card ·7781")
+    precondition(AccountName.saved("Big Bank · 7781 (7781)") == "Big Bank Account ·7781")
+    precondition(AccountName.saved("Card 1") == "Card 1" && AccountName.saved("Blue card") == "Blue card")
     var p = plan(on: day(12, 23))
     let one = p.saveCard(name: "North Bank · Cash Back (1111)")!
-    let two = p.saveCard(name: "South Bank · Cash Back Card (1111)")!
+    let two = p.saveCard(name: "South Bank · Cash Back (1111)")!
     precondition(p.shortCardName(one) == p.cardName(one) && p.shortCardName(two) == p.cardName(two))
     let three = p.saveCard(name: "North Bank · Travel (2222)")!
     precondition(p.shortCardName(three) == "Travel ·2222")

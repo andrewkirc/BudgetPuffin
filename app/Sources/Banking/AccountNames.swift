@@ -19,26 +19,19 @@ extension BankAccount {
   var bankLabel: String { AccountName.bank(institution) ?? "Other accounts" }
 
   // For places that don't name the bank. "Credit Card ·1234" alone could be anyone's.
-  var cardLabel: String {
-    let bank = AccountName.bank(institution)
-    let names = AccountName.words(label)
-    if let bank, AccountName.words(bank).contains("card"), !names.contains("card") {
-      return AccountName.fit(bank, mask: mask)
-    }
-    let plain: Set<String> = [
-      "account", "business", "card", "consumer", "credit", "mastercard", "personal", "rewards",
-      "signature", "visa",
-    ]
-    return names.allSatisfy { plain.contains($0) || $0.allSatisfy(\.isNumber) }
-      ? fullLabel : label
+  var cardLabel: String { AccountName.card(accountName, bank: institution) }
+
+  // An account's own name, without its number. The bank is shown beside it.
+  var title: String { AccountName.parts(AccountName.label(accountName, bank: nil)).name }
+
+  // Which bank it's at and the last digits: "Harbor Bank ·0001".
+  var origin: String? {
+    let parts = [AccountName.bank(institution), mask.map { "·" + $0 }].compactMap { $0 }
+    return parts.isEmpty ? nil : parts.joined(separator: " ")
   }
 
   // The bank too, for two accounts that would otherwise read the same.
-  var fullLabel: String {
-    guard let bank = AccountName.bank(institution) else { return label }
-    let parts = AccountName.parts(label)
-    return AccountName.fit(bank + " " + parts.name, mask: parts.mask)
-  }
+  var fullLabel: String { AccountName.full(accountName, bank: institution) }
 }
 
 enum AccountName {
@@ -52,7 +45,9 @@ enum AccountName {
     // Some banks end with the same digits twice.
     while let match = ending.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
       let whole = Range(match.range, in: text), let digits = Range(match.range(at: 1), in: text),
-      mask == nil || text[digits].hasSuffix(mask!)
+      mask == nil || text[digits].hasSuffix(mask!),
+      // "Vacation 2027" is a year.
+      !(text[whole].allSatisfy { $0 == " " || $0.isNumber } && (1900...2099).contains(Int(text[digits]) ?? 0))
     {
       mask = String(text[digits].suffix(4))
       text = text[..<whole.lowerBound].trimmingCharacters(in: CharacterSet(charactersIn: " -–·:,"))
@@ -70,6 +65,36 @@ enum AccountName {
       name = last
     }
     return fit(name.isEmpty ? "Account" : name, mask: parts.mask)
+  }
+
+  static func full(_ raw: String, bank: String?) -> String {
+    let label = label(raw, bank: bank)
+    guard let bank = Self.bank(bank) else { return label }
+    let parts = parts(label)
+    return fit(bank + " " + parts.name, mask: parts.mask)
+  }
+
+  static func card(_ raw: String, bank: String?) -> String {
+    let label = label(raw, bank: bank)
+    let names = words(label)
+    if let bank = Self.bank(bank), words(bank).contains("card"), !names.contains("card") {
+      return fit(bank, mask: parts(raw).mask)
+    }
+    let plain: Set<String> = [
+      "account", "business", "card", "consumer", "credit", "mastercard", "personal", "rewards",
+      "signature", "visa",
+    ]
+    return names.allSatisfy { plain.contains($0) || $0.allSatisfy(\.isNumber) }
+      ? full(raw, bank: bank) : label
+  }
+
+  // Cards saved by an earlier version are called "Harbor Bank · Harbor Bank Rewards (1234)".
+  // A name someone typed stays as it is.
+  static func saved(_ name: String) -> String {
+    let pieces = name.components(separatedBy: " · ")
+    guard pieces.count > 1 || parts(name).mask != nil else { return name }
+    return pieces.count > 1
+      ? card(pieces.dropFirst().joined(separator: " · "), bank: pieces[0]) : card(name, bank: nil)
   }
 
   // A card's name holds 64 characters. The digits tell two cards apart, so the words give way.

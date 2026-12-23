@@ -58,7 +58,7 @@ extension Workspace {
     // Nil adds it as something new.
     let add: (UUID?) -> Void
     var id: String { bank.id }
-    var title: String { [bank.tidyName, bank.origin].compactMap { $0 }.joined(separator: " · ") }
+    var title: String { [bank.title, bank.origin].compactMap { $0 }.joined(separator: " · ") }
     struct Match: Identifiable {
       let id: UUID
       let name: String
@@ -146,9 +146,9 @@ extension Workspace {
         }
       }.fixedSize()
     }
-    Button("Add as new") { change("\(offer.bank.tidyName) added.") { offer.add(nil) } }
+    Button("Add as new") { change("\(offer.bank.title) added.") { offer.add(nil) } }
     Button("Leave out") {
-      change("\(offer.bank.tidyName) left out.") { finances.leaveOut(offer.id) }
+      change("\(offer.bank.title) left out.") { finances.leaveOut(offer.id) }
     }
   }
 
@@ -240,7 +240,7 @@ extension Workspace {
           Text(bank.name)
           Spacer()
           Button("Show") {
-            change("\(bank.tidyName) is back.") { finances.bringBack(bank.id) }
+            change("\(bank.title) is back.") { finances.bringBack(bank.id) }
           }.accessibilityLabel("Show \(bank.name)")
         }
       }

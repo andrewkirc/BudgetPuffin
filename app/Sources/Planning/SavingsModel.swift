@@ -142,53 +142,7 @@ struct BankOffer: Identifiable {
 
 extension BankAccount {
   fileprivate var names: [String] {
-    [name.lowercased(), shortName.lowercased(), tidyName.lowercased()]
-  }
-
-  // "Chase · Savings" reads as "Savings" under its bank.
-  var shortName: String {
-    guard let institution, name.hasPrefix(institution + " · ") else { return name }
-    return String(name.dropFirst(institution.count + 3))
-  }
-
-  // Banks end a name with its last digits, sometimes twice: "HOME LOAN - 0001 (0001)".
-  private static let ending = try! NSRegularExpression(
-    pattern: #"(?:\((\d{3,6})\)|(?:\.{2,}|[x*•]{2,}|ending in|[-#]) ?(\d{3,6}))\s*$"#,
-    options: .caseInsensitive)
-  private static let extras = CharacterSet(charactersIn: " -–·:,")
-
-  private var pieces: (name: String, digits: String?) {
-    let odd: Set<Character> = ["®", "™", "©", "\u{FFFD}"]
-    var text = shortName.filter { !odd.contains($0) }.trimmingCharacters(in: Self.extras)
-    var digits: String?
-    while let match = Self.ending.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-      let range = Range(match.range, in: text),
-      let found = [1, 2].compactMap({ Range(match.range(at: $0), in: text) }).first,
-      digits == nil || digits! == text[found]
-    {
-      digits = String(text[found])
-      text = text[..<range.lowerBound].trimmingCharacters(in: Self.extras)
-    }
-    return (text.isEmpty ? shortName : text, digits)
-  }
-
-  // The name people know, without the digits and capitals. A long retirement name often says
-  // what it is only at the end: "Someday money - Long range mix - Roth IRA".
-  var tidyName: String {
-    let name = pieces.name
-    let last = name.components(separatedBy: " - ").last ?? name
-    let kinds = ["ira", "roth", "401k", "403b"]
-    let words = last.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
-    return BankName.calmed(
-      name.count > 30 && kinds.contains(where: words.contains) ? last : name)
-  }
-
-  // Which bank it's at and the last digits: "Harbor Bank ••0001".
-  var origin: String? {
-    // Some connections add a note after the bank's name: "Harbor Bank (Personal login)".
-    let bank = (institution ?? "").prefix { $0 != "(" }.trimmingCharacters(in: .whitespaces)
-    let parts = [bank, pieces.digits.map { "••" + $0.suffix(4) } ?? ""].filter { !$0.isEmpty }
-    return parts.isEmpty ? nil : parts.joined(separator: " ")
+    [name.lowercased(), accountName.lowercased(), title.lowercased()]
   }
 }
 
@@ -287,7 +241,7 @@ extension Finances {
     }
     leftOut?.remove(bank.id)
     let taken = Set(accounts.map { $0.name.lowercased() })
-    let short = bank.tidyName
+    let short = bank.title
     let words = Set(bank.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
     let retirement = !words.isDisjoint(with: [
       "ira", "roth", "401k", "401", "403b", "403", "457b", "pension", "retirement", "sep",
@@ -313,7 +267,7 @@ extension Finances {
 
 extension BankAccount {
   fileprivate var soundsSteady: Bool {
-    let words = shortName.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    let words = accountName.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
     return [
       "bond", "bonds", "treasury", "treasuries", "fixed income", "money market", "stable value",
       "cash", "emergency", "rainy day", "safety net",
