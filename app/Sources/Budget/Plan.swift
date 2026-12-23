@@ -73,8 +73,9 @@ struct Charge: Identifiable, Codable, Equatable {
   var refundShares: Amounts?
   var match: String?
   var items = [ReceiptItem]()
-  // True when this purchase lowered a manual checking balance. Older saves have no value.
-  var debitsChecking: Bool?
+  // The bank's own copy of a purchase paid from checking. Nil until one is found.
+  // Empty means the person said that no listed entry is this purchase.
+  var bankEntry: String?
   var autoSplit: Bool { items.isEmpty && cardShare != nil && overrideShare == nil }
   var mine: Int { allocations[Member.owner] ?? 0 }
   var owed: Int { amount - mine }
@@ -287,6 +288,7 @@ struct Plan: Codable {
         }
       }
     }
+    let offCard = offCard.filter { $0.purchaseDate <= end }
     for purchase in offCard where purchase.card == .checking {
       add(max(snapshot, purchase.purchaseDate), purchase.name, -purchase.amount, done: true)
     }
@@ -567,7 +569,9 @@ extension Plan {
       balance += entry.amount
     }
     for purchase in charges
-    where purchase.debitsChecking == true && purchase.purchaseDate >= checkingDate {
+    where purchase.card == .checking && purchase.purchaseDate >= checkingDate
+      && purchase.purchaseDate < today.plus(1)
+    {
       balance -= purchase.amount
     }
     return balance

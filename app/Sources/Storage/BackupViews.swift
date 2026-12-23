@@ -140,7 +140,7 @@ private struct BackupImportView: View {
           Divider()
           LabeledContent("Cardholder", value: preview.plan.members.first?.name ?? "")
           LabeledContent("Minimum checking", value: preview.plan.minimumChecking.usd)
-          LabeledContent("Card activity", value: String(preview.plan.charges.count))
+          LabeledContent("Purchases", value: String(preview.plan.charges.count))
           LabeledContent("Group ledgers", value: String(preview.ledgers.count))
           Button("Import this budget") {
             if session.pendingSetup.exists { confirmDiscard = true } else { install(preview) }

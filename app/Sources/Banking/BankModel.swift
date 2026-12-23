@@ -26,6 +26,7 @@ extension Plan {
     credit.refundShares = original.allocations.mapValues { -$0 }
     credit.items = []
     credit.match = nil
+    credit.bankEntry = nil
     credit.purchaseDate = max(today, original.purchaseDate)
     charges.insert(credit, at: 0)
     return true
@@ -130,7 +131,7 @@ struct BankDemo {
 
   mutating func sync(_ plan: inout Plan) -> String {
     guard connection != .disconnected else { return "Reconnect to resume the sample feed." }
-    guard review == nil else { return "Review the possible match in Card activity first." }
+    guard review == nil else { return "Review the possible match in Activity first." }
     connection = .linked
     refresh()
     if plan.phase == 1, !plan.charges.contains(where: { $0.id == plan.meal && $0.pending }) {
@@ -143,7 +144,7 @@ struct BankDemo {
       }
       if plan.phase != 1 && !event.possibleMatches(in: plan).isEmpty {
         review = event
-        return "Possible duplicate in Card activity. Review before adding \(event.name)."
+        return "Possible duplicate in Activity. Review before adding \(event.name)."
       }
     }
     return advance(&plan)
