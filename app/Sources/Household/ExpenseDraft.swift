@@ -15,11 +15,11 @@ struct ExpenseDraft {
   var id = UUID()
   var name = ""
   var amount = 0
-  var currency = "USD"
+  var currency = "USD" { didSet { if fromBank { currency = oldValue } } }
   var rate = 10000
-  var date: Date
+  var date: Date { didSet { if fromBank { date = oldValue } } }
   var due: Date
-  var payer: UUID
+  var payer: UUID { didSet { if fromBank { payer = oldValue } } }
   var card: Card
   var people: Set<UUID>
   var mode = Mode.equal
@@ -35,6 +35,9 @@ struct ExpenseDraft {
   var added = [TabPerson]()
   private(set) var original: Charge?
   private(set) var existing = false
+  // It started from something the bank has, so who paid, how, how much and when are settled.
+  // Changing any of them would let go of the bank's copy and count the money twice.
+  private(set) var fromBank = false
   let you: UUID
 
   init(_ plan: Plan, with person: UUID? = nil, event: Ledger? = nil) {
@@ -191,8 +194,23 @@ struct ExpenseDraft {
 
   func duplicate(_ plan: Plan) -> String? { twin(plan)?.name }
 
-  // Already from the bank, so who paid, how and how much are settled.
-  var fromBank: Bool { original?.source != nil || (!existing && bankEntry?.isEmpty == false) }
+  // Nothing typed or chosen yet.
+  var isBlank: Bool {
+    !existing && original == nil && bankEntry == nil && amount == 0 && name.isEmpty && payerIsYou
+  }
+
+  // The bank lists dollars, so an entry you chose before switching isn't this one.
+  private var switched: Bool {
+    foreign != nil && original?.foreign == nil && bankEntry != ""
+  }
+
+  // The bank entry you matched, when this no longer fits it. Saved like this, both count.
+  func unmatched(_ plan: Plan) -> BankTransaction? {
+    guard let record = bankEntry.flatMap({ plan.feed.records[$0] }), record.status == .checking
+    else { return nil }
+    let fits = payerIsYou && card == .checking && !switched && plan.keepsBankEntry(purchase)
+    return fits ? nil : record.transaction
+  }
 
   enum Problem: Equatable { case amount, currency, people, left, shares, name, nobody }
   var problem: Problem? {
@@ -251,6 +269,7 @@ struct ExpenseDraft {
     values = [:]
   }
   mutating func youOweAll(_ person: UUID) {
+    guard !fromBank else { return }
     if payerIsYou { payer = person }
     people = [you]
     mode = .equal
@@ -294,8 +313,6 @@ struct ExpenseDraft {
       charge.event = event
       charge.note = Limits.note(note)
       charge.foreign = foreign
-      // The bank lists dollars, so an entry you chose before switching isn't this one.
-      let switched = foreign != nil && original?.foreign == nil && bankEntry != ""
       charge.bankEntry = switched ? nil : bankEntry
       plan.expenses.removeAll { $0.id == id }
       plan.record(charge)
@@ -371,6 +388,7 @@ struct ExpenseDraft {
     event = charge.event
     note = charge.note ?? ""
     bankEntry = charge.bankEntry
+    fromBank = charge.source != nil || charge.bankEntry?.isEmpty == false
   }
 
   // A checking entry that isn't listed as a purchase yet.
@@ -382,6 +400,17 @@ struct ExpenseDraft {
     date = min(plan.today, cal.startOfDay(for: row.date))
     due = Self.usualDue(plan, card: .checking, date: date)
     bankEntry = row.id
+    fromBank = true
+  }
+
+  // Start over from something the bank has, keeping who it's split with and what it's for.
+  func replaced(by next: ExpenseDraft) -> ExpenseDraft {
+    var next = next
+    next.people = people
+    next.added = added
+    next.event = event
+    next.planned = planned
+    return next
   }
 
   // MARK: Editing
@@ -405,6 +434,7 @@ struct ExpenseDraft {
     } else {
       load(charge.allocations, plan.members, as: .amounts)
     }
+    fromBank = charge.source != nil
   }
 
   init(_ plan: Plan, editing bill: SharedExpense) {
