@@ -69,7 +69,8 @@ Limits:
 - A loan appears on **Debt payoff**. The first mortgage fills in the **Mortgage** page. Both count once in net worth, and each refresh updates what you owe.
 - If a loan you typed in could be the same one, the page asks before adding it. Until you choose, the bank’s balance isn’t counted.
 - Banks don’t send the interest rate. Add it from your statement to see when the loan will be paid off. For a mortgage, add the months left and what your home is worth too.
-- If a repeating bill pays the loan, choose it under **Paid by**. The loan’s monthly payment then follows that bill.
+- If a repeating bill pays the loan, choose it under **Paid by**, in the loan or on **Mortgage**. The loan’s monthly payment then follows that bill, and **Emergency fund** counts it once.
+- Until a mortgage’s payment is known, **Emergency fund** uses the principal and interest from its rate and months left.
 - If a loan is on the wrong page, open it and choose **This is my home’s mortgage**, or on **Mortgage** choose **Change this loan → Not for this home. Move it to Debt payoff**.
 - In a new budget, credit cards count as paid in full. To plan a payoff for one, choose **Include a card that carries a balance** on **Debt payoff**.
 

@@ -367,7 +367,7 @@ extension BudgetBook {
       || finances.debts != start.0.debts || finances.home != start.0.home
       || !finances.accounts.elementsEqual(start.0.accounts, by: { $0.isSame(as: $1) })
       || !plan.schedules.elementsEqual(start.1) {
-        $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank
+        $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank && $0.paysLoan == $1.paysLoan
       } || !plan.cashHistory.elementsEqual(start.2) { $0.amount == $1.amount }
   }
 

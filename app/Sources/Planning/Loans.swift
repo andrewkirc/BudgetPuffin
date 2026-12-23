@@ -39,17 +39,18 @@ extension BankAccount {
 }
 
 // What goes into a loan each month, from the loan's own entries. Two equal payments about a
-// month apart are the least that shows it. A single one could be a payoff or a little extra.
-func usualLoanPayment(_ rows: [BankTransaction]) -> Int? {
+// month apart are the least that shows it. A single one could be a payoff or a little extra,
+// unless it's the payment already known.
+func usualLoanPayment(_ rows: [BankTransaction], known: Int? = nil) -> Int? {
   let paid = Dictionary(grouping: rows.filter { !$0.pending && $0.amount > 0 }, by: \.amount)
-  let usual = paid.filter { $0.value.count > 1 }.max {
-    ($0.value.count, $0.value.map(\.date).max()!) < ($1.value.count, $1.value.map(\.date).max()!)
+    .mapValues { $0.map(\.date).sorted() }
+  let monthly = paid.filter { cents, dates in
+    let days = dates.last!.timeIntervalSince(dates[0]) / 86400 / Double(max(1, dates.count - 1))
+    return cents == known || (24...38).contains(days)
   }
-  guard let usual, let first = usual.value.map(\.date).min(),
-    let last = usual.value.map(\.date).max()
-  else { return nil }
-  let days = last.timeIntervalSince(first) / 86400 / Double(usual.value.count - 1)
-  return (24...38).contains(days) ? usual.key : nil
+  guard let latest = monthly.values.compactMap(\.last).max() else { return nil }
+  // One that stopped has been replaced. Of those still coming in, any extra is the smaller one.
+  return monthly.filter { latest.timeIntervalSince($0.value.last!) <= 38 * 86400 }.keys.max()
 }
 
 extension BankFeed {
@@ -72,8 +73,9 @@ extension BankFeed {
     let ids = loans
     let grouped = Dictionary(grouping: rows, by: \.account)
     for i in accounts.indices where ids.contains(accounts[i].id) {
-      accounts[i].loanPayment = usualLoanPayment(grouped[accounts[i].id] ?? [])
-        ?? accounts[i].loanPayment
+      let paid = grouped[accounts[i].id] ?? []
+      let known = accounts[i].loanPayment
+      accounts[i].loanPayment = usualLoanPayment(paid, known: known) ?? known
     }
   }
 }
@@ -186,22 +188,30 @@ extension Finances {
   func essentials(_ p: Plan) -> [(name: String, cents: Int)] {
     let bills = p.repeatingBills
     let loans = loanPlaces.compactMap { place -> (name: String, cents: Int)? in
+      let payment = monthlyPayment(place)
       guard let debt = self[place], debt.bankAccount != nil, debt.owner == Member.owner,
-        debt.amount > 0, debt.payment > 0,
+        debt.amount > 0, payment > 0,
         !bills.contains(where: {
-          $0.id == debt.bill || $0.rule.monthlyAmount == -debt.payment
+          $0.id == debt.bill || $0.rule.monthlyAmount == -payment
         }), p.bills(paying: debt).isEmpty
       else { return nil }
-      return (place == .home ? "Mortgage" : debt.name, debt.payment)
+      return (place == .home ? "Mortgage" : debt.name, payment)
     }
     return bills.map { ($0.rule.name, -$0.rule.monthlyAmount) } + loans
+  }
+
+  // Until someone knows what the mortgage takes, its rate and time left give the principal
+  // and interest.
+  private func monthlyPayment(_ place: LoanPlace) -> Int {
+    let known = self[place]?.payment ?? 0
+    return known == 0 && place == .home && home.ready ? home.payment : known
   }
 
   // Bank loans whose monthly payment nobody knows yet.
   var loansWithoutPayment: [String] {
     loanPlaces.compactMap { place in
       guard let debt = self[place], debt.bankAccount != nil, debt.owner == Member.owner,
-        debt.amount > 0, debt.payment == 0
+        debt.amount > 0, monthlyPayment(place) == 0
       else { return nil }
       return place == .home ? "your mortgage" : debt.name
     }
@@ -240,19 +250,21 @@ extension Plan {
   func bills(paying debt: Debt) -> [CashSchedule] {
     guard let bank = debt.bankAccount else { return [] }
     let seen = loanBills.filter { $0.paysLoan == bank }
-    guard seen.isEmpty, let lender = feed.accounts.first(where: { $0.id == bank })?.bankName else {
+    guard seen.isEmpty, let loan = feed.accounts.first(where: { $0.id == bank }) else {
       return seen
     }
+    let lender = loan.bankName
     let name = CardText.squashed(lender.components(separatedBy: "(")[0])
     let skipped = Set(feed.preferences.filter { $0.value == .skip }.keys)
     guard name.count >= 5,
       feed.accounts.filter({ $0.bankName == lender && !skipped.contains($0.id) }).count == 1
     else { return [] }
     let named = loanBills.filter {
-      $0.paysLoan == nil
+      let over = -$0.rule.monthlyAmount - debt.payment
+      return $0.paysLoan == nil
         && CardText.squashed($0.rule.name + " " + ($0.rule.merchant ?? "")).contains(name)
-        && (debt.payment == 0
-          || abs(-$0.rule.monthlyAmount - debt.payment) <= debt.payment / 10)
+        // Taxes and insurance can come on top of what a mortgage's lender counts.
+        && (debt.payment == 0 || abs(over) <= debt.payment / 10 || (loan.isMortgage && over > 0))
     }
     return named.count == 1 ? named : []
   }
@@ -293,9 +305,11 @@ extension BudgetBook {
           guard bank.updated >= debt.bankUpdated ?? .distantPast else { continue }
           debt.amount = bank.owed
           debt.bankUpdated = bank.updated
-          // A payment someone typed stays. One the bank showed follows the bank.
+          // A payment someone typed or cleared stays. One the bank showed follows the bank.
           let known = before?.plan.feed.accounts.first { $0.id == bank.id }?.loanPayment
-          if let sent = bank.loanPayment, debt.payment == 0 || debt.payment == known {
+          if let sent = bank.loanPayment, sent != known,
+            debt.payment == 0 || debt.payment == known
+          {
             debt.payment = sent
           }
           if debt != finances[place] { finances[place] = debt }
@@ -305,6 +319,17 @@ extension BudgetBook {
           // New here, and nothing already entered could be the same loan.
           finances.trackLoan(bank, feed)
         }
+      }
+    }
+
+    // Connecting again can give a loan a new id. The bills seen paying it go along.
+    let earlierLoans = old.map { old in old.loanPlaces.compactMap { old[$0] } } ?? []
+    for debt in finances.loanPlaces.compactMap({ finances[$0] }) {
+      guard let id = debt.bankAccount,
+        let last = earlierLoans.first(where: { $0.id == debt.id })?.bankAccount, last != id
+      else { continue }
+      for i in plan.schedules.indices where plan.schedules[i].paysLoan == last {
+        plan.schedules[i].paysLoan = id
       }
     }
 
