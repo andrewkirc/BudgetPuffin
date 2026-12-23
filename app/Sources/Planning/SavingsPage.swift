@@ -311,8 +311,10 @@ extension Workspace {
       (p.isDemo ? "Opening checking" : "Checking", s.checking),
       ("Property", s.property), ("Vehicles", total(.vehicle)), ("Other assets", total(.other)),
     ].filter { $0.1 != 0 }
-    let owe = [("Mortgage", s.mortgage), ("Loans", s.loans), ("Card balances", s.cards)]
-      .filter { $0.1 != 0 }
+    let owe = [
+      ("Mortgage", s.mortgage), ("Loans", s.loans), ("Card balances", s.cards),
+      (s.movingTitle, s.moving),
+    ].filter { $0.1 != 0 }
     return VStack(alignment: .leading, spacing: 16) {
       line("Net worth", s.worth.usd, true).font(.title3)
       if s.assets > 0 && s.liabilities > 0 && s.worth > 0 {

@@ -326,6 +326,15 @@ import Foundation
   static func total(_ plan: Plan) -> Int {
     plan.flows.filter { !$0.isAllowance }.reduce(0) { $0 + $1.amount }
   }
+  static let finances: Finances = {
+    var finances = Finances()
+    finances.accounts = []
+    finances.debts = []
+    finances.home.value = 0
+    finances.home.loan.amount = 0
+    return finances
+  }()
+  static func worth(_ plan: Plan) -> Int { finances.summary(plan, owner: nil).worth }
   static func held(_ plan: Plan) -> [Flow] {
     plan.flows.filter { if case .paying = $0.origin { true } else { false } }
   }
@@ -347,6 +356,12 @@ import Foundation
     long.saveCard(rewards, name: "Birch Bank · Rewards (2222)")
     precondition(held(long)[0].name == "On its way to Birch Bank Rewards ·2222")
     precondition(total(plan) == before && plan.currentChecking == 500_000)
+    // Net worth and the emergency fund count the money once too, before and after disconnecting.
+    precondition(worth(plan) == 370_000 && plan.cardMoneyMoving == 30_000)
+    precondition(finances.safety(finances.summary(plan, owner: nil), owner: nil).cash == 370_000)
+    var apart = plan
+    apart.unlinkBank()
+    precondition(worth(apart) == 370_000 && apart.cardMoneyMoving == 0)
     let row = Register(plan).ahead.first { $0.note?.hasPrefix("On its way") == true }!
     precondition(row.source == .paying(plan.payments[0].id) && row.counts)
     // When it empties checking, the warning reads as a sentence.
@@ -432,8 +447,11 @@ import Foundation
     let left = row("c", "chk", day(12, 16), "BIRCH BANK CARD PAYMENT", -30_000)
     refresh(&plan, old + [left], on: day(12, 16), balances: ["chk": 470_000])
     precondition(total(plan) == before && plan.automaticBudget!.spending == 0)
+    let owned = worth(plan)
+    precondition(plan.cardMoneyMoving == -30_000)
     var gone = plan
     gone.unlinkBank()
+    precondition(worth(gone) == owned)
     precondition(gone.currentChecking == 470_000 && gone.posted(rewards) == 60_000)
     refresh(
       &plan, old + [left, row("p", "rew", day(12, 17), "Payment Thank You - Web", 30_000)],

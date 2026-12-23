@@ -588,6 +588,7 @@ extension Workspace {
           Divider()
           line("Checking and cash accounts", s.cash.usd)
           line("Kept out of the emergency fund", (s.cash - s.available).usd)
+          if s.moving != 0 { line(s.movingTitle, s.moving.usd) }
           Toggle(
             "Pay off cards first (\((s.cards + s.pending).usd))", isOn: $finances.holdCards
           ).toggleStyle(.row)

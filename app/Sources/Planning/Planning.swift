@@ -273,7 +273,8 @@ struct Finances: Codable {
       checking: primary ? p.currentChecking : 0,
       cards: primary ? p.cards.map(p.posted).reduce(0, +) : 0,
       pending: primary ? p.cards.map(p.pending).reduce(0, +) : 0,
-      property: part(home.value, owner), mortgage: part(home.loan.amount, owner))
+      property: part(home.value, owner), mortgage: part(home.loan.amount, owner),
+      moving: primary ? p.cardMoneyMoving : 0)
   }
   func safety(_ s: Statement, owner: Int?) -> Safety {
     let people = profiles.filter { owner == nil || owner == $0.key }.map { key, value in
@@ -282,7 +283,8 @@ struct Finances: Codable {
       copy.homeMonths = mortgageMonths
       return copy
     }
-    return Safety(cash: s.available - (holdCards ? s.cards + s.pending : 0), people: people)
+    return Safety(
+      cash: s.available - s.moving - (holdCards ? s.cards + s.pending : 0), people: people)
   }
   // Yearly view of the same forecast the Savings page draws, plus the home. A rate
   // answers "what if every investment returned this?" Nil uses each account's own.
@@ -311,6 +313,12 @@ struct Finances: Codable {
 struct Statement {
   let accounts: [Account], debts: [Debt]
   let checking: Int, cards: Int, pending: Int, property: Int, mortgage: Int
+  // Card payments only one side of the bank shows so far. Above zero, the card has the money and
+  // checking still counts it. Below zero, it left checking and the card doesn't show it.
+  var moving = 0
+  var movingTitle: String {
+    moving < 0 ? "Paid, not on the card yet" : "Card payments on the way"
+  }
   var goals: [Account] { accounts.filter { $0.target > 0 } }
   func gap(pooled: Bool) -> Int {
     pooled ? max(0, goals.reduce(0) { $0 + $1.target - $1.value }) : goals.reduce(0) { $0 + $1.gap }
@@ -320,7 +328,7 @@ struct Statement {
   }
   var assets: Int { accounts.reduce(checking + property) { $0 + $1.value } }
   var loans: Int { debts.reduce(0) { $0 + $1.amount } }
-  var liabilities: Int { mortgage + cards + loans }
+  var liabilities: Int { mortgage + cards + loans + moving }
   var worth: Int { assets - liabilities }
   var cash: Int { accounts.filter { $0.kind == .cash }.reduce(checking) { $0 + $1.value } }
   var available: Int { accounts.reduce(checking) { $0 + $1.available } }
