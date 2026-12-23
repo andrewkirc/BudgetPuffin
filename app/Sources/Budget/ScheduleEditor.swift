@@ -19,7 +19,7 @@ private struct ScheduleSheet<Content: View>: View {
         Text(title).font(.editorial(27)).accessibilityAddTraits(.isHeader)
         if let detail { Text(detail).foregroundStyle(Color.subtle) }
       }.padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
-      Form {
+      PaperForm {
         content()
         // Very large text needs the room, so the buttons scroll with the form.
         if type.isAccessibilitySize {
@@ -29,7 +29,7 @@ private struct ScheduleSheet<Content: View>: View {
             cancelButton
           }
         }
-      }.formStyle(.grouped).scrollDismissesKeyboard(.interactively)
+      }.scrollDismissesKeyboard(.interactively)
       if !type.isAccessibilitySize {
         VStack(alignment: .leading, spacing: 10) {
           reason
