@@ -20,6 +20,14 @@ extension Plan {
     }.min { $0.amount < $1.amount }
   }
 
+  // Checking as it stood before anything dated today, which is what the balance question asks for.
+  var checkingBeforeToday: Int {
+    var changes = self
+    changes.checking = 0
+    changes.checkingDate = today
+    return currentChecking - changes.currentChecking
+  }
+
   var hasBalance: Bool { feed.checkingLinked || balanceEntered == true || checking != 0 }
   var hasPay: Bool { schedules.contains { $0.rule.amount > 0 } }
   var hasBills: Bool { schedules.contains { $0.rule.amount < 0 } }

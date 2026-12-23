@@ -6,6 +6,7 @@ import Foundation
     lateDecemberRent()
     spentToday()
     blankBudget()
+    reopeningBalance()
     recentAndSearch()
     deleting()
     print("Today checks passed")
@@ -66,6 +67,22 @@ import Foundation
       CashSchedule(rule: Rule(name: "Pay", amount: 1, start: p.today, until: p.limit)))
     precondition(!p.isBlank)
     precondition(plan(on: day(12, 23)).checkingNote.hasPrefix("Balance you entered"))
+  }
+
+  // Saving the setup balance again, unchanged, must not take today's purchases off twice.
+  static func reopeningBalance() {
+    var p = Plan.personal(on: day(12, 23))
+    p.checking = 100_000
+    p.checkingDate = day(12, 20)
+    p.balanceEntered = true
+    var older = p.newCharge(on: .checking, name: "Gas", amount: 3_000)
+    older.purchaseDate = day(12, 21)
+    p.record(older)
+    p.record(p.newCharge(on: .checking, name: "Coffee", amount: 1_000))
+    precondition(p.currentChecking == 96_000 && p.checkingBeforeToday == 97_000)
+    p.checking = p.checkingBeforeToday
+    p.checkingDate = p.today
+    precondition(p.currentChecking == 96_000)
   }
 
   static func recentAndSearch() {

@@ -34,7 +34,7 @@ struct SetupCard: View {
     }.folio()
       .sheet(item: $step) { step in
         switch step {
-        case .balance: BalanceForm(balance: p.hasBalance ? p.currentChecking : nil, save: saveBalance)
+        case .balance: BalanceForm(balance: p.hasBalance ? p.checkingBeforeToday : nil, save: saveBalance)
         case .pay: PayForm(today: p.today, limit: p.limit, save: savePay)
         }
       }

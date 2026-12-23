@@ -18,6 +18,7 @@ struct BudgetSetup: View {
   @State private var checking = ""
   // The same question and answer for manual and bank setup.
   @State private var keep = "500"
+  @State private var keepSuggested = false
   @FocusState private var balanceFocused: Bool
   @State private var leaving = false
   @State private var cleanupFailed = false
@@ -143,6 +144,9 @@ struct BudgetSetup: View {
     guard let balance = parse(checking) else { return }
     draft.checking = balance
     draft.balanceEntered = true
+    // Keeping back $500 of a small balance would leave nothing to spend on the first day.
+    if !keepSuggested && balance < 100_000 { keep = "0" }
+    keepSuggested = true
     reviewing = true
   }
 
