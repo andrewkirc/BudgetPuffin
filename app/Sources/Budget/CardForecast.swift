@@ -70,7 +70,7 @@ struct CardForecast {
     var next = plan.payment(for: card, monthsLater: 0, from: today)
     if next < today { next = plan.payment(for: card, monthsLater: 1, from: today) }
     let choice = plan.cardPayoffs?[card]
-    let payments = rows.filter(\.payment).sorted { $0.day > $1.day }
+    let payments = rows.filter(\.payment).sorted { ($0.day, $0.amount) > ($1.day, $1.amount) }
     // Paid toward one month's payment, even if the card doesn't show it yet.
     func given(toward due: Date) -> Int {
       (payments.map { ($0.day, $0.amount) } + early.map { ($0.day, $0.amount) })

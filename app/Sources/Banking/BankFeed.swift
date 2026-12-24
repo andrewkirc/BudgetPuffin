@@ -72,6 +72,7 @@ struct BankRecord: Identifiable, Codable, Equatable {
   let destination: BankDestination
   var status: Status = .review
   var missingSince: Date?
+  var arrived: Date?  // The refresh that first listed it. Older saves don't have it.
   // Nil is an explicit personal allocation, including when a rule is added later.
   var splitAtArrival: Split?
   var splitIdentities: [Int: UUID]?
@@ -219,6 +220,12 @@ struct BankFeed: Codable, Equatable {
     return min(saved ?? period, period)
   }
 
+  // Always in one order. A restart can read a dictionary in another.
+  var earlierInOrder: [(id: String, row: EarlierRow)] {
+    (earlier ?? [:]).map { (id: $0.key, row: $0.value) }
+      .sorted { ($0.row.date, $0.id) < ($1.row.date, $1.id) }
+  }
+
   // The first day of activity any account in use keeps. What was pending then can post for an
   // earlier day.
   func firstDay(period: Date) -> Date {
@@ -312,7 +319,7 @@ struct BankFeed: Codable, Equatable {
       let near = (paid[-row.amount] ?? []).contains {
         abs($0.timeIntervalSince(row.date)) <= Double(CardCash.patience) * 86400
       }
-      guard !cards.isEmpty || near || CardPayer.namesNobody(row) else { continue }
+      guard !cards.isEmpty || near, !namesLoan(row.text) else { continue }
       kept[row.id] = EarlierRow(
         date: row.date, amount: row.amount,
         pays: cards.isEmpty && !CardPayer.paysSomeCard(row) ? nil : cards)
@@ -809,6 +816,12 @@ extension Plan {
         else { return false }
         record.status = .payment(existing)
       } else {
+        // Two cards can share a bank. Disconnecting then records a best guess, and this was it.
+        let shown = feed.records.values.map(\.status)
+        payments.removeAll {
+          $0.source != nil && $0.card != card && $0.amount == row.amount && cardBalances[$0.card] != nil
+            && abs($0.date.timeIntervalSince(row.date)) <= 7 * 86400 && !shown.contains(.payment($0.id))
+        }
         let payment = CardPayment(
           card: card, amount: row.amount, date: row.date, source: row.source)
         payments.append(payment)
@@ -868,6 +881,7 @@ extension Plan {
     now: Date
   ) {
     let present = Set(rows.map(\.id))
+    for id in present.subtracting(known) { feed.records[id]?.arrived = now }
     let unresolved = Set(feed.reviews.flatMap { bankMatches($0).map(\.id) })
     followHolds(in: account.id, rows, new: present.subtracting(known))
     for var record in feed.records.values
@@ -941,16 +955,22 @@ extension Plan {
     func isPlain(_ row: BankTransaction) -> Bool {
       (feed.records[row.id]?.status ?? .checking) == .checking && !bought.contains(row.id)
         && feed.checkingMatches[row.id] == nil && automatic[row.id] == nil
+        && feed.records[row.id]?.replaces == nil
     }
-    var posted = listed.filter { !$0.pending && new.contains($0.id) && isPlain($0) }
+    // The final entry is new, or it was listed beside the hold for a while.
+    func arrived(_ row: BankTransaction) -> Date { feed.records[row.id]?.arrived ?? .distantPast }
+    var posted = listed.filter { !$0.pending && isPlain($0) }
     for best in 0...1 {
       for hold in gone where isPlain(hold) {
         let fits = posted.indices.filter {
           rank(hold, posted[$0]) == best && isSimilar(hold.amount, posted[$0].amount)
+            && (new.contains(posted[$0].id) || best == 0 && arrived(posted[$0]) >= arrived(hold))
         }
-        func gap(_ i: Int) -> TimeInterval { abs(posted[i].date.timeIntervalSince(hold.date)) }
-        guard let i = fits.min(by: { gap($0) < gap($1) }) else { continue }
-        posted.remove(at: i)
+        func order(_ i: Int) -> (Int, TimeInterval) {
+          (new.contains(posted[i].id) ? 0 : 1, abs(posted[i].date.timeIntervalSince(hold.date)))
+        }
+        guard let i = fits.min(by: { order($0) < order($1) }) else { continue }
+        feed.records[posted.remove(at: i).id]?.replaces = hold.id
         feed.records[hold.id]?.status = .superseded
       }
     }

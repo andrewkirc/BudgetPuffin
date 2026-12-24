@@ -107,7 +107,7 @@ Search **Activity** or **Ledger** by name, amount, date or the bank’s own word
 Paying a card lowers what you owe. It isn’t spending, because the purchases already count.
 
 - A card often shows a payment before checking does. Until checking shows it too, the amount is held out of what you can spend as **On its way**. The hold ends when checking lists the payment, or after seven days. **Net worth** and **Emergency fund** leave the money out too. If the money came from an account outside this budget, select the row and choose **Paid from somewhere else**.
-- Some banks only write “Online payment”. If the amount is exactly what one card owes, or owed on a day since its last statement, the app counts it as that card’s payment. For any other amount, it counts as money out until the card shows the payment.
+- Some banks only write “Online payment”. If only one linked card owes exactly that amount, and no bill for the same amount is due around then, the app counts it as that card’s payment. Any other counts as money out until the card shows the payment.
 - The next payment is an estimate. When there is enough card history, it’s the balance about 25 days before the due date, less what you paid since. Newer purchases wait for the month after. Two equal payments in a row are treated as a monthly installment. Without enough history, it’s the full balance. The review during setup shows this same amount, and says when you owe more in all. A card you already paid this month is next due the month after.
 - To choose the amount yourself, open **Activity → Card payments**, select the card and set **Plan to pay** to **The full balance**, **A fixed amount** or **I’ll add it to Schedules**. **What’s likely due** goes back to the estimate.
 

@@ -220,7 +220,7 @@ extension BudgetBackup {
         else { throw Problem.invalid }
       }
       guard !id.isEmpty, id == row.id, date(row.date), amount.contains(row.amount), row.amount != 0,
-        record.missingSince.map(date) != false
+        record.missingSince.map(date) != false && record.arrived.map(date) != false
       else { throw Problem.invalid }
       switch record.status {
       case .charge(let key):

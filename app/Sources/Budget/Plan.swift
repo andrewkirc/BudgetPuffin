@@ -461,6 +461,7 @@ struct Settlement: Identifiable, Codable, Equatable {
   mutating func post(_ final: Int) {
     guard final != amount else { return }
     let only = home == 0 && places.count == 1 ? places.first : nil
+    let kept = (events ?? [:]).isEmpty ? \Settlement.entries : \.events
     let sign = amount.signum()
     var less = final.signum() == sign ? max(0, abs(amount) - abs(final) - max(0, home * sign)) : .max
     for path in [\Settlement.events, \.entries] {
@@ -474,7 +475,9 @@ struct Settlement: Identifiable, Codable, Equatable {
       self[keyPath: path] = part.isEmpty ? nil : part
     }
     amount = final
-    if let only, home != 0 { events = (events ?? [:]).merging([only: home], uniquingKeysWith: +) }
+    if let only, home != 0 {
+      self[keyPath: kept] = (self[keyPath: kept] ?? [:]).merging([only: home], uniquingKeysWith: +)
+    }
   }
 
   func valid(_ ids: Set<Int>) -> Bool {

@@ -22,12 +22,8 @@ struct CardCash {
     let day: Date
     var row: BankTransaction?
     var pays: [Card]?
-    var use = Use.open
-    var isOpen: Bool { if case .open = use { true } else { false } }
-    var isOther: Bool { if case .other = use { true } else { false } }
+    var bill: [Card]?
   }
-  // What already explains a checking entry. A bill's name can say which card it pays.
-  enum Use { case open, bill([Card]), other }
 
   // The bank's checking entry for each payment in the plan.
   private(set) var paid = [UUID: String]()
@@ -45,22 +41,22 @@ struct CardCash {
   // A bank can take a few days to show the other side. After a week it isn't coming.
   static let patience = 7
 
+  // `bill` has the cards an entry's bill can pay, or nil when nothing explains the entry yet.
   // `awaited` says something else still waits for an entry like this one. `held` leaves out
   // payments you said are already in the balance.
   init(
-    _ plan: Plan, rows: [(row: BankTransaction, day: Date)], use: (String) -> Use,
-    awaited: (BankTransaction, Card) -> Bool = { _, _ in false },
+    _ plan: Plan, rows: [(row: BankTransaction, day: Date)], bill: (String) -> [Card]?,
+    awaited: (BankTransaction) -> Bool = { _ in false },
     held: ([Payment]) -> [Payment] = { $0 }
   ) {
     let payer = CardPayer(plan.feed)
     let payments = Self.payments(plan)
     var debits = rows.filter { $0.row.amount < 0 }.map {
-      Debit(id: $0.row.id, amount: -$0.row.amount, day: $0.day, row: $0.row, use: use($0.row.id))
+      Debit(id: $0.row.id, amount: -$0.row.amount, day: $0.day, row: $0.row, bill: bill($0.row.id))
     }
-    debits += (plan.feed.earlier ?? [:]).filter { $0.value.card == nil && $0.value.amount < 0 }.map {
+    debits += plan.feed.earlierInOrder.filter { $0.row.card == nil && $0.row.amount < 0 }.map {
       Debit(
-        id: $0.key, amount: -$0.value.amount, day: cal.startOfDay(for: $0.value.date),
-        pays: $0.value.pays)
+        id: $0.id, amount: -$0.row.amount, day: cal.startOfDay(for: $0.row.date), pays: $0.row.pays)
     }
     guard !payments.isEmpty || !debits.isEmpty else { return }
 
@@ -74,13 +70,8 @@ struct CardCash {
       } else {
         fit = 3
       }
-      guard let fit else { return nil }
-      switch debit.use {
-      case .other: return nil
-      // A bill with another name is only this payment if you schedule the card's payments.
-      case .bill where fit > 2: return plan.manualSchedules.contains(payment.card) ? fit : nil
-      default: return fit > 2 && payment.elsewhere ? nil : fit
-      }
+      guard let fit, debit.bill?.contains(payment.card) != false else { return nil }
+      return fit > 2 && payment.elsewhere ? nil : fit
     }
     var pairs = [(payment: Int, debit: Int, rank: Int)]()
     let amounts = Dictionary(grouping: debits.indices) { debits[$0].amount }
@@ -110,7 +101,7 @@ struct CardCash {
     }
     for (i, j) in partner where debits[j].row != nil {
       if let id = payments[i].id { paid[id] = debits[j].id }
-      if debits[j].isOpen { moved[debits[j].id] = payments[i].card }
+      if debits[j].bill == nil { moved[debits[j].id] = payments[i].card }
     }
 
     // An account that stopped updating will never show the other side, so its week runs by the
@@ -139,11 +130,10 @@ struct CardCash {
     }
 
     let paidDebits = Set(partner.values)
-    // The linked cards each checking entry pays, by its text or the bill it is.
-    let pays = debits.map { debit -> [Card] in
-      let named = debit.row.map(payer.cards(paidBy:)) ?? debit.pays ?? []
-      if named.isEmpty, case .bill(let cards) = debit.use { return cards }
-      return named
+    // The linked cards each checking entry pays, by its text.
+    let pays = debits.map { debit in
+      (debit.row.map(payer.cards(paidBy:)) ?? debit.pays ?? [])
+        .filter { debit.bill?.contains($0) != false }
     }
     let reached = Set(paidDebits.flatMap { pays[$0] })
     // The two oldest that found no payment, for each card. One can be the entry being read.
@@ -154,9 +144,20 @@ struct CardCash {
         unmatched[card, default: []].append(j)
       }
     }
-    for (j, debit) in debits.enumerated() where !paidDebits.contains(j) && !debit.isOther {
+    // What a card's bank says it owes, less what's already on its way there.
+    func left(_ card: Card) -> Int { plan.posted(card) - owedLess[card, default: 0] }
+    for (j, debit) in debits.enumerated() where !paidDebits.contains(j) {
       let cards = pays[j]
-      guard !cards.isEmpty else { continue }
+      // Two cards at one bank can share the text. The one that owes exactly this comes first,
+      // then one that's due near that day, then the one that owes the most.
+      func order(_ card: Card) -> (Int, Int, Int) {
+        let owed = left(card)
+        let gaps = (-1...1).map {
+          abs(Self.days(debit.day, plan.payment(for: card, monthsLater: $0, from: debit.day)))
+        }.filter { $0 < Self.patience && owed >= debit.amount && plan.paymentDay[card] != nil }
+        return (owed == debit.amount ? 0 : 1, gaps.min() ?? .max, -owed)
+      }
+      guard let card = cards.min(by: { order($0) < order($1) }) else { continue }
       let exact = debit.row.map { payer.rank($0, for: cards[0]) == 0 } ?? false
       // Any of these cards could be the one, so each gets its week to show it.
       let latest = cards.map(updated).min()!
@@ -169,54 +170,26 @@ struct CardCash {
           && !cards.flatMap { unmatched[$0] ?? [] }.contains {
             $0 != j && Self.days(debits[$0].day, latest) >= Self.patience
           }
-      if exact || (known && recent), debit.isOpen { moved[debit.id] = cards[0] }
+      if exact || (known && recent), debit.bill == nil { moved[debit.id] = card }
       guard known, recent else { continue }
-      // Two cards at one bank can share the text. The total owed is right either way.
-      let card = cards.max {
-        plan.posted($0) - owedLess[$0, default: 0] < plan.posted($1) - owedLess[$1, default: 0]
-      }!
       owe(
         less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: debit.row))
       note(debit.row)
     }
-    // Exactly what a card owes, or owed at the end of a day since its last statement.
-    func owes(_ card: Card, _ cents: Int, since first: Date) -> Bool {
-      let posted = plan.posted(card) - owedLess[card, default: 0]
-      var left = posted + plan.pending(card)
-      if cents == posted || cents == left { return true }
-      let facts = ReviewFacts(plan)
-      var bought = [Date: Int]()
-      func add(_ date: Date, _ amount: Int) {
-        if date >= first { bought[cal.startOfDay(for: date), default: 0] += amount }
-      }
-      for charge in plan.charges where charge.card == card { add(charge.purchaseDate, charge.amount) }
-      // The balance has these too: what waits for an answer, and what came before the first import.
-      for record in plan.feed.reviews
-      where record.destination == .card(card) && !record.transaction.pending
-        && !plan.isWaitingPayment(record, facts)
-      { add(record.transaction.date, -record.transaction.amount) }
-      for row in (plan.feed.earlier ?? [:]).values where row.card == card && !row.payment {
-        add(row.date, -row.amount)
-      }
-      for day in bought.sorted(by: { $0.key > $1.key }) {
-        left -= day.value
-        if left == cents { return true }
-      }
-      return false
-    }
-    // A payment that names nobody, for exactly what one card owes, is that card's.
+    // One that names nobody is a card's payment when it's exactly what one card owes, and nothing
+    // else could be waiting for it. Any other is money out until the card shows it.
+    var owing = Dictionary(grouping: plan.feed.linkedCards.filter { left($0) > 0 }, by: left)
     for (j, debit) in debits.enumerated()
-    where !paidDebits.contains(j) && debit.isOpen && moved[debit.id] == nil {
-      let recent = plan.cards.filter { Self.days(debit.day, updated($0)) < Self.patience }
-      guard !recent.isEmpty, debit.row.map(CardPayer.namesNobody) ?? (debit.pays == []),
-        let card = recent.first(where: {
-          owes($0, debit.amount, since: debit.day.plus(-CardForecast.statementDays))
-        }), debit.row.map({ awaited($0, card) }) != true
+    where !paidDebits.contains(j) && debit.bill == nil && moved[debit.id] == nil {
+      guard let cards = owing[debit.amount], cards.count == 1, case let card = cards[0],
+        let row = debit.row, Self.days(debit.day, updated(card)) < Self.patience,
+        CardPayer.namesNobody(row), !awaited(row),
+        !payments.contains(where: { $0.card == card && $0.elsewhere })
       else { continue }
+      owing[debit.amount] = nil
       moved[debit.id] = card
-      owe(
-        less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: debit.row))
-      note(debit.row)
+      owe(less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: row))
+      note(row)
     }
 
     guard plan.feed.checkingLinked else { return }
@@ -296,7 +269,7 @@ struct CardCash {
         onCard: plan.cardBalances[payment.card] == nil || entry != nil,
         elsewhere: payment.elsewhere == true, text: entry)
     }
-    let past = (plan.feed.earlier ?? [:]).sorted { $0.key < $1.key }.compactMap { _, row -> Payment? in
+    let past = plan.feed.earlierInOrder.compactMap { _, row -> Payment? in
       guard row.payment, let card = row.card, plan.cards.contains(card) else { return nil }
       return Payment(
         card: card, amount: row.amount, day: cal.startOfDay(for: row.date), id: row.id,

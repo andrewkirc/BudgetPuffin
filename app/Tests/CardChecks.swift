@@ -19,9 +19,13 @@ import Foundation
     checkEverySide()
     checkPendingBill()
     checkVagueText()
+    checkLoansAtTheCardsBank()
+    checkTwoCardsAtOneBank()
+    checkFixedOrder()
     checkClearedPayoff()
     checkAccountsThatStopped()
     checkManyEntries()
+    checkLargeBudget()
     try checkEarlierRows()
     checkSwappedAccounts()
     checkOldestRows()
@@ -524,6 +528,12 @@ import Foundation
         }
       }
     }
+    // What it covered can be entries kept only inside the trip. They keep all of it.
+    for final in [-12_000, -8_000, 12_000] {
+      var inside = Settlement(member: 1, amount: -10_000, entries: [trip: -10_000])
+      inside.post(final)
+      precondition(inside.entries == [trip: final] && inside.events == nil && inside.home == 0)
+    }
     // One that covered Home first and then two trips gives back the trips' part last.
     let other = UUID()
     var spread = Settlement(
@@ -846,84 +856,289 @@ import Foundation
     precondition(worth(plan) == 370_000 && total(plan) == known && plan.currentChecking == 470_000)
   }
 
-  // "Electronic payment" for exactly what one card owes pays that card, on every page. So does
-  // one for what it owed before the latest purchases, which is what a statement asks for.
+  // "Electronic payment" for exactly what one card owes pays that card, on every page. Anything
+  // less certain is money out until the card shows it.
   static func checkVagueText() {
-    for (bought, date) in [(0, day(12, 15)), (1_000, day(12, 15)), (1_000, day(12, 16))] {
-      for pending in [true, false] {
-        var plan = linked(on: day(12, 10), owed: 90_000)
-        let shop = row("s", "rew", date, "Harbor Outfitters", -1_000)
-        let vague = row("c", "chk", day(12, 16), "Electronic Payment", -90_000, pending: pending)
-        let owed = 90_000 + bought, left = 370_000 - bought
-        refresh(
-          &plan, bought == 0 ? [vague] : [vague, shop], on: day(12, 16),
-          balances: ["rew": -owed, "chk": pending ? 500_000 : 410_000])
-        let name = "Bought \(bought) on \(date.brief), pending \(pending)"
-        // $5,000, less what both cards owe.
-        agree(plan, left, name)
-        precondition(estimates(plan).map(\.amount).reduce(0, +) == -40_000 - bought, name)
-        var gone = plan
-        gone.unlinkBank()
-        precondition(worth(gone) == left && ledger(gone) == left, name + ", disconnected")
-        precondition(gone.currentChecking == 410_000 && gone.posted(rewards) == bought, name)
-        gone.record(gone.newCharge(on: rewards, name: "Snack", amount: 1_000))
-        precondition(worth(gone) == left - 1_000 && ledger(gone) == left - 1_000, name)
-        // Buying something else doesn't make it another payment.
-        let more = row("t", "rew", day(12, 17), "Fern Grocer", -2_000)
-        let rows = (bought == 0 ? [] : [shop]) + [more, vague]
-        refresh(&plan, rows, on: day(12, 17), balances: ["rew": -owed - 2_000])
-        agree(plan, left - 2_000, name + ", after another purchase")
-        // The card shows it a day later.
-        let posted = row("c", "chk", day(12, 16), "Electronic Payment", -90_000)
-        let paid = row("p", "rew", day(12, 17), "Payment Thank You - Web", 90_000)
-        refresh(
-          &plan, rows.dropLast() + [posted, paid], on: day(12, 18),
-          balances: ["rew": -bought - 2_000, "chk": 410_000])
-        precondition(worth(plan) == left - 2_000 && ledger(plan) == left - 2_000, name + ", on the card")
-      }
-    }
-    // A refund that waits for an answer is in the balance too.
-    var asked = linked(on: day(12, 10))
-    let shop = row("s", "rew", day(12, 11), "Harbor Outfitters", -1_000)
-    let back = row("b", "rew", day(12, 14), "Harbor Outfitters", 700)
-    refresh(&asked, [shop], on: day(12, 11))
-    refresh(
-      &asked, [shop, back, row("c", "chk", day(12, 13), "ONLINE PAYMENT", -90_000)],
-      on: day(12, 14), balances: ["rew": -89_300, "chk": 410_000])
-    precondition(asked.feed.reviewCount == 1 && worth(asked) == 370_700, "\(worth(asked))")
-    // So is what was bought before the first import.
-    var new = Plan.personal(on: day(1, 2))
-    new.cardAccounts = linked().cardAccounts
-    connect(
-      &new, ["chk": .checking, "rew": .card(rewards), "trv": .card(travel)],
-      linked(on: day(1, 2), checking: 410_000, owed: 91_000).feed.accounts,
-      [
-        row("c", "chk", day(12, 30), "ONLINE PAYMENT", -90_000),
-        row("s", "rew", day(12, 31), "Harbor Outfitters", -1_000),
-      ], on: day(1, 2))
-    precondition(worth(new) == 369_000 && ledger(new) == 369_000, "\(worth(new))")
-    // For another amount, or for somebody, nobody guesses.
-    for (name, cents) in [("Electronic Payment", 88_000), ("Quarry Water online payment", 90_000)] {
+    for pending in [true, false] {
       var plan = linked(on: day(12, 10))
-      refresh(&plan, [row("c", "chk", day(12, 16), name, -cents)], on: day(12, 16))
-      precondition(AutomaticBudget.cardCash(for: plan).early.isEmpty, name)
+      let vague = row("c", "chk", day(12, 16), "Electronic Payment", -90_000, pending: pending)
+      refresh(&plan, [vague], on: day(12, 16), balances: ["chk": pending ? 500_000 : 410_000])
+      let name = "Pending \(pending)"
+      // $5,000, less what both cards owe.
+      agree(plan, 370_000, name)
+      precondition(estimates(plan).map(\.amount).reduce(0, +) == -40_000, name)
+      var gone = plan
+      gone.unlinkBank()
+      precondition(worth(gone) == 370_000 && ledger(gone) == 370_000, name + ", disconnected")
+      precondition(gone.currentChecking == 410_000 && gone.posted(rewards) == 0, name)
+      gone.record(gone.newCharge(on: rewards, name: "Snack", amount: 1_000))
+      precondition(worth(gone) == 369_000 && ledger(gone) == 369_000, name)
+      // Once the card owes something else, only the card can say what it was.
+      let more = row("t", "rew", day(12, 17), "Fern Grocer", -2_000)
+      let posted = row("c", "chk", day(12, 16), "Electronic Payment", -90_000)
+      refresh(&plan, [more, posted], on: day(12, 17), balances: ["chk": 410_000, "rew": -92_000])
+      agree(plan, 278_000, name + ", after another purchase")
+      let paid = row("p", "rew", day(12, 17), "Payment Thank You - Web", 90_000)
+      refresh(&plan, [more, posted, paid], on: day(12, 18), balances: ["rew": -2_000])
+      precondition(worth(plan) == 368_000 && ledger(plan) == 368_000, name + ", on the card")
+      precondition(plan.automaticBudget!.spending == 2_000, name)
     }
-    // A payback to someone, or a bill you cleared, for the same amount could be what it was.
-    for payback in [true, false] {
+
+    // One payment for the same amount could be all of these instead.
+    func none(_ name: String, _ plan: Plan) {
+      let cash = AutomaticBudget.cardCash(for: plan)
+      precondition(cash.early.isEmpty && cash.moved.isEmpty, "\(name): \(cash.early)")
+    }
+    func vague(_ cents: Int, _ name: String = "ONLINE PAYMENT") -> BankTransaction {
+      row("c", "chk", day(12, 16), name, -cents)
+    }
+    func paid(_ rows: [BankTransaction], owed: Int, _ change: (inout Plan) -> Void = { _ in }) -> Plan {
       var plan = linked(on: day(12, 10))
-      plan.setHousehold(plan.members + [Member(id: 1, name: "Robin")])
-      if payback {
-        plan.settlements = [Settlement(date: day(12, 15), member: 1, amount: -90_000)]
-      } else {
+      change(&plan)
+      refresh(&plan, rows, on: day(12, 16), balances: ["rew": -owed])
+      return plan
+    }
+    // The exact amount, so the rest of these each show one reason not to.
+    precondition(AutomaticBudget.cardCash(for: paid([vague(90_000)], owed: 90_000)).early.count == 1)
+    none("another amount", paid([vague(88_000)], owed: 90_000))
+    none("somebody", paid([vague(90_000, "Quarry Water online payment")], owed: 90_000))
+    let bought = row("s", "rew", day(12, 15), "Harbor Outfitters", -50_000)
+    none(
+      "a card that owes nothing",
+      paid([bought, row("r", "rew", day(12, 16), "Harbor Outfitters", 50_000), vague(50_000)], owed: 0))
+    none(
+      "what it owed the day before",
+      paid([row("s", "rew", day(12, 16), "Fern Grocer", -2_000), vague(1_250)], owed: 3_250))
+    none("two cards that owe the same", paid([vague(40_000)], owed: 40_000))
+    var loan = vague(90_000, "HOLLOW HILL MORTGAGE")
+    loan.payment = true
+    none("a name on something marked as a payment", paid([loan], owed: 90_000))
+    none(
+      "a bill due in two days",
+      paid([vague(90_000)], owed: 90_000) {
+        $0.schedules = [CashSchedule(rule: Rule(name: "Rent", amount: -90_000, start: day(12, 18)))]
+      })
+    none(
+      "a bill you cleared",
+      paid([vague(90_000)], owed: 90_000) {
         let rent = CashSchedule(rule: Rule(name: "Rent", amount: -90_000, start: day(12, 15)))
-        plan.schedules = [rent]
-        plan.clearCash(rent, date: day(12, 15))
+        $0.schedules = [rent]
+        $0.advance(to: day(12, 15))
+        $0.clearCash(rent, date: day(12, 15))
+      })
+    none(
+      "a payback to someone",
+      paid([vague(90_000)], owed: 90_000) {
+        $0.setHousehold($0.members + [Member(id: 1, name: "Robin")])
+        $0.settlements = [Settlement(date: day(12, 15), member: 1, amount: -90_000)]
+      })
+    none(
+      "a card without its bank",
+      paid([vague(90_000)], owed: 90_000) {
+        precondition($0.mapBank(["chk": .checking, "trv": .card(travel)]))
+        precondition($0.posted(rewards) == 90_000)
+      })
+    var away = linked(on: day(12, 10))
+    let first = row("p", "rew", day(12, 9), "Payment Thank You - Web", 5_000)
+    refresh(&away, [first], on: day(12, 10))
+    away.paidElsewhere(away.payments[0].id)
+    refresh(&away, [first, vague(90_000)], on: day(12, 16))
+    none("a card paid from somewhere else", away)
+
+    // One from before the first import never counts, and neither does the old payment of a card
+    // that moved to another account.
+    for name in ["ONLINE PAYMENT", "BIRCH BANK CARD PAYMENT"] {
+      var plan = Plan.personal(on: day(1, 2))
+      plan.cardAccounts = linked().cardAccounts
+      let left = row("c", "chk", day(12, 30), name, -40_000)
+      let accounts = linked(on: day(1, 2), checking: 460_000).feed.accounts + [
+        account("new", "Dune Union · Everyday (4444)", -70_000, bank: "Dune Union", updated: day(1, 2))
+      ]
+      for card in ["rew", "new"] {
+        connect(
+          &plan, ["chk": .checking, card: .card(rewards), "trv": .card(travel)], accounts, [left],
+          on: day(1, 2))
       }
-      let vague = row("c", "chk", day(12, 16), "Electronic Payment", -90_000)
-      refresh(&plan, [vague], on: day(12, 16), balances: ["chk": 410_000])
-      precondition(AutomaticBudget.cardCash(for: plan).early.isEmpty)
-      precondition(worth(plan) == 280_000)
+      none("\(name) before the first import", plan)
+      precondition(worth(plan) == 350_000 && ledger(plan) == 350_000, "\(name): \(worth(plan))")
     }
+  }
+
+  // A loan at a card's bank reads like the card's own payment. It never lowers what the card
+  // owes, and a card payment never settles the loan's bill.
+  static func checkLoansAtTheCardsBank() {
+    let before = [
+      row("p0", "rew", day(12, 2), "Payment Thank You - Web", 5_000),
+      row("c0", "chk", day(12, 2), "BIRCH BANK CARD PAYMENT", -5_000),
+    ]
+    func bill(_ name: String, _ cents: Int, _ loan: String? = nil) -> CashSchedule {
+      var made = CashSchedule(rule: Rule(name: name, amount: -cents, start: day(12, 16)))
+      made.paysLoan = loan
+      return made
+    }
+    func plan(
+      _ bills: [CashSchedule], _ rows: [BankTransaction], _ balances: [String: Int],
+      on date: Date = day(12, 16), manual: Bool = false
+    ) -> Plan {
+      var plan = linked(on: day(12, 10))
+      plan.feed.accounts.append(
+        account("own", "Birch Bank · Truck Loan (6666)", -900_000, bank: "Birch Bank", updated: day(12, 10)))
+      plan.feed.setLoans(["own"])
+      plan.schedules = bills
+      if manual { plan.manualSchedules = [rewards] }
+      refresh(&plan, before + rows, on: date, balances: balances)
+      return plan
+    }
+    func same(_ plan: Plan, _ cents: Int, _ name: String) {
+      precondition(moving(plan) == 0 && worth(plan) == cents, "\(name): \(worth(plan))")
+      var gone = plan
+      gone.unlinkBank()
+      precondition(gone.payments.count == plan.payments.count, name + ", disconnected")
+      precondition(worth(gone) == cents && gone.posted(rewards) == plan.posted(rewards), name)
+    }
+    // Its own text says it's a loan, or the bill it's matched to does.
+    for (text, name) in [
+      ("BIRCH BANK AUTO LOAN PAYMENT", "Birch Bank Truck Loan"),
+      ("BIRCH BANK MORTGAGE PAYMENT", "Home"), ("BIRCH BANK HOME MTG AUTOPAY", "Birch Bank"),
+      ("BIRCH BANK PAYMENT ENDING IN 6666", "Truck"), ("BIRCH BANK PAYMENT", "Birch Bank Truck Loan"),
+      ("BIRCH BANK PAYMENT", "Birch Bank payment"),
+    ] {
+      let left = row("l", "chk", day(12, 16), text, -45_000)
+      for (bills, manual) in [
+        ([bill(name, 45_000, "own")], false), ([bill(name, 45_000, "own")], true), ([], false),
+      ] where !bills.isEmpty || text != "BIRCH BANK PAYMENT" {
+        let name = "\(text), \(bills.count) bills, manual \(manual)"
+        let plan = plan(bills, [left], ["chk": 455_000], manual: manual)
+        same(plan, 325_000, name)
+        precondition(plan.automaticBudget!.bills == (bills.isEmpty ? 0 : 45_000), name)
+        // A card payment for the same amount is another payment, and it's still on its way.
+        let paid = row("p", "rew", day(12, 16), "Payment Thank You - Web", 45_000)
+        let both = self.plan(
+          both: plan, before + [left, paid], ["rew": -45_000, "chk": 455_000])
+        precondition(held(both).map(\.amount) == [-45_000], name + ", with a card payment")
+        precondition(worth(both) == 325_000, name)
+      }
+    }
+    // The loan is due today, and only the card's payment has shown up, on either side.
+    for manual in [false, true] {
+      for cents in [30_000, 45_000] {
+        for name in ["Birch Bank Truck Loan", "Birch Bank mortgage payment", "Birch Bank payment"] {
+          var bills = [bill(name, 45_000, "own")]
+          // The bank calls both by its own name.
+          bills[0].rule.merchant = "birch bank"
+          let paid = row("p", "rew", day(12, 16), "Payment Thank You - Web", cents)
+          let left = row(
+            "c", "chk", day(12, 16), "BIRCH BANK CARD PAYMENT", -cents, payee: "Birch Bank")
+          for (rows, balances) in [
+            ([paid], ["rew": -90_000 + cents]), ([left], ["chk": 500_000 - cents]),
+            ([paid, left], ["rew": -90_000 + cents, "chk": 500_000 - cents]),
+          ] {
+            let plan = plan(bills, rows, balances, manual: manual)
+            let title = "\(name), \(cents), \(rows.map(\.id)), manual \(manual)"
+            precondition(worth(plan) == 370_000, "\(title): \(worth(plan))")
+            precondition(
+              plan.flows.contains { $0.name == name && $0.amount == -45_000 }, title + ": the bill")
+          }
+        }
+      }
+    }
+  }
+  private static func plan(
+    both plan: Plan, _ rows: [BankTransaction], _ balances: [String: Int]
+  ) -> Plan {
+    var plan = plan
+    refresh(&plan, rows, balances: balances)
+    return plan
+  }
+
+  // Two cards at one bank share the text of their payments. One card gets it, everywhere.
+  static func checkTwoCardsAtOneBank() {
+    let rows = [
+      row("p0", "rew", day(12, 2), "Payment Thank You - Web", 5_000),
+      row("c0", "chk", day(12, 2), "BIRCH BANK CARD PAYMENT", -5_000),
+      row("p1", "trv", day(12, 3), "Payment Thank You - Web", 6_000),
+      row("c1", "chk", day(12, 3), "BIRCH BANK CARD PAYMENT", -6_000),
+    ]
+    func paid(_ cents: Int, days: [Card: Int] = [:], _ bills: [CashSchedule] = []) -> Plan {
+      var plan = Plan.personal(on: day(12, 10))
+      plan.cardAccounts = linked().cardAccounts
+      var accounts = linked(on: day(12, 10)).feed.accounts
+      accounts[2] = account(
+        "trv", "Birch Bank · Travel (3333)", -40_000, bank: "Birch Bank", updated: day(12, 10))
+      connect(
+        &plan, ["chk": .checking, "rew": .card(rewards), "trv": .card(travel)], accounts, rows,
+        on: day(12, 10))
+      plan.paymentDay = days
+      plan.schedules = bills
+      if !bills.isEmpty { plan.manualSchedules = [travel] }
+      refresh(
+        &plan, rows + [row("c", "chk", day(12, 16), "BIRCH BANK CARD PAYMENT", -cents)],
+        on: day(12, 16), balances: ["chk": 500_000 - cents])
+      return plan
+    }
+    func check(_ plan: Plan, _ card: Card, _ name: String) {
+      let cash = AutomaticBudget.cardCash(for: plan)
+      precondition(cash.early.map(\.card) == [card] && cash.moved["c"] == card, name)
+      precondition(worth(plan) == 370_000, name)
+    }
+    check(paid(40_000), travel, "what one owes")
+    check(paid(90_000, days: [travel: 17]), rewards, "what one owes, with the other due")
+    check(paid(5_500, days: [rewards: 28, travel: 17]), travel, "due the next day")
+    check(paid(5_500, days: [rewards: 28, travel: 3]), rewards, "neither due")
+    check(paid(5_500), rewards, "what's owed the most on")
+    // Its own bill is settled by the card it went to, and not by the other one's payment.
+    let own = CashSchedule(rule: Rule(name: "Travel payment", amount: -5_500, start: day(12, 17)))
+    let settled = paid(5_500, days: [rewards: 28, travel: 17], [own])
+    check(settled, travel, "its own bill")
+    precondition(!settled.flows.contains { $0.name == "Travel payment" })
+    // Disconnecting records the best guess. Once the other card shows the payment, that's gone.
+    var again = paid(5_500)
+    again.unlinkBank()
+    connect(
+      &again, ["chk": .checking, "rew": .card(rewards), "trv": .card(travel)],
+      [account("chk", "Alder Bank · Checking (1111)", 494_500, bank: "Alder Bank", updated: day(12, 18)),
+        account("rew", "Birch Bank · Rewards (2222)", -90_000, bank: "Birch Bank", updated: day(12, 18)),
+        account("trv", "Birch Bank · Travel (3333)", -34_500, bank: "Birch Bank", updated: day(12, 18))],
+      rows + [row("c", "chk", day(12, 16), "BIRCH BANK CARD PAYMENT", -5_500),
+        row("p", "trv", day(12, 17), "Payment Thank You - Web", 5_500)], on: day(12, 18))
+    precondition(again.payments.filter { $0.amount == 5_500 }.map(\.card) == [travel])
+    for gone in ["", "rew", "trv"] {
+      var part = again
+      precondition(part.mapBank(part.feed.mapping.filter { $0.key != gone }))
+      let cash = AutomaticBudget.cardCash(for: part)
+      precondition(cash.onTheWay.isEmpty && cash.early.isEmpty && worth(part) == 370_000, "without \(gone)")
+    }
+  }
+
+  // The order things were saved in changes nothing. A restart can read them in another one.
+  static func checkFixedOrder() {
+    var seen = Set<[Int]>()
+    for seed in 0..<12 {
+      let first = day(1, 2)
+      func old(_ id: String, _ account: String, _ date: Date, _ name: String, _ cents: Int) -> BankTransaction {
+        row("\(id)\(seed * 7919)", account, date, name, cents)
+      }
+      let thanks = "Payment Thank You - Web", text = "BIRCH BANK CARD PAYMENT"
+      let rows = [
+        old("a", "rew", day(12, 2).plus(-33), thanks, 20_000), old("b", "rew", day(12, 2).plus(-33), thanks, 5_000),
+        old("c", "rew", day(12, 2), thanks, 20_000), old("d", "chk", day(12, 2), text, -20_000),
+        old("e", "rew", day(12, 2).plus(-70), "Harbor Outfitters", -200_000),
+        old("f", "chk", day(12, 30), text, -9_000), old("g", "chk", day(12, 30), text, -4_000),
+        old("h", "chk", day(12, 30), text, -2_500), old("i", "chk", day(12, 30), text, -1_500),
+      ]
+      var plan = Plan.personal(on: first)
+      plan.cardAccounts = linked().cardAccounts
+      var accounts = linked(on: first, owed: 45_000).feed.accounts
+      accounts[2] = account(
+        "trv", "Birch Bank · Travel (3333)", -40_000, bank: "Birch Bank", updated: first)
+      connect(
+        &plan, ["chk": .checking, "rew": .card(rewards), "trv": .card(travel)], accounts, rows,
+        on: first)
+      let cash = AutomaticBudget.cardCash(for: plan), dues = plan.likelyDues()
+      seen.insert(
+        [rewards, travel].flatMap { [cash.owedLess[$0] ?? 0, dues[$0]?.amount ?? 0] })
+    }
+    precondition(seen.count == 1, "\(seen)")
   }
 
   // You cleared the card payment you scheduled, so checking already has it.
@@ -1050,10 +1265,44 @@ import Foundation
     let rows = plan.feed.checkingTransactions.map { ($0, cal.startOfDay(for: $0.date)) }
     let clock = ContinuousClock()
     var cards: CardCash?
-    let time = clock.measure { cards = CardCash(plan, rows: rows) { _ in .open } }
+    let time = clock.measure { cards = CardCash(plan, rows: rows) { _ in nil } }
     precondition(cards!.moved.count == 501 && cards!.early.count == 500)
     // It took seven seconds when every entry was compared with every other one.
     precondition(time < .seconds(2), "\(time)")
+  }
+
+  // Ten cards, 5,000 entries and 200 payments that name nobody. A busy Mac gets plenty of room.
+  static func checkLargeBudget() {
+    var plan = linked()
+    let cards = [rewards, travel] + (3...10).map { _ in Card() }
+    var mapping = plan.feed.mapping
+    for (i, card) in cards.enumerated().dropFirst(2) {
+      plan.cardAccounts.append(CardAccount(id: card, name: "Card \(i)"))
+      plan.feed.accounts.append(
+        account("c\(i)", "Dune Union · Everyday (700\(i))", -80_000 - i, bank: "Dune Union"))
+      mapping["c\(i)"] = .card(card)
+    }
+    precondition(plan.mapBank(mapping))
+    for i in 0..<5_000 {
+      let date = now.plus(-(i % 17)), vague = i % 24 == 0
+      let card = i % 2 == 0 ? nil : cards[i / 2 % 10]
+      let entry = row(
+        "e\(i)", card == nil ? "chk" : "card", date, vague && card == nil ? "ONLINE PAYMENT" : "Fern Grocer",
+        -(1_000 + i))
+      var record = BankRecord(
+        transaction: entry, destination: card.map(BankDestination.card) ?? .checking,
+        status: .checking)
+      if let card {
+        var charge = plan.newCharge(on: card, name: entry.name, amount: -entry.amount)
+        charge.purchaseDate = date
+        plan.charges.append(charge)
+        record.status = .charge(charge.id)
+      }
+      plan.feed.records[entry.id] = record
+    }
+    let time = ContinuousClock().measure { _ = AutomaticBudget.cardCash(for: plan) }
+    if ProcessInfo.processInfo.environment["TIMES"] != nil { print("Large budget: \(time)") }
+    precondition(time < .seconds(5), "\(time)")
   }
 
   // What's kept from before the first import counts once, and only claims the days it covers.
@@ -1339,10 +1588,42 @@ import Foundation
       gone.advance(to: day(12, 20))
       precondition(total(gone) == known && gone.overdueCash.isEmpty)
     }
-    // Checking shows it first, and only its bill says which card it paid.
-    let vague = schedule(
-      [row("c", "chk", day(12, 17), "ONLINE PAYMENT", -28_000)], ["chk": 472_000], on: day(12, 17))
+    // The same when checking shows it too. By then only the bill's name says which card it's for.
+    var both = schedule(
+      [
+        row("p", "rew", day(12, 16), "Payment Thank You - Web", 30_000),
+        row("c", "chk", day(12, 16), "BIRCH BANK CARD PAYMENT", -30_000),
+      ], ["rew": -60_000, "chk": 470_000])
+    precondition(both.automaticBudget!.bills == 30_000)
+    both.unlinkBank()
+    precondition(both.automaticBudget!.bills == 30_000, "\(both.automaticBudget!.bills)")
+    // Checking shows it first, without a name. It pays the bill, and the card says the rest.
+    let left = row("c", "chk", day(12, 17), "ONLINE PAYMENT", -28_000)
+    var vague = schedule([left], ["chk": 472_000], on: day(12, 17))
+    precondition(worth(vague) == 342_000 && outflow(vague) == 0, "\(worth(vague))")
+    refresh(
+      &vague, [left, row("p", "rew", day(12, 18), "Payment Thank You - Web", 28_000)],
+      on: day(12, 18), balances: ["rew": -62_000])
     precondition(worth(vague) == 370_000 && outflow(vague) == 0, "\(worth(vague))")
+    // A bill can have any name. The exact amount says it's the payment the card shows, and
+    // nothing else does.
+    for (name, loan) in [("Visa", nil), ("Visa", "own"), ("Rent", nil)] {
+      var named = linked(on: day(12, 10))
+      named.manualSchedules = [rewards]
+      named.schedules = [CashSchedule(rule: Rule(name: name, amount: -28_000, start: day(12, 17)))]
+      named.schedules[0].paysLoan = loan
+      if name == "Rent" {
+        named.schedules.append(
+          CashSchedule(rule: Rule(name: "Rewards payment", amount: -28_000, start: day(12, 20))))
+      }
+      let paid = row("p", "rew", day(12, 16), "Payment Thank You - Web", 28_000)
+      refresh(&named, [paid], on: day(12, 16), balances: ["rew": -62_000])
+      let other = loan == nil && name == "Visa" ? 0 : 28_000
+      precondition(outflow(named) == 28_000 + other, "\(name): \(outflow(named))")
+      let entry = row("c", "chk", day(12, 17), "ACH WITHDRAWAL", -28_000)
+      refresh(&named, [paid, entry], on: day(12, 17), balances: ["chk": 472_000])
+      precondition(worth(named) == (loan == nil && name == "Visa" ? 370_000 : 342_000), name)
+    }
     // A little extra a week before isn't the payment you scheduled.
     let extra = row("p", "rew", day(12, 11), "Payment Thank You - Web", 4_000)
     precondition(outflow(schedule([extra], ["rew": -86_000])) == 32_000)
@@ -1366,6 +1647,38 @@ import Foundation
     // Somewhere else, or nothing new at all, leaves the hold where it is.
     precondition(after([row("n", "chk", day(12, 16), "Fern Grocer", -5_000)]) == 357_000)
     precondition(after([]) == 362_000)
+
+    // The final entry can be listed beside its hold for a while. Once the hold goes, it was that
+    // purchase. Until then, and for one from before the hold, it could be another one.
+    func shop(_ id: String, _ date: Date = day(12, 15), pending: Bool = false) -> BankTransaction {
+      row(id, "chk", date, "QUARRY HARDWARE", -5_000, pending: pending)
+    }
+    func days(_ lists: [[BankTransaction]]) -> [Int] {
+      var plan = linked(on: day(12, 10))
+      return lists.enumerated().map { i, rows in
+        let posted = rows.reduce(500_000) { $1.pending ? $0 : $0 + $1.amount }
+        refresh(&plan, rows, on: day(12, 15 + i), balances: ["chk": posted])
+        return (370_000 - total(plan)) / 5_000
+      }
+    }
+    let hold = shop("h", pending: true), other = shop("i", pending: true)
+    for lists in [[[hold], [hold, shop("n")], [shop("n")]], [[hold, shop("n")], [shop("n")]]] {
+      let counts = days(lists + [[shop("n")], [shop("n")]])
+      precondition(counts.suffix(3) == [1, 1, 1], "\(counts)")
+    }
+    // Two purchases at one price are still two, whichever hold goes first.
+    let final = [shop("m"), shop("n")]
+    for lists in [
+      [[hold, other], [hold, other, shop("m")], [other, shop("m")], [other] + final, final, final],
+      [[hold, other], [hold, other, shop("m")], [hold, shop("m")], final, final],
+      [[hold, other], [hold, other] + final, final, final],
+      [[hold, other], [hold, other, shop("m")], [shop("m")], final, final],
+    ] {
+      let counts = days(lists)
+      precondition(counts.last == 2 && counts.dropFirst().allSatisfy { $0 > 1 }, "\(counts)")
+    }
+    let earlier = shop("m", day(12, 14))
+    precondition(days([[earlier], [earlier, hold], [earlier], [earlier, shop("n")]]) == [1, 2, 2, 2])
   }
 
   // On the first days of a month, what's still open is from the month before.
@@ -1402,15 +1715,17 @@ import Foundation
       plan.acceptSafeReviews()
       precondition(ledger(plan) == 358_000 && plan.feed.reviewCount == 0, "\(same): \(ledger(plan))")
     }
-    // A payment that left checking and isn't on the card yet, by name or by its exact amount.
+    // A payment that left checking and isn't on the card yet. Without a name it's money out.
     let before = [
       row("p0", "rew", day(12, 2), "Payment Thank You - Web", 5_000),
       row("c0", "chk", day(12, 2), "BIRCH BANK CARD PAYMENT", -5_000),
     ]
-    for (name, cents) in [("BIRCH BANK CARD PAYMENT", 30_000), ("ONLINE PAYMENT", 90_000)] {
+    for (name, cents, left) in [
+      ("BIRCH BANK CARD PAYMENT", 30_000, 370_000), ("ONLINE PAYMENT", 90_000, 280_000),
+    ] {
       let paid = row("c", "chk", december, name, -cents)
       let plan = start(before + [paid], 500_000 - cents, 90_000, on: january)
-      precondition(worth(plan) == 370_000 && ledger(plan) == 370_000, "\(name): \(worth(plan))")
+      precondition(worth(plan) == left && ledger(plan) == left, "\(name): \(worth(plan))")
     }
     // What posted while the bank was disconnected isn't still pending.
     var plan = start(holds, 500_000, 90_000, on: december)
@@ -1724,6 +2039,7 @@ import Foundation
     var shown: Date  // The first day the bank lists it.
     var posts: Date
     var newID = false
+    var overlap = 0  // Days the hold stays listed beside its final entry.
     var hold: Int  // The amount while it's pending.
     var amount: Int
     var fix: (day: Date, amount: Int)?
@@ -1738,11 +2054,14 @@ import Foundation
     }
     // The balance can include a scheduled payment before the bank lists it.
     func posted(on day: Date) -> Bool { posts <= day }
-    func row(on day: Date) -> BankTransaction? {
-      guard shown <= day else { return nil }
-      return CardChecks.row(
+    func overlaps(on day: Date) -> Bool { posts <= day && day < posts.plus(overlap) }
+    func rows(on day: Date) -> [BankTransaction] {
+      guard shown <= day else { return [] }
+      let now = CardChecks.row(
         posts > day || !newID ? id : id + "-final", account, date, name, cents(on: day),
         pending: posts > day)
+      return overlaps(on: day)
+        ? [CardChecks.row(id, account, date, name, hold, pending: true), now] : [now]
     }
   }
 
@@ -1752,13 +2071,16 @@ import Foundation
     let seed: Int
     var random: Random
     let first = day(12, 3), last = day(1, 14), end = day(3, 25)
-    let banks = [("rew", "BIRCH BANK"), ("trv", "CEDAR CARD"), ("new", "DUNE UNION")]
+    var banks = [("rew", "BIRCH BANK"), ("trv", "CEDAR CARD"), ("new", "DUNE UNION")]
+    var loan = "Harbor Truck Loan"
+    var shared = false  // Two cards at one bank. Nobody can tell their payments apart by name.
     var opening = [String: Int]()
     var entries = [Entry]()
     var here: Set = ["chk", "rew", "trv"]  // The accounts this budget uses.
     var listed = [Int: Int]()  // Entries this budget has seen, and the last amount for each.
     var refreshed = day(12, 3)
     var arrived = Set<Int>()  // Payments a card showed while it was one of them.
+    var saved = Set<Int>()  // Payments the budget recorded when it was disconnected.
     var book = BudgetBook.personal(on: day(12, 3))
     var today = day(12, 3)
     var typed: Int?  // What you entered as the loan's payment.
@@ -1773,6 +2095,10 @@ import Foundation
         CardAccount(id: travel, name: "Travel"),
       ]
       book.plan.members.append(Member(id: 1, name: "Ivy"))
+      if chance(30) { loan = "Birch Bank Truck Loan" }
+      let manual = chance(30)
+      shared = chance(30) && !manual
+      if shared { banks[1].1 = "BIRCH BANK" }
       opening["chk"] = roll(400_000...900_000)
       for (card, bank) in banks {
         opening[card] = -roll(300_000...500_000)
@@ -1783,10 +2109,10 @@ import Foundation
       }
       opening["sav"] = roll(100_000...900_000)
       opening["own"] = -roll(900_000...2_000_000)
-      schedule("Harbor Truck Loan", -roll(20_000...50_000), day(12, roll(5...28)), .monthly)
+      schedule(loan, -roll(20_000...50_000), day(12, roll(5...28)), .monthly)
       schedule("Orchard Electric", -roll(5_000...20_000), day(12, roll(8...20)), .monthly)
       schedule("Fernway payroll", roll(100_000...300_000), day(12, roll(5...9)), .biweekly)
-      if chance(30) {
+      if manual {
         schedule("Cedar Card payment", -roll(20_000...60_000), day(12, roll(8...25)), .monthly)
         book.plan.manualSchedules = [travel]
       }
@@ -1836,8 +2162,8 @@ import Foundation
             "trv", -cents, chance(50) ? "CEDAR CARD AUTOPAY" : "ONLINE PAYMENT", on: due.date,
             gap: late > 0 ? 0 : roll(-3...4))
         } else {
-          i = add("chk", name, cents, on: due.date)
-          if name.contains("Loan") { add("own", "Payment", -cents * 4 / 5, on: due.date) }
+          i = add("chk", name == loan && name.hasPrefix("Birch") ? "BIRCH BANK TRUCK LOAN PAYMENT" : name, cents, on: due.date)
+          if name == loan { add("own", "Payment", -cents * 4 / 5, on: due.date) }
         }
         entries[i].shown = entries[i].shown.plus(late)
         entries[i].due = due
@@ -1846,9 +2172,25 @@ import Foundation
 
     // MARK: What really happened
 
-    // Money that only moved from checking to a card here.
+    // Money that only moved from checking to a card here, once anyone can tell. When the text
+    // names nobody, that takes the card or exactly what one card owes.
     func moves(_ entry: Entry) -> Bool {
-      entry.kind == .payment && (here.contains(entry.card) || arrived.contains(entry.pair))
+      guard entry.kind == .payment else { return false }
+      if arrived.contains(entry.pair) || saved.contains(entry.pair) { return true }
+      let out = entries[entry.pair - 1]
+      return here.contains(entry.card) && (out.name != "ONLINE PAYMENT" || isExact(out))
+    }
+    func isExact(_ out: Entry) -> Bool {
+      guard out.shown <= today, out.date >= today.plus(-6),
+        !out.rows(on: today).allSatisfy({ book.plan.feed.records[$0.id] == nil })
+      else { return false }
+      return here.filter { card in
+        card != "chk"
+          && balance(card) + entries.reduce(0) {
+            $1.card == card && $1.account == card && $1.name != out.name && !arrived.contains($1.pair)
+              && entries[$1.pair - 1].name != out.name && known($1) ? $0 + $1.amount : $0
+          } == out.cents(on: today)
+      }.count == 1
     }
     // The card has the payment, or checking has it. Nobody can know sooner.
     func known(_ entry: Entry) -> Bool {
@@ -1875,7 +2217,11 @@ import Foundation
       entries.reduce(0) {
         $1.account == account && !moves($1) && !$1.posted(on: today) && $1.date <= today
           && ($1.shown <= today || $1.typed) && $1.hold < 0 ? $0 + $1.hold : $0
-      }
+      } + beside(account)
+    }
+    // A hold that's still listed beside its final entry. Until it goes, it could be another one.
+    func beside(_ account: String) -> Int {
+      entries.reduce(0) { $1.account == account && $1.overlaps(on: today) ? $0 + $1.hold : $0 }
     }
     // What the schedule still brings.
     var ahead: Int {
@@ -1917,7 +2263,7 @@ import Foundation
           asked.isDisjoint(with: [entry.id, entry.id + "-final"]),
           let cents = listed[i] ?? (entry.typed ? entry.hold : nil), cents < 0 || entry.posted(on: today)
         else { return sum }
-        return sum + cents
+        return sum + cents + (entry.overlaps(on: today) ? entry.hold : 0)
       }
     }
 
@@ -1997,16 +2343,18 @@ import Foundation
       settleAgain()
     }
     func accounts() -> [BankAccount] {
-      [("chk", "Alder Bank · Checking (1111)", "Alder Bank"),
+      let travel = shared ? "Birch Bank" : "Cedar Card"
+      let lender = loan.hasPrefix("Birch") ? "Birch Bank" : "Harbor Loans"
+      return [("chk", "Alder Bank · Checking (1111)", "Alder Bank"),
         ("rew", "Birch Bank · Rewards (2222)", "Birch Bank"),
-        ("trv", "Cedar Card · Travel (3333)", "Cedar Card"),
+        ("trv", "\(travel) · Travel (3333)", travel),
         ("new", "Dune Union · Everyday (4444)", "Dune Union"),
         ("sav", "Alder Bank · Savings (5555)", "Alder Bank"),
-        ("own", "Harbor Loans · Truck Loan (6666)", "Harbor Loans"),
+        ("own", "\(lender) · Truck Loan (6666)", lender),
       ].map { account($0.0, $0.1, balance($0.0), bank: $0.2, updated: today) }
     }
     func rows(_ window: DateInterval) -> [BankTransaction] {
-      entries.compactMap { $0.row(on: today) }.filter { $0.date >= window.start && $0.date <= window.end }
+      entries.flatMap { $0.rows(on: today) }.filter { $0.date >= window.start && $0.date <= window.end }
     }
     // Something you entered is only the same purchase at another price if the bank listed the
     // first price too.
@@ -2045,7 +2393,7 @@ import Foundation
     mutating func connect(_ mapping: [String: BankDestination]) {
       list()
       let now = today, bank = self
-      let rows = entries.compactMap { $0.row(on: today) }
+      let rows = entries.flatMap { $0.rows(on: today) }
       change("connect \(mapping.keys.sorted())") { book in
         CardChecks.connect(&book.plan, mapping, bank.accounts(), rows, on: now)
         book.plan.feed.setLoans(["own"])
@@ -2104,13 +2452,10 @@ import Foundation
         let owed = -balance(card) - waiting.reduce(0) { $0 + $1.amount }
         let scheduled = card == "trv" && !book.plan.manualSchedules.isEmpty
         guard chance(10), owed > 50_000, !scheduled else { continue }
-        let steady = entries.indices.allSatisfy {
-          entries[$0].account != card || entries[$0].date > now || entries[$0].amount == entries[$0].hold
-            || entries[$0].posted(on: now) && listed[$0] != nil
-        }
-        if chance(35), waiting.isEmpty, steady {
+        // With two cards at one bank, another payment can be on its way to either of them.
+        if chance(35), waiting.isEmpty, !shared {
           // All of it, from a bank that names nobody.
-          pay(card, owed - open(card), "ONLINE PAYMENT", on: now, gap: roll(-3...3), wait: roll(0...1))
+          pay(card, owed, "ONLINE PAYMENT", on: now, gap: roll(-3...3), wait: roll(0...1))
         } else if chance(25) {
           pay(card, roll(2_000...40_000), "ONLINE PAYMENT", on: now, gap: roll(0...4), wait: roll(0...1))
         } else {
@@ -2123,6 +2468,7 @@ import Foundation
         let i = add("chk", "Quarry Hardware", -roll(500...9_000), on: now, wait: roll(0...2))
         entries[i].newID = chance(33)
         if chance(20), entries[i].posts > now { entries[i].amount -= entries[i].amount / -5 }
+        if entries[i].newID, entries[i].amount == entries[i].hold { entries[i].overlap = roll(0...3) }
         if chance(40), app { enter(i) }
       }
       if chance(8) {
@@ -2158,16 +2504,12 @@ import Foundation
         }
       }
     }
-    // Cards with a payment for all of it that hasn't reached them. It has to stay all of it.
-    var paidOff: Set<String> {
-      Set(entries.filter { $0.name == "ONLINE PAYMENT" && !arrived.contains($0.pair) }.map(\.card))
-    }
     // The bank changes its mind about an entry, on both sides if it's a payment.
     mutating func correct() {
       let recent = entries.indices.filter {
         entries[$0].posts <= refreshed && listed[$0] != nil && entries[$0].date >= today.plus(-4)
-          && entries[$0].fix == nil && entries[$0].due == nil && here.contains(entries[$0].account)
-          && !paidOff.contains(entries[$0].account) && !paidOff.contains(entries[$0].card)
+          && entries[$0].fix == nil && entries[$0].due == nil && entries[$0].overlap == 0
+          && here.contains(entries[$0].account)
       }
       guard !recent.isEmpty else { return }
       let i = recent[roll(0...recent.count - 1)], pair = entries[i].pair
@@ -2207,7 +2549,10 @@ import Foundation
         }
         if today == start { book = started() }
         if today == start || offline {
-          if offline, chance(20), here.contains("rew"), settled("rew") { here = ["chk", "new", "trv"] }
+          if offline, chance(20), here.contains("rew"), settled("rew"), !shared {
+            here = ["chk", "new", "trv"]
+            saved = saved.filter { entries[$0].card != "rew" }  // They never reach the new account.
+          }
           connect(mapping(here))
         } else {
           refresh()
@@ -2245,7 +2590,7 @@ import Foundation
         }
         if chance(15), here.allSatisfy(settled) { startOver() }
         // The first card gets another account.
-        if chance(4), here.contains("rew"), settled("rew") {
+        if chance(4), here.contains("rew"), settled("rew"), !shared {
           let before = (book, here, arrived, listed)
           connect(mapping(["chk", "new", "trv"]))
           settle()
@@ -2269,6 +2614,7 @@ import Foundation
           check(copy, "restored", linked: false)
           if chance(40) {
             steps.append("\(today.brief): continue without the bank")
+            saved.formUnion(entries.filter { $0.account == "chk" && moves($0) }.map(\.pair))
             book = chance(50) ? copy : gone
             offline = true
           }
@@ -2294,7 +2640,7 @@ import Foundation
       var new = self
       new.book = started()
       new.steps.append("\(today.brief): start over")
-      (new.listed, new.arrived, new.typed) = ([:], [], nil)
+      (new.listed, new.arrived, new.saved, new.typed) = ([:], [], [], nil)
       for i in entries.indices {
         new.entries[i].typed = false
         if entries[i].kind == .person { new.entries[i].kind = .plain }
@@ -2316,7 +2662,7 @@ import Foundation
       func strip(_ value: Any) -> Any {
         if let list = value as? [Any] { return list.map(strip) }
         guard let fields = value as? [String: Any] else { return value }
-        let new = ["replaces", "decided", "earlierSince", "lastChecking", "cardBills", "ownPayment"]
+        let new = ["replaces", "decided", "earlierSince", "lastChecking", "cardBills", "ownPayment", "arrived"]
         return fields.filter { !new.contains($0.key) }.mapValues(strip)
       }
       do {
