@@ -42,10 +42,11 @@ struct CardForecast {
         Row(day: cal.startOfDay(for: payment.date), amount: payment.amount, payment: true))
     }
     let accounts = plan.feed.linked ? plan.feed.mapping : [:]
+    let facts = ReviewFacts(plan)
     for record in plan.feed.records.values where !record.transaction.pending {
       let row = record.transaction
       guard case .card(let card) = accounts[row.account] else { continue }
-      var paid = plan.isWaitingPayment(record)
+      var paid = plan.isWaitingPayment(record, facts)
       if case .payment = record.status { paid = true }
       rows[card, default: []].append(
         Row(day: cal.startOfDay(for: row.date), amount: row.amount, payment: paid))

@@ -534,18 +534,35 @@ extension Plan {
               charges[index].post(-row.amount)
               charges[index].pending = row.pending
             }
-          } else if old.amount != row.amount {
+          } else if old.amount != row.amount, !correct(id, to: row) {
             // Avoid silently changing a linked refund or crossing from debit to credit.
+            record.status = .review
+          }
+        }
+        if case .payment(let id) = record.status, old.amount != row.amount,
+          let index = payments.firstIndex(where: { $0.id == id })
+        {
+          if row.amount > 0 {
+            payments[index].amount = row.amount
+          } else {
+            removePayment(of: record)
             record.status = .review
           }
         }
         // A tip or final total can change a purchase the bank first reported as pending.
         if target == .checking, old.amount != row.amount, row.amount < 0,
-          let index = charges.firstIndex(where: {
-            $0.bankEntry == row.id && $0.amount == -old.amount
-          }), canItemize(charges[index])
+          let bought = charges.first(where: { $0.bankEntry == row.id && $0.amount == -old.amount })
         {
-          charges[index].post(-row.amount)
+          _ = correct(bought.id, to: row)
+        }
+        // A payment between people has no tip, but the bank can correct one that was final.
+        if target == .checking, !old.pending, old.amount != row.amount,
+          old.amount.signum() == row.amount.signum(),
+          let index = settlements.firstIndex(where: {
+            $0.bankEntry == row.id && $0.amount == old.amount
+          })
+        {
+          settlements[index].amount = row.amount
         }
         // It's waiting for an answer again, so the app didn't sort it.
         if record.status == .review { record.decided = nil }
@@ -585,6 +602,41 @@ extension Plan {
       settleReviews()
       if target == .checking { matchBankEntries() }
     }
+  }
+
+  // The bank corrected an entry that was already sorted. What it made here follows the new
+  // amount. False means someone has to sort it again, and the old amount no longer counts.
+  private mutating func correct(_ id: UUID, to row: BankTransaction) -> Bool {
+    guard let charge = charges.first(where: { $0.id == id }) else { return true }
+    // A full refund gives back exactly what was paid, so it can't stay as it is.
+    let refund = charges.first { $0.reversalOf == id }
+    let entries = feed.records.values.filter { $0.chargeID == refund?.id && refund != nil }
+    if let refund { removeActivity(refund.id) }
+    for entry in entries {
+      feed.records[entry.id]?.status = .review
+      feed.records[entry.id]?.decided = nil
+    }
+    guard charge.reversalOf == nil, (charge.amount > 0) == (row.amount < 0),
+      let index = charges.firstIndex(where: { $0.id == id })
+    else {
+      removeActivity(id)
+      return false
+    }
+    charges[index].post(-row.amount)
+    // One you recorded yourself means all of it came back.
+    if let refund, entries.isEmpty, self.refund(id) {
+      charges[0].id = refund.id
+      charges[0].purchaseDate = refund.purchaseDate
+      charges[0].source = refund.source
+    }
+    return true
+  }
+
+  // One entered by hand stays, and so does one another entry shows too.
+  mutating func removePayment(of record: BankRecord) {
+    let shared = feed.records.values.contains { $0.id != record.id && $0.status == record.status }
+    guard case .payment(let id) = record.status, !shared else { return }
+    payments.removeAll { $0.id == id && $0.source == record.transaction.source }
   }
 
   private mutating func addBankCharge(_ record: BankRecord, card: Card, reserve: String? = nil)

@@ -418,10 +418,7 @@ extension Plan {
     switch record.status {
     case .ignored: break
     case .expired where record.cancels != nil: break
-    case .payment(let payment):
-      let shared = feed.records.values.contains { $0.id != id && $0.status == .payment(payment) }
-      // One entered by hand stays. Only the link goes.
-      payments.removeAll { $0.id == payment && $0.source == record.transaction.source && !shared }
+    case .payment: removePayment(of: record)
     case .charge(let charge):
       guard let entry = charges.first(where: { $0.id == charge }), !hasRefund(entry) else { return false }
       // Give the purchase back to the hold it came from. Without a link, don't guess which.

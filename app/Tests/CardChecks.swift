@@ -11,6 +11,7 @@ import Foundation
     checkPlannedPurchases()
     checkRefunds()
     try checkChangingADecision()
+    try checkCorrections()
     checkAcceptingSuggestions()
     try checkPaymentsOnTheirWay()
     checkCheckingFirst()
@@ -324,6 +325,119 @@ import Foundation
     older.feed.records["p"]?.decided = nil
     refresh(&older, rows)
     precondition(older.payments.count == 1 && older.feed.reviewCount == 0)
+  }
+
+  // The bank can correct an entry that was already sorted. The old amount stops counting, and
+  // accepting the entry again doesn't count it twice.
+  static func checkCorrections() throws {
+    // What was spent after the first list, once the bank corrected it, and after accepting
+    // whatever it asks.
+    func spent(_ first: [BankTransaction], _ next: [BankTransaction], asks: Bool = false) throws
+      -> (plan: Plan, spent: [Int])
+    {
+      var plan = linked()
+      refresh(&plan, first)
+      plan.acceptSafeReviews()
+      var all = [plan.spent]
+      refresh(&plan, next)
+      precondition((plan.feed.reviewCount == 1) == asks, "\(plan.feed.reviews.map(\.id))")
+      all.append(plan.spent)
+      for record in plan.feed.reviews {
+        precondition(plan.feed.records[record.id]?.decided == nil)
+        let answer = plan.question(for: record).main
+        precondition(plan.resolveBank(record.id, as: answer.decision))
+      }
+      all.append(plan.spent)
+      let settled = plan
+      refresh(&plan, next)
+      precondition(plan.charges == settled.charges && plan.payments == settled.payments)
+      precondition(plan.spent == all[2] && plan.automaticBudget!.spending == all[2])
+      var book = BudgetBook.personal(on: now)
+      book.plan = plan
+      book.plan.cardAccounts.append(CardAccount(id: .primary, name: "Card 1"))
+      _ = try BudgetBackup.prepare(book)
+      return (plan, all)
+    }
+    func buy(_ cents: Int) -> BankTransaction { row("b", "rew", day(12, 5), "Harbor Outfitters", cents) }
+    func back(_ cents: Int) -> BankTransaction {
+      row("r", "rew", day(12, 11), "HARBOR OUTFITTERS", cents)
+    }
+    // A $64 refund was really $51.
+    let refund = try spent([buy(-6_400), back(6_400)], [buy(-6_400), back(5_100)], asks: true)
+    precondition(refund.spent == [0, 6_400, 1_300], "\(refund.spent)")
+    precondition(refund.plan.charges.map(\.amount).sorted() == [-5_100, 6_400])
+    // Part of the price and a reward aren't tied to one purchase, so they just follow the bank.
+    let part = try spent([buy(-6_400), back(2_200)], [buy(-6_400), back(2_300)])
+    precondition(part.spent == [4_200, 4_100, 4_100], "\(part.spent)")
+    func reward(_ cents: Int) -> BankTransaction {
+      row("k", "rew", day(12, 11), "Statement credit", cents)
+    }
+    let credit = try spent([reward(2_500)], [reward(2_600)])
+    precondition(credit.spent == [-2_500, -2_600, -2_600], "\(credit.spent)")
+    // The purchase itself, alone, with a refund for the old price, and with one for the new.
+    let price = try spent([buy(-6_400)], [buy(-7_000)])
+    precondition(price.spent == [6_400, 7_000, 7_000])
+    let dearer = try spent([buy(-6_400), back(6_400)], [buy(-7_000), back(6_400)], asks: true)
+    precondition(dearer.spent == [0, 7_000, 600], "\(dearer.spent)")
+    let both = try spent([buy(-6_400), back(6_400)], [buy(-7_000), back(7_000)])
+    precondition(both.spent == [0, 0, 0] && both.plan.charges.count == 2)
+    // Money out that was really money in, and the other way around.
+    let turned = try spent([buy(-6_400)], [buy(500)], asks: true)
+    precondition(turned.spent == [6_400, 0, -500], "\(turned.spent)")
+    let charged = try spent([buy(-6_400), back(6_400)], [buy(-6_400), back(-500)])
+    precondition(charged.spent == [0, 6_900, 6_900], "\(charged.spent)")
+    // A refund you recorded means all of it came back, whatever it cost.
+    for (account, name) in [("rew", "Harbor Outfitters"), ("chk", "QUARRY HARDWARE")] {
+      var own = linked()
+      let first = row("b", account, day(12, 15), name, -6_400)
+      if account == "chk" {
+        var charge = own.newCharge(on: .checking, name: "Quarry Hardware", amount: 6_400)
+        charge.purchaseDate = day(12, 15)
+        own.record(charge)
+      }
+      refresh(&own, [first])
+      precondition(own.refund(own.charges[0].id))
+      let id = own.charges[0].id
+      refresh(&own, [row("b", account, day(12, 15), name, -7_000)])
+      precondition(own.charges.map(\.amount) == [-7_000, 7_000] && own.charges[0].id == id, account)
+      precondition(own.spent == 0 && own.feed.reviewCount == 0)
+    }
+
+    // A card payment follows the bank too, whoever entered it.
+    func pay(_ cents: Int) -> BankTransaction {
+      row("p", "rew", day(12, 15), "Payment Thank You - Web", cents)
+    }
+    let left = row("c", "chk", day(12, 15), "BIRCH BANK CARD PAYMENT", -25_000)
+    for byHand in [false, true] {
+      var plan = linked()
+      if byHand { plan.payments = [CardPayment(card: rewards, amount: 30_000, date: day(12, 14))] }
+      refresh(&plan, [pay(30_000)])
+      refresh(&plan, [pay(25_000), left], balances: ["rew": -65_000, "chk": 475_000])
+      precondition(plan.payments.map(\.amount) == [25_000] && plan.feed.reviewCount == 0)
+      precondition(held(plan).isEmpty && worth(plan) == 370_000)
+      precondition(plan.automaticBudget!.transfers == 0 && plan.automaticBudget!.spending == 0)
+      precondition(plan.reopenBank("p") && plan.payments.count == (byHand ? 1 : 0))
+    }
+    // It never reached the card. Then nothing is on its way.
+    var returned = linked()
+    refresh(&returned, [pay(30_000)])
+    refresh(&returned, [pay(-30_000)])
+    precondition(returned.payments.isEmpty && held(returned).isEmpty)
+
+    // You paid Robin back, and the bank corrected the amount.
+    var people = linked()
+    people.setHousehold(people.members + [Member(id: 1, name: "Robin")])
+    func sent(_ cents: Int, pending: Bool = false) -> BankTransaction {
+      row("z", "chk", day(12, 15), "ZELLE TO ROBIN", cents, pending: pending)
+    }
+    refresh(&people, [sent(-7_000)])
+    people.settle(
+      Settlement(
+        date: day(12, 15), member: 1, amount: -7_000, method: .checking, bankEntry: "z"))
+    refresh(&people, [sent(-7_500)])
+    precondition(people.settlements.map(\.amount) == [-7_500])
+    precondition(people.settlements[0].bankEntry == "z" && people.openEntries().isEmpty)
+    precondition(people.automaticBudget!.spending == 0)
   }
 
   static func checkAcceptingSuggestions() {

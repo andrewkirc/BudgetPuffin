@@ -213,11 +213,12 @@ struct CardCash {
   private static func payments(_ plan: Plan) -> [Payment] {
     var entries = [UUID: BankTransaction]()
     var waiting = [Payment]()
+    let facts = ReviewFacts(plan)
     for record in plan.feed.records.values {
       let row = record.transaction
       if case .payment(let id) = record.status {
         entries[id] = row
-      } else if case .card(let card) = record.destination, plan.isWaitingPayment(record),
+      } else if case .card(let card) = record.destination, plan.isWaitingPayment(record, facts),
         // Once a card's bank is gone, nothing that was pending there will post.
         !row.pending || plan.cardBalances[card] != nil
       {
@@ -254,9 +255,9 @@ struct CardCash {
 
 extension Plan {
   // An entry on a card that's probably a payment, before anyone says so.
-  func isWaitingPayment(_ record: BankRecord) -> Bool {
+  func isWaitingPayment(_ record: BankRecord, _ facts: ReviewFacts) -> Bool {
     record.transaction.amount > 0 && (record.status == .review || record.status == .awaitingCredit)
-      && cardCredit(record.transaction) != .refund
+      && cardCredit(record.transaction, facts) != .refund
   }
 
   // A recorded payment, or one from before the first import.
