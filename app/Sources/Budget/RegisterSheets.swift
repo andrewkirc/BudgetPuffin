@@ -324,6 +324,7 @@ struct BankEntrySheet: View {
 
   private func label(_ title: String, _ icon: String) -> some View {
     Label(title, systemImage: icon).foregroundStyle(Color.inkAccent).fontWeight(.medium).rowWords()
+      .labelStyle(LinedLabel(room: 24))
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
   }
 }

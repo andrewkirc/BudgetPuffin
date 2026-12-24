@@ -313,6 +313,10 @@ struct BankFeed: Codable, Equatable {
         date: row.date, amount: row.amount, card: card, payment: payment,
         id: payment ? old?.id ?? UUID() : nil, elsewhere: old?.elsewhere)
     }
+    let known = Dictionary(
+      (earlier ?? [:]).values.compactMap { row in
+        row.pays.flatMap { $0.isEmpty ? nil : ("\(row.amount) \(row.date)", $0) }
+      }, uniquingKeysWith: { $0 == $1 ? $0 : [] })
     for row in recent where mapping[row.account] == .checking && row.amount < 0 {
       let cards = payer.cards(paidBy: row)
       // Some banks only write "ACH withdrawal". The amount and day can still say what it paid.
@@ -323,6 +327,11 @@ struct BankFeed: Codable, Equatable {
       kept[row.id] = EarlierRow(
         date: row.date, amount: row.amount,
         pays: cards.isEmpty && !CardPayer.paysSomeCard(row) ? nil : cards)
+      // It names a bank the card has moved away from. It's still that card's payment.
+      if cards.isEmpty, let old = known["\(row.amount) \(row.date)"], !old.isEmpty {
+        kept[row.id]?.pays = old
+        kept[row.id]?.former = true
+      }
     }
     // Two monthly payments and what was bought before them reach back almost four months.
     let first = today.plus(-120)
@@ -427,7 +436,7 @@ struct BankFeed: Codable, Equatable {
           guard row.payment else { return nil }
           row.former = true
         } else if row.pays == [card] {
-          row.pays = []
+          row.former = true
         }
         return row
       }

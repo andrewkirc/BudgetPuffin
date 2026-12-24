@@ -442,21 +442,26 @@ struct ButtonColumn<Content: View>: View {
       #else
         VStack(alignment: alignment, spacing: 10) { content }
       #endif
-    }.labelStyle(Lined())
+    }.labelStyle(LinedLabel())
+  }
+}
+
+// Icons differ in width. Giving them all the same room lines up the words after them.
+struct LinedLabel: LabelStyle {
+  @ScaledMetric private var room: CGFloat
+
+  init(room: CGFloat = 22) {
+    #if os(iOS)
+      _room = ScaledMetric(wrappedValue: room)
+    #else
+      _room = ScaledMetric(wrappedValue: room - 4)
+    #endif
   }
 
-  // Icons differ in width. Giving them all the same room lines up the words after them.
-  private struct Lined: LabelStyle {
-    #if os(iOS)
-      @ScaledMetric(relativeTo: .callout) private var room: CGFloat = 22
-    #else
-      private let room: CGFloat = 18
-    #endif
-    func makeBody(configuration: Configuration) -> some View {
-      HStack(spacing: 8) {
-        configuration.icon.frame(minWidth: room)
-        configuration.title
-      }
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(spacing: 8) {
+      configuration.icon.frame(minWidth: room)
+      configuration.title
     }
   }
 }

@@ -135,8 +135,7 @@ extension Workspace {
             } else if twoColumns {
               Text(" ").font(.callout).accessibilityHidden(true)
             }
-          }
-          Spacer(minLength: 0)
+          }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(minHeight: 48).contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityElement(children: .combine)
         .accessibilityHint("Shows your history with \(person.name)")

@@ -821,9 +821,10 @@ extension AutomaticBudget {
     let payer = CardPayer(plan.feed)
     // Does the bill's name say it pays the card? A loan never does, even at the card's own bank.
     func isFor(_ card: Card, _ bill: CashSchedule) -> Bool {
-      !bill.isLoan
-        && (payer.pays(bill.rule, card) || plan.manualSchedules.contains(card)
-          && bill.rule.name.localizedCaseInsensitiveContains(plan.cardName(card)))
+      let scheduled = plan.manualSchedules.contains(card)
+      return !bill.isLoan
+        && (payer.pays(bill.rule, card, scheduled: scheduled)
+          || scheduled && bill.rule.name.localizedCaseInsensitiveContains(plan.cardName(card)))
     }
     // You schedule these cards' payments, and only the exact amount can say which bill it is.
     let unnamed = plan.manualSchedules.filter { card in !plan.schedules.contains { isFor(card, $0) } }

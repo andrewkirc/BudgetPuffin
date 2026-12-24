@@ -164,15 +164,18 @@ struct CardPayer {
   }
 
   // Does a bill with this name pay the card? It names the card or its bank, and nobody else.
-  // Without its bank, nobody knows whose name that is.
-  func pays(_ rule: Rule, _ card: Card) -> Bool {
-    let bank = issuers.first { $0.card == card }.map { Array($0.words) }
+  // When you schedule the card's payments yourself, "Card payment" is one too. So is any card's
+  // name if this one has no bank here, because nobody can tell whose name that is.
+  func pays(_ rule: Rule, _ card: Card, scheduled: Bool) -> Bool {
+    let issuer = issuers.first { $0.card == card }
     return [rule.name, rule.merchant ?? ""].contains { name in
       let row = BankTransaction(
         id: "", account: "", date: rule.start, name: name, amount: rule.amount, pending: false)
-      let rank = rank(row, for: card) ?? 3
-      return rank < 2
-        || rank == 2 && bank.map { CardText.names(in: CardText.words(name), bank: $0).isEmpty } != false
+      guard let rank = rank(row, for: card), rank < 3 else { return false }
+      guard rank == 2 else { return true }
+      guard let issuer else { return scheduled && CardText.namesCard(name) }
+      return (scheduled || names(issuer, in: row))
+        && CardText.names(in: CardText.words(name), bank: Array(issuer.words)).isEmpty
     }
   }
 
@@ -213,6 +216,7 @@ struct EarlierRow: Codable, Equatable {
   // Only for payments, so one can be told it came from somewhere else.
   var id: UUID?
   var elsewhere: Bool?
-  // A payment on an account the card used before. It only explains what left checking.
+  // For an account the card used before. A payment on it only explains what left checking, and
+  // money that left checking for it is nobody else's payment.
   var former: Bool?
 }

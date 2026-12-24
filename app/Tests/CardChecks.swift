@@ -31,6 +31,8 @@ import Foundation
     checkOldestRows()
     checkUnnamedDebits()
     checkScheduledPayoff()
+    checkBillNames()
+    checkMovedPayment()
     checkHoldsUnderNewIDs()
     checkNewMonth()
     checkForecast()
@@ -1627,6 +1629,83 @@ import Foundation
     // A little extra a week before isn't the payment you scheduled.
     let extra = row("p", "rew", day(12, 11), "Payment Thank You - Web", 4_000)
     precondition(outflow(schedule([extra], ["rew": -86_000])) == 32_000)
+  }
+
+  // A card's payment is never taken for a bill that doesn't name the card, even when both are
+  // for the same amount.
+  static func checkBillNames() {
+    func planned(_ bill: String, scheduled: Bool = false, linked bank: Bool = true, _ cents: Int = 50_000)
+      -> Plan
+    {
+      var plan = linked(on: day(12, 10))
+      if !bank { precondition(plan.mapBank(["chk": .checking, "trv": .card(travel)])) }
+      if scheduled { plan.manualSchedules = [rewards] }
+      plan.schedules = [
+        CashSchedule(rule: Rule(name: bill, amount: -cents, start: day(12, 18), frequency: .monthly))
+      ]
+      if bank {
+        refresh(
+          &plan, [row("p", "rew", day(12, 16), "Payment Thank You - Web", 50_000)], on: day(12, 16),
+          balances: ["rew": -40_000])
+      } else {
+        plan.advance(to: day(12, 16))
+        plan.payments.append(CardPayment(card: rewards, amount: 50_000, date: day(12, 16)))
+      }
+      precondition(held(plan).map(\.amount) == [-50_000], bill)
+      return plan
+    }
+    // What still leaves checking this month, without what the app plans for the cards itself.
+    func leaves(_ plan: Plan) -> Int {
+      plan.flows.filter { $0.amount < 0 && !$0.isAllowance && $0.date < day(1, 1) }
+        .filter { if case .card = $0.origin { false } else { true } }.reduce(0) { $0 - $1.amount }
+    }
+    for bill in ["Rent payment", "Auto Pay", "Bill Pay", "Online payment", "Car insurance payment"] {
+      for bank in [true, false] {
+        precondition(leaves(planned(bill, linked: bank)) == 100_000, "\(bill), linked: \(bank)")
+      }
+    }
+    for bill in ["Birch Bank card payment", "Birch Bank autopay", "Birch Bank"] {
+      precondition(leaves(planned(bill)) == 50_000, bill)
+      precondition(leaves(planned(bill, linked: false)) == 100_000, bill + ", not linked")
+    }
+    // When you schedule the card yourself, its bill can have a plainer name and a round amount.
+    for (bill, bank, once) in [
+      ("Card payment", true, true), ("Card payment", false, true), ("Rent payment", true, false),
+      ("Rent payment", false, false), ("Birch Bank card payment", false, true),
+    ] {
+      let plan = planned(bill, scheduled: true, linked: bank, 48_000)
+      precondition(leaves(plan) == (once ? 50_000 : 98_000), "\(bill), linked: \(bank)")
+    }
+  }
+
+  // Once a card moves to another account, its old payment is still its own. It doesn't show
+  // that another card's payment has left checking.
+  static func checkMovedPayment() {
+    var plan = Plan.personal(on: day(1, 2))
+    plan.cardAccounts = linked().cardAccounts
+    let left = row("c", "chk", day(12, 30), "BIRCH BANK CARD PAYMENT", -40_000)
+    let accounts = linked(on: day(1, 2)).feed.accounts + [
+      account("new", "Dune Union · Everyday (4444)", -70_000, bank: "Dune Union", updated: day(1, 2))
+    ]
+    for card in ["rew", "new"] {
+      connect(
+        &plan, ["chk": .checking, card: .card(rewards), "trv": .card(travel)], accounts, [left],
+        on: day(1, 2))
+      var paid = plan
+      let other = row("p", "trv", day(1, 3), "Payment Thank You - Web", 40_000)
+      refresh(&paid, [left, other], on: day(1, 3), balances: ["trv": 0], since: day(12, 25))
+      precondition(held(paid).map(\.amount) == [-40_000], "\(card): \(held(paid))")
+    }
+    // The old account can still list it late.
+    let late = row("p", "rew", day(1, 2), "Payment Thank You - Web", 40_000)
+    plan = Plan.personal(on: day(1, 2))
+    plan.cardAccounts = linked().cardAccounts
+    for card in ["rew", "new"] {
+      connect(
+        &plan, ["chk": .checking, card: .card(rewards), "trv": .card(travel)], accounts,
+        [left, late], on: day(1, 2))
+      precondition(held(plan).isEmpty, "\(card): \(held(plan))")
+    }
   }
 
   // A hold on a purchase from checking often posts under a new ID. It's one purchase.

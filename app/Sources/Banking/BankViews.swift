@@ -182,7 +182,7 @@ private struct ActivityJournal: View {
         Text("\(posted.usd) final · \(held.usd) not final yet".tied).monospacedDigit()
         if !plan.isSolo {
           Text(
-            "Your share of purchases \((plan.spent - plan.periodExpenses.reduce(0) { $0 + $1.mine }).usd) · Others \(plan.periodCharges.reduce(0) { $0 + $1.owed }.usd)".tied
+            "Your share of purchases \((plan.spent - plan.periodExpenses.reduce(0) { $0 + $1.mine }).usd) · Others\u{A0}\(plan.periodCharges.reduce(0) { $0 + $1.owed }.usd)".tied
           )
           .font(.callout).foregroundStyle(Color.subtle).monospacedDigit()
         }

@@ -22,6 +22,7 @@ struct CardCash {
     let day: Date
     var row: BankTransaction?
     var pays: [Card]?
+    var former = false  // It paid an account the card used before.
     var bill: [Card]?
   }
 
@@ -56,7 +57,8 @@ struct CardCash {
     }
     debits += plan.feed.earlierInOrder.filter { $0.row.card == nil && $0.row.amount < 0 }.map {
       Debit(
-        id: $0.id, amount: -$0.row.amount, day: cal.startOfDay(for: $0.row.date), pays: $0.row.pays)
+        id: $0.id, amount: -$0.row.amount, day: cal.startOfDay(for: $0.row.date), pays: $0.row.pays,
+        former: $0.row.former == true)
     }
     guard !payments.isEmpty || !debits.isEmpty else { return }
 
@@ -66,7 +68,7 @@ struct CardCash {
       if let row = debit.row {
         fit = payer.rank(row, for: payment.card)
       } else if let cards = debit.pays {
-        fit = cards.contains(payment.card) ? 1 : cards.isEmpty ? 2 : nil
+        fit = cards.isEmpty ? 2 : !cards.contains(payment.card) ? nil : debit.former ? 2 : 1
       } else {
         fit = 3
       }
@@ -132,7 +134,7 @@ struct CardCash {
     let paidDebits = Set(partner.values)
     // The linked cards each checking entry pays, by its text.
     let pays = debits.map { debit in
-      (debit.row.map(payer.cards(paidBy:)) ?? debit.pays ?? [])
+      (debit.row.map(payer.cards(paidBy:)) ?? (debit.former ? nil : debit.pays) ?? [])
         .filter { debit.bill?.contains($0) != false }
     }
     let reached = Set(paidDebits.flatMap { pays[$0] })
