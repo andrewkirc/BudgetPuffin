@@ -223,7 +223,7 @@ private struct BankReview: View {
       Divider()
       Button("Skip this entry") { resolve(.init(id: -1, title: "", decision: .ignore)) }
     } label: {
-      Text("Something else").buttonWords().frame(minHeight: 30)
+      Text("Something else").buttonWords().tappable()
     }.accessibilityLabel("Something else for \(record.transaction.title)")
   }
 
@@ -263,8 +263,8 @@ struct BankDecided: View {
           }
         }.padding(.top, 12)
       } label: {
-        Text("Sorted for you (\(entries.count))").font(.headline)
-      }.folio()
+        Text("Sorted for you (\(entries.count))").font(.headline).tappable(.leading)
+      }.closeTargetGap().folio()
     }
   }
 }
@@ -312,15 +312,15 @@ struct CheckingActivity: View {
                     }
                   }
                 } label: {
-                  Text("Match to schedule").accessibilityLabel("Match \(row.title) to schedule")
+                  Text("Match to schedule").tappable().accessibilityLabel("Match \(row.title) to schedule")
                 }.fixedSize()
               }
             }
           }
         }.padding(.top, 12)
       } label: {
-        Text("Checking activity (\(rows.count))").font(.headline)
-      }.folio()
+        Text("Checking activity (\(rows.count))").font(.headline).tappable(.leading)
+      }.closeTargetGap().folio()
     }
   }
 }

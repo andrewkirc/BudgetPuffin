@@ -92,7 +92,7 @@ struct LedgerEditor: View {
             l.people.append(Member(id: id, name: ""))
             naming = id
           }
-        }.fixedSize()
+        }
       }
       if l.people.count < 2 {
         Text("Add at least one more person.").font(.callout).foregroundStyle(Color.subtle)
@@ -104,7 +104,7 @@ struct LedgerEditor: View {
       }
       if exists {
         Divider()
-        Button(role: .destructive) { deleting = true } label: { Text("Delete event…").tappable() }
+        Button(role: .destructive) { deleting = true } label: { Text("Delete event…").oneLine().tappable() }
           .confirmationDialog(
             "Delete \(l.name)?", isPresented: $deleting, titleVisibility: .visible
           ) {
@@ -141,21 +141,23 @@ struct LedgerEditor: View {
         TextField("Name", text: person.name)
           .accessibilityLabel("Name").focused($naming, equals: m.id)
         if !others.isEmpty && named {
-          Menu("This is…") {
+          Menu {
             ForEach(others, id: \.sharingID) { other in
               Button(other.id == Member.owner ? "This is me" : "Same as \(other.name)") {
                 person.wrappedValue.sharingID = other.sharingID
                 person.wrappedValue.name = other.name
               }
             }
-          }.fixedSize()
+          } label: {
+            Text("This is…").tappable()
+          }.fixedSize().closeTargetGap()
         }
       }
       if match?.id != Member.owner {
         Button("Remove \(match?.name ?? m.name)", systemImage: "minus.circle", role: .destructive) {
           for i in l.entries.indices { l.entries[i].weights[m.id] = nil }
           l.people.removeAll { $0.id == m.id }
-        }.labelStyle(.iconOnly).disabled(staying).frame(minWidth: 44, minHeight: 44)
+        }.labelStyle(.iconOnly).roomToTap().disabled(staying).frame(minWidth: 44, minHeight: 44)
           .help("Remove \(match?.name ?? m.name)")
       }
     }
@@ -214,7 +216,7 @@ struct EntryEditor: View {
           e.weights = l.newEntry().weights
           // Replace any in-progress share draft, even if its field is still focused.
           splitRevision += 1
-        }
+        }.oneLine().roomToTap()
       }
       Text("Use 1 for a full share, 0.5 for half or 0 to exclude.")
         .font(.callout).foregroundStyle(Color.subtle)
@@ -411,14 +413,21 @@ extension Workspace {
       e.included ? nil : "Not counted",
     ].compactMap { $0 }
     let own = stored.entries.contains { $0.id == e.id }
-    return HStack(spacing: 10) {
+    // Very large text puts the amount and the button under the name.
+    let large = type.isAccessibilitySize
+    let row = large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+    let words = large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+    return row {
       Button {
         openEntry(e.id, in: l.id)
       } label: {
         VStack(alignment: .leading, spacing: 5) {
-          HStack(alignment: .firstTextBaseline) {
+          words {
             Text(e.name).font(.headline).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 6)
+            if !large { Spacer(minLength: 6) }
             Text(e.total.usd).monospacedDigit().strikethrough(!e.included).fontWeight(.semibold)
               .fixedSize()
               .foregroundStyle(

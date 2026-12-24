@@ -49,14 +49,16 @@ extension Workspace {
       VStack(alignment: .leading, spacing: 14) {
         if !p.cashHistory.isEmpty { paidHistory }
         if !finished.isEmpty {
-          DisclosureGroup("Finished (\(finished.count))") {
+          DisclosureGroup {
             VStack(alignment: .leading, spacing: 12) {
               ForEach(finished, id: \.schedule.id) { row in
                 Divider()
                 scheduleLink(row)
               }
             }.padding(.top, 10)
-          }
+          } label: {
+            Text("Finished (\(finished.count))").tappable(.leading)
+          }.closeTargetGap()
         }
       }.folio()
     }
@@ -169,7 +171,7 @@ extension Workspace {
   }
 
   private var paidHistory: some View {
-    DisclosureGroup("Marked paid or received (\(p.cashHistory.count))") {
+    DisclosureGroup {
       VStack(alignment: .leading, spacing: 10) {
         ForEach(p.cashHistory.reversed()) { entry in
           HStack {
@@ -183,7 +185,9 @@ extension Workspace {
           }
         }
       }.padding(.top, 10)
-    }
+    } label: {
+      Text("Marked paid or received (\(p.cashHistory.count))").tappable(.leading)
+    }.closeTargetGap()
   }
 
   private var touchHeight: CGFloat {

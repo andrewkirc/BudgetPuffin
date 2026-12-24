@@ -18,7 +18,7 @@ extension Workspace {
           VStack(spacing: 10) {
             Button("Add account") { newAccount() }.buttonStyle(.primary)
             if !p.isDemo {
-              Button(p.feed.linked ? "Choose bank accounts" : "Connect a bank") { manageBank() }
+              Button(p.feed.linked ? "Choose bank accounts" : "Connect a bank") { manageBank() }.roomToTap()
             }
           }
         }
@@ -240,7 +240,7 @@ extension Workspace {
           Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)
             .accessibilityHidden(true)
         }.contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityHint("Opens Retirement")
+      }.buttonStyle(.plain).roomToTap().accessibilityHint("Opens Retirement")
     }
     let hidden = finances.hiddenBanks(p.feed)
     if !hidden.isEmpty { hiddenRows(hidden.map(\.bank)) }

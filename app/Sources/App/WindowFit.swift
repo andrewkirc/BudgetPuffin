@@ -72,3 +72,32 @@ private struct StayInView: ViewModifier {
     #endif
   }
 }
+
+#if os(iOS)
+  // Hides the tab bar while a sidebar takes its place. An iPad keeps the bar when it's hidden
+  // with `toolbarVisibility`, and shows it again after each tab if both are used. So this asks
+  // the system's own tab controller.
+  struct TabBarSwitch: UIViewControllerRepresentable {
+    let hidden: Bool
+
+    func makeUIViewController(context: Context) -> Finder { Finder() }
+    func updateUIViewController(_ finder: Finder, context: Context) {
+      finder.hidden = hidden
+      finder.apply()
+    }
+
+    final class Finder: UIViewController {
+      var hidden = false
+
+      func apply() {
+        guard let tabs = tabBarController, tabs.isTabBarHidden != hidden else { return }
+        tabs.setTabBarHidden(hidden, animated: false)
+      }
+      // The controller isn't there yet the first time a page is made.
+      override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        apply()
+      }
+    }
+  }
+#endif

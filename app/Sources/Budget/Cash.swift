@@ -67,6 +67,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   @State private var marked: String?
   @State private var goal: Goal?
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.narrowCanvas) private var narrow
   @Environment(\.dynamicTypeSize) private var type
 
   // A phone has no room to keep the figures in view. Very large text needs the whole screen.
@@ -331,7 +332,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             ? "Nothing matches between \(register.name(register.start)) and \(register.name(register.end))."
             : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total".tied
         ).font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Color.subtle)
-      } else if type.stacksRows(compact) {
+      } else if type.stacksRows(compact, narrow: narrow) {
         // Stacked rows have no columns to name.
         Text("Each entry shows its amount, then your balance after it.")
           .font(.caption).foregroundStyle(Color.subtle)

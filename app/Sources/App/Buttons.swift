@@ -24,9 +24,24 @@ extension EnvironmentValues {
 private struct OneLine: ViewModifier {
   @Environment(\.dynamicTypeSize) private var type
   func body(content: Content) -> some View {
-    // The largest text sizes can need a second line. The button is full width by then.
-    content.lineLimit(type.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.9)
+    // The largest text shrinks to fit a full-width button. It's still bigger than usual text.
+    content.lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.3 : 0.9)
       .multilineTextAlignment(.center)
+  }
+}
+
+private struct RowWords: ViewModifier {
+  private struct Beside: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: 10) {
+        configuration.icon
+        configuration.title
+      }
+    }
+  }
+  @Environment(\.dynamicTypeSize) private var type
+  @ViewBuilder func body(content: Content) -> some View {
+    if type.isAccessibilitySize { content.labelStyle(Beside()).oneLine() } else { content.oneLine() }
   }
 }
 
@@ -96,6 +111,12 @@ extension View {
       labelStyle(.titleOnly)
     }
   }
+  // For a button in a form. The system wraps the largest text around its icon there, so words
+  // kept on one line would cover it.
+  func rowWords() -> some View { modifier(RowWords()) }
+  // For the system's own picker in a form. It breaks or cuts a choice that's too long for its
+  // line, and only stops growing when told to.
+  func wholeChoice() -> some View { dynamicTypeSize(...DynamicTypeSize.accessibility1) }
   // For the label of a button or menu that can't use the styles below.
   func buttonWords() -> some View { modifier(ButtonWords()) }
   // For one button, or a few, across the whole width.

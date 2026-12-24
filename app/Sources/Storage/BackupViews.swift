@@ -35,7 +35,7 @@ struct BackupExportView: View {
         HStack {
           Text("Encrypted backup").font(.editorial(28)).accessibilityAddTraits(.isHeader)
           Spacer()
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").oneLine().tappable() }.keyboardShortcut(.cancelAction)
         }
         Text(
           "This copy includes balances, transactions, receipt items, people’s names, tabs and events. Bank access and sharing stay on this device."
@@ -133,7 +133,7 @@ private struct BackupImportView: View {
         HStack {
           Text("Import backup").font(.editorial(28)).accessibilityAddTraits(.isHeader)
           Spacer()
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+          Button { dismiss() } label: { Text("Cancel").oneLine().tappable() }.keyboardShortcut(.cancelAction).disabled(busy)
         }
         Text(
           "Only open your own BudgetPuffin files. This creates an independent budget on this device. Reconnect banks and set up sharing separately."

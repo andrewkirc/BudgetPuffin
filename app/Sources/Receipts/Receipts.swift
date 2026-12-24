@@ -287,11 +287,13 @@ struct ReceiptEditor: View {
           Text("Items").font(.editorial(22)).accessibilityAddTraits(.isHeader)
           Spacer()
           if !model.isSolo {
-            Menu("Assign all") {
+            Menu {
               Button("Charge default") { assignAll(.original) }
               Button("Everyone equally") { assignAll(.group(Set(model.members.map(\.id)))) }
               ForEach(model.members) { m in Button(m.name) { assignAll(.group([m.id])) } }
-            }.fixedSize().disabled(rows.isEmpty)
+            } label: {
+              Text("Assign all").tappable()
+            }.fixedSize().closeTargetGap().disabled(rows.isEmpty)
           }
         }
         if rows.isEmpty {
@@ -391,11 +393,13 @@ struct ReceiptEditor: View {
             PickButton("Match", match.name, detail: match.amount.usd) { use(match) }
               .help(model.cardName(match.card))
           } else {
-            Menu("Match one of \(matches.count) purchases") {
+            Menu {
               ForEach(matches) { c in
                 Button("\(c.name) · \(model.shortCardName(c.card)) · \(c.amount.usd)") { use(c) }
               }
-            }.fixedSize()
+            } label: {
+              Text("Match one of \(matches.count) purchases").tappable()
+            }.fixedSize().closeTargetGap()
           }
           Toggle("Save as separate purchase", isOn: $confirmedNew)
         }

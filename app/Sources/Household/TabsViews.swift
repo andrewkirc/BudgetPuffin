@@ -284,10 +284,10 @@ private struct SetupLabel: View {
   let icon: String
   var body: some View {
     HStack(spacing: 12) {
-      Image(systemName: icon).foregroundStyle(Color.inkAccent).frame(minWidth: 26)
+      Image(systemName: icon).foregroundStyle(Color.inkAccent).frame(minWidth: 28)
         .accessibilityHidden(true)
       VStack(alignment: .leading, spacing: 3) {
-        Text(title).font(.headline)
+        if detail == nil { Text(title).font(.headline).oneLine() } else { Text(title).font(.headline) }
         if let detail { Text(detail.tied).font(.callout).foregroundStyle(Color.subtle) }
       }
     }

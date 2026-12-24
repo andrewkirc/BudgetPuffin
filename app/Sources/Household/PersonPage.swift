@@ -322,7 +322,7 @@ struct MessageForm: View {
         "Check the purchase names before you send it. It leaves out your cards, your notes and what anyone else owes."
       ).font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
       ButtonRow(.edges) {
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction)
         ShareLink(item: message) { Label("Send", systemImage: "square.and.arrow.up") }
           .buttonStyle(.primary)
           .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

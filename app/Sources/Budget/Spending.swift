@@ -321,7 +321,7 @@ struct RuleForm: View {
         MoneyField("Amount", text: $amount, allowsNegative: true, allowsZero: false)
         Picker("Repeat", selection: $rule.frequency) {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
-        }
+        }.wholeChoice()
         DatePicker(
           "First date", selection: $rule.start,
           in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)

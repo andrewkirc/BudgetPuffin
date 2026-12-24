@@ -64,7 +64,7 @@ struct HouseholdEditor: View {
                 } else {
                   Button("Remove \(person.name)", systemImage: "minus.circle", role: .destructive) {
                     people.removeAll { $0.id == id }
-                  }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                  }.labelStyle(.iconOnly).roomToTap().frame(minWidth: 44, minHeight: 44)
                     .help("Remove \(person.name)")
                 }
               }

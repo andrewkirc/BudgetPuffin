@@ -83,6 +83,7 @@ struct Root: View {
           rail: layout.rail, gutter: layout.gutter, width: layout.width
         )
         .environment(\.compactCanvas, layout.compact).environment(\.foldSplit, layout.split)
+        .environment(\.narrowCanvas, layout.width < 300)
         .environment(\.windowFold, geo.windowFold).environment(\.windowButtons, geo.windowButtons)
         .id(session.book.plan.isDemo)
       } else {
@@ -476,12 +477,12 @@ struct Workspace: View {
         ) {
           ForEach(tabs.indices, id: \.self) { i in
             Tab(tabs[i].rawValue, systemImage: tabs[i].icon, value: i) {
-              Group { if tabs[i] == current { detail(tabs[i]) } }.toolbarVisibility(bar, for: .tabBar)
+              Group { if tabs[i] == current { detail(tabs[i]) } }.background { TabBarSwitch(hidden: !phone) }
             }
           }
           Tab("More", systemImage: "ellipsis", value: 4) {
             Group { if listsPages || tabs.contains(current) { more } else { detail(current) } }
-              .toolbarVisibility(bar, for: .tabBar)
+              .background { TabBarSwitch(hidden: !phone) }
           }
         }
       }
@@ -489,7 +490,6 @@ struct Workspace: View {
 
     // The sidebar lists every page already.
     private var listsPages: Bool { phone && showMore }
-    private var bar: Visibility { phone ? .automatic : .hidden }
 
     private var more: some View {
       FoldStack(gutter: 20) { directory }
@@ -498,7 +498,7 @@ struct Workspace: View {
             Text("More").font(.editorial(34)).accessibilityAddTraits(.isHeader)
             Spacer()
             Button { showSettings = true } label: {
-              Label("Settings", systemImage: "gearshape").tappable()
+              Label("Settings", systemImage: "gearshape").oneLine().tappable()
             }.buttonStyle(.plain)
           }.clearsWindowButtons().padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 10)
             .background(Color.paper.ignoresSafeArea(edges: .top))
@@ -938,7 +938,7 @@ struct Workspace: View {
         Text("This clears all edits, events and simulated bank activity.").foregroundStyle(
           Color.subtle)
         ButtonRow {
-          Button("Cancel") { edit = nil }.keyboardShortcut(.cancelAction)
+          Button("Cancel") { edit = nil }.roomToTap().keyboardShortcut(.cancelAction)
           Button("Reset demo", role: .destructive) {
             finances = .sample
             ledgers = Ledger.samples()
@@ -954,7 +954,7 @@ struct Workspace: View {
             planMode = 0
             cashMode = 0
             edit = nil
-          }.keyboardShortcut(.defaultAction)
+          }.roomToTap().keyboardShortcut(.defaultAction)
         }
       }.padding(28)
     }
@@ -992,7 +992,8 @@ struct Workspace: View {
       Spacer()
       Button(action: work) {
         Text(action).font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent)
-          .lineLimit(1).fixedSize().tappable(.trailing)
+          .oneLine().fixedSize(horizontal: !type.isAccessibilitySize, vertical: true)
+          .tappable(.trailing)
       }.buttonStyle(.plain)
     }
   }

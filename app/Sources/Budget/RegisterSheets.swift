@@ -67,7 +67,7 @@ struct WhatIfSheet: View {
       HStack {
         Text("What if?").font(.editorial(27)).accessibilityAddTraits(.isHeader)
         Spacer()
-        Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.defaultAction)
           .buttonStyle(.primary)
       }.controlSize(.large).padding(20)
       PaperForm {
@@ -133,7 +133,7 @@ struct DateSheet: View {
         HStack {
           Text("Go to date").font(.editorial(27)).accessibilityAddTraits(.isHeader)
           Spacer()
-          Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").oneLine().tappable() }.keyboardShortcut(.cancelAction)
         }
         if ready {
           DatePicker(
@@ -323,8 +323,7 @@ struct BankEntrySheet: View {
   }
 
   private func label(_ title: String, _ icon: String) -> some View {
-    Label(title, systemImage: icon).foregroundStyle(Color.inkAccent).fontWeight(.medium)
-      .multilineTextAlignment(.leading)
+    Label(title, systemImage: icon).foregroundStyle(Color.inkAccent).fontWeight(.medium).oneLine()
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
   }
 }

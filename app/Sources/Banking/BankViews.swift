@@ -80,7 +80,7 @@ private struct ActivityJournal: View {
         CheckingActivity(plan: $plan) { open(.bankEntry($0)) }
       }
       if !plan.isDemo && !plan.feed.skippedEntries.isEmpty {
-        DisclosureGroup("Skipped imports") {
+        DisclosureGroup {
           LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(plan.feed.skippedEntries) { entry in
               Divider()
@@ -94,7 +94,9 @@ private struct ActivityJournal: View {
               }
             }
           }
-        }.folio()
+        } label: {
+          Text("Skipped imports").tappable(.leading)
+        }.closeTargetGap().folio()
       }
     }
     #if os(iOS)
@@ -658,7 +660,7 @@ private struct ImportReview: View {
         Button("Cancel") {
           bank.cancelReview()
           notice = "No changes made."
-        }
+        }.roomToTap()
         Button(matches.isEmpty ? "Add purchase" : "Add separately") {
           notice = bank.accept(&plan, useReserve: useReserve)
         }.buttonStyle(.primary)
@@ -1042,7 +1044,7 @@ struct ChargeForm: View {
     let name =
       charge.amount < 0
       ? (charge.reversalOf == nil ? "Remove credit" : "Undo refund") : "Delete purchase"
-    return Button(role: .destructive) { removing = true } label: { Text(name).tappable() }
+    return Button(role: .destructive) { removing = true } label: { Text(name).oneLine().tappable() }
       .confirmationDialog("\(name)?", isPresented: $removing, titleVisibility: .visible) {
         Button(name, role: .destructive) {
           guard current == original else { return }
