@@ -434,7 +434,7 @@ struct ExpenseForm: View {
     } label: {
       VStack(alignment: .leading, spacing: 3) {
         Text("More details").font(.headline)
-        Text(summary).font(.callout).foregroundStyle(Color.subtle)
+        Text(summary.tied).font(.callout).foregroundStyle(Color.subtle)
       }.multilineTextAlignment(.leading).frame(minHeight: 44)
     }.folio()
   }

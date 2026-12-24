@@ -36,6 +36,8 @@ extension EnvironmentValues {
   // How tall this half is while a page is in two, one above the other. Nil otherwise, and at
   // very large text sizes, where every half has to scroll anyway.
   @Entry var paneHeight: CGFloat?
+  // Changes each time a page is sent to one of its rows.
+  @Entry var pageJump: UUID?
   @Entry fileprivate var pagePlace: PagePlace?
 }
 
@@ -55,6 +57,12 @@ extension View {
   // below, and a keyboard moves it above. The background also shows beside a keyboard.
   func foldSheet(_ heights: Set<PresentationDetent> = [.large]) -> some View {
     modifier(FoldSheet(heights: heights))
+  }
+
+  // For a field in the second part. A fold makes a new one in the other pane, so carry on
+  // typing there.
+  func keepsTyping(_ typing: FocusState<Bool>.Binding) -> some View {
+    modifier(KeepsTyping(typing: typing))
   }
 
   // Shown only while a page is in two panes, or only while it isn't.
@@ -85,6 +93,20 @@ private struct OnlyInPart: ViewModifier {
         if shown == nil && part == .rest { place?.rest[id] = $0 }
       }.onDisappear { place?.rest[id] = nil }
     }
+  }
+}
+
+private struct KeepsTyping: ViewModifier {
+  let typing: FocusState<Bool>.Binding
+  @Environment(\.pagePart) private var part
+  @Environment(\.pagePlace) private var place
+  func body(content: Content) -> some View {
+    content.focused(typing)
+      .onChange(of: typing.wrappedValue) { _, on in place?.typing = on ? .init(part: part) : nil }
+      .onAppear {
+        guard let was = place?.typing, was.part != part else { return }
+        DispatchQueue.main.async { typing.wrappedValue = true }
+      }
   }
 }
 
@@ -199,7 +221,8 @@ struct FoldStack<Page: View>: View {
   // A short page with a line length of its own sits in the middle of the room it has.
   var column: CGFloat?
   var centered = true
-  @ViewBuilder let page: () -> Page
+  // Built once and shown in both panes, so its figures aren't worked out twice.
+  @ViewBuilder let page: Page
   @Environment(\.foldSplit) private var split
   @Environment(\.windowFold) private var fold
   @Environment(\.dynamicTypeSize) private var type
@@ -223,7 +246,7 @@ struct FoldStack<Page: View>: View {
       scroll(trailing: split == nil ? gutter : 0).environment(\.pagePart, apart ? .first : nil)
         .environment(\.paneHeight, large ? nil : panes?.top)
         .frame(width: split.map { gutter + $0.main }, height: raised ? 0 : panes?.top)
-        .opacity(raised ? 0 : 1)
+        .opacity(raised ? 0 : 1).accessibilityHidden(raised)
       if apart {
         Color.clear.frame(width: split?.gap, height: raised ? 0 : panes?.gap)
         scroll(leading: split == nil ? gutter : 0).environment(\.pagePart, .rest)
@@ -245,7 +268,7 @@ struct FoldStack<Page: View>: View {
 
   private func scroll(leading: CGFloat? = nil, trailing: CGFloat? = nil) -> some View {
     ScrollView {
-      page().frame(maxWidth: column, alignment: .leading)
+      page.frame(maxWidth: column, alignment: .leading)
         .padding(.leading, leading ?? gutter).padding(.trailing, trailing ?? gutter)
         .padding(.top, column == nil ? 8 : gutter).padding(.bottom, column == nil ? 32 : gutter)
         .frame(maxWidth: .infinity, alignment: column == nil ? .leading : .center)
@@ -325,6 +348,9 @@ private final class PagePlace {
   var share: [PagePart: CGFloat] = [:]
   // The part you scrolled last.
   var latest = PagePart.first
+  // The part someone is typing in.
+  var typing: Typing?
+  struct Typing { let part: PagePart? }
 
   func note(_ offset: CGFloat, of length: CGFloat, in part: PagePart?) {
     guard length > 0 else { return }
@@ -358,9 +384,11 @@ private struct KeepsPlace: ViewModifier {
   private final class Notes {
     var room: Room?
     var settling: Task<Void, Never>?
+    var scrolling = false
   }
   let place: PagePlace
   @Environment(\.pagePart) private var part
+  @Environment(\.pageJump) private var jump
   @State private var position = ScrollPosition()
   @State private var notes = Notes()
 
@@ -383,18 +411,37 @@ private struct KeepsPlace: ViewModifier {
         notes.room = new
         if old.size.width != new.size.width {
           settle()
-        } else if notes.settling == nil && old.length == new.length && old.offset != new.offset {
-          // Only a scroll moves your place. A page that changed length didn't.
+        } else if notes.settling == nil && old.offset != new.offset
+          && (notes.scrolling || old.length == new.length)
+        {
+          // Only a scroll moves your place. A page that changed length by itself didn't. A lazy
+          // list changes its length while you scroll it.
           place.note(new.offset, of: new.length, in: part)
         }
       }
       .onScrollPhaseChange { _, phase in
+        notes.scrolling = phase != .idle
         if phase == .interacting {
           notes.settling?.cancel()
           notes.settling = nil
         }
       }
       .onChange(of: part, initial: true) { old, new in if old != new || new == .rest { settle() } }
+      .onChange(of: jump) { follow() }
+  }
+
+  // Sent to a row. Where that ends up is your place now, not the one you had.
+  private func follow() {
+    notes.settling?.cancel()
+    let start = notes.room?.offset
+    notes.settling = Task { @MainActor in
+      try? await Task.sleep(for: .seconds(0.4))
+      guard !Task.isCancelled else { return }
+      notes.settling = nil
+      if let room = notes.room, room.offset != start {
+        place.note(room.offset, of: room.length, in: part)
+      }
+    }
   }
 
   // The new layout takes a moment to arrive, so look more than once.

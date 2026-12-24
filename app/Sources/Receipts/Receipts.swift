@@ -317,7 +317,7 @@ struct ReceiptEditor: View {
               Button("Remove \(row.name)", systemImage: "minus.circle", role: .destructive) {
                 let id = row.id
                 rows.removeAll { $0.id == id }
-              }.labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40).help("Remove \(row.name)")
+              }.labelStyle(.iconOnly).roomToTap().frame(minWidth: 40, minHeight: 40).help("Remove \(row.name)")
             }.frame(width: wide ? 190 : nil)
           }
         }

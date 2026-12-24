@@ -638,7 +638,7 @@ extension Workspace {
           .multilineTextAlignment(.trailing)
         }
         let lines = outlook.lines(from: p.today, date: a.targetDate)
-        if !lines.isEmpty { Text(lines.joined(separator: " · ")).font(.callout) }
+        if !lines.isEmpty { Text(lines.joined(separator: " · ").tied).font(.callout) }
       }.monospacedDigit().frame(minHeight: 44).contentShape(Rectangle())
     }.buttonStyle(.plain).accessibilityElement(children: .combine)
       .accessibilityLabel(p.isSolo ? a.name : "\(a.name), \(person(a.owner))")

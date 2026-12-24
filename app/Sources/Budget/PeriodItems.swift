@@ -87,9 +87,9 @@ struct PeriodItems: View {
       : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 12))
     return layout {
       VStack(alignment: .leading, spacing: 2) {
-        Text(name).fixedSize(horizontal: false, vertical: true)
+        Text(name.tied).fixedSize(horizontal: false, vertical: true)
         if let detail {
-          Text(detail).font(.callout).foregroundStyle(Color.subtle)
+          Text(detail.tied).font(.callout).foregroundStyle(Color.subtle)
             .fixedSize(horizontal: false, vertical: true)
         }
       }

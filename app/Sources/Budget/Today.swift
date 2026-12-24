@@ -286,7 +286,7 @@ extension Workspace {
               Text(r.date.formatted(.dateTime.day())).font(.headline)
             }.padding(.horizontal, 4).frame(minWidth: 38, minHeight: 42).background(
               Color.rail, in: RoundedRectangle(cornerRadius: 9))
-            Text(upcomingName(r)).fontWeight(.medium)
+            Text(upcomingName(r).tied).fontWeight(.medium)
               .fixedSize(horizontal: false, vertical: true)
             if !type.isAccessibilitySize { Spacer(minLength: 0) }
             Text(r.amount.signedUSD).fontWeight(.medium).monospacedDigit()
@@ -353,7 +353,7 @@ extension Workspace {
               [
                 c.purchaseDate.brief, p.shortCardName(c.card), c.pending ? "Not final yet" : nil,
                 p.isSolo ? nil : "Your share \(c.mine.usd)",
-              ].compactMap { $0 }.joined(separator: " · ")
+              ].compactMap { $0 }.joined(separator: " · ").tied
             ).font(.callout).foregroundStyle(Color.subtle)
           }.contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -366,7 +366,7 @@ extension Workspace {
     if !p.isDemo {
       Label(
         p.feed.lastSync.map { "Updated " + $0.formatted(.relative(presentation: .named)) }
-          ?? (p.feed.linked ? "Review linked accounts" : "Manual entry · Bank optional"),
+          ?? (p.feed.linked ? "Review linked accounts" : "Manual entry · Bank optional".tied),
         systemImage: "creditcard"
       )
       .foregroundStyle(Color.subtle)
@@ -375,7 +375,7 @@ extension Workspace {
         [
           "$80 dinner, not final yet · split 50/50", "$96 dinner with tip", "$186.50 grocery match",
           "Check for duplicates",
-        ][p.phase], systemImage: "creditcard"
+        ][p.phase].tied, systemImage: "creditcard"
       )
       .foregroundStyle(Color.subtle)
     }

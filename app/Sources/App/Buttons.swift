@@ -102,6 +102,28 @@ extension View {
   func fullWidth() -> some View { environment(\.fillsButtons, true) }
 }
 
+#if os(iOS)
+  // At least 44 points each way, around the middle of what's drawn.
+  private struct Fingertip: Shape {
+    func path(in rect: CGRect) -> Path {
+      Path(rect.insetBy(dx: min(0, (rect.width - 44) / 2), dy: min(0, (rect.height - 44) / 2)))
+    }
+  }
+#endif
+
+extension View {
+  // A button smaller than a fingertip takes touches a little past its edges. Nothing moves or
+  // looks different. It has to go on the button. Inside its label, or on a menu, it does
+  // nothing. A menu needs a taller label instead.
+  func roomToTap() -> some View {
+    #if os(iOS)
+      contentShape(Fingertip())
+    #else
+      self
+    #endif
+  }
+}
+
 // A system style with one-line words. The button gets its room before any text beside it.
 struct OneLineButton<Base: PrimitiveButtonStyle>: PrimitiveButtonStyle {
   let base: Base
@@ -110,7 +132,7 @@ struct OneLineButton<Base: PrimitiveButtonStyle>: PrimitiveButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     Button(role: configuration.role, action: configuration.trigger) {
       configuration.label.buttonWords()
-    }.buttonStyle(base).layoutPriority(rank)
+    }.buttonStyle(base).roomToTap().layoutPriority(rank)
   }
 }
 
@@ -142,7 +164,7 @@ extension PrimitiveButtonStyle where Self == OneLineButton<BorderlessButtonStyle
               configuration.label
             }
           }.buttonWords()
-        }.buttonStyle(.borderedProminent).layoutPriority(3)
+        }.buttonStyle(.borderedProminent).roomToTap().layoutPriority(3)
       }
     }
   }
@@ -207,6 +229,7 @@ struct NamePicker<Value: Hashable, Choices: View>: View {
   let shows: String
   let choices: Choices
   @Environment(\.labelsVisibility) private var labels
+  @Environment(\.dynamicTypeSize) private var type
 
   init(
     _ title: String, selection: Binding<Value>, shows: String, @ViewBuilder choices: () -> Choices
@@ -228,10 +251,12 @@ struct NamePicker<Value: Hashable, Choices: View>: View {
         SpareRoom {
           HStack(spacing: 5) {
             ShortName(shows)
-            Image(systemName: "chevron.up.chevron.down").font(.footnote)
+            Image(systemName: "chevron.up.chevron.down").font(.footnote).accessibilityHidden(true)
           }
-        }.frame(minHeight: 34).contentShape(Rectangle().inset(by: -5))
+        }.frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
       }
+      // Tall enough for a fingertip, without pushing the rows around it apart.
+      .padding(.vertical, type.isAccessibilitySize ? 0 : -5)
       if labels == .hidden {
         menu
       } else {

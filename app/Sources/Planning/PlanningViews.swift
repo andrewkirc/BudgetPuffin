@@ -324,7 +324,7 @@ struct DebtOutlook: View {
         Color.coral)
     case .done(let months, let interest):
       VStack(alignment: .leading, spacing: 6) {
-        Text("Paid off in \(plural(months, "month")) · \(interest.usd) interest").font(.headline)
+        Text("Paid off in \(plural(months, "month")) · \(interest.usd) interest".tied).font(.headline)
         if debt.extra > 0, let base = debt.payoff(debt.payment) {
           Text(
             "Extra payments save \(plural(base.months - months, "month")) and \((base.interest - interest).usd) in interest."
@@ -369,7 +369,7 @@ extension Workspace {
   }
 
   func hint(_ text: String) -> some View {
-    Text(text).font(.callout).foregroundStyle(Color.subtle).fixedSize(
+    Text(text.tied).font(.callout).foregroundStyle(Color.subtle).fixedSize(
       horizontal: false, vertical: true)
   }
 }
@@ -523,7 +523,7 @@ extension Workspace {
         }
         Spacer()
         Text(d.amount.usd).font(.headline).monospacedDigit()
-        Button { edit = .loan(d) } label: { Text("Edit").tappable() }
+        Button { edit = .loan(d) } label: { Text("Edit").tappable(.trailing) }
           .accessibilityLabel("Edit \(d.name)")
       }
       if d.limit > 0 {

@@ -156,9 +156,9 @@ struct StatementPreview: View {
               Divider()
               LabeledContent(row.name, value: row.share.usd)
               Text(
-                row.paidByMember == true
+                (row.paidByMember == true
                   ? "\(row.purchased) · \(statement.member) paid · Due \(row.due)"
-                  : "\(row.purchased) · \(row.pending ? "Pending" : "Posted") · Due \(row.due)")
+                  : "\(row.purchased) · \(row.pending ? "Pending" : "Posted") · Due \(row.due)").tied)
                 .font(.footnote).foregroundStyle(Color.subtle)
             }
           }

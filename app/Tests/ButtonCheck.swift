@@ -159,15 +159,17 @@
             where !found.contains(where: { $0.name == button.name && $0.frame == button.frame }) {
               found.append(button)
             }
-            if all.isEmpty || found.isEmpty { lines.append("unread\t\(key)\t\(screen.name)") }
+            if all.isEmpty || found.isEmpty {
+              totals["unread", default: [:]][key, default: 0] += 1
+              lines.append("unread\t\(key)\t\(screen.name)")
+            }
             // A list hasn't placed its rows below the window yet. The full height shows them all.
             for button in found where button.frame.minY < tall {
               seen += 1
               let frame = button.frame.insetBy(dx: -3, dy: -3)
+              let texts = all.filter { frame.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY)) }
               // Initials and other marks beside the words don't count.
-              let inside = all.filter {
-                $0.rect.width > 24 && frame.contains(CGPoint(x: $0.rect.midX, y: $0.rect.midY))
-              }
+              let inside = texts.filter { $0.rect.width > 24 }
               // Two texts, or words at the start with room for a mark at the end, make a list
               // row, such as a name and an amount. Those may wrap. A sheet is never wider than
               // about 600 points, however wide the window is, and a folded page has two halves.
@@ -175,10 +177,12 @@
                 $0.rect.minX - button.frame.minX < 5 && button.frame.maxX - $0.rect.maxX > 16
                   && button.frame.width > (fold == nil ? min(width, 600) : width / 2) * 0.6
               }
-              if row && !args.contains("rows") { continue }
               var problems = [String]()
-              if inside.contains(where: { $0.lines > 1 }) { problems.append("wraps") }
-              if inside.contains(where: \.cut) { problems.append("cut") }
+              if (!row || args.contains("rows")) && inside.contains(where: { $0.lines > 1 }) {
+                problems.append("wraps")
+              }
+              // Words cut short are wrong anywhere, however small and whatever is beside them.
+              if texts.contains(where: \.cut) { problems.append("cut") }
               if frame.minX < -4 || frame.maxX > width + 4 { problems.append("off") }
               for problem in problems {
                 totals[problem, default: [:]][key, default: 0] += 1
@@ -209,7 +213,7 @@
         }
       }
       var summary = ["\(screens.count) screens, \(seen) buttons looked at"]
-      for problem in ["wraps", "cut", "off"] {
+      for problem in ["wraps", "cut", "off", "unread"] {
         for size in sizes {
           let counts = widths.map { width in
             "\(Int(width)): \(totals[problem]?["\(Int(width)) \(size)"] ?? 0)"

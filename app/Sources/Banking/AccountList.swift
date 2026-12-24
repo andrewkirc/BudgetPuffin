@@ -297,7 +297,7 @@ struct AccountList: View {
     let detail = [
       model.newAccounts.contains(account.id) ? "New" : nil, use(account),
       bank ? account.bankLabel : nil,
-    ].compactMap { $0 }.joined(separator: " · ")
+    ].compactMap { $0 }.joined(separator: " · ").tied
     return Menu {
       types(account)
     } label: {

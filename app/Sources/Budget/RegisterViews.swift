@@ -93,14 +93,14 @@ struct RegisterRow: View {
   private var title: some View {
     VStack(alignment: .leading, spacing: 3) {
       // A phone's narrow column needs a third line for "Chase Credit Card ·1234 payment".
-      Text(entry.name).fontWeight(.medium).lineLimit(compact ? 3 : 2)
+      Text(entry.name.tied).fontWeight(.medium).lineLimit(compact ? 3 : 2)
         .strikethrough(entry.state == .skipped)
         .foregroundStyle(entry.state == .skipped ? Color.subtle : Color.primary)
         .multilineTextAlignment(.leading)
       if let detail {
         HStack(spacing: 4) {
           if let icon { Image(systemName: icon).imageScale(.small).accessibilityHidden(true) }
-          Text(detail).lineLimit(2).multilineTextAlignment(.leading)
+          Text(detail.tied).lineLimit(2).multilineTextAlignment(.leading)
         }.font(.caption).foregroundStyle(entry.state == .overdue ? Color.coral : Color.subtle)
       }
     }.padding(.vertical, 6)

@@ -383,9 +383,9 @@ struct PaymentReview: View {
       }
       stack {
         VStack(alignment: .leading, spacing: 3) {
-          Text(name).fontWeight(.medium).strikethrough(excluded)
+          Text(name.tied).fontWeight(.medium).strikethrough(excluded)
           if let account { Text(account).font(.subheadline).foregroundStyle(Color.subtle) }
-          Text(detail).font(.subheadline).foregroundStyle(Color.subtle)
+          Text(detail.tied).font(.subheadline).foregroundStyle(Color.subtle)
           if let note { Text(note).font(.subheadline).foregroundStyle(Color.subtle) }
         }.frame(maxWidth: .infinity, alignment: .leading)
         Text(amount.usd).monospacedDigit().fontWeight(.semibold).strikethrough(excluded)

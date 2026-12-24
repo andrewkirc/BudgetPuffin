@@ -75,25 +75,27 @@ extension Workspace {
     let figures =
       type.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-      : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+      : AnyLayout(EvenRow(spacing: 18))
     // Beside both buttons, the amounts need more room than the narrowest wide page has.
     let stacked = compact || width < 660
     let bar =
       stacked
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
       : AnyLayout(HStackLayout(alignment: .center, spacing: 20))
-    // Both amounts shrink together, so one never looks more important than the other.
-    func pair(_ size: CGFloat) -> some View {
-      figures {
-        tabFigure("You’re owed", totals.owed, Color.inkAccent, size)
-        tabFigure("You owe", totals.owing, Color.amber, size)
-      }
+    // Both amounts shrink together, so one never looks more important than the other. The
+    // longer one gets more of the line, or it would shrink alone.
+    @ViewBuilder func amounts(_ size: CGFloat) -> some View {
+      tabFigure("You’re owed", totals.owed, Color.inkAccent, size)
+      tabFigure("You owe", totals.owing, Color.amber, size)
     }
+    func pair(_ size: CGFloat) -> some View { figures { amounts(size) } }
     return bar {
       ViewThatFits(in: .horizontal) {
         if !compact { pair(35) }
         pair(27)
         pair(21)
+        // Too long to share a line at any size, so each gets its own.
+        VStack(alignment: .leading, spacing: 14) { amounts(27) }
       }.frame(maxWidth: .infinity, alignment: .leading)
       ButtonRow {
         Button("Split an expense", systemImage: "plus") { splitExpense() }.buttonStyle(.primary)
@@ -189,7 +191,7 @@ extension Workspace {
           Text(ledger.name).font(.headline).lineLimit(2)
           Text(eventStanding(position)).fontWeight(.semibold).monospacedDigit()
             .foregroundStyle((position ?? 0).tabColor)
-          Text("\(view.spent.usd) spent · \(plural(view.people.count, "person", "people"))")
+          Text("\(view.spent.usd) spent · \(plural(view.people.count, "person", "people"))".tied)
             .font(.callout).foregroundStyle(Color.subtle)
         }
         Spacer(minLength: 0)
@@ -243,12 +245,9 @@ extension Workspace {
               }
             }.padding(.top, 10)
           } label: {
-            VStack(alignment: .leading, spacing: 3) {
-              Text("Cards you always split").font(.headline)
-              Text(split == 0 ? "None yet" : plural(split, "card")).font(.callout)
-                .foregroundStyle(Color.subtle)
-            }.multilineTextAlignment(.leading)
-              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            SetupLabel(
+              title: "Cards you always split",
+              detail: split == 0 ? "None yet" : plural(split, "card"), icon: "creditcard")
           }
         }
         if p.isDemo && p.includeOpening {
@@ -262,10 +261,10 @@ extension Workspace {
               Toggle("Collect future shares in February", isOn: $p.early)
             }.toggleStyle(.row).padding(.top, 10)
           } label: {
-            Text("Sample balances").font(.headline).frame(minHeight: 44)
+            SetupLabel(title: "Sample balances", icon: "slider.horizontal.3")
           }
         }
-      }.folio()
+      }.disclosureGroupStyle(SetupDisclosure()).folio()
     }
   }
 
@@ -273,16 +272,51 @@ extension Workspace {
     _ title: String, _ detail: String, _ icon: String, _ action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      HStack(spacing: 12) {
-        Image(systemName: icon).foregroundStyle(Color.inkAccent).frame(minWidth: 26)
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 3) {
-          Text(title).font(.headline)
-          Text(detail).font(.callout).foregroundStyle(Color.subtle)
-        }
-        Spacer(minLength: 0)
-        Image(systemName: "chevron.right").foregroundStyle(Color.subtle).accessibilityHidden(true)
-      }.multilineTextAlignment(.leading).frame(minHeight: 44).contentShape(Rectangle())
+      SetupRow { SetupLabel(title: title, detail: detail, icon: icon) }
     }.buttonStyle(.plain)
+  }
+}
+
+// Every row in the Set up card looks the same, whether it opens a sheet or unfolds in place.
+private struct SetupLabel: View {
+  let title: String
+  var detail: String?
+  let icon: String
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: icon).foregroundStyle(Color.inkAccent).frame(minWidth: 26)
+        .accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title).font(.headline)
+        if let detail { Text(detail.tied).font(.callout).foregroundStyle(Color.subtle) }
+      }
+    }
+  }
+}
+
+private struct SetupRow<Label: View>: View {
+  var open = false
+  @ViewBuilder let label: () -> Label
+  var body: some View {
+    HStack(spacing: 12) {
+      label()
+      Spacer(minLength: 0)
+      Image(systemName: "chevron.right").foregroundStyle(Color.subtle)
+        .rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true)
+    }.multilineTextAlignment(.leading).frame(minHeight: 44).contentShape(Rectangle())
+  }
+}
+
+private struct SetupDisclosure: DisclosureGroupStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Button {
+        configuration.isExpanded.toggle()
+      } label: {
+        SetupRow(open: configuration.isExpanded) { configuration.label }
+      }.buttonStyle(.plain)
+        .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+      if configuration.isExpanded { configuration.content }
+    }
   }
 }

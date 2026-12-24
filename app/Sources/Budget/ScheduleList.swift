@@ -118,7 +118,7 @@ extension Workspace {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
           Image(systemName: skipped ? "forward.end" : "pencil").font(.caption)
             .accessibilityHidden(true)
-          Text("\(item.date.brief) · \(p.changeDetail(part, item) ?? "")")
+          Text("\(item.date.brief) · \(p.changeDetail(part, item) ?? "")".tied)
             .fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 6)
           Button("Restore") {
@@ -158,7 +158,7 @@ extension Workspace {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 4) {
           line(rule.name, abs(rule.amount).usd, true)
-          Text(detail).font(.callout).foregroundStyle(Color.subtle)
+          Text(detail.tied).font(.callout).foregroundStyle(Color.subtle)
             .fixedSize(horizontal: false, vertical: true)
         }
         Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)

@@ -283,12 +283,11 @@ struct CardNameButton: View {
           }.disabled(!plan.canNameCard(name, replacing: existing))
             .buttonStyle(.primary).keyboardShortcut(.defaultAction)
         }
-      }.padding(20).controlSize(.large).presentationBackground(Color.paper)
+      }.padding(20).controlSize(.large)
         #if os(macOS)
           .frame(width: 400)
-        #else
-          .presentationDetents([.medium, .large])
         #endif
+        .foldSheet([.medium, .large])
     }
   }
 }

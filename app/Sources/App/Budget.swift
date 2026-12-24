@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+import Combine
 import SwiftUI
 
 @main struct BudgetPuffinApp: App {
@@ -48,7 +49,7 @@ import SwiftUI
           Button("Plan purchase") { run { session.editor = .newRule(plan) } }.keyboardShortcut("p")
           Button("Itemize receipt") { run { session.editor = .receipt(nil) } }.keyboardShortcut("r")
           Divider()
-          Button(plan.isDemo ? "Simulate update" : "Refresh bank") { run { session.refreshes += 1 } }
+          Button(plan.isDemo ? "Simulate update" : "Refresh bank") { run { session.wantsRefresh = true } }
             .keyboardShortcut("u")
         }.disabled(session.screen != .book)
       }
@@ -227,11 +228,15 @@ struct Workspace: View {
   @Environment(\.scenePhase) var scenePhase
   @ObservedObject var connection: BankConnection
   @State var tabFocus: TabFocus?
+  // Which of someone’s history is showing.
+  @State var historyScope: TabScope?
   @State var page: Page? = .today
   @Binding var edit: Editor?
   @State private var showSettings = false
   #if os(iOS)
     @State private var pendingEditor: Editor?
+    // Someone is in a text field, on a page or in a sheet.
+    @State private var typing = false
   #else
     // Known a moment after launch, and connecting a mouse can change it.
     @State private var scrollerStyle = NSScroller.preferredScrollerStyle
@@ -278,12 +283,37 @@ struct Workspace: View {
   }
   var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
+  private var undoKey: KeyboardShortcut? {
+    #if os(iOS)
+      // While someone types, ⌘Z only takes back the typing. iOS does that by itself.
+      typing ? nil : KeyboardShortcut("z")
+    #else
+      KeyboardShortcut("z")
+    #endif
+  }
+
+  #if os(iOS)
+    private static let typingChanges = Publishers.MergeMany(
+      [
+        (UITextField.textDidBeginEditingNotification, true),
+        (UITextView.textDidBeginEditingNotification, true),
+        (UITextField.textDidEndEditingNotification, false),
+        (UITextView.textDidEndEditingNotification, false),
+      ].map { name, on in
+        NotificationCenter.default.publisher(for: name).map { _ in on }
+      })
+  #endif
+
   var body: some View {
     Group {
       #if os(iOS)
-        if phone { mobile } else { desktop }
+        pages
       #else
-        desktop
+        HStack(spacing: 0) {
+          sidebar
+          Divider()
+          detail(current)
+        }
       #endif
     }
     #if BUDGETPUFFIN_REVIEW
@@ -325,7 +355,13 @@ struct Workspace: View {
       if Set(finances.profiles.keys) != Set(ids) { finances.reconcile(ids) }
       if let owner, !ids.contains(owner) { self.owner = nil }
     }
-    .onChange(of: session.refreshes) { sync() }
+    // The menu bar can ask before this window is open.
+    .onChange(of: session.wantsRefresh, initial: true) { _, wanted in
+      guard wanted else { return }
+      session.wantsRefresh = false
+      sync()
+    }
+    .onChange(of: tabFocus) { historyScope = nil }
     .onChange(of: page) { _, new in
       showMore = false
       // Leaving Tabs closes the person or event that was open there.
@@ -357,6 +393,8 @@ struct Workspace: View {
         NotificationCenter.default.publisher(
           for: NSScroller.preferredScrollerStyleDidChangeNotification)
       ) { _ in scrollerStyle = NSScroller.preferredScrollerStyle }
+    #else
+      .onReceive(Self.typingChanges) { typing = $0 }
     #endif
     .householdInvitations(plan: session.failure == nil ? p : nil)
     .overlay(alignment: .bottom) {
@@ -364,17 +402,16 @@ struct Workspace: View {
         let undo = session.canUndo && note == undoNote
         HStack(spacing: 12) {
           Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
-          Text(note).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
+          Text(note.tied).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 0)
           if undo {
             Button {
               #if os(macOS)
-                // While someone types, ⌘Z takes back the typing first.
+                // While someone types, ⌘Z only takes back the typing.
                 if NSApp.currentEvent?.type == .keyDown,
-                  let typed = (NSApp.keyWindow?.firstResponder as? NSTextView)?.undoManager,
-                  typed.canUndo
+                  let field = NSApp.keyWindow?.firstResponder as? NSTextView, field.isEditable
                 {
-                  typed.undo()
+                  if let typed = field.undoManager, typed.canUndo { typed.undo() }
                   return
                 }
               #endif
@@ -383,7 +420,7 @@ struct Workspace: View {
             } label: {
               Text("Undo").font(.callout.weight(.bold)).underline().tappable()
             }.buttonStyle(.plain)
-              .keyboardShortcut("z").accessibilityHint("Puts your budget back as it was")
+              .keyboardShortcut(undoKey).accessibilityHint("Puts your budget back as it was")
           }
           Button {
             session.clearUndo()
@@ -415,52 +452,57 @@ struct Workspace: View {
     .environment(\.change, ChangeAction { change($0, $1) })
   }
 
-  var desktop: some View {
-    HStack(spacing: 0) {
-      sidebar
-      Divider()
-      detail(current)
-    }
-  }
-
   #if os(iOS)
-    var mobile: some View {
-      TabView(
-        selection: Binding(
-          get: { showMore || !tabs.contains(current) ? 4 : (tabs.firstIndex(of: current) ?? 0) },
-          set: { i in
-            if i == 4 {
-              showMore = true
-            } else {
-              showMore = false
-              page = tabs[i]
-            }
-          })
-      ) {
-        ForEach(tabs.indices, id: \.self) { i in
-          Tab(tabs[i].rawValue, systemImage: tabs[i].icon, value: i)
-          {
-            if tabs[i] == current { detail(tabs[i]) }
-          }
+    // The tabs hold the page at every width, and a sidebar only takes the place of their bar.
+    // So turning a phone, resizing a window or choosing larger text keeps the page as it was:
+    // its search, its place and anything open in it.
+    var pages: some View {
+      HStack(spacing: 0) {
+        if !phone {
+          sidebar
+          Divider()
         }
-        Tab("More", systemImage: "ellipsis", value: 4) {
-          if showMore || tabs.contains(current) {
-            FoldStack(gutter: 20) { directory }
-              .safeAreaInset(edge: .top, spacing: 0) {
-                HStack {
-                  Text("More").font(.editorial(34)).accessibilityAddTraits(.isHeader)
-                  Spacer()
-                  Button { showSettings = true } label: {
-                    Label("Settings", systemImage: "gearshape").tappable()
-                  }.buttonStyle(.plain)
-                }.clearsWindowButtons().padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 10)
-                  .background(Color.paper.ignoresSafeArea(edges: .top))
-              }.background(Color.paper.ignoresSafeArea())
-          } else {
-            detail(current)
+        TabView(
+          selection: Binding(
+            get: { listsPages ? 4 : (tabs.firstIndex(of: current) ?? 4) },
+            set: { i in
+              if i == 4 {
+                showMore = true
+              } else {
+                showMore = false
+                page = tabs[i]
+              }
+            })
+        ) {
+          ForEach(tabs.indices, id: \.self) { i in
+            Tab(tabs[i].rawValue, systemImage: tabs[i].icon, value: i) {
+              Group { if tabs[i] == current { detail(tabs[i]) } }.toolbarVisibility(bar, for: .tabBar)
+            }
+          }
+          Tab("More", systemImage: "ellipsis", value: 4) {
+            Group { if listsPages || tabs.contains(current) { more } else { detail(current) } }
+              .toolbarVisibility(bar, for: .tabBar)
           }
         }
       }
+    }
+
+    // The sidebar lists every page already.
+    private var listsPages: Bool { phone && showMore }
+    private var bar: Visibility { phone ? .automatic : .hidden }
+
+    private var more: some View {
+      FoldStack(gutter: 20) { directory }
+        .safeAreaInset(edge: .top, spacing: 0) {
+          HStack {
+            Text("More").font(.editorial(34)).accessibilityAddTraits(.isHeader)
+            Spacer()
+            Button { showSettings = true } label: {
+              Label("Settings", systemImage: "gearshape").tappable()
+            }.buttonStyle(.plain)
+          }.clearsWindowButtons().padding(.horizontal, 20).padding(.top, 4).padding(.bottom, 10)
+            .background(Color.paper.ignoresSafeArea(edges: .top))
+        }.background(Color.paper.ignoresSafeArea())
     }
   #endif
 
@@ -623,11 +665,12 @@ struct Workspace: View {
         Divider()
         if p.isDemo {
           Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
+            .roomToTap()
         }
         Text(
           p.isDemo
             ? "BudgetPuffin\nLocal sample. Demo edits reset on quit."
-            : "BudgetPuffin\nPersonal budget · Saved on this device"
+            : "BudgetPuffin\nPersonal budget · Saved on this device".tied
         ).font(.callout)
           .foregroundStyle(Color.subtle)
       }.part(.rest)
@@ -949,7 +992,7 @@ struct Workspace: View {
       Spacer()
       Button(action: work) {
         Text(action).font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent)
-          .lineLimit(1).fixedSize().tappable()
+          .lineLimit(1).fixedSize().tappable(.trailing)
       }.buttonStyle(.plain)
     }
   }
@@ -960,7 +1003,7 @@ struct Workspace: View {
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
       : AnyLayout(HStackLayout())
     return layout {
-      Text(name)
+      Text(name.tied)
       if !type.isAccessibilitySize { Spacer() }
       Text(value).monospacedDigit().fixedSize()
     }

@@ -82,16 +82,18 @@ struct LedgerEditor: View {
       ForEach($l.people) { $m in
         row($m, others, staying: staying.contains(m.id))
       }
-      MenuButton("Add person", systemImage: "person.badge.plus") {
-        ForEach(others, id: \.sharingID) { person in
-          Button(person.name) { l.join(person) }
-        }
-        Button("Someone new") {
-          let id = (l.people.map(\.id).max() ?? 0) + 1
-          l.people.append(Member(id: id, name: ""))
-          naming = id
-        }
-      }.fixedSize()
+      ToolRow {
+        MenuButton("Add person", systemImage: "person.badge.plus") {
+          ForEach(others, id: \.sharingID) { person in
+            Button(person.name) { l.join(person) }
+          }
+          Button("Someone new") {
+            let id = (l.people.map(\.id).max() ?? 0) + 1
+            l.people.append(Member(id: id, name: ""))
+            naming = id
+          }
+        }.fixedSize()
+      }
       if l.people.count < 2 {
         Text("Add at least one more person.").font(.callout).foregroundStyle(Color.subtle)
       } else if l.people.count > 2
