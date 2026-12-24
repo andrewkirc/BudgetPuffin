@@ -396,6 +396,8 @@ struct Workspace: View {
       ) { _ in scrollerStyle = NSScroller.preferredScrollerStyle }
     #else
       .onReceive(Self.typingChanges) { typing = $0 }
+      // A sidebar shows the page itself. It should still be there once the tabs are back.
+      .onChange(of: phone) { if !phone { showMore = false } }
     #endif
     .householdInvitations(plan: session.failure == nil ? p : nil)
     .overlay(alignment: .bottom) {
@@ -591,6 +593,7 @@ struct Workspace: View {
           }
         }
         Button {
+          showMore = false
           page = item
         } label: {
           HStack(spacing: 12) {
