@@ -97,6 +97,7 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     await verifyInvestmentSetup()
     try await verifySavingsLinks()
     try await verifyLoanSetup()
+    await verifyCardSetup()
     await verifySuggestions()
     await verifyCombinedChoices()
     print("SimpleFIN, reconciliation and Apple Card CSV fixtures passed")
@@ -1182,6 +1183,50 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     plan.feed.disconnect()
     precondition(plan.feed.loans.isEmpty)
     try await BankConnection.discardSetup(copy.feed, keeping: nil, vault: vault)
+  }
+
+  // Synthetic accounts only. A first setup already knows how each card was paid before this
+  // month, though the budget has no saved accounts yet.
+  @MainActor static func verifyCardSetup() async {
+    func rows(_ id: String, _ name: String, _ amount: String) -> String {
+      [60, 30].map { days in
+        let posted = Int(now.plus(-days).timeIntervalSince1970)
+        return "{\"id\":\"\(id)\(days)\",\"description\":\"\(name)\",\"amount\":\"\(amount)\",\"posted\":\(posted)}"
+      }.joined(separator: ",")
+    }
+    let history = """
+      {"connections":[{"conn_id":"k","name":"Kestrel"}],
+       "accounts":[
+       {"conn_id":"k","id":"1","currency":"USD","name":"Everyday checking","balance":"1000",
+        "balance-date":\(timestamp),"transactions":[\(rows("c", "Kestrel card payment", "-100"))]},
+       {"conn_id":"k","id":"2","currency":"USD","name":"Credit card","balance":"-800",
+        "balance-date":\(timestamp),"transactions":[\(rows("p", "Payment thank you", "100"))]}
+      ]}
+      """
+    let setup = BankSetupModel(
+      client: SimpleFIN { request in
+        request.httpMethod == "POST" ? (Data(access.utf8), 200) : (Data(history.utf8), 200)
+      }, vault: MemoryVault())
+    setup.start(.personal(on: snapshot))
+    await setup.discover(token: token, now: now)
+    setup.acceptSuggestions()
+    var reviewed: Plan?
+    var found = [PaymentSuggestion]()
+    await setup.review(now: now) { plan, rows, savings in
+      reviewed = plan
+      found = plan.paymentSuggestions(from: rows, savings: savings)
+    }
+    guard let feed = reviewed?.feed, let card = feed.linkedCards.first else {
+      preconditionFailure(setup.problem ?? "review failed")
+    }
+    // The bank answered for all of it, and the checking side says which card it paid.
+    let asked = now.addingTimeInterval(-89 * 86400)
+    precondition(feed.knownSince(card) == asked && feed.checkingSince == asked)
+    precondition(feed.earlier?.values.filter { $0.pays == [card] }.count == 2)
+    precondition(feed.earlier?.values.filter { $0.payment && $0.card == card }.count == 2)
+    // So the same payment twice, with more owed, is planned again and not the whole balance.
+    let payoff = found.first { $0.kind == .payoff }
+    precondition(payoff?.amount == 10_000 && payoff?.frequency == .monthly, "\(payoff as Any)")
   }
 
   // Synthetic accounts only. No network, Keychain or saved data.

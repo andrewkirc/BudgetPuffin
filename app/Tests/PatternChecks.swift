@@ -818,7 +818,9 @@ import Foundation
   // Setup reads every card row before it suggests payments.
   static func owing(_ owed: Int, _ history: [BankTransaction]) -> Plan {
     var plan = home(owed: owed).plan
-    plan.feed.keepEarlier(history, since: today.plus(-89), period: plan.periodStart, today: today)
+    plan.feed.keepEarlier(
+      history, from: plan.feed.accounts, since: today.plus(-89), period: plan.periodStart,
+      today: today)
     receive(history, into: &plan)
     return plan
   }

@@ -224,15 +224,20 @@ struct BankFeed: Codable, Equatable {
     return min(start, earlierSince?[card] ?? start)
   }
 
-  // Keep what a card's next payment depends on, and no names. `since` is the first day asked for.
-  mutating func keepEarlier(_ rows: [BankTransaction], since: Date?, period: Date, today: Date) {
-    let payer = CardPayer(self)
-    let banks = Dictionary(accounts.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+  // Keep what a card's next payment depends on, and no names. `replied` is what the bank sent,
+  // because a first setup hasn't saved any accounts yet. `since` is the first day asked for.
+  mutating func keepEarlier(
+    _ rows: [BankTransaction], from replied: [BankAccount], since: Date?, period: Date, today: Date
+  ) {
+    var named = self
+    named.accounts = replied
+    let payer = CardPayer(named)
+    let banks = Dictionary(replied.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
     let recent = rows.filter {
       !$0.pending && $0.amount != 0 && records[$0.id] == nil && mapping[$0.account] != nil
         && $0.date < importStart(for: $0.account, period: period)
     }
-    let read = Set(accounts.filter { $0.issue == nil }.map(\.id))
+    let read = Set(replied.filter { $0.issue == nil }.map(\.id))
     // What this reply covers from its first day on. Checking is one balance, so it needs every
     // account.
     var covered = Set<Card>()
@@ -471,6 +476,7 @@ extension Plan {
     if let window {
       feed.keepEarlier(
         batch.transactions.filter { row in updated.contains { $0.id == row.account && $0.issue == nil } },
+        from: updated,
         since: window.end >= periodStart ? window.start : nil, period: periodStart, today: today)
       settleReviews()
     }

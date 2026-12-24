@@ -766,7 +766,8 @@ struct SelectionIssue: Equatable {
       plan.feed.accounts = importedAccounts.filter { plan.feed.mapping[$0.id] != nil }
       // How each card was paid lately, and what was on its last statement.
       plan.feed.keepEarlier(
-        rows, since: read.addingTimeInterval(Self.reach), period: plan.periodStart, today: plan.today)
+        rows, from: batch.accounts, since: read.addingTimeInterval(Self.reach),
+        period: plan.periodStart, today: plan.today)
       plan.receiveBank(live, window: DateInterval(start: start, end: end), now: read)
       rememberRoles(in: &plan)
       plan.feed.noteLoanPayments(rows)
