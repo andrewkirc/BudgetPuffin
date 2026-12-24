@@ -56,6 +56,12 @@ enum CardText {
     }
   }
 
+  // "CRCARDPMT" and "CREDIT CRD" are cards too. A loan paid by debit card isn't.
+  static func namesCard(_ text: String) -> Bool {
+    let name = text.lowercased()
+    return (name.contains("card") || name.contains("crd")) && !namesLoan(name)
+  }
+
   private static func has(_ phrase: [String], in words: [String]) -> Bool {
     guard words.count >= phrase.count else { return false }
     return (0...(words.count - phrase.count)).contains {
@@ -77,6 +83,8 @@ enum CardText {
 }
 
 extension BankTransaction {
+  var text: String { name + " " + (payee ?? "") }
+
   // The feed's own label ("Payment") is the best clue, then the bank's text. A name that isn't
   // the card's bank could be a shop with "payment" in its name.
   func cardCredit(at bank: String = "") -> CardCredit {
@@ -126,12 +134,14 @@ struct CardPayer {
         card: card, digits: account.digits, words: Set(CardText.words(bank)).subtracting(common),
         squashed: CardText.squashed(bank))
     }
-    masks = Set(issuers.compactMap(\.digits))
+    let loans = feed.accounts.filter { feed.loans.contains($0.id) }
+    masks = Set((issuers.map(\.digits) + loans.map(\.digits)).compactMap { $0 })
   }
 
   // 0 names the card by number, 1 is a card payment to its bank, 2 is one or the other and
-  // 3 doesn't say. Nil names another card or another card's bank.
+  // 3 doesn't say. Nil names a loan, another card or another card's bank.
   func rank(_ row: BankTransaction, for card: Card) -> Int? {
+    guard !namesLoan(row.text) else { return nil }
     let pays = Self.paysSomeCard(row)
     guard let issuer = issuers.first(where: { $0.card == card }) else { return pays ? 2 : 3 }
     if let mask = BankName.mask(in: row.name), masks.contains(mask) {
@@ -153,8 +163,21 @@ struct CardPayer {
     return best <= 1 ? ranks.filter { $0.rank == best }.map(\.card) : []
   }
 
+  // Does a bill with this name pay the card? It names the card or its bank, and nobody else.
+  // Without its bank, nobody knows whose name that is.
+  func pays(_ rule: Rule, _ card: Card) -> Bool {
+    let bank = issuers.first { $0.card == card }.map { Array($0.words) }
+    return [rule.name, rule.merchant ?? ""].contains { name in
+      let row = BankTransaction(
+        id: "", account: "", date: rule.start, name: name, amount: rule.amount, pending: false)
+      let rank = rank(row, for: card) ?? 3
+      return rank < 2
+        || rank == 2 && bank.map { CardText.names(in: CardText.words(name), bank: $0).isEmpty } != false
+    }
+  }
+
   private func names(_ issuer: Issuer, in row: BankTransaction) -> Bool {
-    let text = CardText.words(row.name) + CardText.words(row.payee ?? "")
+    let text = CardText.words(row.text)
     if !issuer.words.isEmpty, issuer.words.isSubset(of: Set(text)) { return true }
     if issuer.words == ["american", "express"], text.contains("amex") { return true }
     return issuer.squashed.count >= 5
@@ -163,7 +186,7 @@ struct CardPayer {
 
   static func paysSomeCard(_ row: BankTransaction) -> Bool {
     if row.payment { return true }
-    let words = CardText.words(row.name) + CardText.words(row.payee ?? "")
+    let words = CardText.words(row.text)
     let squashed = CardText.squashed(row.name)
     return CardText.isPaying(words) || words.contains("cardmember") || squashed.contains("creditcard")
       || squashed.contains("creditcrd") || squashed.contains("cardservices")
@@ -171,8 +194,8 @@ struct CardPayer {
 
   // "Online payment", and nothing about who got it.
   static func namesNobody(_ row: BankTransaction) -> Bool {
-    let words = CardText.words(row.name) + CardText.words(row.payee ?? "")
-    return row.payment || paysSomeCard(row) && CardText.names(in: words, bank: []).isEmpty
+    let words = CardText.words(row.text)
+    return paysSomeCard(row) && CardText.names(in: words, bank: []).isEmpty
   }
 }
 

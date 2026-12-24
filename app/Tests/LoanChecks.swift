@@ -646,6 +646,18 @@ import Foundation
       precondition(!undone.settleSavings(after: linkedBook))
       after(&undone) { $0.plan.changeLater(paid, from: day(1, 10), date: nil, amount: -45_000) }
       precondition(undone.finances[place]?.payment == 45_000)
+      // An amount typed while its bill is paused is your own. Pausing by itself changes nothing.
+      var paused = linkedBook
+      after(&paused) { $0.plan.schedules[0].rule.active = false }
+      var resumed = paused
+      after(&resumed) { $0.plan.schedules[0].rule.active = true }
+      after(&resumed) { $0.plan.changeLater(paid, from: day(1, 10), date: nil, amount: -45_000) }
+      precondition(resumed.finances[place]?.payment == 45_000)
+      after(&paused) { $0.finances[place]?.payment = 65_000 }
+      mine(paused, 65_000, "paused")
+      after(&paused) { $0.plan.schedules[0].rule.active = true }
+      mine(paused, 65_000, "resumed")
+      try check(paused, 65_000)
       // A bill that's gone wasn't turned down, so the next one seen paying it is followed.
       var next = linkedBook
       after(&next) { $0.plan.schedules = [] }
