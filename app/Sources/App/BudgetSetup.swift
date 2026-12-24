@@ -16,6 +16,10 @@ struct BudgetSetup: View {
   @State private var carryover: PaymentReviewCarryover?
   @State private var savingsReports: [SavingsTransferReport] = []
   @State private var checking = ""
+  // The same question and answer for manual and bank setup.
+  @State private var keep = "500"
+  @State private var keepSuggested = false
+  @FocusState private var balanceFocused: Bool
   @State private var leaving = false
   @State private var cleanupFailed = false
   @State private var confirmingDiscard = false
@@ -77,7 +81,8 @@ struct BudgetSetup: View {
       if reviewing {
         PaymentReview(
           plan: draft, suggestions: $suggestions, manual: path == .manual,
-          updating: updating, savingsReports: savingsReports, onBack: goBack, onConfirm: confirm)
+          updating: updating, savingsReports: savingsReports, keep: updating ? nil : $keep,
+          onBack: goBack, onConfirm: confirm)
       }
     }
     .background(Color.paper.ignoresSafeArea()).disabled(leaving)
@@ -108,11 +113,14 @@ struct BudgetSetup: View {
           .clipShape(RoundedRectangle(cornerRadius: 20)).accessibilityHidden(true)
         Text("Start with checking").font(.editorial(34)).accessibilityAddTraits(.isHeader)
         Text(
-          "Enter your checking balance before today’s activity. Leave out savings you don’t plan to spend."
+          "Use the balance before anything that comes in or goes out today. Leave out savings you don’t plan to spend."
         )
         .foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
-        TextField("Opening balance ($)", text: $checking)
-          .textFieldStyle(.roundedBorder).controlSize(.large)
+        Text("How much is in checking today?").font(.headline)
+          .fixedSize(horizontal: false, vertical: true)
+        TextField("How much is in checking today?", text: $checking, prompt: Text("0.00"))
+          .labelsHidden().textFieldStyle(.paper).controlSize(.large).font(.title2)
+          .focused($balanceFocused).onAppear { balanceFocused = true }
           #if os(iOS)
             .keyboardType(.numbersAndPunctuation).submitLabel(.next)
             .onSubmit(prepareManualReview)
@@ -122,7 +130,7 @@ struct BudgetSetup: View {
         }
         Button(action: prepareManualReview) {
           Text("Add income and bills").frame(maxWidth: .infinity, minHeight: 32)
-        }.buttonStyle(.borderedProminent).controlSize(.large)
+        }.buttonStyle(.primary).controlSize(.large)
           .keyboardShortcut(.defaultAction).disabled(parse(checking) == nil)
         Button(pending.exists ? "Continue bank setup" : "Connect my banks instead") {
           draft = original
@@ -134,7 +142,11 @@ struct BudgetSetup: View {
 
   private func prepareManualReview() {
     guard let balance = parse(checking) else { return }
-    draft.checking = balance
+    draft.setChecking(balance, on: draft.today)
+    draft.balanceEntered = true
+    // Keeping back $500 of a small balance would leave nothing to spend on the first day.
+    if !keepSuggested && balance < 100_000 { keep = "0" }
+    keepSuggested = true
     reviewing = true
   }
 
@@ -198,7 +210,7 @@ struct BudgetSetup: View {
   private func save() {
     var plan = draft
     if !updating {
-      plan.minimumChecking = path == .banks ? 50_000 : 0
+      plan.minimumChecking = max(0, parse(keep) ?? 0)
       plan.weekendPercent = 50
     }
     plan.applyReviewedPayments(suggestions)

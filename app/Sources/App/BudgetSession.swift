@@ -14,8 +14,27 @@ import SwiftUI
   private(set) lazy var pendingSetup = PendingBankSetup(store: store)
   @Published var editor: Editor?
   @Published private(set) var erasing = false
+  // Every edit moves this forward, so Undo never overwrites newer work.
+  private(set) var revision = 0
+  private struct UndoPoint {
+    let book: BudgetBook
+    let revision: Int
+  }
+  @Published private var undoPoint: UndoPoint?
+  private var settling = false
+  private var restoring = false
   @Published var book = BudgetBook.demo {
     didSet {
+      // Every edit, bank refresh and undo passes through here, so savings balances
+      // and their history can't miss one. Setting the book runs this again.
+      var next = book
+      if !settling, next.settleSavings(after: screen != .book ? nil : restoring ? book : oldValue) {
+        settling = true
+        book = next
+        settling = false
+        return
+      }
+      revision += 1
       if screen == .book && !book.plan.isDemo { save() }
     }
   }
@@ -44,17 +63,51 @@ import SwiftUI
   }
 
   var hasPersonalBook: Bool { store.exists }
+
+  var canUndo: Bool { undoPoint?.revision == revision }
+
+  // Offer one step back to the book as it was before an edit. A bank refresh in
+  // between brings new transactions, and restoring the old copy would drop them.
+  // Nothing can come in between when the edit happened in one step.
+  @discardableResult
+  func offerUndo(to before: BudgetBook, from start: Int, inOneStep: Bool = false) -> Bool {
+    let safe =
+      revision != start
+      && (inOneStep || before.plan.feed.refreshStamp == book.plan.feed.refreshStamp)
+      && before.plan.isDemo == book.plan.isDemo && before.plan.today == book.plan.today
+      && !erasing
+    undoPoint = safe ? UndoPoint(book: before, revision: revision) : nil
+    return safe
+  }
+
+  func undo() {
+    guard canUndo, let point = undoPoint else { return }
+    undoPoint = nil
+    // An earlier copy already has its balances. It isn't a new edit to act on.
+    restoring = true
+    book = point.book
+    restoring = false
+  }
+
+  func clearUndo() { undoPoint = nil }
   func load(recover: Bool = false) {
     screen = .locked
     canRecover = false
     do {
       var next = try recover ? store.recover() : store.open()
+      let saved = next
       next.plan.advance(to: .now)
       next.finances.reconcile(next.plan.members.map(\.id))
+      next.settleSavings(after: saved)
+      // Already compared with the saved copy, so it isn't a budget seen for the first time.
+      settling = true
       book = next
+      settling = false
       if next.plan.feed.linked { try? pendingSetup.clear() }
       failure = nil
       screen = .book
+      // Balance history starts the first time an older budget opens.
+      if saved.finances.history == nil && next.finances.history != nil { save() }
     } catch StoreError.cannotUnlock {
       failure = "Unlock this device and allow Keychain access to open your budget."
     } catch StoreError.newerVersion {
@@ -99,9 +152,12 @@ import SwiftUI
     try pendingSetup.clear()
     HouseholdSharing.resetDevice()
     BankConnection.clearRequests()
-    UserDefaults.standard.removeObject(forKey: "appearance")
+    for key in [
+      "appearance", "hideBankRow", "savings.years", "savings.scope", "savings.compare",
+    ] { UserDefaults.standard.removeObject(forKey: key) }
     screen = .start
     editor = nil
+    undoPoint = nil
     book = .demo
     failure = nil
     canRecover = false
@@ -177,7 +233,7 @@ struct StartBudget: View {
     } label: {
       Label(session.pendingSetup.exists ? "Continue bank setup" : "Connect my banks", systemImage: "building.columns")
         .frame(maxWidth: .infinity, minHeight: 32)
-    }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+    }.buttonStyle(.primary).controlSize(.large).keyboardShortcut(.defaultAction)
     Button {
       start = .manual
     } label: {
@@ -197,7 +253,7 @@ struct StartBudget: View {
 
   @ViewBuilder private var locked: some View {
     Text(session.failure ?? "Opening your budget…")
-    Button("Try again") { session.load() }.buttonStyle(.borderedProminent)
+    Button("Try again") { session.load() }.buttonStyle(.primary)
     if session.canRecover {
       Button("Recover previous save") { recover = true }
         .confirmationDialog(

@@ -184,7 +184,7 @@ struct BankSetup: View {
     } label: {
       Label("Continue with SimpleFIN", systemImage: "arrow.up.right.square")
         .frame(maxWidth: .infinity)
-    }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+    }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
     Button("I already have a setup token") { enteringToken = true }
       .buttonStyle(.borderless).frame(maxWidth: .infinity).setupTarget()
   }
@@ -209,7 +209,7 @@ struct BankSetup: View {
       "Copy your one-time setup token from SimpleFIN Bridge. Paste or enter it here to see accounts at all your linked banks."
     )
     PasteButton(payloadType: String.self) { strings in claim(strings, from: .pasted) }
-    .labelStyle(ConnectLabel()).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+    .labelStyle(ConnectLabel()).buttonStyle(.primary).buttonBorderShape(.capsule)
     .accessibilityHint("Pastes your setup token and connects.")
     .frame(maxWidth: .infinity)
     Label(TokenEntry.pasteHint, systemImage: "info.circle")
@@ -217,7 +217,7 @@ struct BankSetup: View {
     VStack(alignment: .leading, spacing: 10) {
       Text("Or enter your setup token").font(.headline)
       SecureField("Setup token", text: $typedToken)
-        .textFieldStyle(.roundedBorder)
+        .textFieldStyle(.paper)
         .autocorrectionDisabled()
         .focused($tokenFieldFocused)
         .privacySensitive()
@@ -232,7 +232,7 @@ struct BankSetup: View {
         claim([typedToken], from: .typed)
       } label: {
         Label("Connect", systemImage: "link").frame(maxWidth: .infinity)
-      }.buttonStyle(.borderedProminent).disabled(!canConnectTyped)
+      }.buttonStyle(.primary).disabled(!canConnectTyped)
         #if os(macOS)
           .keyboardShortcut(.defaultAction)
         #endif
@@ -341,7 +341,7 @@ struct BankSetup: View {
         }
       } label: {
         Label("Find income and bills", systemImage: "arrow.right").frame(maxWidth: .infinity)
-      }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+      }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
         .disabled(model.selectionProblem != nil)
         .accessibilityHint(model.selectionProblem ?? "")
     }
@@ -383,12 +383,8 @@ struct BankSetup: View {
     let cards = selected.filter { model.choices[$0.id]?.role == .newCard }
     let debt = cards.reduce(0) { $0 - min(0, $1.balance) }
     let credit = cards.reduce(0) { $0 + max(0, $1.balance) }
-    let transfers = selected.filter {
-      switch model.choices[$0.id] {
-      case .savings, .investment, .loan: true
-      default: false
-      }
-    }
+    let savings = selected.filter { [.savings, .investment].contains(model.choices[$0.id]) }
+    let loans = selected.filter { model.choices[$0.id] == .loan }
     let skipped = selected.filter { model.choices[$0.id] == .skip }.count
     let unavailable = feed.accounts.count - selected.count
     let suggestions = model.suggested.count
@@ -398,7 +394,12 @@ struct BankSetup: View {
         LabeledContent("Combined checking (\(checking.count))", value: checking.balance.usd)
         LabeledContent("Card debt (\(cards.count))", value: debt.usd)
         if credit > 0 { LabeledContent("Card credit", value: credit.usd) }
-        LabeledContent("Transfers and payments only", value: String(transfers.count))
+        if !savings.isEmpty {
+          LabeledContent(
+            "Savings and investments (\(savings.count))",
+            value: savings.reduce(0) { $0 + $1.balance }.usd)
+        }
+        if !loans.isEmpty { LabeledContent("Loans, payments only", value: String(loans.count)) }
         LabeledContent("Skipped", value: String(skipped))
         if unavailable > 0 { LabeledContent("Unavailable", value: String(unavailable)) }
         LabeledContent("Needs review", value: String(remaining)).fontWeight(.semibold)
@@ -593,8 +594,8 @@ private extension BankUse {
   var explanation: String {
     switch self {
     case .checking: "Adds to combined checking. Matched transfers between checking accounts are excluded from income and spending."
-    case .savings: "Helps identify transfers to savings. The balance stays out of checking."
-    case .investment: "Helps identify transfers to investments. Holdings and trades stay out of your budget."
+    case .savings: "Shows the balance on your Savings page and helps identify transfers. It stays out of checking."
+    case .investment: "Shows the balance on your Savings page and helps identify transfers. Holdings and trades aren’t imported."
     case .loan: "Helps find recurring loan payments from checking. The loan balance stays out of your budget."
     case .skip: "Excluded from this import."
     case .newCard, .card: ""

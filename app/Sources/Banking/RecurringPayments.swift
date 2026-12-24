@@ -29,6 +29,8 @@ struct PaymentSuggestion: Identifiable {
   // Why the suggestion needs a closer look, shown in review.
   var note: String? = nil
   var reviewedTransfer = false
+  // Set in manual setup, when payments earlier this period were already made.
+  var countsEarlier = false
 }
 
 // What setup found for each account chosen as "Savings".
@@ -288,6 +290,17 @@ extension Plan {
     return PaymentAnalysis(suggestions: sorted, savings: reports, excludedIDs: excluded)
   }
 
+  // A new budget starts partway through a month. Pay and bills already behind it still belong
+  // to this period, or a month's income would look like zero until the next payday.
+  func earlierDates(_ rule: Rule) -> [Date] {
+    let current = cal.startOfDay(for: today)
+    guard !isDemo, !feed.checkingLinked, rule.start >= current else { return [] }
+    let earlier = rule.slots(
+      from: cal.startOfDay(for: periodStart), through: rule.start.plus(-1))
+    // Skipping a payment between today and the next date means the pattern doesn't fit.
+    return earlier.allSatisfy { $0 < current } ? earlier : []
+  }
+
   mutating func applyReviewedPayments(_ suggestions: [PaymentSuggestion]) {
     guard !isDemo, !suggestions.isEmpty else { return }
 
@@ -358,18 +371,30 @@ extension Plan {
           let rule = Rule(
             name: name,
             amount: signedAmount,
-            start: start,
+            start: requested,
             frequency: suggestion.frequency,
-            until: max(limit, start),
-            active: true)
-          schedules.append(CashSchedule(rule: rule, incomeAccount: account))
+            until: Rule.never,
+            active: true,
+            ends: false
+          ).starting(on: start)
+          schedules.append(
+            CashSchedule(
+              rule: rule, incomeAccount: account,
+              saveToBank: suggestion.kind == .savings ? suggestion.account : nil))
         } else {
           // Unlinked / manual checking: occurrences in periodStart..<today already landed in
           // today's opening checking balance. Record them once in cleared + cashHistory with
           // their occurrence date (< checkingDate when checkingDate == today) so the period
           // budget counts them without altering currentChecking or duplicating future flows.
           let start: Date
-          if requested >= periodFloor {
+          let earlier = suggestion.countsEarlier
+            ? earlierDates(
+              Rule(
+                name: name, amount: signedAmount, start: requested,
+                frequency: suggestion.frequency, until: max(limit, requested))) : []
+          if let first = earlier.first {
+            start = first
+          } else if requested >= periodFloor {
             start = requested
           } else {
             guard
@@ -388,10 +413,12 @@ extension Plan {
           let rule = Rule(
             name: name,
             amount: signedAmount,
-            start: start,
+            start: requested,
             frequency: suggestion.frequency,
-            until: max(limit, start),
-            active: true)
+            until: Rule.never,
+            active: true,
+            ends: false
+          ).starting(on: start)
           let schedule = CashSchedule(rule: rule)
           let pastInPeriod = schedule.dates(through: currentDay.plus(-1)).filter {
             $0 >= periodFloor
@@ -447,10 +474,11 @@ extension Plan {
           Rule(
             name: name,
             amount: suggestion.amount,
-            start: start,
+            start: requested,
             frequency: suggestion.frequency,
             until: max(limit, start),
-            active: true))
+            active: true
+          ).starting(on: start))
       }
     }
   }
@@ -1987,15 +2015,27 @@ private func hasMatchingPeriodCharge(
 
 private func cadenceAligned(existing: Rule, with candidateStart: Date, frequency: Frequency) -> Bool
 {
-  guard existing.frequency == frequency else { return false }
   let a = cal.startOfDay(for: existing.start)
   let b = cal.startOfDay(for: candidateStart)
   let tol = alignmentTolerance(for: frequency)
+  guard existing.frequency == frequency else {
+    // Bank history shows twice a month as two monthly payments, and four weeks as a
+    // month. Don't suggest a payment the plan already has.
+    let seen: [Frequency] =
+      switch existing.frequency {
+      case .twice: [.monthly, .biweekly]
+      case .four: [.monthly]
+      default: []
+      }
+    return seen.contains(frequency) && existing.lands(near: b, within: tol)
+  }
   switch frequency {
   case .once:
     return abs(daysBetween(a, b)) <= tol
-  case .weekly, .biweekly, .five:
-    let span = frequency == .weekly ? 7 : frequency == .biweekly ? 14 : 35
+  case .twice, .quarterly, .semiannual, .yearly:
+    return existing.lands(near: b, within: tol)
+  case .weekly, .biweekly, .four, .five:
+    let span = frequency.days!
     let diff = daysBetween(a, b)
     let mod = ((diff % span) + span) % span
     return min(mod, span - mod) <= tol
@@ -2018,8 +2058,8 @@ private func occurrenceTolerance(for frequency: Frequency) -> Int {
   switch frequency {
   case .once: 0
   case .weekly: 2
-  case .biweekly: 3
-  case .monthly, .five: 4
+  case .biweekly, .twice: 3
+  case .monthly, .four, .five, .quarterly, .semiannual, .yearly: 4
   }
 }
 
@@ -2027,8 +2067,8 @@ private func alignmentTolerance(for frequency: Frequency) -> Int {
   switch frequency {
   case .once: 0
   case .weekly: 2
-  case .biweekly: 3
-  case .monthly, .five: 5
+  case .biweekly, .twice: 3
+  case .monthly, .four, .five, .quarterly, .semiannual, .yearly: 5
   }
 }
 
@@ -2103,8 +2143,8 @@ private func resolveUpcomingDate(from dates: [Date], frequency: Frequency, today
   let grace: Int
   switch frequency {
   case .weekly: grace = 1
-  case .biweekly: grace = 2
-  case .monthly, .five: grace = 3
+  case .biweekly, .twice: grace = 2
+  case .monthly, .four, .five, .quarterly, .semiannual, .yearly: grace = 3
   case .once: grace = 0
   }
   guard expected >= today.plus(-grace) else { return nil }
@@ -2116,8 +2156,10 @@ private func nextDueDate(for dates: [Date], frequency: Frequency) -> Date? {
   switch frequency {
   case .once:
     return last
-  case .weekly, .biweekly, .five:
-    let span = frequency == .weekly ? 7 : frequency == .biweekly ? 14 : 35
+  case .twice, .quarterly, .semiannual, .yearly:
+    return Rule(name: "", amount: 0, start: last, frequency: frequency).first(after: last)
+  case .weekly, .biweekly, .four, .five:
+    let span = frequency.days!
     let offsets = dates.enumerated().map { i, d in daysBetween(first.plus(span * i), d) }
     let shift: Int
     if dates.count >= 3 {
@@ -2151,8 +2193,11 @@ private func upcomingStart(from requested: Date, frequency: Frequency, today: Da
   switch frequency {
   case .once:
     return nil
-  case .weekly, .biweekly, .five:
-    let span = frequency == .weekly ? 7 : frequency == .biweekly ? 14 : 35
+  case .twice, .quarterly, .semiannual, .yearly:
+    return Rule(name: "", amount: 0, start: requested, frequency: frequency)
+      .first(after: today, inclusive: true)
+  case .weekly, .biweekly, .four, .five:
+    let span = frequency.days!
     let delta = daysBetween(requested, today)
     guard delta >= 0, delta <= 365 * 200 else { return today }
     let steps = (delta + span - 1) / span
@@ -2175,12 +2220,11 @@ private func nextOccurrenceAfter(_ current: Date, anchor: Date, frequency: Frequ
   switch frequency {
   case .once:
     return nil
-  case .weekly:
-    return current.plus(7)
-  case .biweekly:
-    return current.plus(14)
-  case .five:
-    return current.plus(35)
+  case .weekly, .biweekly, .four, .five:
+    return current.plus(frequency.days!)
+  case .twice, .quarterly, .semiannual, .yearly:
+    return Rule(name: "", amount: 0, start: min(anchor, current), frequency: frequency)
+      .first(after: current)
   case .monthly:
     if anchor <= current {
       let months = max(0, cal.dateComponents([.month], from: anchor, to: current).month ?? 0)

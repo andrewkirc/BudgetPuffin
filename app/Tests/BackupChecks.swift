@@ -102,6 +102,19 @@ import Foundation
     try reject { $0.finances.home.months = 0 }
     try reject { $0.finances.goalMonths = 0 }
     try reject { $0.ledgers[0].entries[0].exchange = .max }
+    // The message after an edit says when something was taken out.
+    var smaller = restored
+    smaller.ledgers[0].entries.removeLast()
+    precondition(smaller.holdsLess(than: restored) && !restored.holdsLess(than: smaller))
+    precondition(!restored.holdsLess(than: restored))
+    var goal = restored
+    goal.finances.accounts.append(Account(name: "Trip", owner: 0, kind: .cash, target: 500))
+    var reached = goal
+    reached.finances.accounts[reached.finances.accounts.count - 1].target = 0
+    precondition(reached.holdsLess(than: goal))
+    smaller.plan.rules.append(
+      Rule(name: "Trip", amount: 100, start: date, frequency: .once, until: date))
+    precondition(!smaller.holdsLess(than: restored))
     restored.plan.refund(restored.plan.charges[0].id)
     _ = try BudgetBackup(book: restored)
     print("Encrypted backup, privacy reset, replay, wrong code and invalid data checks passed")

@@ -38,7 +38,7 @@ struct BackupExportView: View {
           Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         }
         Text(
-          "This copy includes balances, transactions, receipt items, household names and group ledgers. Bank access and sharing stay on this device."
+          "This copy includes balances, transactions, receipt items, people’s names, tabs and events. Bank access and sharing stay on this device."
         )
         if let backup {
           Divider()
@@ -68,7 +68,7 @@ struct BackupExportView: View {
           Button("Save encrypted file", systemImage: "square.and.arrow.up") {
             problem = nil
             exporting = true
-          }.buttonStyle(.borderedProminent).disabled(!confirmed)
+          }.buttonStyle(.primary).disabled(!confirmed)
         } else if problem == nil {
           ProgressView("Encrypting budget…")
         }
@@ -140,11 +140,11 @@ private struct BackupImportView: View {
           Divider()
           LabeledContent("Cardholder", value: preview.plan.members.first?.name ?? "")
           LabeledContent("Minimum checking", value: preview.plan.minimumChecking.usd)
-          LabeledContent("Card activity", value: String(preview.plan.charges.count))
-          LabeledContent("Group ledgers", value: String(preview.ledgers.count))
+          LabeledContent("Purchases", value: String(preview.plan.charges.count))
+          LabeledContent("Events", value: String(preview.ledgers.count))
           Button("Import this budget") {
             if session.pendingSetup.exists { confirmDiscard = true } else { install(preview) }
-          }.buttonStyle(.borderedProminent).disabled(busy)
+          }.buttonStyle(.primary).disabled(busy)
           .confirmationDialog(
             "Discard unfinished bank setup?", isPresented: $confirmDiscard, titleVisibility: .visible
           ) {
@@ -169,7 +169,7 @@ private struct BackupImportView: View {
             .buttonStyle(.bordered).disabled(busy)
           if let file {
             Text(verbatim: name).font(.callout).lineLimit(2)
-            SecureField("Recovery code", text: $code).textFieldStyle(.roundedBorder)
+            SecureField("Recovery code", text: $code).textFieldStyle(.paper)
               .autocorrectionDisabled()
               #if os(iOS)
                 .textInputAutocapitalization(.never)
@@ -189,7 +189,7 @@ private struct BackupImportView: View {
                     ?? "Couldn’t open this backup."
                 }
               }
-            }.buttonStyle(.borderedProminent).disabled(code.isEmpty || busy)
+            }.buttonStyle(.primary).disabled(code.isEmpty || busy)
           }
           if busy { ProgressView() }
         }

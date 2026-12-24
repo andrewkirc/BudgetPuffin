@@ -97,9 +97,9 @@ extension BankAccount {
   }
 }
 
-// Savings and investment accounts are information-only. They are never mapped,
-// so their balances, holdings and own activity stay out of the budget. Setup only
-// uses their history to recognize transfers with checking.
+// Savings and investment accounts are never mapped, so they can't add to checking,
+// card debt or spending. Their balance goes to one account on the Savings page (see
+// SavingsModel.swift). Setup uses their history to recognize transfers with checking.
 enum BankUse: Hashable, Codable {
   case skip, checking, savings, investment, loan, newCard
   case card(Card)

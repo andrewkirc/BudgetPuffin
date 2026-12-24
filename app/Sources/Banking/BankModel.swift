@@ -26,6 +26,8 @@ extension Plan {
     credit.refundShares = original.allocations.mapValues { -$0 }
     credit.items = []
     credit.match = nil
+    credit.bankEntry = nil
+    credit.leftChecking = nil
     credit.purchaseDate = max(today, original.purchaseDate)
     charges.insert(credit, at: 0)
     return true
@@ -38,7 +40,10 @@ extension Plan {
         feed.records[record.id]?.status = .ignored
       }
     }
+    checking -= tookByBank(charge)
     charges.removeAll { $0.id == id }
+    // Its bank entry can belong to another purchase, and a removed refund reopens one.
+    if charge.card == .checking { matchBankEntries() }
     // The next scripted event settles this hold. Don't re-create a released hold.
     if phase == 1 && id == meal { phase = 2 }
   }
@@ -130,7 +135,7 @@ struct BankDemo {
 
   mutating func sync(_ plan: inout Plan) -> String {
     guard connection != .disconnected else { return "Reconnect to resume the sample feed." }
-    guard review == nil else { return "Review the possible match in Card activity first." }
+    guard review == nil else { return "Review the possible match in Activity first." }
     connection = .linked
     refresh()
     if plan.phase == 1, !plan.charges.contains(where: { $0.id == plan.meal && $0.pending }) {
@@ -143,7 +148,7 @@ struct BankDemo {
       }
       if plan.phase != 1 && !event.possibleMatches(in: plan).isEmpty {
         review = event
-        return "Possible duplicate in Card activity. Review before adding \(event.name)."
+        return "Possible duplicate in Activity. Review before adding \(event.name)."
       }
     }
     return advance(&plan)
@@ -186,7 +191,7 @@ struct BankDemo {
       case .apple: appleID = id
       }
       review = nil
-      return "Matched \(existing.name). Kept one charge and its split."
+      return "Matched \(existing.name). Kept one purchase and its split."
     }
 
     review = nil

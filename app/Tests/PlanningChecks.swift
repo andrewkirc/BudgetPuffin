@@ -83,24 +83,47 @@ import Foundation
     f = Finances()
     let final = f.projection(owner: nil, rate: 850).last!
     // Independent closed form of the annuities due, followed by portfolio growth.
-    let r = 0.085 / 12
+    // 0.6.0 changed the monthly rate. 8.5% / 12 compounds to 8.84% a year, so every
+    // projection ran high. The twelfth root makes a year return exactly 8.5%.
+    let r = pow(1.085, 1.0 / 12) - 1
     func fv(_ monthly: Double, _ years: Int) -> Double {
       monthly * (pow(1 + r, Double(years * 12)) - 1) / r * pow(1 + r, Double(1 + (31 - years) * 12))
     }
     let forecast = Double(initial.invested) * pow(1 + r, 372) + fv(100000, 30) + fv(90000, 25)
-    precondition(final.portfolio == Int(forecast.rounded()) && final.real == 230_453_202)
+    // Each account and person is rounded to the cent first, so views add up exactly.
+    precondition(abs(final.portfolio - Int(forecast.rounded())) <= f.accounts.count)
+    precondition(
+      final.real == Int((Double(final.portfolio) / pow(1.025, 31)).rounded())
+        && (200_000_000...215_000_000).contains(final.real))
+    precondition(
+      (0...31).allSatisfy { year in
+        [0, 1].reduce(0) { $0 + f.projection(owner: $1, rate: 850)[year].portfolio }
+          == f.projection(owner: nil, rate: 850)[year].portfolio
+      })
     f.years = 2
     f.inflation = 0
     f.accounts = [Account(name: "Fund", owner: 0, kind: .market, balance: 100000)]
     f.profiles = [
       0: Profile(age: 40, stop: 41, monthly: 1000), 1: Profile(age: 40, stop: 40, monthly: 1000),
     ]
-    precondition(f.projection(owner: nil, rate: 1200)[1].portfolio == 125492)
+    // $1,000 at 12% is $1,120 after a year. Twelve $10 deposits grow to $127.66.
+    precondition(f.projection(owner: nil, rate: 1200)[1].portfolio == 112000 + 12766)
     precondition(f.projection(owner: nil, rate: 0).last?.portfolio == 112000)
     f.cost = 1001
     f.windfall = 100
     f.eventYear = 2
     precondition(f.projection(owner: nil, rate: 0).last?.portfolio == 111099)
+    // 0.6.0 also moved one-time money. "In 2 years" arrives after two full years, so
+    // the first year is untouched and the money hasn't earned anything yet.
+    precondition(f.projection(owner: nil, rate: 0)[1].portfolio == 112000)
+    let quiet = f.projection(owner: nil, rate: 1200)
+    f.cost = 0
+    f.windfall = 0
+    precondition(
+      quiet[1].portfolio == f.projection(owner: nil, rate: 1200)[1].portfolio
+        && quiet[2].portfolio == f.projection(owner: nil, rate: 1200)[2].portfolio - 901)
+    f.cost = 1001
+    f.windfall = 100
     precondition(
       f.projection(owner: 0, rate: 0).last!.portfolio
         + f.projection(owner: 1, rate: 0).last!.portfolio == 111099)
@@ -142,12 +165,12 @@ import Foundation
     for var event in [trip, wedding, family] {
       precondition(event.valid && event.balances.values.reduce(0, +) == 0)
       let spending = event.spent
-      for transfer in event.suggestions {
+      for transfer in event.suggestions() {
         event.save(transfer)
         event.save(transfer)
       }
       precondition(
-        event.suggestions.isEmpty && event.spent == spending
+        event.suggestions().isEmpty && event.spent == spending
           && event.balances.values.allSatisfy { $0 == 0 })
     }
     for n in 1...500 {
@@ -161,7 +184,7 @@ import Foundation
       e.weights = [0: 100, 1: 50, 2: n]
       group.save(e)
       precondition(e.allocation.values.reduce(0, +) == e.total)
-      for payment in group.suggestions { group.save(payment) }
+      for payment in group.suggestions() { group.save(payment) }
       precondition(group.balances.values.allSatisfy { $0 == 0 })
     }
     print("Group costs, estimates, refunds, reuse and 500 weighted FX settlements passed")

@@ -62,33 +62,31 @@ struct Root: View {
 
 enum Page: String, CaseIterable, Identifiable {
   case today = "Today"
+  case cash = "Ledger"
   case bank = "Activity"
-  case cash = "Cash flow"
   case plan = "Spending plan"
-  case shared = "Household"
-  case groups = "Group ledgers"
-  case worth = "Net worth"
-  case goals = "Savings goals"
-  case debt = "Debt payoff"
+  case shared = "Tabs"
+  case worth = "Savings"
+  case goals = "Goals"
   case reserves = "Emergency fund"
+  case debt = "Debt payoff"
   case mortgage = "Mortgage"
   case retire = "Retirement"
   var everyday: Bool { [.today, .bank, .plan, .shared, .cash].contains(self) }
   var id: String { rawValue }
   var icon: String {
     switch self {
-    case .worth: "chart.pie"
+    case .worth: "chart.line.uptrend.xyaxis"
     case .goals: "target"
     case .debt: "percent"
     case .reserves: "umbrella"
     case .mortgage: "house"
     case .retire: "sun.horizon"
-    case .groups: "person.3"
     case .today: "sun.max"
     case .bank: "creditcard"
     case .plan: "calendar"
     case .shared: "person.2"
-    case .cash: "chart.xyaxis.line"
+    case .cash: "list.bullet.rectangle"
     }
   }
 }
@@ -97,10 +95,15 @@ enum Editor: Identifiable {
   case split(Card)
   case rule(Rule)
   case budget, reset, household, examples, cardPayments, backup, bridge, bankSetup, erase
-  case settlement(Member)
-  case schedule(CashSchedule)
+  case settlement(TabPerson, TabScope?, Settlement?)
+  case expense(ExpenseDraft)
+  case person, message(TabPerson), statements
+  case schedule(CashSchedule, income: Bool = false)
+  // One payment, by its schedule and original date.
+  case occurrence(UUID, Date)
   case receipt(UUID?)
   case account(Account)
+  case goal(Account)
   case loan(Debt)
   case ledger(Ledger)
   case entry(UUID, Entry)
@@ -125,6 +128,22 @@ enum Editor: Identifiable {
     case .bridge: 17
     case .bankSetup: 18
     case .erase: 19
+    case .occurrence: 20
+    case .goal: 21
+    case .expense: 40
+    case .person: 41
+    case .message: 42
+    case .statements: 43
+    }
+  }
+  // Bank access, backups and erasing have their own confirmations.
+  var canUndo: Bool {
+    switch self {
+    // Renaming or removing someone also pauses sharing, which Undo can't restart.
+    case .bridge, .bankSetup, .backup, .erase, .reset, .examples, .household, .statements,
+      .message:
+      false
+    default: true
     }
   }
 }
@@ -137,7 +156,7 @@ struct Workspace: View {
   @ObservedObject var session: BudgetSession
   @Environment(\.scenePhase) var scenePhase
   @ObservedObject var connection: BankConnection
-  @State var eventID: UUID?
+  @State var tabFocus: TabFocus?
   @State var page: Page? = .today
   @Binding var edit: Editor?
   @State private var showSettings = false
@@ -145,20 +164,32 @@ struct Workspace: View {
     @State private var pendingEditor: Editor?
   #endif
   @State var note = ""
+  // The message that came with Undo. Later messages about something else don't show it.
+  @State private var undoNote: String?
+  @State private var beforeEdit: (book: BudgetBook, revision: Int, note: String)?
   @State var focusLow = false
+  @State var registers = RegisterCache()
   @State var bank = BankDemo()
   @State var cashMode = 0
   @State var planMode = 0
-  @State var activeDay: Date?
   @State var showMore = false
   @Environment(\.compactCanvas) var compact
+  @Environment(\.dynamicTypeSize) var type
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   let rail: CGFloat
   let gutter: CGFloat
   let width: CGFloat
   var current: Page { page ?? .today }
   var phone: Bool { rail == 0 }
-  let tabs: [Page] = [.today, .bank, .cash, .shared]
+  let tabs: [Page] = [.today, .cash, .shared, .worth]
+  // The buttons already add height for a fingertip.
+  private var toastInset: CGFloat {
+    #if os(iOS)
+      5
+    #else
+      13
+    #endif
+  }
   var animation: Animation? { reduceMotion ? nil : .easeOut(duration: 0.22) }
 
   var body: some View {
@@ -186,7 +217,7 @@ struct Workspace: View {
       guard !p.isDemo, scenePhase == .active else { return }
       if session.failure != nil { session.save() }
       while !Task.isCancelled && session.screen == .book {
-        if !session.erasing && p.today != cal.startOfDay(for: Date()) { p.advance(to: .now) }
+        if !session.erasing && edit == nil && p.today != cal.startOfDay(for: Date()) { p.advance(to: .now) }
         if session.failure == nil && p.feed.linked && !connection.busy && edit == nil
           && !showSettings && !session.erasing
         {
@@ -204,38 +235,77 @@ struct Workspace: View {
       }
     }
     .onChange(of: p.members.map(\.id)) { _, ids in
-      finances.reconcile(ids)
+      // Leave the book alone when nothing changes, or Undo would think it's stale.
+      if Set(finances.profiles.keys) != Set(ids) { finances.reconcile(ids) }
       if let owner, !ids.contains(owner) { self.owner = nil }
     }
-    .onChange(of: page) { _, _ in
+    .onChange(of: page) { _, new in
       showMore = false
-      activeDay = nil
+      // Leaving Tabs closes the person or event that was open there.
+      if new != .shared { tabFocus = nil }
+    }
+    .onChange(of: edit?.id) { _, id in
+      if id != nil {
+        if beforeEdit == nil, edit?.canUndo == true {
+          beforeEdit = (session.book, session.revision, note)
+        }
+      } else if let start = beforeEdit {
+        beforeEdit = nil
+        // Not every editor writes its own message. Never leave an older one up.
+        if session.offerUndo(to: start.book, from: start.revision) {
+          if note.isEmpty || note == start.note {
+            note = session.book.holdsLess(than: start.book) ? "Removed." : "Saved."
+          }
+          undoNote = note
+        }
+      }
     }
     .sheet(item: $edit) { e in
-      editor(e).tint(Color.inkAccent)
+      editor(e).tint(Color.inkAccent).environment(\.savingsAccounts, finances.accounts)
     }
     .householdInvitations(plan: session.failure == nil ? p : nil)
-    .overlay(alignment: .top) {
+    .overlay(alignment: .bottom) {
       if !note.isEmpty {
+        let undo = session.canUndo && note == undoNote
         HStack(spacing: 12) {
-          Image(systemName: "bell.badge.fill")
+          Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
           Text(note).font(.callout.weight(.medium)).fixedSize(horizontal: false, vertical: true)
-          Button("Dismiss", systemImage: "xmark") { note = "" }
-            .labelStyle(.iconOnly).buttonStyle(.plain).padding(6)
-        }.padding(13).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
-          .foregroundStyle(Color.paper).frame(maxWidth: 560).padding()
-          .shadow(color: .black.opacity(0.14), radius: 10, y: 7)
-          .transition(.move(edge: .top).combined(with: .opacity))
-          .task(id: note) {
-            do {
-              try await Task.sleep(for: .seconds(5))
+          Spacer(minLength: 0)
+          if undo {
+            Button {
+              session.undo()
               note = ""
+            } label: {
+              Text("Undo").font(.callout.weight(.bold)).underline().tappable()
+            }.buttonStyle(.plain)
+              .keyboardShortcut("z").accessibilityHint("Puts your budget back as it was")
+          }
+          Button {
+            session.clearUndo()
+            note = ""
+          } label: {
+            Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly).padding(6).tappable()
+          }.buttonStyle(.plain)
+        }.padding(.horizontal, 13).padding(.vertical, toastInset).background(Color.deep, in: RoundedRectangle(cornerRadius: 16))
+          .foregroundStyle(Color.paper).frame(maxWidth: 560).padding(.horizontal)
+          .padding(.bottom, phone ? 62 : 18)
+          .shadow(color: .black.opacity(0.14), radius: 10, y: 7)
+          .transition(.move(edge: .bottom).combined(with: .opacity))
+          // A sheet can cover the message. Start the clock when it closes.
+          .task(id: "\(session.revision) \(undo) \(note) \(edit == nil)") {
+            guard edit == nil else { return }
+            // Leave time to read the message and change your mind.
+            do {
+              try await Task.sleep(for: .seconds(undo ? 9 : 5))
+              note = ""
+              session.clearUndo()
             } catch {}
           }
       }
     }
     .animation(animation, value: note)
     .sensoryFeedback(.selection, trigger: p.phase)
+    .environment(\.change, ChangeAction { change($0, $1) })
   }
 
   var desktop: some View {
@@ -261,7 +331,7 @@ struct Workspace: View {
           })
       ) {
         ForEach(tabs.indices, id: \.self) { i in
-          Tab(tabs[i] == .shared ? "Shared" : tabs[i].rawValue, systemImage: tabs[i].icon, value: i)
+          Tab(tabs[i].rawValue, systemImage: tabs[i].icon, value: i)
           {
             if tabs[i] == current { detail(tabs[i]) }
           }
@@ -281,7 +351,8 @@ struct Workspace: View {
     let full = rail > 100
     return VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
-        Coast(portrait: true).frame(width: 39, height: 36).clipShape(Circle())
+        Coast(portrait: true).frame(width: 39, height: 36).background(Color.tide)
+          .clipShape(Circle())
         if full {
           Text("BudgetPuffin").font(.editorial(22)).tracking(-0.7).lineLimit(1).minimumScaleFactor(
             0.75)
@@ -316,7 +387,8 @@ struct Workspace: View {
               #if os(iOS)
                 .frame(maxWidth: .infinity, minHeight: 45)
               #else
-                .frame(maxWidth: .infinity, minHeight: 37)
+                // Every page fits beside the shortest window.
+                .frame(maxWidth: .infinity, minHeight: full ? 37 : 32)
               #endif
               .background(
                 current == item ? Color.inkAccent : .clear, in: RoundedRectangle(cornerRadius: 11)
@@ -326,7 +398,7 @@ struct Workspace: View {
               .accessibilityAddTraits(current == item ? .isSelected : [])
               .keyboardShortcut(
                 KeyEquivalent(Character(String((Page.allCases.firstIndex(of: item)! + 1) % 10))),
-                modifiers: item == .mortgage || item == .retire ? [.shift, .command] : .command)
+                modifiers: item == .retire ? [.shift, .command] : .command)
           }
         }
       }.scrollIndicators(.hidden)
@@ -418,28 +490,43 @@ struct Workspace: View {
     }.buttonStyle(.plain)
   }
 
-  func detail(_ item: Page) -> some View {
+  // The ledger pins its own figures and scrolls to any date.
+  @ViewBuilder func detail(_ item: Page) -> some View {
+    if item == .cash { ledger.id(item) } else { scrolling(item) }
+  }
+
+  func scrolling(_ item: Page) -> some View {
     ScrollView {
       VStack(alignment: .leading, spacing: compact ? 16 : 22) {
-        topBar(item)
+        if type.isAccessibilitySize { topBar(item) }
         switch item {
         case .today: today
         case .plan: plans
-        case .shared: shared
+        case .shared: tabsPage
         case .bank: activity
-        case .cash: cash
+        case .cash: EmptyView()
         case .worth: worthPage
         case .goals: goalsPage
         case .debt: debtPage
         case .reserves: reservePage
         case .mortgage: mortgagePage
         case .retire: retirementPage
-        case .groups: groupsPage
         }
-      }.padding(.horizontal, gutter).padding(.top, phone ? 8 : 22).padding(.bottom, 32)
+      }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
         .frame(maxWidth: .infinity, alignment: .leading)
     }.scrollDismissesKeyboard(.interactively)
-      .background(Color.paper.ignoresSafeArea()).id(item)
+      // Keep the title and Add within reach on a long page. Very large text
+      // needs the whole screen, so the bar scrolls away there.
+      .safeAreaInset(edge: .top, spacing: 0) {
+        if !type.isAccessibilitySize {
+          topBar(item).padding(.horizontal, gutter).padding(.top, phone ? 4 : 18)
+            .padding(.bottom, 10)
+            .background(Color.paper.opacity(0.97).ignoresSafeArea(edges: .top))
+        }
+      }
+      // Open a person or an event at the top, not where the last page was scrolled.
+      .background(Color.paper.ignoresSafeArea())
+      .id(item == .shared ? "\(item.id)\(tabFocus.map { "\($0)" } ?? "")" : item.id)
   }
 
   func topBar(_ item: Page) -> some View {
@@ -449,7 +536,9 @@ struct Workspace: View {
       }
       VStack(alignment: .leading, spacing: 2) {
         Text(item.rawValue).font(.editorial(phone ? 34 : 38)).tracking(-0.9)
-          .lineLimit(2).minimumScaleFactor(0.68).accessibilityAddTraits(.isHeader)
+          // The back button leaves less room. A slightly smaller title beats a second line.
+          .lineLimit(phone && type <= .large ? 1 : 2).minimumScaleFactor(0.68)
+          .accessibilityAddTraits(.isHeader)
         if item == .today {
           Text(
             p.isDemo
@@ -466,9 +555,8 @@ struct Workspace: View {
             minWidth: 44, minHeight: 44
           ).font(.title2)
         Menu("Add", systemImage: "plus.circle.fill") {
-          Button("Add charge", systemImage: "creditcard") { edit = .charge(p.newCharge()) }
-          Button("Plan expense", systemImage: "calendar.badge.plus") { newRule() }
-          Button("Income or bill", systemImage: "banknote") { newSchedule() }
+          addActions
+          Divider()
           Button(updateTitle, systemImage: "arrow.clockwise") { sync() }
           Divider()
           settingsButton
@@ -478,14 +566,16 @@ struct Workspace: View {
       } else {
         if item.everyday {
           Button(updateTitle, systemImage: "arrow.triangle.2.circlepath") { sync() }
-            .accessibilityLabel(updateTitle)
+            .labelStyle(.iconOnly).accessibilityLabel(updateTitle)
             .keyboardShortcut("u").help(updateTitle)
           Button("Receipt", systemImage: "doc.viewfinder") { edit = .receipt(nil) }
             .accessibilityLabel("Itemize receipt").keyboardShortcut("r")
-          Button("Plan expense", systemImage: "calendar.badge.plus") { newRule() }
-            .accessibilityLabel("Plan expense").keyboardShortcut("p")
-          Button("Add charge", systemImage: "plus") { edit = .charge(p.newCharge()) }
-            .buttonStyle(.borderedProminent).accessibilityLabel("Add charge").keyboardShortcut("n")
+          Button("Plan purchase", systemImage: "calendar.badge.plus") { newRule() }
+            .keyboardShortcut("p").help("Plan purchase")
+          Button("Bill or income", systemImage: "banknote") { newSchedule() }
+            .keyboardShortcut("b").help("Bill or income")
+          Button("Add purchase", systemImage: "plus") { newPurchase() }
+            .buttonStyle(.primary).keyboardShortcut("n").help("Add purchase")
         }
       }
     }
@@ -493,14 +583,32 @@ struct Workspace: View {
     .buttonStyle(.bordered).controlSize(phone ? .regular : .large)
   }
 
+  @ViewBuilder var addActions: some View {
+    Button("Purchase", systemImage: "cart") { newPurchase() }
+    Button("Split an expense", systemImage: "person.2") { splitExpense() }
+    Button("Bill or income", systemImage: "banknote") { newSchedule() }
+    Button("Plan a purchase", systemImage: "calendar.badge.plus") { newRule() }
+  }
+
+  // Make a quick change from a list and offer to take it back.
+  func change(_ message: String, _ work: () -> Void) {
+    let before = session.book
+    let start = session.revision
+    work()
+    session.offerUndo(to: before, from: start, inOneStep: true)
+    note = message
+    undoNote = message
+  }
+
   @ViewBuilder func editor(_ e: Editor) -> some View {
     switch e {
-    case .account(let a): AccountEditor(f: $finances, people: p.members, a: a)
+    case .account(let a): AccountEditor(f: $finances, plan: p, a: a)
+    case .goal(let a): GoalEditor(f: $finances, plan: p, a: a)
     case .loan(let d): DebtEditor(f: $finances, people: p.members, d: d)
-    case .ledger(let l): LedgerEditor(events: $ledgers, selected: $eventID, l: l)
+    case .ledger(let l): LedgerEditor(plan: $p, events: $ledgers, focus: $tabFocus, l: l)
     case .entry(let id, let e):
       if let index = ledgers.firstIndex(where: { $0.id == id }) {
-        EntryEditor(l: $ledgers[index], e: e)
+        EntryEditor(l: $ledgers[index], names: tabBook.view(ledgers[index]), e: e)
       }
     case .bankSetup:
       BudgetSetup(plan: p, path: .banks, updating: true, pending: session.pendingSetup) { feed in
@@ -512,19 +620,20 @@ struct Workspace: View {
         p = plan
         edit = nil
         page = .today
+        if !finances.bankOffers(p.feed).isEmpty { note = "Open Savings to match your bank accounts." }
       }
       #if os(macOS)
         .frame(width: 840, height: 610)
       #elseif os(iOS)
         .presentationSizing(.page)
       #endif
-    case .bridge: BridgeSettings(plan: $p, notice: $note, connection: connection)
+    case .bridge: BridgeSettings(plan: $p, finances: $finances, notice: $note, connection: connection)
     case .erase: EraseBudget(session: session)
     case .backup: BackupExportView(book: session.book)
     case .cardPayments: CardPaymentsEditor(model: $p)
     case .household:
       HouseholdEditor(
-        model: $p, people: p.members, opening: p.includeOpening,
+        model: $p, people: p.members, book: tabBook, opening: p.includeOpening,
         protectedMembers: p.isDemo
           ? []
           : Set(finances.accounts.map(\.owner) + finances.debts.map(\.owner)).union(
@@ -535,8 +644,22 @@ struct Workspace: View {
       SplitForm(model: $p, card: card, split: p.cardSplits[card] ?? p.everyone)
     case .rule(let r): RuleForm(model: $p, rule: r, notice: $note)
     case .budget: BudgetForm(model: $p)
-    case .settlement(let member): SettleForm(p: $p, member: member)
-    case .schedule(let s): RuleForm(model: $p, rule: s.rule, notice: $note, schedule: s)
+    case .settlement(let person, let scope, let payment):
+      SettleForm(
+        plan: $p, notice: $note, ledgers: ledgers, person: person, scope: scope, existing: payment)
+    case .expense(let draft):
+      ExpenseForm(plan: $p, ledgers: $ledgers, notice: $note, draft: draft)
+    case .person:
+      AddPersonForm(plan: $p, book: tabBook) { member in
+        note = "\(member.name) added."
+        tabFocus = .person(member.sharingID)
+      }
+    case .message(let person): MessageForm(person: person, message: tabBook.summary(person))
+    case .statements: StatementCenter(plan: p, ledgers: ledgers)
+    case .schedule(let s, let income):
+      ScheduleEditor(model: $p, notice: $note, schedule: s, income: income)
+    case .occurrence(let id, let date):
+      OccurrenceEditor(model: $p, notice: $note, id: id, original: date)
     case .examples: examples
     case .reset:
       VStack(spacing: 18) {
@@ -546,9 +669,9 @@ struct Workspace: View {
         HStack {
           Button("Cancel") { edit = nil }.keyboardShortcut(.cancelAction)
           Button("Reset demo", role: .destructive) {
-            finances = Finances()
+            finances = .sample
             ledgers = Ledger.samples()
-            eventID = nil
+            tabFocus = nil
             owner = nil
             secondHome = false
             p = .demo
@@ -557,7 +680,6 @@ struct Workspace: View {
             page = .today
             focusLow = false
             showMore = false
-            activeDay = nil
             planMode = 0
             cashMode = 0
             edit = nil
@@ -590,30 +712,40 @@ struct Workspace: View {
       refreshBank(automatic: false)
     }
   }
+  func newPurchase() { edit = .charge(p.newCharge(on: p.usualSource)) }
   func newRule() {
     edit = .rule(
       Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit))
   }
-  func newSchedule() {
+  func newSchedule(income: Bool = false) {
     edit = .schedule(
       CashSchedule(
-        rule: Rule(name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: p.limit)
-      ))
+        rule: Rule(
+          name: "", amount: 0, start: p.today.plus(1), frequency: .monthly, until: Rule.never,
+          ends: false)),
+      income: income)
   }
   func heading(_ name: String, _ action: String, _ work: @escaping () -> Void) -> some View {
     HStack {
       Text(name).font(.editorial(compact ? 22 : 25)).accessibilityAddTraits(.isHeader)
       Spacer()
-      Button(action, action: work).buttonStyle(.plain).foregroundStyle(Color.inkAccent).font(
-        .callout.weight(.semibold))
+      Button(action: work) {
+        Text(action).font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent).tappable()
+      }.buttonStyle(.plain)
     }
   }
   func line(_ name: String, _ value: String, _ strong: Bool = false) -> some View {
-    HStack {
+    // Very large text puts the amount under its label.
+    let layout =
+      type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+      : AnyLayout(HStackLayout())
+    return layout {
       Text(name)
-      Spacer()
+      if !type.isAccessibilitySize { Spacer() }
       Text(value).monospacedDigit().fixedSize()
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .fontWeight(strong ? .semibold : .regular)
   }
 }
@@ -621,17 +753,14 @@ struct Workspace: View {
 struct AdaptiveLabels: LabelStyle {
   let iconOnly: Bool
   func makeBody(configuration: Configuration) -> some View {
-    HStack(spacing: 6) {
-      configuration.icon
-      if !iconOnly { configuration.title }
+    if iconOnly {
+      // Keeps the title for VoiceOver.
+      Label(configuration).labelStyle(.iconOnly)
+    } else {
+      HStack(spacing: 6) {
+        configuration.icon
+        configuration.title
+      }
     }
   }
 }
-func parse(_ s: String) -> Int? {
-  let str = s.trimmingCharacters(in: .whitespacesAndNewlines)
-  guard str.range(of: "^-?[0-9]{1,7}([.][0-9]{1,2})?$", options: .regularExpression) != nil,
-    let n = Double(str)
-  else { return nil }
-  return Int((n * 100).rounded())
-}
-func raw(_ n: Int) -> String { n == 0 ? "" : String(format: "%.2f", Double(n) / 100) }

@@ -5,7 +5,7 @@
 3. On the destination welcome screen choose **Import encrypted backup**, select the file and enter its code. Check the preview, then select **Import this budget**. The option is available only when no personal budget or previous save exists. Existing budgets cannot be merged or overwritten.
 4. Check the balances. Reconnect SimpleFIN under **Activity** if desired. Review sharing separately on both devices. Existing shares and automatic updates from the original installation remain in place unless you stop them there.
 
-The two budgets are independent. The copy includes financial plans, balances, household and ledger names, receipt items, transaction history and bank identifiers used to recognize previously imported rows. It omits bank access credentials, automatic publishing permissions and the temporary savings transfer. Monthly plans advance to the current month when imported.
+The two budgets are independent. The copy includes financial plans, balances and their history, people’s names, tabs and events, receipt items, transaction history and bank identifiers used to recognize previously imported rows. It omits bank access credentials, automatic publishing permissions and the temporary savings transfer. Monthly plans advance to the current month when imported.
 
 Each export uses a fresh random 256-bit key and CryptoKit AES-GCM. The code is that file’s key. Anyone with the file and code can read the entire budget. BudgetPuffin does not retain a copy of the code. If you lose it, export again from a device that still has the budget. Only import files you created and trust. The transfer limit is 32 MiB.
 

@@ -4,18 +4,19 @@ import SwiftUI
 struct HouseholdEditor: View {
   @Binding var model: Plan
   @State var people: [Member]
+  let book: TabBook
   @State var opening: Bool
   var protectedMembers: Set<Int> = []
   @Environment(\.dismiss) private var dismiss
   @State private var shared = Set<Int>()
   @State private var sync = false
   @State private var loaded = false
-  @State private var removedPeople = [Member]()
-  @State private var statements = false
+  @FocusState private var naming: Int?
 
   private func inUse(_ id: Int) -> Bool {
     protectedMembers.contains(id) || model.charges.contains { $0.involves(id) }
       || model.settlements.contains { $0.member == id }
+      || model.expenses.contains { $0.payer == id || $0.shares[id] != nil }
   }
 
   private var participants: [Member] { people.filter { shared.contains($0.id) && $0.id != 0 } }
@@ -23,6 +24,12 @@ struct HouseholdEditor: View {
     people.map {
       var person = $0
       person.name = person.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      // Someone new here can be someone you already know from an event.
+      if !model.members.contains(where: { $0.id == person.id }),
+        let guest = book.person(named: person.name), guest.member == nil
+      {
+        person.sharingID = guest.id
+      }
       return person
     }
   }
@@ -32,50 +39,32 @@ struct HouseholdEditor: View {
   }
 
   private func addPerson() {
-    if let removed = removedPeople.popLast() {
-      people.append(removed)
-    } else {
-      let id = (people.map(\.id).max() ?? 0) + 1
-      people.append(Member(id: id, name: "Member \(id + 1)"))
-    }
-  }
-
-  private func resize(_ size: Int) {
-    guard size != min(people.count, 3) else { return }
-    while people.count < size { addPerson() }
-    while people.count > size, let index = people.lastIndex(where: { $0.id != 0 && !inUse($0.id) })
-    {
-      removedPeople.append(people.remove(at: index))
-    }
+    let id = max(people.map(\.id).max() ?? 0, model.members.map(\.id).max() ?? 0) + 1
+    people.append(Member(id: id, name: ""))
+    naming = id
   }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text("Household").font(.editorial(30)).padding(20)
+      Text("People").font(.editorial(30)).padding(20).accessibilityAddTraits(.isHeader)
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
-          let required = 1 + people.filter { $0.id != 0 && inUse($0.id) }.count
-          Picker("Household size", selection: Binding(get: { min(people.count, 3) }, set: resize)) {
-            Text("Solo").tag(1).disabled(required > 1)
-            Text("Couple").tag(2).disabled(required > 2)
-            Text("Family").tag(3)
-          }.pickerStyle(.segmented).labelsHidden()
           VStack(alignment: .leading, spacing: 10) {
             ForEach($people) { $person in
               let id = person.id
-              HStack {
-                Image(systemName: id == 0 ? "person.crop.circle.fill" : "person.crop.circle")
-                  .font(.title2).foregroundStyle(Color.inkAccent)
-                TextField("Display name", text: $person.name).textFieldStyle(.roundedBorder)
+              HStack(spacing: 10) {
+                PersonBadge(name: person.name, id: id)
+                TextField("Name", text: $person.name).textFieldStyle(.paper)
+                  .focused($naming, equals: id)
+                  .accessibilityLabel(id == 0 ? "Your name" : "Name")
                 if id == 0 {
-                  Text("Cardholder").font(.callout).foregroundStyle(Color.subtle)
+                  Text("You").font(.callout).foregroundStyle(Color.subtle)
                 } else if inUse(id) {
                   Label("In use", systemImage: "lock").font(.caption)
                 } else {
                   Button("Remove \(person.name)", systemImage: "minus.circle", role: .destructive) {
-                    removedPeople.append(person)
                     people.removeAll { $0.id == id }
-                  }.labelStyle(.iconOnly).frame(minWidth: 40, minHeight: 40)
+                  }.labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                 }
               }
               if model.isDemo && id != 0 {
@@ -92,23 +81,20 @@ struct HouseholdEditor: View {
               }
               Divider()
             }
-            Button("Add person", systemImage: "person.badge.plus") { addPerson() }.buttonStyle(
+            Button("Add someone", systemImage: "person.badge.plus") { addPerson() }.buttonStyle(
               .bordered)
             if !valid {
-              Text("Give each person a unique display name.").foregroundStyle(Color.coral)
+              Text("Give each person a different name.").foregroundStyle(Color.coral)
             }
-            if required > 1 {
-              Text(
-                "Members with charges, settlements or linked accounts must stay in the household."
-              )
-              .font(.callout)
-              .foregroundStyle(Color.subtle)
+            if people.contains(where: { $0.id != 0 && inUse($0.id) }) {
+              Text("“In use” means you share purchases, payments or accounts, so they have to stay.")
+                .font(.callout).foregroundStyle(Color.subtle)
             }
             if model.members.contains(where: { old in !people.contains { $0.id == old.id } }) {
               Text(
                 model.isDemo
-                  ? "Saving clears the removed members’ sample accounts, loans and planning assumptions."
-                  : "Saving clears any planning assumptions for removed members."
+                  ? "Saving clears the sample accounts, loans and plans of anyone you removed."
+                  : "Saving clears the savings and debt plans of anyone you removed."
               ).foregroundStyle(Color.coral)
             }
             #if BUDGETPUFFIN_CLOUD
@@ -116,7 +102,7 @@ struct HouseholdEditor: View {
                 && model.members.contains(where: { !trimmed.contains($0) && $0.id != 0 })
               {
                 Text(
-                  "Removing or renaming a member pauses automatic updates. Stop sharing in Statements to revoke an existing invitation."
+                  "Removing or renaming someone pauses automatic updates. To end an invitation, stop sharing under Statement files and iCloud."
                 ).foregroundStyle(Color.coral)
               }
             #endif
@@ -126,17 +112,6 @@ struct HouseholdEditor: View {
             if let second = people.first(where: { $0.id == 1 }) {
               Toggle("Include sample opening balances for \(second.name)", isOn: $opening)
             }
-          } else {
-            VStack(alignment: .leading, spacing: 10) {
-              Button("Statements", systemImage: "person.2.badge.key") { statements = true }
-                .buttonStyle(.bordered).controlSize(.large).disabled(trimmed != model.members)
-              Text(
-                trimmed == model.members
-                  ? "Private by default. Review one member’s statement, share it or open one you received."
-                  : "Save your household before managing statements."
-              ).font(.callout)
-                .foregroundStyle(Color.subtle)
-            }.folio()
           }
         }.padding(.horizontal, 20).padding(.bottom, 20)
       }
@@ -144,7 +119,7 @@ struct HouseholdEditor: View {
       HStack {
         Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
         Spacer()
-        Button("Save household") {
+        Button("Save") {
           if !model.isDemo {
             for member in model.members where !trimmed.contains(member) {
               HouseholdSharing.shared.pause(member.sharingID)
@@ -157,9 +132,9 @@ struct HouseholdEditor: View {
             model.householdSync = sync && !participants.isEmpty
           }
           dismiss()
-        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(!valid)
+        }.buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(!valid)
       }.controlSize(.large).padding(18)
-    }.background(Color.paper)
+    }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
         .frame(width: 520, height: 610)
       #endif
@@ -169,7 +144,6 @@ struct HouseholdEditor: View {
         shared = model.sharedMembers
         sync = model.householdSync
       }
-      .sheet(isPresented: $statements) { StatementCenter(plan: model) }
   }
 
   private var sharing: some View {
@@ -221,12 +195,7 @@ struct SplitChoice: View {
           Section("Split equally") {
             ForEach(members) { person in
               Button {
-                if split.people.contains(person.id) {
-                  split.people.remove(person.id)
-                } else {
-                  split.people.insert(person.id)
-                }
-                split.otherPercent = nil
+                split = split.toggling(person.id)
               } label: {
                 Label(
                   person.name,
@@ -239,25 +208,47 @@ struct SplitChoice: View {
       }.buttonStyle(.bordered)
       if split.people.contains(0) && split.people.count > 1 {
         Toggle(
-          "Custom percentage",
+          "Set each person’s percentage",
           isOn: Binding(
-            get: { split.otherPercent != nil }, set: { split.otherPercent = $0 ? 50 : nil }))
-        if let pct = split.otherPercent {
-          Stepper(
-            "Others \(pct)%",
-            value: Binding(get: { split.otherPercent ?? pct }, set: { split.otherPercent = $0 }),
-            in: 1...100)
-          Slider(
-            value: Binding(
-              get: { Double(split.otherPercent ?? pct) },
-              set: { split.otherPercent = Int($0.rounded()) }), in: 1...100, step: 1
-          ).accessibilityLabel("Others’ percentage")
-          if split.people.count > 2 {
-            Text("Others divide their percentage equally.").font(.callout)
-          }
+            get: { split.otherPercent != nil || split.custom != nil },
+            set: { split = Split(people: split.people, custom: $0 ? percents : nil) }))
+        if split.otherPercent != nil || split.custom != nil {
+          ForEach(members.filter { split.people.contains($0.id) }) { person in
+            let part = percents[person.id, default: 0]
+            if person.id == Member.owner {
+              LabeledContent("\(person.name) · the rest", value: "\(part)%")
+            } else {
+              Stepper(
+                value: Binding(get: { part }, set: { set(person.id, $0) }),
+                in: 0...(part + percents[Member.owner, default: 0])
+              ) {
+                LabeledContent(person.name, value: "\(part)%")
+              }
+              Slider(
+                value: Binding(
+                  get: { Double(part) }, set: { set(person.id, Int($0.rounded())) }),
+                in: 0...100, step: 1
+              ).accessibilityLabel("\(person.name)’s percentage")
+            }
+          }.monospacedDigit()
         }
       }
     }
+  }
+
+  // Whole percentages that always reach 100. Your part takes up the rest, so
+  // 50/30/20 needs two moves and can't be left unfinished.
+  private var percents: Amounts {
+    let parts = apportion(100, weights: split.weights)
+    return Dictionary(uniqueKeysWithValues: split.people.map { ($0, parts[$0] ?? 0) })
+  }
+  private func set(_ person: Int, _ value: Int) {
+    var parts = percents
+    let others = parts.filter { $0.key != person && $0.key != Member.owner }.values.reduce(0, +)
+    let part = min(max(0, value), 100 - others)
+    parts[person] = part
+    parts[Member.owner] = 100 - others - part
+    split = Split(people: split.people, custom: parts)
   }
 }
 
@@ -270,17 +261,17 @@ struct SplitForm: View {
     VStack(spacing: 0) {
       ScrollView {
         VStack(alignment: .leading, spacing: 18) {
-          Text("Auto-split").font(.editorial(30))
+          Text("Always split this card").font(.editorial(28))
           Label(model.cardName(card), systemImage: "creditcard").font(.headline)
           SplitChoice(members: model.members, split: $split).frame(
             maxWidth: .infinity, alignment: .leading
           ).folio()
           Text(
-            "Only new charges use this split. Pending charges keep their original split when they post."
+            "Only new purchases use this split. Ones that aren’t final yet keep the split they have."
           )
           .foregroundStyle(Color.subtle)
           if model.cardSplits[card] != nil {
-            Button("Turn off auto-split", role: .destructive) {
+            Button("Stop splitting this card", role: .destructive) {
               model.cardSplits[card] = nil
               dismiss()
             }.buttonStyle(.bordered)
@@ -294,10 +285,10 @@ struct SplitForm: View {
         Button("Save split") {
           model.cardSplits[card] = split
           dismiss()
-        }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction).disabled(
+        }.buttonStyle(.primary).keyboardShortcut(.defaultAction).disabled(
           split.people == [Member.owner])
       }.controlSize(.large).padding(18)
-    }.background(Color.paper)
+    }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
         .frame(width: 460, height: 480)
       #endif

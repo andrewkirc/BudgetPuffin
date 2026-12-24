@@ -23,6 +23,9 @@ struct MemberStatement: Codable, Equatable {
     let purchased: String
     let due: String
     let pending: Bool
+    // Only present on a bill this member paid. Their share of it isn't here, and the
+    // amount is negative because it lowers what they owe. Older versions still add it up.
+    var paidByMember: Bool? = nil
   }
   struct Payment: Codable, Equatable {
     let date: String
@@ -46,11 +49,26 @@ struct MemberStatement: Codable, Equatable {
         name: charge.name, share: share, purchased: dayString(charge.purchaseDate),
         due: dayString(charge.dueDate), pending: charge.pending)
     }
-    let payments = plan.settlements.filter { $0.member == person.id }.map {
-      Payment(date: dayString($0.date), amount: $0.amount)
+    let paid = plan.expenses.compactMap { bill -> Row? in
+      guard bill.payer == person.id, bill.mine != 0 else { return nil }
+      return Row(
+        name: bill.name, share: -bill.mine, purchased: dayString(bill.date),
+        due: dayString(bill.due ?? bill.date), pending: false, paidByMember: true)
+    }
+    // Entries kept only in an event stay out of the file, so leave out the part of a
+    // payment that covered them. `outside` tells the sender what that adds up to.
+    let payments = plan.settlements.filter { $0.member == person.id && $0.planned != 0 }.map {
+      Payment(date: dayString($0.date), amount: $0.planned)
     }
     return MemberStatement(
-      member: person.name, rows: rows, payments: payments, balance: plan.balance(for: person.id))
+      member: person.name, rows: rows + paid, payments: payments, balance: plan.balance(for: person.id))
+  }
+
+  // What the file doesn't say: the balance from entries kept only inside events.
+  static func outside(_ book: TabBook, for person: Member) -> Int {
+    book.person(person.sharingID).map {
+      book.balance($0) - book.plan.balance(for: person.id)
+    } ?? 0
   }
 
   // Keep calendar days stable for a reader in another time zone.

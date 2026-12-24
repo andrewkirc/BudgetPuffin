@@ -22,18 +22,30 @@ extension Color {
     #endif
   }
   static let inkAccent = adaptive(0x00664F, 0x80E4BC)
-  static let coral = adaptive(0xB54225, 0xFF9777)
+  // Coral means a problem: a shortfall, an overdue bill or an error.
+  static let coral = adaptive(0xAB3C20, 0xFF9777)
   static let subtle = adaptive(0x4B5E57, 0xBFD0C9)
   static let paper = adaptive(0xF8F8F2, 0x101B1A)
   static let panel = adaptive(0xFFFFFF, 0x192927)
   static let rail = adaptive(0xE8EFE8, 0x142421)
   static let tide = adaptive(0xCCECDD, 0x15463C)
   static let deep = adaptive(0x0C392F, 0xE1FAEA)
-  static let amber = adaptive(0xB47623, 0xF9C574)
+  // Amber means money spoken for: holds, planned costs and reserves.
+  static let amber = adaptive(0x8A5A12, 0xF9C574)
+  // Sea marks a second series, such as an alternative or a benefit.
+  static let sea = adaptive(0x2F6690, 0x8FC7EE)
 }
 extension Font {
+  // Grow headings and lead figures with the reader's text size. Stop at 1.5×
+  // so a balance still fits on one line.
   static func editorial(_ size: CGFloat) -> Font {
-    .system(size: size, weight: .medium, design: .serif)
+    #if os(iOS)
+      let scaled = UIFontMetrics(forTextStyle: .title1).scaledValue(for: size)
+      return .system(
+        size: min(max(size, scaled), size * 1.5), weight: .medium, design: .serif)
+    #else
+      return .system(size: size, weight: .medium, design: .serif)
+    #endif
   }
 }
 extension View {

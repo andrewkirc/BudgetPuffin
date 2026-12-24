@@ -20,7 +20,19 @@ extension Workspace {
 }
 
 // Switch pairs of controls and figures to a vertical stack in a narrow detail pane.
+extension View {
+  // Bordered buttons add their own padding, which brings this to 44 points.
+  @ViewBuilder func tapHeight() -> some View {
+    #if os(iOS)
+      frame(minHeight: 32)
+    #else
+      self
+    #endif
+  }
+}
+
 struct WealthPair<Content: View>: View {
+  var alignment = VerticalAlignment.center
   @Environment(\.compactCanvas) private var compact
   @Environment(\.dynamicTypeSize) private var type
   @ViewBuilder var content: () -> Content
@@ -29,7 +41,7 @@ struct WealthPair<Content: View>: View {
     let layout =
       compact || type.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: 28))
+      : AnyLayout(HStackLayout(alignment: alignment, spacing: 28))
     layout { content() }
   }
 }
@@ -97,6 +109,7 @@ struct WealthTrack: View {
   let total: Int
   var reserved = 0
   var color = Color.inkAccent
+  var reservedColor = Color.amber
 
   var body: some View {
     GeometryReader { geo in
@@ -104,7 +117,7 @@ struct WealthTrack: View {
       let next = min(1 - fraction, CGFloat(max(0, reserved)) / CGFloat(max(1, total)))
       HStack(spacing: 0) {
         color.frame(width: geo.size.width * fraction)
-        Color.coral.frame(width: geo.size.width * next)
+        reservedColor.frame(width: geo.size.width * next)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .background(.secondary.opacity(0.14))
@@ -162,7 +175,7 @@ struct WealthChart: View {
             x: .value("Period", i), y: .value("Alternative", amount(comparison[i])),
             series: .value("Scenario", "Alternative")
           )
-          .foregroundStyle(Color.coral)
+          .foregroundStyle(Color.sea)
           .lineStyle(StrokeStyle(lineWidth: 2, lineJoin: .round, dash: [5, 4]))
         }
         if selected != nil {
@@ -172,7 +185,7 @@ struct WealthChart: View {
           .foregroundStyle(Color.inkAccent)
         if comparison.indices.contains(index) {
           PointMark(x: .value("Period", index), y: .value("Alternative", amount(comparison[index])))
-            .foregroundStyle(Color.coral)
+            .foregroundStyle(Color.sea)
         }
       }
       .chartXAxis {
@@ -201,15 +214,21 @@ struct WealthChart: View {
       }
       .chartXSelection(value: $selected)
       .frame(height: compact ? 152 : 178)
+      .accessibilityLabel("Forecast")
+      .accessibilityValue(
+        "\(values[0].wholeUSD) in \(label(0)), \(values[values.count - 1].wholeUSD) in \(label(values.count - 1))"
+      )
     }
   }
 
   @ViewBuilder private func readout(_ index: Int) -> some View {
     Text(label(index)).font(.callout.weight(.semibold))
-    Text((comparison.isEmpty ? "" : "Base  ") + values[index].usd)
-      .monospacedDigit().foregroundStyle(Color.inkAccent)
+    Text(
+      (comparison.isEmpty ? "" : "Base  ") + (monthly ? values[index].usd : values[index].wholeUSD)
+    )
+    .monospacedDigit().foregroundStyle(Color.inkAccent)
     if comparison.indices.contains(index) {
-      Text("Alt.  " + comparison[index].usd).monospacedDigit().foregroundStyle(Color.coral)
+      Text("Alt.  " + comparison[index].usd).monospacedDigit().foregroundStyle(Color.sea)
     }
   }
 }
@@ -238,7 +257,8 @@ struct WealthSheet<Content: View>: View {
     }
     .background(Color.paper)
     .tint(Color.inkAccent)
-    .textFieldStyle(.roundedBorder)
+    .textFieldStyle(.paper)
+    .interactiveDismissDisabled()  // A stray swipe never discards an edit.
     #if os(macOS)
       .frame(width: 540, height: 570)
     #endif

@@ -6,7 +6,15 @@ The personal budget supports read-only SimpleFIN Bridge connections and local Ap
 
 A new manual budget starts with **Card 1**. During first-time bank setup, the first new credit card takes the place of that empty starter card. Open **Activity → Card payments** to rename it or add more cards. Use a distinct nickname for each card. Renaming a card keeps its transactions, payment settings, bank connection and split rules together.
 
-Adding household members leaves purchases personal. To share future purchases, choose a card in **Household → Card defaults** before importing. To stop sharing new charges, select the card and choose **Turn off auto-split**.
+Adding household members leaves purchases personal. To share future purchases, choose a card under **Tabs → Set up → Cards you always split** before importing. To stop sharing new charges, open the card there and choose **Stop splitting this card**.
+
+## Purchases from checking or cash
+
+Choose **Checking** or **Cash** under **Paid with** when a purchase didn’t go on a card. Without a connected bank, a checking purchase lowers your balance on its date. With linked checking, the bank’s balance is used. The purchase shows as **Waiting for bank** for up to five days and is held back from your forecast until the bank reports it.
+
+BudgetPuffin matches the bank’s entry when the amount is the same and the date or name fits. If a tip changed the total or it posted late, open the purchase and choose the entry under **In your bank as**. Both count once.
+
+Payments you record under **Tabs → Settle up** are matched the same way, so paying someone back or being paid back is never counted as spending or income. Money you’re waiting to receive isn’t counted until the bank reports it. Choose **Cash** when the money didn’t go through checking. A bank entry that names the person or the store comes first, then the closest day. A transfer between your own accounts never counts as paying someone back unless it names them. If you change a payment’s amount or how it was paid, its old bank entry is free to match something else.
 
 ## Connect checking and cards
 
@@ -14,7 +22,7 @@ Adding household members leaves purchases personal. To share future purchases, c
 2. Copy one setup token for this device, return to BudgetPuffin and choose the **Paste** button, or type the token into **Setup token** and choose **Connect**. Never paste a bank password. The app exchanges the token for read-only access and shows the accounts grouped by institution. A token can only be claimed once. The saved access key stays in Keychain.
 3. Review the suggested account types and the combined checking balance. Choose at least one USD checking account. Use **Show only accounts needing review** to resolve uncertain accounts, or **Skip remaining** to exclude those rows. **Accept suggestions** confirms the preselected roles together. You can edit them individually before continuing.
 4. **Find income and bills** checks up to 89 days of history for patterns in two requests. The amount of history varies by institution. Only activity in the current budget period is imported during setup. The reported checking balance replaces the manual balance.
-5. Check the suggested income, bills, savings, card payoff dates and planned purchases. Select a row for history and edits. Confirm uncertain pay dates or add income manually. Leave out incorrect suggestions. Confirm to see your estimate. Later, use **Cash flow → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
+5. Check the suggested income, bills, savings, card payoff dates and planned purchases. Select a row for history and edits. Confirm uncertain pay dates or add income manually. Leave out incorrect suggestions. Confirm to see your estimate. Later, use **Ledger → Schedules**, **Spending plan** and **Card payments** to adjust your plan.
 
 ### Reviewing accounts
 
@@ -22,7 +30,7 @@ BudgetPuffin checks account type information when available, then looks for reco
 
 - **Checking** adds the selected accounts to one spendable balance. Matched transfers between them count as neither income nor spending. Additional checking accounts discovered after setup need your approval.
 - **Credit card** previews a new card name. If you already track the card, link it to its existing budget card to keep its history. Each card can link to only one account. Check the balance and date with the issuer. Negative card balances represent debt and positive balances represent credit.
-- **Savings** and **Investment** help identify transfers without adding to spending money.
+- **Savings** and **Investment** show the bank’s balance on the **Savings** page and help identify transfers. They never add to spending money.
 - **Loan** helps detect recurring repayments from checking as bills and keeps loan draws out of income. Loan balances and activity stay out of the budget. Enter the balance in **Debt payoff** or **Mortgage** if desired.
 - **Skip** excludes an account. The app remembers confirmed roles, including Skip, for the same connection. **Reset choice** revisits an assignment. Previously imported activity stays tied to its original destination.
 - **Set unconfirmed** appears at banks with multiple eligible accounts. It leaves saved choices, manual decisions and prior imports alone. A **Show** button above **Find income and bills** takes you to a row that needs attention.
@@ -42,14 +50,22 @@ Choose **Investment** for brokerage, robo-advisor, IRA, 401(k) and similar accou
 - A repeating transfer from checking into an investment account is suggested as savings. That means money set aside, not a bill. You can still edit or leave it out on the review screen.
 - Confirmed transfers from an investment account into checking are excluded from income.
 - An account set to **Investment** isn't counted as checking, card debt or money to spend. You still need at least one checking account.
-- Activity inside the account, such as trades, dividends, fees and employer contributions, never becomes its own suggestion. The app doesn't track holdings, performance or the investment balance.
+- Activity inside the account, such as trades, dividends, fees and employer contributions, never becomes its own suggestion. The app doesn't import holdings or performance.
 
 Limits:
 
 - For savings and investment accounts, the app looks for equal amounts within five days. Delayed transfers, split deposits and slightly different amounts may be flagged for review. Check possible transfers under **Income**, **Checking bills** and **Savings** before confirming.
 - The app also considers the wording of checking transactions. A trade or dividend that happens to equal an unrelated checking payment within five days can be mistaken for a transfer. Check each suggestion before you confirm it.
-- After setup, only the confirmed savings schedule knows about the transfer. A one-off contribution from checking with no matching schedule counts as checking spending, as a one-off savings transfer does. Add a schedule or match it in **Checking activity**.
-- Like any account in the list, the account's name and latest balance are kept with the connection details. They aren't added to any total.
+- After setup, only the confirmed savings schedule knows which account the transfer goes into. A one-off contribution from checking with no matching schedule counts as checking spending, as a one-off savings transfer does. Add a schedule or match it in **Checking activity**.
+
+## Bank balances on the Savings page
+
+- A savings or investment account appears on **Savings** with its balance and when the bank last updated it. Each refresh updates the same account.
+- If an account you typed in could be the same one, the page asks before adding it. Say it’s the same account to let the bank keep its balance, or choose **Add as new**. Until you choose, the bank’s balance isn’t counted.
+- Change the type later in **Activity → Manage**, under **Use as**. An account that isn’t on the page yet also shows **On the Savings page**, where you choose what it updates. Saving without choosing leaves it as it was. An account follows one bank account at a time.
+- Open the account and choose **Stop updating from the bank** to keep the balance yourself. Deleting the account keeps it off the page, even after a refresh. You can add it again from the Savings page.
+- If you disconnect, the last balances stay. Reconnecting or restoring a backup updates the same accounts and adds no copies.
+- A scheduled transfer into a bank-linked account doesn’t change its balance. The bank reports the new one.
 
 To link another institution, choose **Add another bank** in the account list and link it in Bridge. Return to BudgetPuffin, refresh if needed and review the new accounts. The same connection covers multiple banks. You can reopen this flow from **Activity → Add a bank or find payments**. If you disconnect or revoke access, reconnect with a fresh token.
 
@@ -58,7 +74,7 @@ To link another institution, choose **Add another bank** in the account list and
 ## Review activity
 
 - **Accounts** shows each issuer's balance timestamp, available balance if supplied and whether pending activity has ever been observed. Only known holds are included. Check how each issuer treats holds before relying on the totals. Missing data or an issuer error keeps the previous balance.
-- **Review** appears for possible duplicates, matching reserves, payments and credits. Link an earlier purchase to keep its receipt and split. A changed amount posts as an adjustment. A matching reserve returns to the plan when a hold is removed. A full refund reverses the original allocations. Payments reduce debt without increasing the spending allowance.
+- **Review** appears for possible duplicates, matching reserves, payments and credits. Link an earlier purchase to keep its receipt and split. A changed amount posts as an adjustment. A planned amount returns to the plan when a purchase that replaced it is removed. A full refund reverses the original allocations. Payments reduce debt without increasing the spending allowance.
 - If the bank changes a hold's ID, check possible matches manually. The [SimpleFIN protocol](https://www.simplefin.org/protocol.html) does not promise a link between the two IDs. After seven days of confirmed absence from a fresh feed, a simple unmatched hold expires. Check edited or itemized holds manually. Use **Skipped imports** to review a skipped or removed purchase again.
 - **Checking activity** lets you match a posted transaction to an uncleared bill or deposit with the same sign within two weeks. The posted amount replaces the estimate for that payment. If you pause or remove the schedule, the budget still counts the payment you matched. Choose **Undo schedule match** to correct a mistaken match.
 

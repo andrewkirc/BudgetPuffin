@@ -1,5 +1,30 @@
 [
   {
+    "version": "0.6.0",
+    "changes": [
+      "Record purchases you paid for from checking or with cash, not just by card.",
+      "Undo your last change from the message that appears after you save, remove or skip something.",
+      "See past, today and future in one Ledger with a running balance, up to two years ahead.",
+      "Set your everyday spending for later months, find any entry by name, amount or date, and compare money in and out by month.",
+      "See the first day checking runs short and the lowest day, then try covering one or both without moving money.",
+      "Find your Ledger, Tabs and Savings in the main navigation. The page title and Add button stay in view as you scroll.",
+      "Type amounts the way you write them, such as $1,200. If an amount can’t be used, you’ll see why.",
+      "Headings grow with your text size, and colors are easier to read and mean the same thing on every page.",
+      "Today shows what’s left today, what’s in checking and what’s coming next. Tap the amount to see how we got it.",
+      "Add a purchase faster: amount first, recent names and one tap to pick how you paid. Search Activity, or swipe to delete.",
+      "Setup asks plain questions, shows three steps on a new budget and lets you choose how much to always keep in checking.",
+      "Move one bill or payday, change its amount, skip it or mark it paid. Choose whether later ones change too.",
+      "Repeat bills and income twice a month, every four weeks, every three or six months, or yearly. Weekend dates can move to Friday.",
+      "Changing the date of a payment you’ve marked paid no longer counts it twice. Past payments stay as they were.",
+      "See your savings history and forecast on one chart. Give a goal a date and see if you’re on track.",
+      "Choose an account for a payment to save into, and its balance goes up when the payment clears. Savings and investment accounts from your bank keep their own balances up to date.",
+      "Forecasts now treat a yearly return as exactly that, so long-range estimates are a little lower than before.",
+      "See who owes whom in Tabs, with one balance for each person across everyday costs, trips and events.",
+      "Split an expense that anyone paid, equally or by amounts, percentages or shares. If someone else paid, only your share counts as your spending.",
+      "Settle all or part of a tab, or send a short summary by message."
+    ]
+  },
+  {
     "version": "0.5.0",
     "changes": [
       "Go back or reopen BudgetPuffin and continue bank setup on this device without entering another SimpleFIN token.",

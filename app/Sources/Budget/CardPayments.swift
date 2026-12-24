@@ -21,7 +21,7 @@ struct CardPaymentsEditor: View {
         Spacer()
         Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
       }.padding(20)
-      Form {
+      PaperForm {
         Section {
           Picker("Card", selection: $card) {
             ForEach(model.cards) { Text(model.cardName($0)).tag($0) }
@@ -36,7 +36,7 @@ struct CardPaymentsEditor: View {
           LabeledContent("Posted balance", value: model.posted(card).usd)
           LabeledContent("Pending", value: model.pending(card).usd)
           if !linked {
-            TextField("Balance before first purchase ($)", text: $opening)
+            MoneyField("Balance before first purchase", text: $opening, allowsNegative: true)
             Button("Set opening balance") {
               guard let cents = parse(opening) else { return }
               model.manualOpening[card] = cents
@@ -74,13 +74,15 @@ struct CardPaymentsEditor: View {
               "Includes current holds. Turn this off if you schedule the statement amount as a checking bill."
             ).font(.callout)
           } else {
-            Text("Add your own payment in Cash flow → Schedules.").font(.callout)
+            Text("Add your own payment in Ledger → Schedules.").font(.callout)
           }
         }
         if !linked {
           Section {
-            TextField("Payment ($)", text: $amount)
-            DatePicker("Paid", selection: $date, in: ...model.today, displayedComponents: .date)
+            MoneyField("Payment", text: $amount, allowsZero: false)
+            DatePicker(
+              "Paid", selection: $date, in: Limits.earliest...model.today,
+              displayedComponents: .date)
             if !model.feed.checkingLinked {
               Toggle("Paid from checking", isOn: $debit)
             }
@@ -127,7 +129,7 @@ struct CardPaymentsEditor: View {
             }
           }
         }
-      }.formStyle(.grouped)
+      }
     }.onAppear { resetDraft() }.onChange(of: card) { _, _ in resetDraft() }
       .confirmationDialog(
         "Remove this payment?",
@@ -168,7 +170,7 @@ struct CardNameButton: View {
     .sheet(isPresented: $editing) {
       VStack(alignment: .leading, spacing: 16) {
         Text(title).font(.editorial(26))
-        TextField("Card name", text: $name).textFieldStyle(.roundedBorder)
+        TextField("Card name", text: $name).textFieldStyle(.paper)
         Text("Choose a unique name up to 64 characters. “Checking” is reserved.")
           .font(.callout).foregroundStyle(Color.subtle)
         HStack {
@@ -179,7 +181,7 @@ struct CardNameButton: View {
             saved(id)
             editing = false
           }.disabled(!plan.canNameCard(name, replacing: existing))
-            .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+            .buttonStyle(.primary).keyboardShortcut(.defaultAction)
         }
       }.padding(20).controlSize(.large)
         #if os(macOS)

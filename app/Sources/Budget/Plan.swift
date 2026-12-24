@@ -21,41 +21,38 @@ extension Int {
 func share(_ amount: Int, _ percent: Int) -> Int {
   Int((Double(amount) * Double(percent) / 100).rounded())
 }
+// Raw values are saved in budgets. Add cases, but never change one.
 enum Frequency: String, CaseIterable, Codable {
   case once = "Once"
   case weekly = "Weekly"
   case biweekly = "Every two weeks"
-  case monthly = "Monthly"
+  case twice = "Twice a month"
+  case four = "Every four weeks"
   case five = "Every five weeks"
+  case monthly = "Monthly"
+  case quarterly = "Every three months"
+  case semiannual = "Every six months"
+  case yearly = "Yearly"
 }
-struct Rule: Identifiable, Codable {
+struct Rule: Identifiable, Codable, Equatable {
   var id = UUID()
   var name: String
   var amount: Int
   var start: Date
   var frequency: Frequency = .once, until: Date = horizon, active = true
-  func dates(through end: Date) -> [Date] {
-    guard active else { return [] }
-    var d = start
-    var n = 0
-    var result = [Date]()
-    while d <= min(end, until) {
-      result.append(d)
-      n += 1
-      switch frequency {
-      case .once: return result
-      case .monthly: d = cal.date(byAdding: .month, value: n, to: start)!
-      case .weekly: d = d.plus(7)
-      case .biweekly: d = d.plus(14)
-      case .five: d = d.plus(35)
-      }
-    }
-    return result
-  }
+  // Days of the month this lands on, when the start date alone can't say. 31 is the
+  // last day. Two days for twice a month. Nil follows the start date.
+  var monthDays: [Int]?
+  // True when `until` was chosen, false when the series never ends. Older saves have
+  // no value and filled in a date five years ahead.
+  var ends: Bool?
 }
 struct Booking: Identifiable {
   let id: UUID, date: Date, name: String, amount: Int
-  var key: String { id.uuidString + "-" + String(Int(date.timeIntervalSince1970)) }
+  // The date a schedule first gave this payment. It differs from `date` once it's moved.
+  var original: Date?
+  var due: Date { original ?? date }
+  var key: String { id.uuidString + "-" + String(Int(due.timeIntervalSince1970)) }
 }
 struct Charge: Identifiable, Codable, Equatable {
   var id = UUID()
@@ -73,6 +70,17 @@ struct Charge: Identifiable, Codable, Equatable {
   var refundShares: Amounts?
   var match: String?
   var items = [ReceiptItem]()
+  // Set by "Split an expense". The event is a label. The purchase is stored here once.
+  var event: UUID?
+  var note: String?
+  var foreign: ForeignAmount?
+  // The bank's own copy of a purchase paid from checking. Nil until one is found.
+  // Empty means the person said that no listed entry is this purchase.
+  var bankEntry: String?
+  // The day a purchase left a manual checking balance, when that's later than the day it
+  // was made. Set when a bank is disconnected before it reported the purchase.
+  var leftChecking: Date?
+  var leaves: Date { max(purchaseDate, leftChecking ?? purchaseDate) }
   var autoSplit: Bool { items.isEmpty && cardShare != nil && overrideShare == nil }
   var mine: Int { allocations[Member.owner] ?? 0 }
   var owed: Int { amount - mine }
@@ -86,15 +94,32 @@ struct Flow: Identifiable {
   var schedule: UUID?
   var cleared = false
   var isAllowance = false
+  // With `schedule`, identifies one payment even after its date moves.
+  var due: Date?
+  var origin = FlowOrigin.other
 }
-struct ClearedCash: Codable, Identifiable {
+// Where a row comes from, so the ledger can explain it and open the right place.
+enum FlowOrigin: Equatable {
+  case other, opening, savings, transfer, pending, cards
+  // Dates here are the ones on the schedule. A late bill is counted today.
+  case schedule(UUID, Date)
+  case overdue(UUID, Date)
+  case planned(UUID, String)
+  case purchase(UUID)
+  case card(Card)
+  case share(Int)
+  case payback(UUID)
+  // Spending inside the budget period, and the estimate that continues after it.
+  case allowance, later
+}
+struct ClearedCash: Codable, Identifiable, Equatable {
   var id: String
   var date: Date
   var name: String
   var amount: Int
 }
 
-struct CardPayment: Identifiable, Codable {
+struct CardPayment: Identifiable, Codable, Equatable {
   var id = UUID()
   var card: Card
   var amount: Int
@@ -103,7 +128,7 @@ struct CardPayment: Identifiable, Codable {
   var source: String?
 }
 
-struct Plan: Codable {
+struct Plan: Codable, Equatable {
   var isDemo = true
   var today = snapshot, periodStart = snapshot, checkingDate = snapshot
   var monthly = false, excludeToday = false
@@ -131,13 +156,23 @@ struct Plan: Codable {
   var sharedMembers: Set<Int> = [1]
   var householdSync = false
   var settlements = [Settlement]()
+  var sharedExpenses: [SharedExpense]?
   var carryDecember = false
   var schedules = CashSchedule.samples
   var cleared = Set<String>()
+  // Payments an edit just gave new keys, old to new. Savings catches up and clears it.
+  var renamedPayments: [String: String]?
   var skipped = Set<String>()
   var members = Member.sample
   var includeOpening = true
+  // Set once a checking balance is typed in, so $0 counts as an answer.
+  var balanceEntered: Bool?
   var cardSplits: [Card: Split] = [.sampleShared: Split(people: [0, 1])]
+  // How far the ledger looks ahead. Separate from the budget period, so a longer
+  // view never changes the daily allowance. Older saves have no value.
+  var ledgerMonths: Int?
+  // Everyday spending per month after this period. Nil follows the current plan.
+  var laterSpending: Int?
   func newCharge(
     on card: Card = .primary, id: UUID = UUID(), name: String = "",
     amount: Int = 0, pending: Bool = false, match: String? = nil
@@ -175,7 +210,9 @@ struct Plan: Codable {
   var bookings: [Booking] {
     let taken = Set(charges.compactMap { $0.match })
     return rules.flatMap { r in
-      r.dates(through: end).map { Booking(id: r.id, date: $0, name: r.name, amount: r.amount) }
+      r.dates(from: periodStart, through: end).map {
+        Booking(id: r.id, date: $0, name: r.name, amount: r.amount)
+      }
     }
     .filter { $0.date >= periodStart && !taken.contains($0.key) }.sorted { $0.date < $1.date }
   }
@@ -183,6 +220,7 @@ struct Plan: Codable {
   var spent: Int {
     let opening = isDemo ? cards.reduce(0) { $0 + $1.opening } : 0
     return opening + periodCharges.reduce(0) { $0 + $1.mine }
+      + periodExpenses.reduce(0) { $0 + $1.mine }
   }
   var remaining: Int {
     if let budget = automaticBudget { return budget.remaining }
@@ -190,7 +228,7 @@ struct Plan: Codable {
   }
   var split: Int { charges.reduce(0) { $0 + $1.owed } }
   var due: Int { !includeOpening || received ? 0 : BudgetSeed.december }
-  var tab: Int { due + january + future + split - settlements.reduce(0) { $0 + $1.amount } }
+  var tab: Int { members.dropFirst().reduce(0) { $0 + balance(for: $1.id) } }
   var weekendPool: Int {
     weekdays == 0 ? max(0, remaining) : weekends == 0 ? 0 : share(max(0, remaining), weekendPercent)
   }
@@ -252,48 +290,57 @@ struct Plan: Codable {
   var flows: [Flow] {
     if !isDemo { return liveFlows }
     var rows = [Flow]()
-    func add(_ date: Date, _ name: String, _ amount: Int, schedule: UUID? = nil, done: Bool = false)
-    {
+    func add(
+      _ date: Date, _ name: String, _ amount: Int, schedule: UUID? = nil, done: Bool = false,
+      due: Date? = nil, _ origin: FlowOrigin = .other
+    ) {
       if date <= end && (amount != 0 || rows.isEmpty) {
         rows.append(
           Flow(
             id: rows.count, date: date, name: name, amount: amount, schedule: schedule,
-            cleared: done))
+            cleared: done, due: due, origin: origin))
       }
     }
-    add(snapshot, "Opening checking", checking, done: true)
-    if transfer { add(snapshot, "From savings", BudgetSeed.savingsTransfer) }
-    if buffer > 0 { add(snapshot, "Extra transfer from savings", buffer) }
+    add(snapshot, "Opening checking", checking, done: true, .opening)
+    if transfer { add(snapshot, "From savings", BudgetSeed.savingsTransfer, .savings) }
+    if buffer > 0 { add(snapshot, "Extra transfer from savings", buffer, .transfer) }
     if received && includeOpening {
-      add(snapshot, "Household · received", BudgetSeed.december, done: true)
+      add(snapshot, memberName(1) + " · December paid", BudgetSeed.december, done: true, .share(1))
     }
-    for payment in settlements {
+    for payment in settlements where payment.toChecking {
       add(
-        snapshot, "Received · " + (members.first { $0.id == payment.member }?.name ?? "Member"),
-        payment.amount, done: true)
+        snapshot, memberName(payment.member) + (payment.amount < 0 ? " · you paid" : " · paid you"),
+        payment.amount, done: true, .payback(payment.id))
     }
     for bill in receivables {
-      add(bill.date, bill.name, bill.amount)
+      add(max(snapshot, bill.date), bill.name, bill.amount, .share(bill.member))
     }
     for schedule in schedules {
-      for date in schedule.dates(through: end) {
-        let key = schedule.key(date)
-        if !skipped.contains(key) {
-          add(
-            date, schedule.rule.name, schedule.rule.amount, schedule: schedule.id,
-            done: cleared.contains(key))
-        }
+      for item in schedule.occurrences(through: end) where !skipped.contains(item.key) {
+        add(
+          item.date, item.name, item.amount, schedule: schedule.id,
+          done: cleared.contains(item.key), due: item.original,
+          .schedule(schedule.id, item.original))
       }
+    }
+    for purchase in offCard where purchase.card == .checking && purchase.purchaseDate <= end {
+      add(
+        max(snapshot, purchase.purchaseDate), purchase.name, -purchase.amount, done: true,
+        .purchase(purchase.id))
     }
     // The issuer still collects other members’ shares on the statement date,
     // even when their reimbursement is due later.
-    add(day(1, 21), "Shared card spending", -split)
+    add(day(1, 21), "Shared card spending", -(split - offCard.reduce(0) { $0 + $1.owed }), .cards)
     let count = (1...6).filter { day($0, 21) <= end }.count
-    let payments = max(cap, spent + planned)
+    // Your share of a bill someone else paid goes to them, not to a card.
+    let payments = max(
+      0,
+      max(cap, spent + planned) - offCard.reduce(0) { $0 + $1.mine }
+        - periodExpenses.reduce(0) { $0 + $1.mine })
     for m in 0..<count {
       add(
         day(m + 1, 21), "Card payment",
-        -(payments / count) - (m + 1 == count ? payments % count : 0))
+        -(payments / count) - (m + 1 == count ? payments % count : 0), .cards)
     }
     rows.sort { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
     var cash = 0
@@ -311,19 +358,29 @@ struct Plan: Codable {
   }
 }
 
-struct CashSchedule: Identifiable, Codable {
+struct CashSchedule: Identifiable, Codable, Equatable {
   var rule: Rule
   var exceptions: Set<Date> = []
   // Bank-detected income can share a name, amount and payday across checking accounts.
   var incomeAccount: String? = nil
+  // One-time changes, by the original date of the payment they change.
+  var overrides: [String: OccurrenceEdit]? = nil
+  // Weekend dates move back to Friday.
+  var beforeWeekend: Bool? = nil
+  // The earlier part of this series, kept as it was when a later edit took over. That part
+  // can be gone by now.
+  var continues: UUID? = nil
+  // The savings account this payment goes into. Bank setup only knows the bank's
+  // ID, which becomes an account once that bank account is on the Savings page.
+  var saveTo: UUID? = nil
+  var saveToBank: String? = nil
+  // A payment kept by itself after its series changed or went. Lists leave it out.
+  var alone: Bool? = nil
   var id: UUID { rule.id }
   static func key(scheduleID: UUID, date: Date) -> String {
     scheduleID.uuidString + String(Int(date.timeIntervalSince1970))
   }
   func key(_ date: Date) -> String { Self.key(scheduleID: id, date: date) }
-  func dates(through end: Date) -> [Date] {
-    rule.dates(through: end).filter { !exceptions.contains($0) }
-  }
 
   static var samples: [CashSchedule] {
     func item(
@@ -352,12 +409,43 @@ struct CashSchedule: Identifiable, Codable {
   }
 }
 
-struct Settlement: Identifiable, Codable {
+struct Settlement: Identifiable, Codable, Equatable {
   var id = UUID()
   var date = snapshot
   var toChecking = true
   var member: Int
-  var amount: Int
+  var amount: Int  // Positive when they paid you, negative when you paid them.
+  // Older payments have none of these and count toward Home, oldest share first.
+  var method: Method?
+  var note: String?
+  // How much of this covered purchases labeled with an event, and how much covered
+  // entries kept only inside that event. The rest is Home.
+  var events: [UUID: Int]?
+  var entries: [UUID: Int]?
+  // The bank's own copy of this payment, once one is found.
+  var bankEntry: String?
+  // The day it left checking, when that is later than the day it was paid.
+  var leftChecking: Date?
+  var leaves: Date { max(date, leftChecking ?? date) }
+  // A group payment records that amounts cancelled out. No money moved.
+  enum Method: String, Codable { case checking, cash, bank, group }
+  var reachesBank: Bool { method != .cash && method != .group }
+
+  // The part that pays for purchases in the plan.
+  var planned: Int { amount - (entries ?? [:]).values.reduce(0, +) }
+  var home: Int { planned - (events ?? [:]).values.reduce(0, +) }
+  var places: Set<UUID> { Set((events ?? [:]).keys).union((entries ?? [:]).keys) }
+  func covered(in event: UUID) -> Int { (events?[event] ?? 0) + (entries?[event] ?? 0) }
+  // An amount of zero can still clear one place against another.
+  var isEmpty: Bool { amount == 0 && (events ?? [:]).isEmpty && (entries ?? [:]).isEmpty }
+
+  func valid(_ ids: Set<Int>) -> Bool {
+    member != Member.owner && ids.contains(member) && Limits.money.contains(amount) && !isEmpty
+      && Limits.holds(date) && Limits.holds(leftChecking) && Limits.holds(note)
+      && [events ?? [:], entries ?? [:]].allSatisfy {
+        $0.count <= 10_000 && $0.values.allSatisfy(Limits.money.contains)
+      }
+  }
 }
 
 struct Receivable: Identifiable {
@@ -366,6 +454,8 @@ struct Receivable: Identifiable {
   var name: String
   var member: Int
   var amount: Int
+  var event: UUID?
+  var item: UUID?  // The purchase or bill this is a share of.
 }
 
 extension Plan {
@@ -375,60 +465,89 @@ extension Plan {
     return plan
   }
 
+  // What is still open with each person, on the day it's due. Positive amounts are
+  // coming to you. Negative amounts are yours to pay.
   var receivables: [Receivable] {
     var bills = [Receivable]()
     if includeOpening {
+      let name = memberName(1)
       bills.append(
         Receivable(
           date: carryDecember ? day(1, 21) : day(12, 21),
-          name: carryDecember ? "December carryover" : "Household · December", member: 1,
+          name: name + (carryDecember ? " · December, carried over" : " · December"), member: 1,
           amount: due))
       bills.append(
-        Receivable(date: day(1, 21), name: "Household · January", member: 1, amount: january))
+        Receivable(date: day(1, 21), name: name + " · January", member: 1, amount: january))
       if early {
         bills.append(
-          Receivable(date: day(2, 21), name: "Household · early payment", member: 1, amount: future)
+          Receivable(date: day(2, 21), name: name + " · early payment", member: 1, amount: future)
         )
       } else {
         for m in 3...5 {
           bills.append(
             Receivable(
-              date: day(m, 21), name: "Household · monthly", member: 1,
+              date: day(m, 21), name: name + " · monthly share", member: 1,
               amount: future / 3 + (m == 5 ? future % 3 : 0)))
         }
       }
     }
-    // A reversed purchase and its exact credit cancel on the household tab
-    // even if their dates differ. A paid share then becomes a credit below.
+    // A reversed purchase and its exact credit cancel on the tab even if their
+    // dates differ. A paid share then becomes a credit below.
     let reversed = Set(charges.compactMap(\.reversalOf))
     for charge in charges where charge.reversalOf == nil && !reversed.contains(charge.id) {
       for (member, amount) in charge.allocations.sorted(by: { $0.key < $1.key })
       where member != Member.owner {
         bills.append(
           Receivable(
-            date: charge.dueDate, name: "Share · " + charge.name, member: member, amount: amount))
+            date: charge.dueDate, name: memberName(member) + " · " + charge.name, member: member,
+            amount: amount, event: charge.event, item: charge.id))
       }
     }
+    for expense in expenses {
+      bills.append(
+        Receivable(
+          date: expense.due ?? expense.date, name: memberName(expense.payer) + " · " + expense.name,
+          member: expense.payer, amount: -expense.mine, event: expense.event, item: expense.id))
+    }
     bills.sort { $0.date < $1.date }
-    // Apply partial payments to oldest shares. Keep any credit if the original
-    // charge is later reversed or the sample opening tab is switched off.
     for member in members.dropFirst() {
-      var left = settlements.filter { $0.member == member.id }.reduce(0) { $0 + $1.amount }
-      for i in bills.indices where bills[i].member == member.id && bills[i].amount < 0 {
-        left -= bills[i].amount
-        bills[i].amount = 0
+      // Pay down the oldest shares in one direction. Return what's left over.
+      func pay(_ amount: Int, event: UUID? = nil) -> Int {
+        var left = amount
+        for i in bills.indices
+        where left != 0 && bills[i].member == member.id && bills[i].amount.signum() == left.signum()
+          && (event == nil || bills[i].event == event)
+        {
+          let used = min(abs(left), abs(bills[i].amount)) * left.signum()
+          bills[i].amount -= used
+          left -= used
+        }
+        return left
       }
-      for i in bills.indices where bills[i].member == member.id && bills[i].amount > 0 && left > 0 {
-        let used = min(left, bills[i].amount)
-        bills[i].amount -= used
-        left -= used
+      let payments = settlements.filter { $0.member == member.id }
+      // A payment for one event covers that event's shares first.
+      let byEvent = payments.reduce(into: [UUID: Int]()) {
+        $0.merge($1.events ?? [:], uniquingKeysWith: +)
       }
-      if left != 0 {
+      var rest = payments.reduce(0) { $0 + $1.home }
+      for (event, amount) in byEvent.sorted(by: { $0.key.uuidString < $1.key.uuidString }) {
+        rest += pay(amount, event: event)
+      }
+      // Keep any credit if the original charge is later reversed or the sample
+      // opening tab is switched off.
+      rest = pay(rest)
+      // One balance per person: what you owe cancels what they owe, oldest first.
+      let open = bills.filter { $0.member == member.id }.map(\.amount)
+      let offset = min(
+        open.filter { $0 > 0 }.reduce(0, +), -open.filter { $0 < 0 }.reduce(0, +))
+      _ = pay(offset)
+      _ = pay(-offset)
+      if rest != 0 {
         bills.append(
           Receivable(
             date: isDemo ? day(1, 21) : today,
-            name: left > 0 ? "Household credit" : "Household balance", member: member.id,
-            amount: -left))
+            name: member.name + (rest > 0 ? " · credit" : " · overpaid"), member: member.id,
+            amount: -rest))
       }
     }
     return bills.filter { $0.amount != 0 }.sorted { $0.date < $1.date }
@@ -531,13 +650,14 @@ extension Plan {
     return due()
   }
 
+  // `date` is the payment's original date, even if it was moved.
   mutating func clearCash(_ schedule: CashSchedule, date: Date) {
-    let key = schedule.key(date)
-    guard !cleared.contains(key) && !skipped.contains(key) else { return }
-    cleared.insert(key)
-    if !isDemo {
+    let item = schedule.occurrence(on: date)
+    guard !cleared.contains(item.key) && !skipped.contains(item.key) else { return }
+    cleared.insert(item.key)
+    if !isDemo && !cashHistory.contains(where: { $0.id == item.key }) {
       cashHistory.append(
-        ClearedCash(id: key, date: today, name: schedule.rule.name, amount: schedule.rule.amount))
+        ClearedCash(id: item.key, date: today, name: item.name, amount: item.amount))
     }
   }
 
@@ -545,21 +665,43 @@ extension Plan {
     guard !feed.checkingMatches.values.contains(where: { $0.key == key }) else { return }
     cleared.remove(key)
     cashHistory.removeAll { $0.id == key }
+    // A payment kept on its own is something to pay again, so it goes back in the list.
+    for i in schedules.indices
+    where schedules[i].alone == true && key.hasPrefix(schedules[i].id.uuidString) {
+      schedules[i].alone = nil
+    }
   }
 
   // A manual opening balance precedes the day's activity. An imported posted
   // balance already includes cleared transactions, even when entered locally.
+  // A balance someone types includes everything before that day.
+  mutating func setChecking(_ cents: Int, on date: Date) {
+    guard cents != checking || date != checkingDate else { return }
+    checking = cents
+    checkingDate = date
+    for i in charges.indices where charges[i].leftChecking != nil { charges[i].leftChecking = nil }
+    for i in settlements.indices where settlements[i].leftChecking != nil {
+      settlements[i].leftChecking = nil
+    }
+  }
+
   var currentChecking: Int {
     if isDemo || feed.checkingLinked { return checking }
     var balance = checking
     for payment in payments where payment.fromChecking && payment.date >= checkingDate {
       balance -= payment.amount
     }
-    for settlement in settlements where settlement.toChecking && settlement.date >= checkingDate {
+    for settlement in settlements where settlement.toChecking && settlement.leaves >= checkingDate {
       balance += settlement.amount
     }
     for entry in cashHistory where entry.date >= checkingDate {
       balance += entry.amount
+    }
+    for purchase in charges
+    where purchase.card == .checking && purchase.leaves >= checkingDate
+      && purchase.leaves < today.plus(1)
+    {
+      balance -= purchase.amount
     }
     return balance
   }
