@@ -812,10 +812,8 @@ extension AutomaticBudget {
     unreportedClears = claim(unreportedClears, named: true, late: true)
 
     // Pass 4e: Card payments. Pair both sides, and hold what the card has and checking doesn't.
+    // Every page reads this one answer.
     billed.formUnion(bankMatches.map(\.row))
-    let cards = CardCash(plan, rows: checkingEntries.map { ($0.tx, $0.day) }) {
-      billed.contains($0) ? .bill : consumedTxIDs.contains($0) ? .other : .open
-    }
     let payer = CardPayer(plan.feed)
     func schedules(_ occ: ScheduleOccurrence, _ payment: CardCash.Payment) -> Bool {
       guard occ.amount < 0,
@@ -830,9 +828,32 @@ extension AutomaticBudget {
           && (rank == 2 || occ.amount == -payment.amount
             || occ.name.raw.contains(plan.cardName(payment.card).lowercased()))
     }
+    let cards = CardCash(
+      plan, rows: checkingEntries.map { ($0.tx, $0.day) },
+      use: { billed.contains($0) ? .bill : consumedTxIDs.contains($0) ? .other : .open },
+      awaited: { row, card in
+        let day = cal.startOfDay(for: row.date)
+        let payment = CardCash.Payment(card: card, amount: -row.amount, day: day)
+        return plan.oldPaybacks.contains {
+          $0.amount == row.amount && abs(daysBetween(day, cal.startOfDay(for: $0.date))) <= 7
+        }
+          || unreportedClears.contains {
+            $0.amount == row.amount && abs(daysBetween(day, $0.day)) <= 14 && !schedules($0, payment)
+          }
+      },
+      held: { payments in
+        // You said the bank balance already includes these. Each covers one payment.
+        var left = payments
+        for occ in unreportedClears {
+          let fits = left.indices.filter { schedules(occ, left[$0]) }
+          func order(_ i: Int) -> (Int, Int) {
+            (left[i].amount == -occ.amount ? 0 : 1, abs(daysBetween(occ.day, left[i].day)))
+          }
+          if let i = fits.min(by: { order($0) < order($1) }) { left.remove(at: i) }
+        }
+        return left
+      })
     for payment in cards.onTheWay {
-      // You said the bank balance already includes this one.
-      if unreportedClears.contains(where: { schedules($0, payment) }) { continue }
       // A payment you scheduled is the same money. Use what the card really got, once.
       if let occ = occurrences.filter({ !handledOccKeys.contains($0.key) && schedules($0, payment) })
         .min(by: {
@@ -913,10 +934,9 @@ extension AutomaticBudget {
     // 6b: Match 1-to-1 against older paybacks, saved before they remembered their bank entry.
     var usedSettlementIDs = Set<UUID>()
     for entry in checkingEntries where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 {
-      if let settlement = plan.settlements
+      if let settlement = plan.oldPaybacks
         .filter({
           !usedSettlementIDs.contains($0.id) && $0.amount == entry.tx.amount
-            && $0.method == nil && plan.bankEntry(for: $0) == nil
             && abs(daysBetween(entry.day, cal.startOfDay(for: $0.date))) <= 7
         })
         .min(by: {
@@ -943,25 +963,10 @@ extension AutomaticBudget {
     }
 
     // 6c: Explicitly flagged payment/transfer checking debits (tx.payment == true).
-    var early = cards.early
-    var owedLess = cards.owedLess
     for entry in checkingEntries
     where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 && entry.tx.payment {
       consumedTxIDs.insert(entry.tx.id)
       hold(entry)
-      // A hold for exactly what one card owes is that card's payment.
-      let magnitude = -entry.tx.amount
-      if entry.tx.pending,
-        let card = plan.cards.first(where: {
-          let posted = plan.posted($0) - owedLess[$0, default: 0]
-          return !plan.manualSchedules.contains($0)
-            && (posted == magnitude || posted + plan.pending($0) == magnitude)
-        })
-      {
-        owedLess[card, default: 0] += magnitude
-        early.append(
-          CardCash.Payment(card: card, amount: magnitude, day: entry.day, onCard: false))
-      }
     }
 
     // 6d: Cancel exact same-merchant posted checking debit/refund pairs in the current period.
@@ -1044,7 +1049,7 @@ extension AutomaticBudget {
     }
 
     // Emit estimated card payments. What falls after the window only shows in the ledger.
-    let forecasts = CardForecast.all(plan, early: early)
+    let forecasts = CardForecast.all(plan, early: cards.early)
     let reach = max(horizonEnd, lookAhead ?? horizonEnd)
     var laterPayments = [CashEvent]()
     for card in plan.cards {

@@ -357,6 +357,11 @@ extension Plan {
     checking += row.amount
   }
 
+  // Saved before payments said how they were made or remembered their bank entry.
+  var oldPaybacks: [Settlement] {
+    settlements.filter { $0.method == nil && bankEntry(for: $0) == nil }
+  }
+
   // Money you paid from linked checking that the bank hasn't listed yet. After five
   // days, trust that the balance includes it. Money coming in waits for the bank.
   // Older payments never said how they were paid, so they keep the total they had.

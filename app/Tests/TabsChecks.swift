@@ -503,10 +503,10 @@ import Foundation
     post(&late, "p1", -2_000, day(1, 2))
     precondition(late.settlements[0].bankEntry == "p1" && late.automaticBudget!.spending == 2_000)
     precondition(!late.flows.contains { $0.name.hasPrefix("Pending") })
-    // Or under the same ID for more. That isn't what you paid Priya.
+    // Or under the same ID for more. It's the same payment, so it follows the bank.
     post(&same, "h1", -2_500, day(1, 2))
-    precondition(same.settlements[0].bankEntry == nil && same.unreportedSettlements.count == 1)
-    precondition(same.automaticBudget!.spending == 4_500)
+    precondition(same.settlements[0].bankEntry == "h1" && same.settlements[0].amount == -2_500)
+    precondition(same.unreportedSettlements.isEmpty && same.automaticBudget!.spending == 2_000)
 
     var before = matched
     before.removeSettlement(matched.settlements[0].id)

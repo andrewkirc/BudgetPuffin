@@ -555,24 +555,24 @@ extension Plan {
             record.status = .review
           }
         }
-        // A tip or final total can change a purchase the bank first reported as pending.
-        if target == .checking, old.amount != row.amount, row.amount < 0,
-          let bought = charges.first(where: { $0.bankEntry == row.id && $0.amount == -old.amount })
-        {
+        // It's waiting for an answer again, so the app didn't sort it, and it replaces nothing.
+        if record.status == .review {
+          record.decided = nil
+          record.replaces = nil
+        }
+        feed.records[row.id] = record
+        guard target == .checking, old.amount != row.amount else { continue }
+        // A tip or final total can change a purchase the bank first reported as pending. When
+        // the money really came in, it wasn't a purchase at all.
+        if let bought = charges.first(where: {
+          $0.bankEntry == row.id && ($0.amount == -old.amount || row.amount > 0)
+        }) {
           _ = correct(bought.id, to: row)
         }
-        // A payment between people has no tip, but the bank can correct one that was final.
-        if target == .checking, !old.pending, old.amount != row.amount,
-          old.amount.signum() == row.amount.signum(),
-          let index = settlements.firstIndex(where: {
-            $0.bankEntry == row.id && $0.amount == old.amount
-          })
-        {
-          settlements[index].amount = row.amount
+        // A payment between people is still the same payment.
+        if let index = settlements.firstIndex(where: { $0.bankEntry == row.id }) {
+          settlements[index].post(row.amount)
         }
-        // It's waiting for an answer again, so the app didn't sort it.
-        if record.status == .review { record.decided = nil }
-        feed.records[row.id] = record
         continue
       }
       var record = BankRecord(transaction: row, destination: target)
@@ -1226,12 +1226,6 @@ extension Plan {
   // the closest day. Neither can take an entry that fits the other better.
   mutating func matchBankEntries() {
     guard !isDemo, feed.checkingLinked else { return }
-    // A hold can post for another amount. Then it was never this payment.
-    for i in settlements.indices {
-      if let row = bankEntry(for: settlements[i]), row.amount != settlements[i].amount {
-        settlements[i].bankEntry = nil
-      }
-    }
     var waiting = [Waiting]()
     let refunded = Set(charges.compactMap(\.reversalOf))
     for (i, charge) in charges.enumerated()

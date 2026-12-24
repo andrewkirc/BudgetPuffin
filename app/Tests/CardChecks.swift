@@ -17,6 +17,8 @@ import Foundation
     checkCheckingFirst()
     checkEverySide()
     checkPendingBill()
+    checkVagueText()
+    checkClearedPayoff()
     checkAccountsThatStopped()
     checkManyEntries()
     try checkEarlierRows()
@@ -424,20 +426,62 @@ import Foundation
     refresh(&returned, [pay(-30_000)])
     precondition(returned.payments.isEmpty && held(returned).isEmpty)
 
-    // You paid Robin back, and the bank corrected the amount.
-    var people = linked()
-    people.setHousehold(people.members + [Member(id: 1, name: "Robin")])
+    // Money out of checking for a purchase really came in. It was never a purchase.
+    for amount in [5_000, 5_500] {
+      var bought = linked()
+      let hold = row("b", "chk", day(12, 15), "QUARRY HARDWARE", -5_000, pending: amount == 5_500)
+      refresh(&bought, [hold])
+      var charge = bought.newCharge(on: .checking, name: "Quarry Hardware", amount: 5_000)
+      charge.purchaseDate = day(12, 15)
+      bought.record(charge)
+      precondition(bought.charges[0].bankEntry == "b" && bought.automaticBudget!.spending == 5_000)
+      refresh(&bought, [row("b", "chk", day(12, 15), "QUARRY HARDWARE", amount)])
+      let budget = bought.automaticBudget!
+      precondition(bought.charges.isEmpty && budget.spending == 0 && budget.otherIncome == amount)
+    }
+
+    // You paid Robin back, for a trip or not. The bank's final amount can be another one, or
+    // go the other way. It's one payment all along.
     func sent(_ cents: Int, pending: Bool = false) -> BankTransaction {
       row("z", "chk", day(12, 15), "ZELLE TO ROBIN", cents, pending: pending)
     }
-    refresh(&people, [sent(-7_000)])
-    people.settle(
-      Settlement(
-        date: day(12, 15), member: 1, amount: -7_000, method: .checking, bankEntry: "z"))
-    refresh(&people, [sent(-7_500)])
-    precondition(people.settlements.map(\.amount) == [-7_500])
-    precondition(people.settlements[0].bankEntry == "z" && people.openEntries().isEmpty)
-    precondition(people.automaticBudget!.spending == 0)
+    let trip = UUID()
+    for pending in [true, false] {
+      for event in [nil, trip] {
+        for amount in [-7_500, -6_500, 7_000] {
+          var people = linked()
+          people.setHousehold(people.members + [Member(id: 1, name: "Robin")])
+          refresh(&people, [sent(-7_000, pending: pending)])
+          people.settle(
+            Settlement(
+              date: day(12, 15), member: 1, amount: -7_000, method: .checking,
+              events: event.map { [$0: -7_000] }, bankEntry: "z"))
+          refresh(&people, [sent(amount)])
+          let paid = people.settlements[0]
+          precondition(people.settlements.count == 1 && paid.amount == amount)
+          precondition(paid.bankEntry == "z" && people.openEntries().isEmpty)
+          precondition(people.unreportedSettlements.isEmpty)
+          precondition(people.automaticBudget!.spending == 0)
+          precondition(people.automaticBudget!.otherIncome == 0)
+          // All of it stays with the trip, so nothing is left over at Home.
+          precondition(paid.home == (event == nil ? amount : 0))
+          precondition(event == nil || paid.events == [trip: amount])
+        }
+      }
+    }
+    // One that covered Home first and then two trips gives back the trips' part last.
+    let other = UUID()
+    var spread = Settlement(
+      member: 1, amount: -9_000, events: [trip: -3_000], entries: [other: -4_000])
+    spread.post(-8_000)
+    precondition(spread.home == -1_000 && spread.places == [trip, other])
+    spread.post(-6_000)
+    precondition(spread.home == 0 && spread.events == [trip: -2_000])
+    precondition(spread.entries == [other: -4_000])
+    spread.post(-6_500)
+    precondition(spread.home == -500 && spread.events == [trip: -2_000])
+    spread.post(6_500)
+    precondition(spread.home == 6_500 && spread.places.isEmpty)
   }
 
   static func checkAcceptingSuggestions() {
@@ -618,15 +662,20 @@ import Foundation
   }
 
   // Today, Ledger, net worth and the emergency fund all start from the same money.
+  // Where the Ledger ends, three months on. Everyday spending is only a guess, so leave it out.
+  static func ledger(_ plan: Plan) -> Int {
+    var known = plan
+    known.laterSpending = 0
+    return Register(known).ending
+      - plan.flows.filter(\.isAllowance).reduce(0) { $0 + $1.amount }
+  }
   static func agree(_ plan: Plan, _ cents: Int, _ name: String) {
     let statement = finances.summary(plan, owner: nil)
     let safe = finances.safety(statement, owner: nil).cash
     precondition(
       total(plan) == cents && statement.worth == cents && safe == cents,
       "\(name): forecast \(total(plan)), net worth \(statement.worth), emergency fund \(safe)")
-    precondition(
-      Register(plan).ending == cents
-        - plan.flows.filter(\.isAllowance).reduce(0) { $0 - $1.amount }, name)
+    precondition(ledger(plan) == cents, "\(name): ledger \(ledger(plan))")
   }
 
   // A $300 payment, with each side missing, pending or posted. Nothing you own or owe changes,
@@ -722,6 +771,92 @@ import Foundation
     precondition(worth(plan) == 370_000 && plan.automaticBudget!.bills == 30_000)
     plan.unlinkBank()
     precondition(worth(plan) == 370_000 && total(plan) == known && plan.currentChecking == 470_000)
+  }
+
+  // "Electronic payment" for exactly what one card owes pays that card, on every page.
+  static func checkVagueText() {
+    for owed in [90_000, 91_000] {
+      for pending in [true, false] {
+        var plan = linked(on: day(12, 10), owed: owed)
+        var vague = row("c", "chk", day(12, 16), "Electronic Payment", -90_000, pending: pending)
+        vague.payment = true
+        let shop = row("s", "rew", day(12, 15), "Harbor Outfitters", -1_000)
+        refresh(
+          &plan, [vague, shop], on: day(12, 16),
+          balances: ["rew": -owed, "chk": pending ? 500_000 : 410_000])
+        let name = "Owes \(owed), pending \(pending)"
+        guard owed == 90_000 else {
+          // Another amount could be for any card, so nobody guesses.
+          precondition(AutomaticBudget.cardCash(for: plan).early.isEmpty, name)
+          continue
+        }
+        // $5,000, less $900 and $400 on the cards.
+        agree(plan, 370_000, name)
+        precondition(estimates(plan).map(\.amount) == [-40_000], name)
+        precondition(plan.likelyDues()[rewards] == nil, name)
+        var gone = plan
+        gone.unlinkBank()
+        agree(gone, 370_000, name + ", disconnected")
+        precondition(gone.currentChecking == 410_000 && gone.posted(rewards) == 0, name)
+        gone.record(gone.newCharge(on: rewards, name: "Snack", amount: 1_000))
+        precondition(worth(gone) == 369_000 && ledger(gone) == 369_000, name + ", then a purchase")
+        // The card shows it a day later.
+        refresh(
+          &plan,
+          [
+            row("c", "chk", day(12, 16), "Electronic Payment", -90_000), shop,
+            row("p", "rew", day(12, 17), "Payment Thank You - Web", 90_000),
+          ], on: day(12, 17), balances: ["rew": 0, "chk": 410_000])
+        agree(plan, 370_000, name + ", on the card")
+      }
+    }
+    // A payback to someone, or a bill you cleared, for the same amount could be what it was.
+    for payback in [true, false] {
+      var plan = linked(on: day(12, 10))
+      plan.setHousehold(plan.members + [Member(id: 1, name: "Robin")])
+      if payback {
+        plan.settlements = [Settlement(date: day(12, 15), member: 1, amount: -90_000)]
+      } else {
+        let rent = CashSchedule(rule: Rule(name: "Rent", amount: -90_000, start: day(12, 15)))
+        plan.schedules = [rent]
+        plan.clearCash(rent, date: day(12, 15))
+      }
+      var vague = row("c", "chk", day(12, 16), "Electronic Payment", -90_000)
+      vague.payment = true
+      refresh(&plan, [vague], on: day(12, 16), balances: ["chk": 410_000])
+      precondition(AutomaticBudget.cardCash(for: plan).early.isEmpty)
+      precondition(worth(plan) == 280_000)
+    }
+  }
+
+  // You cleared the card payment you scheduled, so checking already has it.
+  static func checkClearedPayoff() {
+    var plan = linked(on: day(12, 10))
+    plan.manualSchedules = [rewards]
+    let bill = CashSchedule(
+      rule: Rule(
+        name: "Birch Bank card payment", amount: -30_000, start: day(12, 15), until: day(12, 15)))
+    plan.schedules = [bill]
+    let paid = row("p", "rew", day(12, 15), "Payment Thank You - Web", 30_000)
+    refresh(&plan, [paid], on: day(12, 16), balances: ["rew": -60_000])
+    precondition(held(plan).map(\.amount) == [-30_000] && worth(plan) == 370_000)
+    plan.clearCash(bill, date: day(12, 15))
+    func check(_ plan: Plan, _ cents: Int, _ held: [Int], _ name: String) {
+      let statement = finances.summary(plan, owner: nil)
+      precondition(CardChecks.held(plan).map(\.amount) == held, name)
+      precondition(statement.leaving == -held.reduce(0, +), "\(name): \(statement.leaving)")
+      precondition(statement.worth == cents, "\(name): \(statement.worth)")
+      precondition(finances.safety(statement, owner: nil).cash == cents, name)
+      var gone = plan
+      gone.unlinkBank()
+      precondition(worth(gone) == cents, "\(name), disconnected: \(worth(gone))")
+      precondition(gone.currentChecking == 500_000 + held.reduce(0, +), name)
+    }
+    check(plan, 400_000, [], "Cleared")
+    // It says nothing about a second payment the same week.
+    let more = row("q", "rew", day(12, 14), "Payment Thank You - Web", 4_000)
+    refresh(&plan, [more, paid], on: day(12, 17), balances: ["rew": -56_000])
+    check(plan, 400_000, [-4_000], "Two payments")
   }
 
   // Like `refresh`, but these accounts fail and keep their last balance and date.

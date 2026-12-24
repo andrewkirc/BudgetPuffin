@@ -42,7 +42,13 @@ struct CardCash {
   // A bank can take a few days to show the other side. After a week it isn't coming.
   static let patience = 7
 
-  init(_ plan: Plan, rows: [(row: BankTransaction, day: Date)], use: (String) -> Use) {
+  // `awaited` says something else still waits for an entry like this one. `held` leaves out
+  // payments you said are already in the balance.
+  init(
+    _ plan: Plan, rows: [(row: BankTransaction, day: Date)], use: (String) -> Use,
+    awaited: (BankTransaction, Card) -> Bool = { _, _ in false },
+    held: ([Payment]) -> [Payment] = { $0 }
+  ) {
     let payer = CardPayer(plan.feed)
     let payments = Self.payments(plan)
     var debits = rows.filter { $0.row.amount < 0 }.map {
@@ -165,6 +171,19 @@ struct CardCash {
       owe(less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: row))
       note(row)
     }
+    // A payment that names nobody, for exactly what one card owes, is that card's.
+    for (j, debit) in debits.enumerated()
+    where !paidDebits.contains(j) && debit.use == .open && !moved.contains(debit.id) {
+      guard let row = debit.row, row.payment,
+        let card = plan.cards.first(where: {
+          let posted = plan.posted($0) - owedLess[$0, default: 0]
+          return posted == debit.amount || posted + plan.pending($0) == debit.amount
+        }), Self.days(debit.day, updated(card)) < Self.patience, !awaited(row, card)
+      else { continue }
+      moved.insert(debit.id)
+      owe(less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: row))
+      note(row)
+    }
 
     guard plan.feed.checkingLinked else { return }
     let balance = plan.feed.linkedChecking.map { seen($0.updated) }.min() ?? today
@@ -197,12 +216,13 @@ struct CardCash {
       }
       return !otherChecking
     }
-    onTheWay = payments.indices.filter { i in
-      guard partner[i] == nil, payments[i].onCard, !payments[i].elsewhere else { return false }
-      // Without a name in the text, any of the checking accounts could still show it.
-      let read = source(payments[i]).map { seen($0.updated) } ?? balance
-      return Self.days(payments[i].day, read) < Self.patience && paidFromHere(i)
-    }.map { payments[$0] }
+    onTheWay = held(
+      payments.indices.filter { i in
+        guard partner[i] == nil, payments[i].onCard, !payments[i].elsewhere else { return false }
+        // Without a name in the text, any of the checking accounts could still show it.
+        let read = source(payments[i]).map { seen($0.updated) } ?? balance
+        return Self.days(payments[i].day, read) < Self.patience && paidFromHere(i)
+      }.map { payments[$0] })
   }
 
   // Paid, but still in the posted checking balance.
