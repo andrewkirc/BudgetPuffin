@@ -82,36 +82,36 @@ private struct ButtonWords: ViewModifier {
   }
 }
 
-#if os(macOS)
-  // A Mac button is as tall as what's inside, and each icon has a height of its own. This
-  // gives an icon the height of one line of words, so neighbors match.
-  private struct OneLineTall: Layout {
-    let line: CGFloat
-    private func size(_ view: LayoutSubview, _ proposal: ProposedViewSize) -> CGSize {
-      var size = view.sizeThatFits(proposal)
-      if abs(size.height - line) <= 4 { size.height = line }
-      return size
-    }
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-      subviews.first.map { size($0, proposal) } ?? .zero
-    }
-    func placeSubviews(
-      in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
-    ) {
-      subviews.first?.place(
+// A button is as tall as what's inside, and each icon has a height of its own. This gives an
+// icon the height of one line of words, so neighbors match. The second view is that line.
+private struct OneLineTall: Layout {
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    var size = subviews[0].sizeThatFits(proposal)
+    let line = subviews[1].sizeThatFits(.unspecified).height
+    if abs(size.height - line) <= line / 4 { size.height = line }
+    return size
+  }
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    for view in subviews {
+      view.place(
         at: CGPoint(x: bounds.midX, y: bounds.midY), anchor: .center,
         proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
   }
-#endif
+}
 
 extension View {
-  @ViewBuilder fileprivate func levelIcon() -> some View {
-    #if os(macOS)
-      OneLineTall(line: 16) { self }
-    #else
+  fileprivate func levelIcon() -> some View {
+    OneLineTall {
       self
-    #endif
+      #if os(macOS)
+        Text(" ").font(.body).hidden()
+      #else
+        Text(" ").hidden()
+      #endif
+    }
   }
 }
 
@@ -434,13 +434,30 @@ struct ButtonColumn<Content: View>: View {
   @ViewBuilder let content: Content
 
   var body: some View {
+    Group {
+      #if os(iOS)
+        VStack(alignment: alignment, spacing: 0) {
+          Group { content }.frame(minHeight: Fingertip.size)
+        }
+      #else
+        VStack(alignment: alignment, spacing: 10) { content }
+      #endif
+    }.labelStyle(Lined())
+  }
+
+  // Icons differ in width. Giving them all the same room lines up the words after them.
+  private struct Lined: LabelStyle {
     #if os(iOS)
-      VStack(alignment: alignment, spacing: 0) {
-        Group { content }.frame(minHeight: Fingertip.size)
-      }
+      @ScaledMetric(relativeTo: .callout) private var room: CGFloat = 22
     #else
-      VStack(alignment: alignment, spacing: 10) { content }
+      private let room: CGFloat = 18
     #endif
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: 8) {
+        configuration.icon.frame(minWidth: room)
+        configuration.title
+      }
+    }
   }
 }
 

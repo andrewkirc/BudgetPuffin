@@ -214,7 +214,7 @@ struct AccountEditor: View {
           small("This is the bank’s last list. A new balance removes it.")
           Button("Remove this list") { a.bankHoldings = nil }.buttonStyle(.quiet)
         }
-      }.padding(.top, 12)
+      }.padding(.vertical, 12)
     } label: {
       Text(plural(a.bankHoldings?.count ?? 0, "holding")).font(.headline).oneLine().tappable(.leading)
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())

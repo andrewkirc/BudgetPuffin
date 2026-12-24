@@ -40,7 +40,7 @@ struct Input: View {
     HStack {
       if !title.isEmpty {
         // Take a second line rather than cut the words in a tight card.
-        Text(title).fixedSize(horizontal: false, vertical: true)
+        Text(title.unitTied).fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 6)
       }
       VStack(alignment: .trailing, spacing: 4) {
