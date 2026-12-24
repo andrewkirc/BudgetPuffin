@@ -184,6 +184,8 @@ struct BankFeed: Codable, Equatable {
   // The accounts that made up checking when the bank was disconnected. Older saves
   // have no value, so every account with checking history counts there.
   private(set) var lastChecking: Set<String>?
+  // Scheduled card payments the cards already had by then. That balance leaves them out.
+  private(set) var cardBills: [ClearedCash]?
   // The accounts whose transfers stay inside the checking balance.
   var checkingPool: Set<String> {
     if checkingLinked { return checkingIDs }
@@ -215,6 +217,16 @@ struct BankFeed: Codable, Equatable {
   fileprivate func importStart(for id: String, period: Date) -> Date {
     let saved = importStarts?[id] ?? accounts.first(where: { $0.id == id })?.since
     return min(saved ?? period, period)
+  }
+
+  // The first day of activity any account in use keeps. What was pending then can post for an
+  // earlier day.
+  func firstDay(period: Date) -> Date {
+    let open = records.values.filter {
+      $0.transaction.pending && mapping[$0.transaction.account] == $0.destination
+        && ![.ignored, .superseded, .expired].contains($0.status)
+    }.map(\.transaction.date)
+    return (open + mapping.keys.map { importStart(for: $0, period: period) }).min() ?? period
   }
 
   // The first day whose card rows are all here. Nil until the card's first refresh.
@@ -249,13 +261,28 @@ struct BankFeed: Codable, Equatable {
         covered.insert(.checking)
       }
     }
-    var kept = (earlier ?? [:]).filter { id, row in
-      // A period that starts earlier turns some of these into activity.
-      guard records[id] == nil else { return false }
-      // Connecting again can give the same rows new IDs. What the bank sends now replaces them.
+    let sent = Dictionary(grouping: rows, by: \.amount)
+    func isSent(_ row: EarlierRow) -> Bool {
+      let target = row.card.map(BankDestination.card) ?? .checking
+      return (sent[row.amount] ?? []).contains {
+        $0.date == row.date && mapping[$0.account] == target
+      }
+    }
+    var kept = [String: EarlierRow]()
+    // A period that starts earlier turns some of these into activity.
+    for (id, row) in earlier ?? [:] where records[id] == nil {
       let card = row.card ?? .checking
-      guard let since, covered.contains(card), row.date >= since else { return true }
-      return earlierSince?[card].map { row.date >= $0 } == true
+      if let since, covered.contains(card), row.date >= since,
+        earlierSince?[card].map({ row.date >= $0 }) != true
+      {
+        // Connecting again can give the same rows new IDs. What the bank sends now replaces
+        // them. An account that isn't used any more can't send its payments again.
+        guard row.card == nil || row.payment, !isSent(row) else { continue }
+        kept[id] = row
+        if row.payment { kept[id]?.former = true }
+      } else {
+        kept[id] = row
+      }
     }
     // When each card got its payments, by amount.
     var paid = [Int: [Date]]()
@@ -265,7 +292,12 @@ struct BankFeed: Codable, Equatable {
       guard row.amount > 0, case .card = mapping[row.account] else { return false }
       return row.cardCredit(at: banks[row.account] ?? "") == .payment
     }
-    for row in rows + records.values.map(\.transaction) where !row.pending && pays(row) { note(row) }
+    for row in rows where !row.pending && pays(row) { note(row) }
+    for record in records.values where !record.transaction.pending {
+      var isPayment = pays(record.transaction)
+      if case .payment = record.status { isPayment = true }
+      if isPayment { note(record.transaction) }
+    }
     for row in recent {
       guard case .card(let card) = mapping[row.account] else { continue }
       let payment = pays(row)
@@ -280,7 +312,7 @@ struct BankFeed: Codable, Equatable {
       let near = (paid[-row.amount] ?? []).contains {
         abs($0.timeIntervalSince(row.date)) <= Double(CardCash.patience) * 86400
       }
-      guard !cards.isEmpty || near else { continue }
+      guard !cards.isEmpty || near || CardPayer.namesNobody(row) else { continue }
       kept[row.id] = EarlierRow(
         date: row.date, amount: row.amount,
         pays: cards.isEmpty && !CardPayer.paysSomeCard(row) ? nil : cards)
@@ -318,7 +350,10 @@ struct BankFeed: Codable, Equatable {
     return min(start, earlierSince?[.checking] ?? start)
   }
 
-  fileprivate mutating func rememberChecking(_ ids: Set<String>) { lastChecking = ids }
+  fileprivate mutating func rememberChecking(_ ids: Set<String>, paid bills: [ClearedCash]) {
+    lastChecking = ids
+    cardBills = bills.isEmpty ? nil : bills
+  }
   fileprivate mutating func rememberStart(for id: String, period: Date) {
     let start = importStart(for: id, period: period)
     if importStarts == nil { importStarts = [:] }
@@ -369,7 +404,8 @@ struct BankFeed: Codable, Equatable {
       accounts[i].since = nil
       accounts[i].through = nil
     }
-    // What came before the first import belongs to the account it's from, not to the card.
+    // What came before the first import belongs to the account it's from, not to the card. Its
+    // payments still explain what left checking.
     for target in Set(mapping.values) {
       let old = Set(mapping.filter { $0.value == target }.keys)
       let new = Set(proposed.filter { $0.value == target }.keys)
@@ -377,8 +413,17 @@ struct BankFeed: Codable, Equatable {
       var card = Card.checking
       if case .card(let linked) = target { card = linked }
       earlierSince?[card] = nil
-      guard !new.isEmpty, !old.isSubset(of: new) else { continue }
-      earlier = earlier?.filter { ($0.value.card ?? .checking) != card && $0.value.pays != [card] }
+      guard card != .checking, !new.isEmpty, !old.isSubset(of: new) else { continue }
+      earlier = earlier?.compactMapValues { row in
+        var row = row
+        if row.card == card {
+          guard row.payment else { return nil }
+          row.former = true
+        } else if row.pays == [card] {
+          row.pays = []
+        }
+        return row
+      }
     }
     mapping = proposed
     loanAccounts?.subtract(proposed.keys)
@@ -475,9 +520,10 @@ extension Plan {
         case .checking: checkingSynced = true
         case .card(let card): cardBalances[card] = -account.balance
         }
+        let known = Set(feed.records.keys)
         receiveTransactions(rows, for: target, matching: false)
         if window.end >= now, account.updated >= now.plus(-2) {
-          expireHolds(account: account, rows: rows, window: window, now: now)
+          expireHolds(account: account, rows: rows, known: known, window: window, now: now)
         }
       }
       updated.append(account)
@@ -599,7 +645,8 @@ extension Plan {
       if row.account != BankTransaction.statement
         && row.date < feed.importStart(for: row.account, period: periodStart)
       {
-        guard !row.pending, bankMatches(record).contains(where: \.pending) else { continue }
+        // What isn't final yet still has to be paid.
+        guard row.pending || bankMatches(record).contains(where: \.pending) else { continue }
       }
       switch target {
       case .checking:
@@ -817,11 +864,12 @@ extension Plan {
   }
 
   private mutating func expireHolds(
-    account: BankAccount, rows: [BankTransaction], window: DateInterval, now: Date
+    account: BankAccount, rows: [BankTransaction], known: Set<String>, window: DateInterval,
+    now: Date
   ) {
     let present = Set(rows.map(\.id))
     let unresolved = Set(feed.reviews.flatMap { bankMatches($0).map(\.id) })
-    followHolds(in: account.id, present: present)
+    followHolds(in: account.id, rows, new: present.subtracting(known))
     for var record in feed.records.values
     where record.transaction.account == account.id
       && record.transaction.pending && !present.contains(record.id)
@@ -850,7 +898,11 @@ extension Plan {
   // A hold that pays a bill can vanish because it posted under a new ID. Move the match to
   // that entry: same account and merchant, up to ten days later, and not claimed by another
   // payment. An equal amount is the best fit. If several fit as well, the person decides.
-  private mutating func followHolds(in account: String, present: Set<String>) {
+  // Any other hold only has to stop counting, so it needs no match.
+  private mutating func followHolds(
+    in account: String, _ listed: [BankTransaction], new: Set<String>
+  ) {
+    let present = Set(listed.map(\.id))
     let rows = feed.records.values.filter {
       $0.status == .checking && $0.transaction.account == account
     }.map(\.transaction)
@@ -883,6 +935,24 @@ extension Plan {
       if let match { feed.checkingMatches[row.id] = match }
       feed.checkingMatches[hold.id] = nil
       feed.records[hold.id]?.status = .superseded
+    }
+
+    // One from before the first import isn't in the records.
+    func isPlain(_ row: BankTransaction) -> Bool {
+      (feed.records[row.id]?.status ?? .checking) == .checking && !bought.contains(row.id)
+        && feed.checkingMatches[row.id] == nil && automatic[row.id] == nil
+    }
+    var posted = listed.filter { !$0.pending && new.contains($0.id) && isPlain($0) }
+    for best in 0...1 {
+      for hold in gone where isPlain(hold) {
+        let fits = posted.indices.filter {
+          rank(hold, posted[$0]) == best && isSimilar(hold.amount, posted[$0].amount)
+        }
+        func gap(_ i: Int) -> TimeInterval { abs(posted[i].date.timeIntervalSince(hold.date)) }
+        guard let i = fits.min(by: { gap($0) < gap($1) }) else { continue }
+        posted.remove(at: i)
+        feed.records[hold.id]?.status = .superseded
+      }
     }
   }
 
@@ -977,7 +1047,7 @@ extension Plan {
       let balance =
         checking - waiting.reduce(0) { $0 + $1.amount } + paybacks.reduce(0) { $0 + $1.amount }
         - (open?.cards.onTheWay.reduce(0) { $0 + $1.amount } ?? 0) + (open?.pending ?? 0)
-      feed.rememberChecking(checkingBefore)
+      feed.rememberChecking(checkingBefore, paid: open?.bills ?? [])
       checkingDate = today
       let held = Set(
         waiting.filter { $0.purchaseDate < today }.map(\.id)
@@ -994,6 +1064,24 @@ extension Plan {
         case .card(let card) = target
       else { continue }
       cardBalances[card] = -account.balance
+    }
+    // What was pending at a card's old account never posts to its new one, and a payment
+    // checking showed before the old account did never arrives there.
+    for record in feed.records.values where record.transaction.pending {
+      guard case .card(let card) = record.destination, feed.linkedCards.contains(card),
+        let i = charges.firstIndex(where: { $0.id == record.chargeID })
+      else { continue }
+      charges[i].pending = feed.mapping[record.transaction.account] == record.destination
+    }
+    for (id, target) in next where prior[id] != target {
+      guard case .card(let card) = target,
+        case let used = feed.records.values.filter({ $0.destination == target }),
+        !used.isEmpty, !used.contains(where: { $0.transaction.account == id })
+      else { continue }
+      payments.removeAll { payment in
+        payment.card == card && payment.source != nil
+          && !used.contains { $0.status == .payment(payment.id) }
+      }
     }
     // Adding or removing a checking account changes the combined balance.
     // Its saved history can explain what you entered in the meantime.

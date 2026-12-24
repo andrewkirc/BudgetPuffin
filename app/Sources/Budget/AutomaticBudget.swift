@@ -73,12 +73,12 @@ extension AutomaticBudget {
 
   // The same, with everything else checking lists as pending. Once the bank is gone, nobody
   // will report the rest.
-  static func unfinished(for plan: Plan) -> (cards: CardCash, pending: Int) {
+  static func unfinished(for plan: Plan) -> (cards: CardCash, pending: Int, bills: [ClearedCash]) {
     var plan = plan
     plan.useAvailable = false
     let result = project(plan)
     let pending = result.events.filter { if case .pending = $0.origin { true } else { false } }
-    return (result.cards, pending.reduce(0) { $0 + $1.amount })
+    return (result.cards, pending.reduce(0) { $0 + $1.amount }, result.cardBills)
   }
 
   // Payments already accounted for, by a person or by the bank, and those still late.
@@ -338,6 +338,7 @@ extension AutomaticBudget {
     let entries: [CheckingEntry]
     let later: [CashEvent]
     let cards: CardCash
+    let cardBills: [ClearedCash]  // Scheduled payments that are on their way to a card.
     let items: [PeriodItem]
   }
 
@@ -677,7 +678,7 @@ extension AutomaticBudget {
     }
     unreportedClears = claim(claim(unreportedClears, named: true), named: false)
     // The bank can still be holding a payment you cleared. It's that bill, not spending.
-    var billed = Set(plan.feed.checkingMatches.keys)
+    var billed = plan.feed.checkingMatches.mapValues(\.scheduleID)
     unreportedClears = unreportedClears.filter { occ in
       guard occ.amount < 0,
         let hold = bestCheckingMatch(
@@ -686,7 +687,7 @@ extension AutomaticBudget {
           allowSameDayAmount: true, pending: true, in: checkingEntries, excluding: consumedTxIDs)
       else { return true }
       consumedTxIDs.insert(hold.tx.id)
-      billed.insert(hold.tx.id)
+      billed[hold.tx.id] = occ.schedule.id
       if occ.inPeriod { recordBudgetCash(hold.tx.amount, for: occ, on: hold.day) }
       if !holdsAreOut {
         events.append(
@@ -813,24 +814,36 @@ extension AutomaticBudget {
 
     // Pass 4e: Card payments. Pair both sides, and hold what the card has and checking doesn't.
     // Every page reads this one answer.
-    billed.formUnion(bankMatches.map(\.row))
+    for match in bankMatches { billed[match.row] = match.schedule }
     let payer = CardPayer(plan.feed)
+    // Does this bill pay the card? Only a card whose payments you schedule can have a bill for
+    // another amount, or without the bank's name. A loan at the same bank reads the same way.
+    func covers(_ rule: Rule, _ card: Card, _ cents: Int? = nil) -> Bool {
+      let bill = BankTransaction(
+        id: "", account: "", date: today, name: rule.name, amount: rule.amount, pending: false)
+      guard let rank = payer.rank(bill, for: card) else { return false }
+      guard plan.manualSchedules.contains(card) else { return rank < 2 && cents == -rule.amount }
+      return rank < 2 || cents != nil && rank == 2 || cents == -rule.amount
+        || rule.name.localizedCaseInsensitiveContains(plan.cardName(card))
+    }
     func schedules(_ occ: ScheduleOccurrence, _ payment: CardCash.Payment) -> Bool {
-      guard occ.amount < 0,
-        abs(daysBetween(occ.day, payment.day)) <= editedMatchMaxGap(for: occ.schedule.rule.frequency)
-      else { return false }
-      let name = BankTransaction(
-        id: "", account: "", date: occ.day, name: occ.schedule.rule.name, amount: occ.amount,
-        pending: false)
-      guard let rank = payer.rank(name, for: payment.card) else { return false }
-      return rank < 2
-        || plan.manualSchedules.contains(payment.card)
-          && (rank == 2 || occ.amount == -payment.amount
-            || occ.name.raw.contains(plan.cardName(payment.card).lowercased()))
+      // For another amount it has to be close by, or it's an extra payment.
+      let same = occ.amount == -payment.amount
+      let reach = same ? editedMatchMaxGap(for: occ.schedule.rule.frequency) : 5
+      guard occ.amount < 0, abs(daysBetween(occ.day, payment.day)) <= reach else { return false }
+      var rule = occ.schedule.rule
+      rule.amount = occ.amount
+      return covers(rule, payment.card, payment.amount)
+    }
+    func cards(paidBy bill: UUID) -> [Card] {
+      guard let rule = plan.schedules.first(where: { $0.id == bill })?.rule else { return [] }
+      return plan.cards.filter { plan.feed.linkedCards.contains($0) && covers(rule, $0) }
     }
     let cards = CardCash(
       plan, rows: checkingEntries.map { ($0.tx, $0.day) },
-      use: { billed.contains($0) ? .bill : consumedTxIDs.contains($0) ? .other : .open },
+      use: { id in
+        billed[id].map { .bill(cards(paidBy: $0)) } ?? (consumedTxIDs.contains(id) ? .other : .open)
+      },
       awaited: { row, card in
         let day = cal.startOfDay(for: row.date)
         let payment = CardCash.Payment(card: card, amount: -row.amount, day: day)
@@ -853,15 +866,33 @@ extension AutomaticBudget {
         }
         return left
       })
+    var cardBills = plan.feed.checkingLinked ? [] : plan.feed.cardBills ?? []
+    for item in cardBills {
+      guard let occ = occByKey[item.id], handledOccKeys.insert(item.id).inserted else { continue }
+      if occ.inPeriod { recordBudgetCash(item.amount, for: occ, on: item.date) }
+    }
+    // A payment you scheduled is the same money. Use what the card really got, once.
+    func scheduled(_ payment: CardCash.Payment) -> ScheduleOccurrence? {
+      occurrences.filter { !handledOccKeys.contains($0.key) && schedules($0, payment) }.min {
+        abs(daysBetween($0.day, payment.day)) < abs(daysBetween($1.day, payment.day))
+      }
+    }
+    for entry in checkingEntries {
+      guard let card = cards.moved[entry.tx.id] else { continue }
+      let payment = CardCash.Payment(card: card, amount: -entry.tx.amount, day: entry.day)
+      if let i = unreportedClears.firstIndex(where: { schedules($0, payment) }) {
+        settle(unreportedClears.remove(at: i), with: entry)
+      } else if let occ = scheduled(payment) {
+        settle(occ, with: entry)
+      }
+    }
     for payment in cards.onTheWay {
-      // A payment you scheduled is the same money. Use what the card really got, once.
-      if let occ = occurrences.filter({ !handledOccKeys.contains($0.key) && schedules($0, payment) })
-        .min(by: {
-          abs(daysBetween($0.day, payment.day)) < abs(daysBetween($1.day, payment.day))
-        })
-      {
+      if let occ = scheduled(payment) {
         handledOccKeys.insert(occ.key)
         if occ.inPeriod { recordBudgetCash(-payment.amount, for: occ, on: payment.day) }
+        cardBills.append(
+          ClearedCash(
+            id: occ.key, date: payment.day, name: occ.schedule.rule.name, amount: -payment.amount))
       }
       events.append(
         CashEvent(
@@ -926,7 +957,7 @@ extension AutomaticBudget {
           date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
           schedule: nil, origin: .pending(entry.tx.id)))
     }
-    for entry in checkingEntries where cards.moved.contains(entry.tx.id) {
+    for entry in checkingEntries where cards.moved[entry.tx.id] != nil {
       consumedTxIDs.insert(entry.tx.id)
       hold(entry)
     }
@@ -1295,6 +1326,7 @@ extension AutomaticBudget {
       entries: checkingEntries,
       later: later,
       cards: cards,
+      cardBills: cardBills,
       items: items)
   }
 

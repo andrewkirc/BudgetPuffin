@@ -168,6 +168,12 @@ struct CardPayer {
     return CardText.isPaying(words) || words.contains("cardmember") || squashed.contains("creditcard")
       || squashed.contains("creditcrd") || squashed.contains("cardservices")
   }
+
+  // "Online payment", and nothing about who got it.
+  static func namesNobody(_ row: BankTransaction) -> Bool {
+    let words = CardText.words(row.name) + CardText.words(row.payee ?? "")
+    return row.payment || paysSomeCard(row) && CardText.names(in: words, bank: []).isEmpty
+  }
 }
 
 // MARK: - Before the first import
@@ -184,4 +190,6 @@ struct EarlierRow: Codable, Equatable {
   // Only for payments, so one can be told it came from somewhere else.
   var id: UUID?
   var elsewhere: Bool?
+  // A payment on an account the card used before. It only explains what left checking.
+  var former: Bool?
 }

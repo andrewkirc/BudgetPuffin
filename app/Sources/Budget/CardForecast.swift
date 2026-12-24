@@ -51,7 +51,7 @@ struct CardForecast {
       rows[card, default: []].append(
         Row(day: cal.startOfDay(for: row.date), amount: row.amount, payment: paid))
     }
-    for row in (plan.feed.earlier ?? [:]).values {
+    for row in (plan.feed.earlier ?? [:]).values where row.former != true {
       guard let card = row.card else { continue }
       rows[card, default: []].append(
         Row(day: cal.startOfDay(for: row.date), amount: row.amount, payment: row.payment))

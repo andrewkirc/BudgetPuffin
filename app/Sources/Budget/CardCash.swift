@@ -14,6 +14,7 @@ struct CardCash {
     var elsewhere = false
     var text: BankTransaction?
     var past = false  // From before the first import.
+    var former = false  // On an account the card used before.
   }
   private struct Debit {
     let id: String
@@ -22,14 +23,16 @@ struct CardCash {
     var row: BankTransaction?
     var pays: [Card]?
     var use = Use.open
+    var isOpen: Bool { if case .open = use { true } else { false } }
+    var isOther: Bool { if case .other = use { true } else { false } }
   }
-  // What already explains a checking entry.
-  enum Use { case open, bill, other }
+  // What already explains a checking entry. A bill's name can say which card it pays.
+  enum Use { case open, bill([Card]), other }
 
   // The bank's checking entry for each payment in the plan.
   private(set) var paid = [UUID: String]()
   // Checking entries that paid a card. They only moved money, so they aren't spending.
-  private(set) var moved = Set<String>()
+  private(set) var moved = [String: Card]()
   // On the card, but not out of checking yet.
   private(set) var onTheWay = [Payment]()
   // Out of checking, or pending there, but not on the card yet, so its bank still says you owe it.
@@ -107,7 +110,7 @@ struct CardCash {
     }
     for (i, j) in partner where debits[j].row != nil {
       if let id = payments[i].id { paid[id] = debits[j].id }
-      if debits[j].use == .open { moved.insert(debits[j].id) }
+      if debits[j].isOpen { moved[debits[j].id] = payments[i].card }
     }
 
     // An account that stopped updating will never show the other side, so its week runs by the
@@ -136,8 +139,12 @@ struct CardCash {
     }
 
     let paidDebits = Set(partner.values)
-    // The linked cards each checking entry pays, by its text.
-    let pays = debits.map { $0.row.map(payer.cards(paidBy:)) ?? $0.pays ?? [] }
+    // The linked cards each checking entry pays, by its text or the bill it is.
+    let pays = debits.map { debit -> [Card] in
+      let named = debit.row.map(payer.cards(paidBy:)) ?? debit.pays ?? []
+      if named.isEmpty, case .bill(let cards) = debit.use { return cards }
+      return named
+    }
     let reached = Set(paidDebits.flatMap { pays[$0] })
     // The two oldest that found no payment, for each card. One can be the entry being read.
     var unmatched = [Card: [Int]]()
@@ -147,10 +154,10 @@ struct CardCash {
         unmatched[card, default: []].append(j)
       }
     }
-    for (j, debit) in debits.enumerated() where !paidDebits.contains(j) && debit.use != .other {
+    for (j, debit) in debits.enumerated() where !paidDebits.contains(j) && !debit.isOther {
       let cards = pays[j]
-      guard let row = debit.row, !cards.isEmpty else { continue }
-      let exact = payer.rank(row, for: cards[0]) == 0
+      guard !cards.isEmpty else { continue }
+      let exact = debit.row.map { payer.rank($0, for: cards[0]) == 0 } ?? false
       // Any of these cards could be the one, so each gets its week to show it.
       let latest = cards.map(updated).min()!
       let recent = Self.days(debit.day, latest) < Self.patience
@@ -162,27 +169,54 @@ struct CardCash {
           && !cards.flatMap { unmatched[$0] ?? [] }.contains {
             $0 != j && Self.days(debits[$0].day, latest) >= Self.patience
           }
-      if exact || (known && recent), debit.use == .open { moved.insert(debit.id) }
+      if exact || (known && recent), debit.isOpen { moved[debit.id] = cards[0] }
       guard known, recent else { continue }
       // Two cards at one bank can share the text. The total owed is right either way.
       let card = cards.max {
         plan.posted($0) - owedLess[$0, default: 0] < plan.posted($1) - owedLess[$1, default: 0]
       }!
-      owe(less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: row))
-      note(row)
+      owe(
+        less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: debit.row))
+      note(debit.row)
+    }
+    // Exactly what a card owes, or owed at the end of a day since its last statement.
+    func owes(_ card: Card, _ cents: Int, since first: Date) -> Bool {
+      let posted = plan.posted(card) - owedLess[card, default: 0]
+      var left = posted + plan.pending(card)
+      if cents == posted || cents == left { return true }
+      let facts = ReviewFacts(plan)
+      var bought = [Date: Int]()
+      func add(_ date: Date, _ amount: Int) {
+        if date >= first { bought[cal.startOfDay(for: date), default: 0] += amount }
+      }
+      for charge in plan.charges where charge.card == card { add(charge.purchaseDate, charge.amount) }
+      // The balance has these too: what waits for an answer, and what came before the first import.
+      for record in plan.feed.reviews
+      where record.destination == .card(card) && !record.transaction.pending
+        && !plan.isWaitingPayment(record, facts)
+      { add(record.transaction.date, -record.transaction.amount) }
+      for row in (plan.feed.earlier ?? [:]).values where row.card == card && !row.payment {
+        add(row.date, -row.amount)
+      }
+      for day in bought.sorted(by: { $0.key > $1.key }) {
+        left -= day.value
+        if left == cents { return true }
+      }
+      return false
     }
     // A payment that names nobody, for exactly what one card owes, is that card's.
     for (j, debit) in debits.enumerated()
-    where !paidDebits.contains(j) && debit.use == .open && !moved.contains(debit.id) {
-      guard let row = debit.row, row.payment,
-        let card = plan.cards.first(where: {
-          let posted = plan.posted($0) - owedLess[$0, default: 0]
-          return posted == debit.amount || posted + plan.pending($0) == debit.amount
-        }), Self.days(debit.day, updated(card)) < Self.patience, !awaited(row, card)
+    where !paidDebits.contains(j) && debit.isOpen && moved[debit.id] == nil {
+      let recent = plan.cards.filter { Self.days(debit.day, updated($0)) < Self.patience }
+      guard !recent.isEmpty, debit.row.map(CardPayer.namesNobody) ?? (debit.pays == []),
+        let card = recent.first(where: {
+          owes($0, debit.amount, since: debit.day.plus(-CardForecast.statementDays))
+        }), debit.row.map({ awaited($0, card) }) != true
       else { continue }
-      moved.insert(debit.id)
-      owe(less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: row))
-      note(row)
+      moved[debit.id] = card
+      owe(
+        less: Payment(card: card, amount: debit.amount, day: debit.day, onCard: false, text: debit.row))
+      note(debit.row)
     }
 
     guard plan.feed.checkingLinked else { return }
@@ -203,8 +237,13 @@ struct CardCash {
     func paidFromHere(_ index: Int) -> Bool {
       let payment = payments[index]
       if let source = source(payment) { return plan.feed.mapping[source.id] == .checking }
-      let others = payments.indices.filter { $0 != index && payments[$0].card == payment.card }
-        .sorted { payments[$0].day > payments[$1].day }
+      // Another account the card used before may have been paid from somewhere else.
+      let account = payment.text?.account
+      let former = account.map { plan.feed.mapping[$0] != .card(payment.card) } ?? payment.former
+      let others = payments.indices.filter {
+        $0 != index && payments[$0].card == payment.card && (former || !payments[$0].former)
+          && (account == nil || payments[$0].text.map { $0.account == account } != false)
+      }.sorted { payments[$0].day > payments[$1].day }
       for i in others {
         if partner[i] != nil { return true }
         if payments[i].elsewhere { return false }
@@ -261,7 +300,7 @@ struct CardCash {
       guard row.payment, let card = row.card, plan.cards.contains(card) else { return nil }
       return Payment(
         card: card, amount: row.amount, day: cal.startOfDay(for: row.date), id: row.id,
-        elsewhere: row.elsewhere == true, past: true)
+        elsewhere: row.elsewhere == true, past: true, former: row.former == true)
     }
     return recorded
       + waiting.sorted { ($0.day, $0.text!.id) < ($1.day, $1.text!.id) } + past
