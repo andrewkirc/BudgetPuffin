@@ -102,7 +102,15 @@ private struct KeepsTyping: ViewModifier {
   @Environment(\.pagePlace) private var place
   func body(content: Content) -> some View {
     content.focused(typing)
-      .onChange(of: typing.wrappedValue) { _, on in place?.typing = on ? .init(part: part) : nil }
+      .onChange(of: typing.wrappedValue) { _, on in
+        // After a fold, this also hears that the field in the old pane stopped. That field's
+        // note is for this one to read, so leave it.
+        if on {
+          place?.typing = .init(part: part)
+        } else if place?.typing?.part == part {
+          place?.typing = nil
+        }
+      }
       .onAppear {
         guard let was = place?.typing, was.part != part else { return }
         DispatchQueue.main.async { typing.wrappedValue = true }
@@ -221,8 +229,12 @@ struct FoldStack<Page: View>: View {
   // A short page with a line length of its own sits in the middle of the room it has.
   var column: CGFloat?
   var centered = true
+  // Which of its views the page shows, if it has several. Another one starts at its top.
+  var view = 0
   // Holds a long list of rows.
   var long = false
+  // For a list that names its rows: whether it still has this one.
+  var holds: (String) -> Bool = { _ in false }
   // Built once and shown in both panes, so its figures aren't worked out twice.
   @ViewBuilder let page: Page
   @Environment(\.foldSplit) private var split
@@ -277,7 +289,7 @@ struct FoldStack<Page: View>: View {
         .coordinateSpace(.named(PagePlace.space))
     }.scrollDismissesKeyboard(.interactively)
       .defaultScrollAnchor(column != nil && centered ? .center : .top, for: .alignment)
-      .modifier(KeepsPlace(place: place, long: long))
+      .modifier(KeepsPlace(place: place, view: view, long: long, holds: holds))
   }
 }
 
@@ -357,6 +369,14 @@ private final class PagePlace {
   var typing: Typing?
   struct Typing { let part: PagePart? }
 
+  // Another view took this one's place, so nothing noted about it holds now.
+  func startOver() {
+    kept = [:]
+    latest = .first
+    row = nil
+    typing = nil
+  }
+
   func note(_ offset: CGFloat, of length: CGFloat, in part: PagePart?, row: String?) {
     guard length > 0 else { return }
     func keep(_ part: PagePart, _ points: CGFloat, of length: CGFloat) {
@@ -403,7 +423,9 @@ private struct KeepsPlace: ViewModifier {
     var row: String?
   }
   let place: PagePlace
+  let view: Int
   let long: Bool
+  let holds: (String) -> Bool
   @Environment(\.pagePart) private var part
   @Environment(\.pageJump) private var jump
   @Environment(\.scroller) private var scroller
@@ -446,20 +468,24 @@ private struct KeepsPlace: ViewModifier {
         }
       }
       .onChange(of: part, initial: true) { old, new in if old != new || new == .rest { settle() } }
-      .onChange(of: jump) { follow() }
+      .onChange(of: view) {
+        place.startOver()
+        // In one piece, you're still at the choice of view near the top.
+        if part == nil { follow(from: nil) } else if part == .rest { position.scrollTo(edge: .top) }
+      }
+      .onChange(of: jump) { follow(from: notes.room?.offset) }
   }
 
   private func note(_ room: Room) {
     let list = part == nil ? place.rest.values.min() ?? 0 : 0
     place.note(
       room.offset, of: room.length, in: part,
-      row: room.offset > list + room.size.height ? notes.row : nil)
+      row: long && room.offset > list + room.size.height ? notes.row : nil)
   }
 
   // Sent to a row. Where that ends up is your place now, not the one you had.
-  private func follow() {
+  private func follow(from start: CGFloat?) {
     notes.settling?.cancel()
-    let start = notes.room?.offset
     notes.settling = Task { @MainActor in
       try? await Task.sleep(for: .seconds(0.4))
       guard !Task.isCancelled else { return }
@@ -477,7 +503,8 @@ private struct KeepsPlace: ViewModifier {
       for wait in [0.02, 0.2, 0.4] {
         try? await Task.sleep(for: .seconds(wait))
         guard !Task.isCancelled else { return }
-        if part != .first && (part == .rest || place.latest == .rest), let row = place.row {
+        // A shorter list may have lost the row. Then go as far down as before.
+        if long, part == .rest || part == nil && place.latest == .rest, let row = place.row, holds(row) {
           scroller?.scrollTo(row, anchor: .top)
           continue
         }

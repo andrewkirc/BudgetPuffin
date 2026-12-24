@@ -92,7 +92,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   var body: some View {
     ScrollViewReader { proxy in
       // The chart keeps its side of the fold while the days scroll on the other.
-      FoldStack(gutter: gutter, long: mode == 0) {
+      FoldStack(gutter: gutter, view: mode, long: mode == 0, holds: lists) {
         VStack(alignment: .leading, spacing: compact ? 16 : 20) {
           if type.isAccessibilitySize { bar().part(.first) }
           if !pins && showsFigures { pinned.part(.first) }
@@ -310,8 +310,16 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
 
   // MARK: The register
 
+  private var months: [Register.Month] {
+    register.months(filter, search: search, earlier: earlier)
+  }
+
+  private func lists(_ row: String) -> Bool {
+    months.contains { $0.rows.contains { $0.id == row } }
+  }
+
   private var list: some View {
-    let months = register.months(filter, search: search, earlier: earlier)
+    let months = months
     let filtered = filter != .all || !search.trimmingCharacters(in: .whitespaces).isEmpty
     return VStack(alignment: .leading, spacing: 10) {
       let layout =
