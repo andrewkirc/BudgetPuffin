@@ -14,7 +14,32 @@ struct PaperForm<Content: View>: View {
         content()
       #endif
     }.formStyle(.grouped).scrollContentBackground(.hidden).background(Color.paper)
-      .presentationBackground(Color.paper)
+      .presentationBackground(Color.paper).environment(\.inForm, true)
+  }
+}
+extension EnvironmentValues {
+  // A field in a form has no box of its own on Mac.
+  @Entry fileprivate var inForm = false
+}
+
+// Outside a form, the Mac puts a value right beside its label. This lines values up at the
+// right edge, as iPhone and iPad already do.
+private struct EdgeToEdge: LabeledContentStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 8) {
+      configuration.label
+      Spacer(minLength: 0)
+      configuration.content
+    }
+  }
+}
+extension View {
+  func valuesAtEdge() -> some View {
+    #if os(macOS)
+      labeledContentStyle(EdgeToEdge())
+    #else
+      self
+    #endif
   }
 }
 
@@ -42,6 +67,7 @@ struct MoneyField: View {
   var allowsNegative = false
   var allowsZero = true
   @FocusState private var focused: Bool
+  @Environment(\.inForm) private var inForm
 
   init(
     _ title: String, text: Binding<String>, note: String? = nil, allowsNegative: Bool = false,
@@ -52,6 +78,12 @@ struct MoneyField: View {
     self.note = note
     self.allowsNegative = allowsNegative
     self.allowsZero = allowsZero
+  }
+
+  private func addCommas() {
+    guard !focused, let cents = parse(text), cents.magnitude >= 100_000 else { return }
+    let tidy = grouped(cents)
+    if tidy != text { text = tidy }
   }
 
   private var problem: String? {
@@ -71,24 +103,27 @@ struct MoneyField: View {
       LabeledContent {
         HStack(spacing: 3) {
           Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
-          TextField(title, text: $text, prompt: Text("0.00"))
+          TextField("", text: $text, prompt: Text("0.00"))
             .labelsHidden().multilineTextAlignment(.trailing).monospacedDigit()
             .focused($focused).accessibilityLabel(title)
+            // Without a box around it, it grows with the amount, so the $ stays beside it.
             #if os(iOS)
               .keyboardType(allowsNegative ? .numbersAndPunctuation : .decimalPad)
-              // Grow with the amount, so the $ stays beside it.
               .fixedSize()
             #else
-              .frame(minWidth: 90, maxWidth: 150)
+              .fixedSize(horizontal: inForm, vertical: false)
+              .frame(minWidth: inForm ? nil : 90, maxWidth: inForm ? nil : 150)
             #endif
         }
       } label: {
-        Text(title)
+        // The field has this name already. Mac would say it twice.
+        Text(title).accessibilityHidden(true)
       }
-      #if os(iOS)
-        // The whole row starts typing, since the amount itself can be small.
-        .contentShape(Rectangle()).onTapGesture { focused = true }
-      #endif
+      // An amount filled in for you gets commas. One being typed is left alone.
+      .onChange(of: text, initial: true) { addCommas() }
+      .onChange(of: focused) { addCommas() }
+      // The whole row starts typing, since the amount itself can be small.
+      .contentShape(Rectangle()).onTapGesture { focused = true }
       if let problem {
         Label(problem, systemImage: "exclamationmark.circle").font(.callout)
           .foregroundStyle(Color.coral)
@@ -96,6 +131,19 @@ struct MoneyField: View {
         Text(note).font(.callout).foregroundStyle(Color.subtle)
       }
     }
+  }
+}
+
+extension String {
+  // A line can end with the dot between two facts, but never start with it. A range such as
+  // "Dec 24–27" stays whole.
+  var tied: String {
+    replacingOccurrences(of: " · ", with: "\u{A0}· ")
+      .replacingOccurrences(of: "–", with: "\u{2060}–\u{2060}")
+  }
+  // A label's last word keeps its unit beside it. One long word needs the whole line.
+  var unitTied: String {
+    split(separator: " ").count > 2 ? replacingOccurrences(of: " (", with: "\u{A0}(") : self
   }
 }
 
@@ -116,6 +164,8 @@ extension ToggleStyle where Self == RowToggleStyle {
 
 // One sentence and one next step in place of a page of zeros.
 struct PuffinEmptyState<Actions: View>: View {
+  // Match the height of a taller card beside it.
+  var fills = false
   let title: String
   let message: String
   @ViewBuilder var actions: () -> Actions
@@ -128,51 +178,34 @@ struct PuffinEmptyState<Actions: View>: View {
         .accessibilityAddTraits(.isHeader)
       Text(message).foregroundStyle(Color.subtle).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true).frame(maxWidth: 430)
-      actions().controlSize(.large)
-    }.padding(.vertical, 18).frame(maxWidth: .infinity).folio()
+      actions().controlSize(.large).oneLine().frame(maxWidth: 430)
+    }.padding(.vertical, 18).frame(maxWidth: .infinity, maxHeight: fills ? .infinity : nil).folio()
   }
 }
 
-// The accent turns light in dark mode. iPhone and iPad still draw white text on it, which
-// is hard to read. The page color contrasts with the accent in both. Mac picks its own.
-#if os(iOS)
-  struct PrimaryButton: PrimitiveButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-      Styled(configuration: configuration)
-    }
-
-    private struct Styled: View {
-      let configuration: Configuration
-      @Environment(\.isEnabled) private var enabled
-
-      var body: some View {
-        Button(role: configuration.role, action: configuration.trigger) {
-          if enabled {
-            configuration.label.foregroundStyle(Color.paper)
-          } else {
-            configuration.label
-          }
-        }.buttonStyle(.borderedProminent)
-      }
-    }
-  }
-
-  extension PrimitiveButtonStyle where Self == PrimaryButton {
-    static var primary: PrimaryButton { PrimaryButton() }
-  }
-#else
-  extension PrimitiveButtonStyle where Self == BorderedProminentButtonStyle {
-    static var primary: BorderedProminentButtonStyle { BorderedProminentButtonStyle() }
-  }
-#endif
-
 extension View {
+  // Put the cursor in a field as its page opens. Mac ignores this until the field is in the
+  // window, one step after it appears.
+  func startsTyping(_ focus: @escaping () -> Void) -> some View {
+    onAppear { DispatchQueue.main.async(execute: focus) }
+  }
+
   // Use inside the label of a small text or icon button, so a fingertip can hit it.
-  func tappable() -> some View {
+  // Say where the words sit when they line up with an edge.
+  func tappable(_ words: Alignment = .center) -> some View {
     #if os(iOS)
-      frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      frame(minWidth: 44, minHeight: 44, alignment: words).contentShape(Rectangle())
     #else
       contentShape(Rectangle())
+    #endif
+  }
+
+  // Use on the button when its larger target leaves too much space around the words.
+  func closeTargetGap(_ gap: CGFloat = 8) -> some View {
+    #if os(iOS)
+      padding(.vertical, -gap)
+    #else
+      self
     #endif
   }
 }
@@ -192,6 +225,7 @@ struct PersonBadge: View {
   let name: String
   let id: Int
   var size: CGFloat = 34
+  @ScaledMetric(relativeTo: .body) private var scale = 1.0
   private static let colors = [
     Color.adaptive(0x00664F, 0x80E4BC), .adaptive(0x2F6690, 0x8FC7EE),
     .adaptive(0x8A5A12, 0xF9C574), .adaptive(0x7A3E78, 0xE3B4E1),
@@ -203,7 +237,9 @@ struct PersonBadge: View {
     return String(letters).uppercased()
   }
   var body: some View {
-    Text(initials)
+    // Grow with large text, but stay small enough to sit beside a name.
+    let size = size * min(scale, 1.6)
+    return Text(initials)
       .font(.system(size: size * (initials.count > 1 ? 0.38 : 0.46), weight: .semibold))
       .foregroundStyle(Color.paper).frame(width: size, height: size)
       .background(Self.colors[abs(id) % Self.colors.count], in: Circle())
@@ -223,8 +259,8 @@ struct Chip: View {
         if let person {
           PersonBadge(name: person.name, id: person.tint, size: 24)
         }
-        Text(title).font(.callout.weight(selected ? .semibold : .regular)).lineLimit(2)
-        if selected { Image(systemName: "checkmark").font(.caption.bold()) }
+        ShortName(title).font(.callout.weight(selected ? .semibold : .regular))
+        if selected { Image(systemName: "checkmark").font(.caption.bold()).accessibilityHidden(true) }
       }
       .padding(.leading, person == nil ? 14 : 8).padding(.trailing, 14)
       #if os(iOS)
@@ -242,43 +278,151 @@ struct Chip: View {
   }
 }
 
-// Places children in rows, moving to the next row when one doesn't fit.
-struct Wrap: Layout {
-  var spacing: CGFloat = 8
+// One thing to pick from a few, such as a purchase from the bank. It's a row, so a long name
+// may wrap. The short word at the end says what picking it does.
+struct PickButton: View {
+  let verb: String
+  let name: String
+  let detail: String
+  let action: () -> Void
+  @Environment(\.dynamicTypeSize) private var type
 
-  private func rows(_ width: CGFloat, _ subviews: Subviews) -> [(CGPoint, CGSize)] {
-    var point = CGPoint.zero
-    var height: CGFloat = 0
-    return subviews.map { view in
-      var size = view.sizeThatFits(.unspecified)
-      size.width = min(size.width, width)
-      if point.x > 0 && point.x + size.width > width {
-        point = CGPoint(x: 0, y: point.y + height + spacing)
-        height = 0
-      }
-      defer {
-        point.x += size.width + spacing
-        height = max(height, size.height)
-      }
-      return (point, size)
-    }
+  init(_ verb: String, _ name: String, detail: String, action: @escaping () -> Void) {
+    self.verb = verb
+    self.name = name
+    self.detail = detail
+    self.action = action
   }
 
+  var body: some View {
+    // Very large text puts the short word under the name.
+    let large = type.isAccessibilitySize
+    let layout =
+      large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(spacing: 12))
+    Button(action: action) {
+      layout {
+        VStack(alignment: .leading, spacing: 2) {
+          Text(name.tied).fontWeight(.medium).foregroundStyle(Color.primary)
+          Text(detail.tied).font(.callout).monospacedDigit().foregroundStyle(Color.subtle)
+        }.lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        if !large { Spacer(minLength: 0) }
+        Text(verb).fontWeight(.semibold).foregroundStyle(Color.inkAccent).lineLimit(1).fixedSize()
+      }.multilineTextAlignment(.leading).padding(.horizontal, 14).padding(.vertical, 9)
+        .frame(maxWidth: large ? .infinity : nil, minHeight: 44, alignment: .leading)
+        .background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(RoundedRectangle(cornerRadius: 12))
+    }.buttonStyle(.plain).accessibilityElement(children: .ignore)
+      .accessibilityAddTraits(.isButton).accessibilityLabel("\(verb) \(name), \(detail)")
+  }
+}
+
+// Puts a few choices across the whole width and shares out the spare room evenly, so a long
+// one isn't squeezed to match a short one.
+struct EvenRow: Layout {
+  var spacing: CGFloat = 0
+
   func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-    let width = proposal.width ?? .infinity
-    let places = rows(width, subviews)
-    return CGSize(
-      width: proposal.width ?? places.map { $0.0.x + $0.1.width }.max() ?? 0,
-      height: places.map { $0.0.y + $0.1.height }.max() ?? 0)
+    let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+    let natural = sizes.reduce(0) { $0 + $1.width } + spacing * CGFloat(max(0, sizes.count - 1))
+    let room = proposal.width.map { $0.isFinite ? $0 : natural } ?? natural
+    return CGSize(width: room, height: sizes.map(\.height).max() ?? 0)
   }
 
   func placeSubviews(
     in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
   ) {
-    for (view, place) in zip(subviews, rows(bounds.width, subviews)) {
+    let widths = subviews.map { $0.sizeThatFits(.unspecified).width }
+    let used = widths.reduce(0, +) + spacing * CGFloat(max(0, widths.count - 1))
+    let extra = (bounds.width - used) / CGFloat(max(1, widths.count))
+    var x = bounds.minX
+    for (view, width) in zip(subviews, widths) {
       view.place(
-        at: CGPoint(x: bounds.minX + place.0.x, y: bounds.minY + place.0.y),
-        proposal: ProposedViewSize(place.1))
+        at: CGPoint(x: x, y: bounds.minY),
+        proposal: ProposedViewSize(width: max(0, width + extra), height: bounds.height))
+      x += width + extra + spacing
+    }
+  }
+}
+
+// Small tools or links of equal weight, such as the ones under a chart. Each keeps its icon
+// and its own width, and flows onto the next line. Real actions go in a ButtonRow.
+struct ToolRow<Content: View>: View {
+  let content: Content
+  init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+  var body: some View {
+    Wrap { content }.labelStyle(Tight()).environment(\.yieldsIcons, true)
+  }
+
+  // Keeps the icon close, so two short tools share a line on the narrowest phone.
+  private struct Tight: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: 5) {
+        configuration.icon
+        configuration.title
+      }
+    }
+  }
+}
+
+// Lines up chips and moves to the next row when one doesn't fit.
+struct Wrap: Layout {
+  var spacing: CGFloat = 8
+
+  private struct Spot {
+    var point: CGPoint
+    var size: CGSize
+    var proposal: ProposedViewSize
+  }
+
+  private func spots(_ width: CGFloat, _ subviews: Subviews) -> [Spot] {
+    var point = CGPoint.zero
+    var height: CGFloat = 0
+    var line = 0
+    var spots = [Spot]()
+    // Words beside a taller button sit at its middle.
+    func center() {
+      for index in line..<spots.count { spots[index].point.y += (height - spots[index].size.height) / 2 }
+      line = spots.count
+    }
+    for view in subviews {
+      var size = view.sizeThatFits(.unspecified)
+      var proposal = ProposedViewSize.unspecified
+      // One that's wider than the whole row still gets a row of its own.
+      if size.width > width {
+        proposal = ProposedViewSize(width: width, height: nil)
+        size = view.sizeThatFits(proposal)
+        size.width = min(size.width, width)
+      }
+      if point.x > 0 && point.x + size.width > width {
+        center()
+        point = CGPoint(x: 0, y: point.y + height + spacing)
+        height = 0
+      }
+      spots.append(Spot(point: point, size: size, proposal: proposal))
+      point.x += size.width + spacing
+      height = max(height, size.height)
+    }
+    center()
+    return spots
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    let spots = spots(proposal.width ?? .infinity, subviews)
+    return CGSize(
+      width: proposal.width ?? spots.map { $0.point.x + $0.size.width }.max() ?? 0,
+      height: spots.map { $0.point.y + $0.size.height }.max() ?? 0)
+  }
+
+  func placeSubviews(
+    in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+  ) {
+    for (view, spot) in zip(subviews, spots(bounds.width, subviews)) {
+      view.place(
+        at: CGPoint(x: bounds.minX + spot.point.x, y: bounds.minY + spot.point.y),
+        proposal: spot.proposal)
     }
   }
 }

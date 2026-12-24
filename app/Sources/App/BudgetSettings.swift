@@ -52,7 +52,7 @@ struct BudgetSettings: View {
           Text("System").tag(Appearance.system)
           Text("Light").tag(Appearance.light)
           Text("Dark").tag(Appearance.dark)
-        }
+        }.wholeChoice()
       }
       if session.screen == .book {
         Group {
@@ -60,7 +60,7 @@ struct BudgetSettings: View {
             action("Edit budget", "slider.horizontal.3", .budget)
             action("People you share with", "person.2", .household)
             if !plan.isDemo {
-              action("Card payments", "creditcard", .cardPayments)
+              action("Card payments", "creditcard", .cardPayments())
               action(
                 plan.feed.linked ? "Manage accounts" : "Connect accounts",
                 "building.columns", plan.feed.linked ? .bridge : .bankSetup
@@ -72,25 +72,25 @@ struct BudgetSettings: View {
               action("Try a scenario", "play.circle", .examples)
               action("Reset demo", "arrow.counterclockwise", .reset)
               Button(
-                session.hasPersonalBook ? "Return to my budget" : "Start my budget",
+                session.hasPersonalBook ? "Back to my budget" : "Start my budget",
                 systemImage: "person.crop.circle"
               ) {
                 returnToApp()
                 session.leaveDemo()
-              }
+              }.rowWords()
             }
           } else {
             Section {
-              Button("Explore sample household", systemImage: "play.circle") {
+              Button("Explore a sample", systemImage: "play.circle") {
                 returnToApp()
                 session.demo()
-              }.disabled(session.failure != nil || connection.busy)
+              }.rowWords().disabled(session.failure != nil || connection.busy)
             }
             Section {
-              action("Export encrypted backup", "square.and.arrow.up", .backup)
-              Button("Erase data and start over…", systemImage: "trash", role: .destructive) {
+              action("Export a backup", "square.and.arrow.up", .backup)
+              Button("Erase and start over…", systemImage: "trash", role: .destructive) {
                 open(.erase)
-              }.disabled(connection.busy)
+              }.rowWords().disabled(connection.busy)
             } header: {
               Text("Data on this device")
             } footer: {
@@ -111,14 +111,20 @@ struct BudgetSettings: View {
           NavigationLink {
             Changelog()
           } label: {
-            Label("Changelog", systemImage: "list.bullet.rectangle")
+            Label("Changelog", systemImage: "list.bullet.rectangle").rowWords()
           }
         #endif
         if let source = Bundle.main.object(forInfoDictionaryKey: "BudgetPuffinSource") as? String,
           let url = URL(string: source)
         {
           Link(destination: url) {
-            Label("Source code · MPL 2.0", systemImage: "chevron.left.forwardslash.chevron.right")
+            LabeledContent {
+              Text("MPL 2.0")
+            } label: {
+              // Mac links stay blue beside the other rows unless told otherwise.
+              Label("Source code", systemImage: "chevron.left.forwardslash.chevron.right")
+                .foregroundStyle(Color.inkAccent).rowWords()
+            }
           }
         }
       }
@@ -126,7 +132,7 @@ struct BudgetSettings: View {
   }
 
   private func action(_ title: String, _ icon: String, _ editor: Editor) -> some View {
-    Button(title, systemImage: icon) { open(editor) }
+    Button(title, systemImage: icon) { open(editor) }.rowWords()
   }
 
   private func open(_ editor: Editor) {
@@ -176,8 +182,8 @@ struct EraseBudget: View {
                   "Couldn’t finish erasing. Some data may already be removed. Check storage and Keychain access, then retry."
               }
             }
-          }.buttonStyle(.bordered).controlSize(.large)
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).controlSize(.large)
+          }.buttonStyle(.secondary).controlSize(.large)
+          Button("Cancel") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction).controlSize(.large)
         }
       }.padding(24).frame(maxWidth: 480)
     }

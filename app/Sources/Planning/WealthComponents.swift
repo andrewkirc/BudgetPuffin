@@ -4,17 +4,12 @@ import SwiftUI
 
 extension Workspace {
   // Keep the controls beside a projection when both fit, so changes stay in view.
-  @ViewBuilder func wealthColumns<Main: View, Aside: View>(
-    @ViewBuilder main: () -> Main, @ViewBuilder aside: () -> Aside
+  func wealthColumns<Main: View, Aside: View>(
+    first: PagePart = .first,
+    @ViewBuilder main: @escaping () -> Main, @ViewBuilder aside: @escaping () -> Aside
   ) -> some View {
-    if twoColumns {
-      HStack(alignment: .top, spacing: 22) {
-        VStack(alignment: .leading, spacing: 22) { main() }
-        aside().frame(width: sideWidth).environment(\.compactCanvas, true)
-      }
-    } else {
-      main()
-      aside()
+    PageColumns(aside: twoColumns ? sideWidth : nil, first: first, level: true, main: main) {
+      aside().environment(\.compactCanvas, compact || twoColumns)
     }
   }
 }
@@ -213,7 +208,7 @@ struct WealthChart: View {
         }
       }
       .chartXSelection(value: $selected)
-      .frame(height: compact ? 152 : 178)
+      .chartHeight(compact ? 152 : 178)
       .accessibilityLabel("Forecast")
       .accessibilityValue(
         "\(values[0].wholeUSD) in \(label(0)), \(values[values.count - 1].wholeUSD) in \(label(values.count - 1))"
@@ -248,12 +243,16 @@ struct WealthSheet<Content: View>: View {
         VStack(alignment: .leading, spacing: 15) {
           content()
         }
+        .valuesAtEdge()
         .padding(22)
         .frame(maxWidth: .infinity, alignment: .leading)
       }
       .scrollDismissesKeyboard(.interactively)
       Divider()
       footer.padding(.horizontal, 22).padding(.vertical, 15)
+        #if os(iOS)
+          .controlSize(.large)
+        #endif
     }
     .background(Color.paper)
     .tint(Color.inkAccent)

@@ -4,50 +4,44 @@ import SwiftUI
 extension Workspace {
   @ViewBuilder var plans: some View {
     let estimate = register.budget
-    if twoColumns {
-      HStack(alignment: .top, spacing: 22) {
-        allowance(estimate, brief: true)
-        planSummary(estimate).frame(width: sideWidth)
-      }
-    } else {
+    // A second column leaves room under the allowance for how it's worked out.
+    let beside = twoColumns || split != nil
+    PageColumns(aside: twoColumns ? sideWidth : nil) {
       allowance(estimate, brief: true)
+      if beside { allowanceNote(estimate) }
+    } side: {
       planSummary(estimate)
     }
-    VStack(alignment: .leading, spacing: 10) {
-      heading("Allowance", "Edit budget") { edit = .budget }
-      Text(
-        "\(p.weekdays) weekdays share \(100 - p.weekendPercent)%. The other \(p.weekendPercent)% covers \(p.weekends) weekend days. Weekend rates cover two days. The daily average spreads the same money evenly over \(p.days.count) days."
-      )
-      .font(.callout).foregroundStyle(Color.subtle)
-      line(
-        "Your spending today",
-        (estimate?.spentToday
-          ?? (p.charges.filter { cal.isDate($0.purchaseDate, inSameDayAs: p.today) }
-            .reduce(0) { $0 + $1.mine }
-            + p.expenses.filter { cal.isDate($0.date, inSameDayAs: p.today) }
-            .reduce(0) { $0 + $1.mine })).usd)
-    }
+    if !beside { allowanceNote(estimate).part(.rest) }
+    repeats
+    plannedPurchases.part(.rest)
+  }
+
+  @ViewBuilder private var repeats: some View {
     let suggestions = p.suggestions
     if !suggestions.isEmpty {
       VStack(alignment: .leading, spacing: 12) {
-        Text("Repeat a recent purchase?").font(.editorial(23))
+        Text("Repeat a recent purchase?").font(.editorial(23)).accessibilityAddTraits(.isHeader)
         Text(
           p.isSolo
-            ? "Based on your recent purchases. A single purchase repeats monthly."
-            : "Based on your most recent share and purchase dates. A single purchase repeats monthly."
+            ? "Bought from the same place for about the same amount, a month or a year apart."
+            : "Bought from the same place for about the same amount, a month or a year apart. Your share is shown."
         ).foregroundStyle(Color.subtle)
         ForEach(suggestions) { r in
           HStack {
             VStack(alignment: .leading, spacing: 4) {
               line(r.name, r.amount.usd)
-              Text("\(r.frequency.rawValue) · From \(r.start.brief)").font(.callout)
+              Text("\(r.frequency.rawValue) · From \(r.start.brief)".tied).font(.callout)
                 .foregroundStyle(Color.subtle)
             }
             Button("Review") { edit = .rule(r) }
           }
         }
-      }.folio()
+      }.folio().part(.rest)
     }
+  }
+
+  private var plannedPurchases: some View {
     VStack(alignment: .leading, spacing: 16) {
       heading("Planned purchases", "Add") { newRule() }
       Picker("Display", selection: $planMode) {
@@ -73,10 +67,15 @@ extension Workspace {
             } label: {
               VStack(alignment: .leading, spacing: 6) {
                 line(rule.name, (rows.count * rule.amount).usd, true)
-                Text(
-                  "\(rule.frequency.rawValue) · \(rows.count) × \(rule.amount.usd)\(rows.first.map { " · Next " + $0.date.brief } ?? "")"
-                )
-                .font(.callout).foregroundStyle(Color.subtle)
+                // With none left this period, say when the next one is instead of "0 ×".
+                let facts =
+                  rows.first.map {
+                    "\(rule.frequency.rawValue) · \(rows.count) × \(rule.amount.usd) · Next \($0.date.brief)"
+                  }
+                    ?? "\(rule.frequency.rawValue) · \(rule.amount.usd) · "
+                    + (rule.dates(through: p.limit).first { $0 >= p.today }
+                      .map { "Next \($0.brief), after this period" } ?? "No dates left")
+                Text(facts.tied).font(.callout).foregroundStyle(Color.subtle)
               }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
@@ -106,6 +105,23 @@ extension Workspace {
       line("Planned", p.planned.usd, true)
     }.folio()
   }
+
+  private func allowanceNote(_ estimate: AutomaticBudget?) -> some View {
+    VStack(alignment: .leading, spacing: 10) {
+      heading("Allowance", "Edit budget") { edit = .budget }
+      Text(
+        "\(p.weekdays) weekdays share \(100 - p.weekendPercent)%. The other \(p.weekendPercent)% covers \(p.weekends) weekend days. Weekend rates cover two days. The daily average spreads the same money evenly over \(p.days.count) days."
+      )
+      .font(.callout).foregroundStyle(Color.subtle)
+      line(
+        "Your spending today",
+        (estimate?.spentToday
+          ?? (p.charges.filter { cal.isDate($0.purchaseDate, inSameDayAs: p.today) }
+            .reduce(0) { $0 + $1.mine }
+            + p.expenses.filter { cal.isDate($0.date, inSameDayAs: p.today) }
+            .reduce(0) { $0 + $1.mine })).usd)
+    }
+  }
 }
 
 struct DraftSheet<Content: View>: View {
@@ -116,11 +132,10 @@ struct DraftSheet<Content: View>: View {
   @ViewBuilder let content: () -> Content
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
-      Text(title).font(.editorial(27)).padding(20)
+      Text(title).font(.editorial(27)).padding(20).accessibilityAddTraits(.isHeader)
       PaperForm { content() }.scrollDismissesKeyboard(.interactively)
-      HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
+      ButtonRow(.edges) {
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Button("Save") {
           save()
           dismiss()
@@ -306,7 +321,7 @@ struct RuleForm: View {
         MoneyField("Amount", text: $amount, allowsNegative: true, allowsZero: false)
         Picker("Repeat", selection: $rule.frequency) {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
-        }
+        }.wholeChoice()
         DatePicker(
           "First date", selection: $rule.start,
           in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)

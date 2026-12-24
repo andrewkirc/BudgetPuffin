@@ -132,14 +132,26 @@ extension BudgetBackup {
       p.feed.loans.isEmpty, p.feed.preferences.isEmpty,
       p.feed.statementDate.map(date) != false, p.cardBalances.isEmpty,
       p.hasValidCards, Set(p.cards).isSuperset(of: book.finances.cardPlans.keys),
+      Set(p.cards).isSuperset(of: book.finances.carriedCards ?? []),
       p.cardSplits.values.allSatisfy(valid),
       [p.today, p.periodStart, p.end, p.checkingDate, p.allowanceStart].allSatisfy(date),
       p.periodStart <= p.end, p.end <= p.limit.plus(1), input.contains(p.minimumChecking),
       amount.contains(p.checking), (0...100).contains(p.weekendPercent),
       p.paymentDay.values.allSatisfy({ (1...31).contains($0) }),
+      (p.cardPayoffs ?? [:]).values.allSatisfy({
+        if case .fixed(let cents) = $0 { return cents > 0 && input.contains(cents) }
+        return true
+      }),
+      p.feed.savedStarts.count <= 2048, p.feed.savedStarts.allSatisfy(date),
+      (p.feed.earlier ?? [:]).count <= 10_000,
+      (p.feed.earlier ?? [:]).allSatisfy({ id, row in
+        !id.isEmpty && date(row.date) && amount.contains(row.amount) && row.amount != 0
+      }),
       p.ledgerMonths.map(Plan.lookAheads.contains) != false,
       p.laterSpending.map(input.contains) != false,
       p.feed.lastChecking.map({ $0.count <= 1024 && !$0.contains("") }) != false,
+      distinct(p.feed.cardBills ?? []),
+      (p.feed.cardBills ?? []).allSatisfy({ date($0.date) && amount.contains($0.amount) }),
       p.manualOpening.values.allSatisfy(amount.contains),
       distinct(p.settlements),
       p.settlements.allSatisfy({ $0.valid(ids) }),
@@ -160,6 +172,7 @@ extension BudgetBackup {
       p.schedules.allSatisfy({ schedule in
         schedule.exceptions.allSatisfy(date) && validEdits(schedule)
           && (schedule.saveToBank?.utf8.count ?? 0) <= 2048
+          && (schedule.paysLoan?.utf8.count ?? 0) <= 2048
           && schedule.saveTo.map({ id in book.finances.accounts.contains { $0.id == id } }) != false
       }),
       p.schedules.reduce(0, { $0 + ($1.overrides?.count ?? 0) }) <= 5000, pastPayments(p) <= 100_000
@@ -207,7 +220,7 @@ extension BudgetBackup {
         else { throw Problem.invalid }
       }
       guard !id.isEmpty, id == row.id, date(row.date), amount.contains(row.amount), row.amount != 0,
-        record.missingSince.map(date) != false
+        record.missingSince.map(date) != false && record.arrived.map(date) != false
       else { throw Problem.invalid }
       switch record.status {
       case .charge(let key):
@@ -259,7 +272,13 @@ extension BudgetBackup {
   fileprivate static func validFinances(_ f: Finances, ids: Set<Int>) -> Bool {
     func debt(_ d: Debt) -> Bool {
       ids.contains(d.owner) && (0...10_000).contains(d.apr)
-        && [d.amount, d.payment, d.extra, d.limit].allSatisfy(input.contains)
+        // A bank can report more than someone could type.
+        && d.amount >= 0 && amount.contains(d.amount) && d.payment >= 0
+        && amount.contains(d.payment) && [d.extra, d.limit].allSatisfy(input.contains)
+        && d.bankUpdated.map(date) != false
+        && d.bankAccount.map { (1...2048).contains($0.utf8.count) } != false
+        && (d.bankPayment ?? 0) >= 0 && amount.contains(d.bankPayment ?? 0)
+        && (d.otherBills ?? []).count <= 10_000
     }
     let rates = -2000...2000
     return (1...60).contains(f.years) && (1...60).contains(f.eventYear)
@@ -288,6 +307,11 @@ extension BudgetBackup {
           && $0.yearlyReturn.map(rates.contains) != false && $0.targetDate.map(date) != false
           && $0.bankUpdated.map(date) != false
           && $0.bankAccount.map { (1...2048).contains($0.utf8.count) } != false
+          && ($0.bankHoldings ?? []).count <= 500
+          && ($0.bankHoldings ?? []).allSatisfy {
+            amount.contains($0.value) && $0.name.count <= 200 && $0.symbol.count <= 200
+              && $0.shares?.isFinite != false && $0.listed.map(date) != false
+          }
           && distinct($0.holdings)
           && $0.holdings.allSatisfy {
             (1...999_999_999_999).contains($0.units) && (0...99_999_999).contains($0.price)
@@ -298,7 +322,9 @@ extension BudgetBackup {
 
   private static func validSavings(_ f: Finances) -> Bool {
     let accounts = Set(f.accounts.map(\.id))
-    let banks = f.accounts.compactMap(\.bankAccount)
+    let banks =
+      f.accounts.compactMap(\.bankAccount)
+      + f.loanPlaces.compactMap { f[$0]?.bankAccount }
     let history = f.history ?? []
     let transfers = f.transfers ?? []
     let days = Dictionary(grouping: history, by: \.account)

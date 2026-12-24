@@ -17,12 +17,12 @@ enum BankFailure: LocalizedError, Equatable {
       "SimpleFIN access expired or was revoked. Disconnect, then paste a new setup token."
     case .subscription: "Check the status of your SimpleFIN Bridge subscription."
     case .limit: "SimpleFIN request limit reached. Try again later."
-    case .network: "Couldn't reach SimpleFIN. Check your connection and try again."
+    case .network: "Couldn’t reach SimpleFIN. Check your connection and try again."
     case .response:
       "SimpleFIN returned unexpected data. Previous balances and transactions are safe."
     case .missing:
       "This device is missing the SimpleFIN connection. Disconnect and use a new setup token."
-    case .keychain: "Couldn't use Keychain. Unlock the device and check Keychain access."
+    case .keychain: "Couldn’t use Keychain. Unlock the device and check Keychain access."
     case .statement(let reason), .setup(let reason): reason
     }
   }
@@ -271,8 +271,9 @@ private struct AccountSet: Decodable {
     let updated: Int?
     let transactions: [Transaction]?
     let extra: Extra?
+    let holdings: Holdings?
     enum CodingKeys: String, CodingKey {
-      case conn_id, id, name, currency, balance, transactions, extra
+      case conn_id, id, name, currency, balance, transactions, extra, holdings
       case available = "available-balance"
       case updated = "balance-date"
     }
@@ -281,6 +282,52 @@ private struct AccountSet: Decodable {
     let id, amount, description: String
     let posted, transacted_at: Int?
     let pending: Bool?
+    let payee, memo: Label?
+  }
+  // Nice to have. An unexpected shape never costs the person their transactions.
+  struct Label: Decodable {
+    var text: String?
+    init(from decoder: Decoder) {
+      guard let value = try? decoder.singleValueContainer().decode(String.self) else { return }
+      let clean = value.components(separatedBy: .controlCharacters).joined(separator: " ")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+      text = clean.isEmpty ? nil : String(clean.prefix(200))
+    }
+  }
+  struct Holdings: Decodable {
+    struct Row: Decodable {
+      let symbol, description, shares, market_value: Label?
+      let created: Moment?
+    }
+    var rows: [BankHolding]?
+    init(from decoder: Decoder) {
+      guard let list = try? decoder.singleValueContainer().decode([Row].self) else { return }
+      rows = list.prefix(500).compactMap { row in
+        guard let value = row.market_value?.text.flatMap(Self.cents), value != 0 else { return nil }
+        let symbol = row.symbol?.text ?? ""
+        let name = row.description?.text ?? symbol
+        guard !name.isEmpty else { return nil }
+        return BankHolding(
+          symbol: symbol, name: name,
+          shares: row.shares?.text.flatMap(Double.init).flatMap { $0.isFinite ? $0 : nil },
+          value: value, listed: row.created?.date)
+      }
+    }
+    // Shares times a price can have more than two decimals, unlike a balance.
+    static func cents(_ text: String) -> Int? {
+      if let exact = bankCents(text) { return exact }
+      guard text.utf8.count <= 32, let value = Double(text), abs(value) < 1e9 else { return nil }
+      return Int((value * 100).rounded())
+    }
+  }
+  struct Moment: Decodable {
+    var date: Date?
+    init(from decoder: Decoder) {
+      guard let time = try? decoder.singleValueContainer().decode(Int.self),
+        (1...7_258_118_400).contains(time)
+      else { return }
+      date = Date(timeIntervalSince1970: Double(time))
+    }
   }
 
   let accounts: [Account]
@@ -317,6 +364,8 @@ private struct AccountSet: Decodable {
         id: key, name: display, currency: account.currency, balance: balance ?? 0,
         available: account.available.flatMap(bankCents), updated: updated,
         reportedKind: account.extra?.kind, institution: bank)
+      // A balances-only reply sends an empty list for every account.
+      info.holdings = discovery ? nil : account.holdings?.rows
       info.issue =
         notices.first {
           ($0.conn_id == nil || $0.conn_id == account.conn_id)
@@ -356,8 +405,8 @@ private struct AccountSet: Decodable {
       guard date < tomorrow else { return nil }
       return BankTransaction(
         id: Self.key(key, tx.id), account: key, date: cal.startOfDay(for: date),
-        name: tx.description.isEmpty ? "Card transaction" : tx.description, amount: amount,
-        pending: pending)
+        name: tx.description.isEmpty ? tx.payee?.text ?? "Card transaction" : tx.description,
+        amount: amount, pending: pending, payee: tx.payee?.text, memo: tx.memo?.text)
     }
   }
 }

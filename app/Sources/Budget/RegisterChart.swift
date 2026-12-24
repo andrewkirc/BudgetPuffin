@@ -20,6 +20,7 @@ struct RegisterChart: View {
   #endif
   @State private var plot = CGRect.zero
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.dynamicTypeSize) private var type
 
   private struct Point {
     let date: Date
@@ -59,12 +60,13 @@ struct RegisterChart: View {
   var body: some View {
     let points = points
     let keep = register.keep
+    let large = type.isAccessibilitySize
     let top = Double(max(10_000, keep, points.map(\.balance).max() ?? 0)) / 100
     let bottom = Double(min(0, points.map(\.balance).min() ?? 0)) / 100
     let range = top - bottom
     // Leave room for the labels above the highest and below the lowest point.
     let upper = top + range * 0.16
-    let lower = bottom - range * 0.17
+    let lower = bottom - range * (large ? 0.3 : 0.17)
     let zero = min(1, max(0, upper / (upper - lower)))
     let line = LinearGradient(
       stops: [
@@ -130,7 +132,7 @@ struct RegisterChart: View {
     .chartYScale(domain: lower...upper)
     .chartXAxis { dates }
     .chartYAxis {
-      AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+      AxisMarks(position: .leading, values: .automatic(desiredCount: large ? 2 : 4)) { value in
         AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
         AxisValueLabel {
           if let amount = value.as(Double.self) {
@@ -171,7 +173,8 @@ struct RegisterChart: View {
           if let day = day(at: $0.location) { pick.kept = pick.kept == day ? nil : day }
         })
     #endif
-    .frame(height: height)
+    // Very large labels need more room, or they cover each other.
+    .chartHeight(large ? height * 1.6 : height)
     .accessibilityHidden(true)
     .overlay { ChartVoice(register: register, pick: pick, from: from) }
   }
@@ -273,7 +276,11 @@ private struct ChartVoice: View {
     Color.clear.allowsHitTesting(false).accessibilityElement()
       .accessibilityLabel("Checking balance chart")
       .accessibilityValue(spoken)
-      .accessibilityHint("Swipe up or down to hear the balance on other days")
+      #if os(iOS)
+        .accessibilityHint("Swipe up or down to hear the balance on other days")
+      #else
+        .accessibilityHint("Adjust it to hear the balance on other days")
+      #endif
       .accessibilityAdjustableAction { direction in
         let now = min(register.end, max(from, pick.kept ?? register.today))
         switch direction {

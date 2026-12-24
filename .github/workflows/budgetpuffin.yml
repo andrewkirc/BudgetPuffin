@@ -19,7 +19,7 @@ permissions:
 
 jobs:
   checks:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 35
     outputs:
       release_tag: ${{ steps.release-check.outputs.release_tag }}
@@ -90,7 +90,7 @@ jobs:
     needs: checks
     if: needs.checks.outputs.should_release == 'true'
     environment: apple-release
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - *checkout-app

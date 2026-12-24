@@ -16,8 +16,9 @@ struct ExpenseForm: View {
   @State private var newName = ""
   @State private var removing = false
   @State private var dueEdited: Bool
-  // Balances don't change while you type, so work them out once.
+  // Balances and bank purchases don't change while you type, so work them out once.
   @State private var book: TabBook
+  @State private var found: [Plan.Splittable]
   @Environment(\.dismiss) private var dismiss
   @Environment(\.dynamicTypeSize) private var type
   @FocusState private var focus: Field?
@@ -30,29 +31,33 @@ struct ExpenseForm: View {
     _ledgers = ledgers
     _notice = notice
     _draft = State(initialValue: draft)
-    _amount = State(initialValue: raw(draft.amount))
+    _amount = State(initialValue: grouped(draft.amount))
     _typed = State(initialValue: draft.values.mapValues(raw))
     _rate = State(initialValue: decimalText(draft.rate, 4))
     _details = State(initialValue: draft.currency != "USD")
     _dueEdited = State(initialValue: draft.existing)
     _book = State(initialValue: TabBook(plan.wrappedValue, ledgers.wrappedValue))
+    _found = State(initialValue: draft.isBlank ? plan.wrappedValue.splittable(5) : [])
   }
 
   var body: some View {
     let roster = draft.roster(book)
     VStack(alignment: .leading, spacing: 0) {
       Text(draft.existing ? "Edit expense" : "Split an expense").font(.editorial(27))
+        .lineLimit(2)
         .padding(.horizontal, 20).padding(.top, 20).padding(.bottom, 12)
         .accessibilityAddTraits(.isHeader)
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
+          recent
           bill
           paidBy(roster)
           split(roster)
           more
           if draft.existing {
-            Button("Remove expense", role: .destructive) { removing = true }
-              .frame(minHeight: 44)
+            Button(role: .destructive) { removing = true } label: {
+              Text("Remove expense").tappable()
+            }
               .confirmationDialog(
                 "Remove \(draft.name)?", isPresented: $removing, titleVisibility: .visible
               ) {
@@ -74,11 +79,57 @@ struct ExpenseForm: View {
       }
     }.background(Color.paper).interactiveDismissDisabled()
       #if os(macOS)
-        .frame(width: 540, height: 740)
+        .frame(width: 540, height: 640)
       #endif
-      .onAppear { if draft.amount == 0 { focus = .amount } }
+      // With purchases to pick from, the keyboard would only cover them.
+      .onAppear { if draft.amount == 0 && found.isEmpty { focus = .amount } }
       .onChange(of: amount) { _, text in draft.amount = max(0, parse(text) ?? 0) }
       .onChange(of: rate) { _, text in draft.rate = exchange(text) }
+  }
+
+  // Most costs to share are already here from the bank. Offer those before a blank form.
+  @ViewBuilder private var recent: some View {
+    if draft.isBlank {
+      if !found.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("From your bank").font(.headline).accessibilityAddTraits(.isHeader)
+          ForEach(found) { item in
+            Divider()
+            Button {
+              if let charge = item.charge {
+                use(ExpenseDraft(plan, splitting: charge))
+              } else if let row = item.row {
+                use(ExpenseDraft(plan, splitting: row))
+              }
+            } label: {
+              let layout =
+                type.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+                : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+              layout {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(item.name).lineLimit(2)
+                  Text(item.date.brief).font(.caption).foregroundStyle(Color.subtle)
+                }
+                if !type.isAccessibilitySize { Spacer(minLength: 8) }
+                Text(item.amount.usd).fontWeight(.medium).monospacedDigit().fixedSize()
+              }.multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityElement(children: .combine)
+              .accessibilityHint("Splits this purchase")
+          }
+        }.folio()
+        Text("Or type it in").font(.callout).foregroundStyle(Color.subtle)
+      }
+    }
+  }
+
+  private func use(_ next: ExpenseDraft) {
+    draft = draft.replaced(by: next)
+    amount = grouped(draft.amount)
+    typed = [:]
+    focus = nil
   }
 
   private var bill: some View {
@@ -87,9 +138,9 @@ struct ExpenseForm: View {
         Text(draft.foreign == nil ? "$" : draft.currency.uppercased())
           .font(.editorial(draft.foreign == nil ? 40 : 24)).foregroundStyle(Color.subtle)
           .accessibilityHidden(true)
-        TextField("Amount", text: $amount, prompt: Text("0.00"))
+        TextField("Amount", text: $amount, prompt: Text("0.00")).accessibilityLabel("Amount")
           .textFieldStyle(.plain).font(.editorial(44)).monospacedDigit()
-          .focused($focus, equals: .amount).minimumScaleFactor(0.6)
+          .focused($focus, equals: .amount).minimumScaleFactor(0.6).disabled(draft.fromBank)
           #if os(iOS)
             .keyboardType(.decimalPad)
           #endif
@@ -102,6 +153,7 @@ struct ExpenseForm: View {
       }
       Divider()
       TextField("What was it for?", text: $draft.name, prompt: Text("Groceries, dinner, rent"))
+        .accessibilityLabel("What was it for?")
         .textFieldStyle(.plain).font(.title3).focused($focus, equals: .name)
         .frame(minHeight: 36)
         #if os(iOS)
@@ -113,28 +165,39 @@ struct ExpenseForm: View {
 
   private func paidBy(_ roster: [TabPerson]) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Paid by").font(.headline)
-      FlowLayout {
-        ForEach(roster) { person in
-          Chip(title: person.name, person: person, selected: draft.payer == person.id) {
-            draft.payer = person.id
+      if draft.fromBank {
+        Label(
+          "You, from \(plan.shortCardName(draft.card)). Your bank sets the amount and date.",
+          systemImage: "lock"
+        ).font(.callout).foregroundStyle(Color.subtle)
+          .fixedSize(horizontal: false, vertical: true)
+      } else {
+        Text("Paid by").font(.headline)
+        Wrap {
+          ForEach(roster) { person in
+            Chip(title: person.name, person: person, selected: draft.payer == person.id) {
+              draft.payer = person.id
+            }
           }
         }
       }
-      if draft.payerIsYou {
+      if draft.payerIsYou && !draft.fromBank {
         let row =
           type.isAccessibilitySize
           ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
         row {
           Text("From")
           if !type.isAccessibilitySize { Spacer() }
-          Picker("Paid from", selection: $draft.card) {
+          NamePicker("Paid from", selection: $draft.card, shows: plan.shortCardName(draft.card)) {
             Text("Checking").tag(Card.checking)
             Text("Cash").tag(Card.cash)
             Section("Cards") {
-              ForEach(plan.cards) { Text(plan.cardName($0)).tag($0) }
+              ForEach(plan.cards) { Text(plan.shortCardName($0)).tag($0) }
             }
-          }.labelsHidden()
+          }
+          #if os(macOS)
+            .labelsHidden()
+          #endif
         }
         .onChange(of: draft.card) { _, card in
           if !dueEdited { draft.due = ExpenseDraft.usualDue(plan, card: card, date: draft.date) }
@@ -154,7 +217,7 @@ struct ExpenseForm: View {
     let theirName = others.count == 1 ? others[0].name : "They"
     return VStack(alignment: .leading, spacing: 14) {
       Text("Split with").font(.headline)
-      FlowLayout {
+      Wrap {
         ForEach(roster) { person in
           Chip(
             title: person.name, person: person, selected: draft.people.contains(person.id)
@@ -171,7 +234,7 @@ struct ExpenseForm: View {
       }
       if naming || roster.count == 1 { newPerson(roster) }
       if roster.count > 1 {
-        FlowLayout {
+        Wrap {
           Chip(title: "Split equally", selected: draft.quick == .equal) {
             draft.splitEqually()
             if draft.people == [draft.you], let first = roster.dropFirst().first {
@@ -187,9 +250,12 @@ struct ExpenseForm: View {
             }
             draft.theyOweAll()
           }
-          Chip(title: "You owe all", selected: draft.quick == .you) {
-            if let person = others.first ?? roster.dropFirst().first {
-              draft.youOweAll(person.id)
+          // Your bank shows you paid, so nobody else did.
+          if !draft.fromBank {
+            Chip(title: "You owe all", selected: draft.quick == .you) {
+              if let person = others.first ?? roster.dropFirst().first {
+                draft.youOweAll(person.id)
+              }
             }
           }
         }
@@ -209,13 +275,14 @@ struct ExpenseForm: View {
       roster.first { $0.name.lowercased() == name.lowercased() } ?? book.person(named: name)
     return VStack(alignment: .leading, spacing: 6) {
       HStack {
-        TextField("Their name", text: $newName).textFieldStyle(.paper)
+        TextField("Their name", text: $newName)
+          .accessibilityLabel("Their name").textFieldStyle(.paper)
           .focused($focus, equals: .person)
           .onSubmit { addPerson(name, known) }
           #if os(iOS)
             .textInputAutocapitalization(.words).submitLabel(.done)
           #endif
-        Button("Add") { addPerson(name, known) }.buttonStyle(.bordered).disabled(name.isEmpty)
+        Button("Add") { addPerson(name, known) }.buttonStyle(.secondary).disabled(name.isEmpty)
       }
       if let known {
         Text("You already know \(known.name), so this adds the same person.").font(.callout)
@@ -226,7 +293,9 @@ struct ExpenseForm: View {
 
   private func addPerson(_ name: String, _ known: TabPerson?) {
     guard !name.isEmpty else { return }
-    let person = known ?? TabPerson(id: UUID(), name: name)
+    // The badge color they'll have once saved.
+    let next = (plan.members.map(\.id).max() ?? 0) + 1 + draft.added.count
+    let person = known ?? TabPerson(id: UUID(), name: name, color: next % 6)
     if known == nil { draft.added.append(person) }
     if !draft.people.contains(person.id) { toggle(person.id) }
     newName = ""
@@ -274,6 +343,7 @@ struct ExpenseForm: View {
                 Text("$").foregroundStyle(Color.subtle).accessibilityHidden(true)
               }
               TextField(partName(person), text: part(person.id), prompt: Text("0"))
+                .accessibilityLabel(partName(person))
                 .multilineTextAlignment(.trailing).textFieldStyle(.paper)
                 .monospacedDigit().frame(width: type.isAccessibilitySize ? 180 : 96)
                 .focused($focus, equals: .share(person.id))
@@ -313,7 +383,7 @@ struct ExpenseForm: View {
           "Date", selection: $draft.date,
           in: (plan.isDemo ? snapshot : Limits.earliest)...max(plan.today, draft.date),
           displayedComponents: .date
-        )
+        ).disabled(draft.fromBank)
         .onChange(of: draft.date) { _, date in
           if !dueEdited || draft.due < date {
             draft.due = ExpenseDraft.usualDue(plan, card: draft.card, date: date)
@@ -330,22 +400,27 @@ struct ExpenseForm: View {
         let events = ledgers.filter { book.you(in: $0) != nil }
         if !events.isEmpty {
           LabeledContent("Event") {
-            Picker("Event", selection: $draft.event) {
+            NamePicker(
+              "Event", selection: $draft.event,
+              shows: events.first { $0.id == draft.event }?.name ?? "None"
+            ) {
               Text("None").tag(UUID?.none)
               ForEach(events) { Text($0.name).tag(Optional($0.id)) }
             }.labelsHidden()
           }
         }
         LabeledContent("Currency") {
-          TextField("USD", text: $draft.currency).multilineTextAlignment(.trailing)
+          TextField("USD", text: $draft.currency)
+            .accessibilityLabel("Currency").multilineTextAlignment(.trailing)
             .frame(width: 80).autocorrectionDisabled().textFieldStyle(.paper)
             #if os(iOS)
               .textInputAutocapitalization(.characters)
             #endif
-        }
+        }.disabled(draft.fromBank)
         if draft.foreign != nil {
           LabeledContent("1 \(draft.currency.uppercased()) in dollars") {
-            TextField("1.0000", text: $rate).multilineTextAlignment(.trailing)
+            TextField("1.0000", text: $rate)
+              .accessibilityLabel("Exchange rate").multilineTextAlignment(.trailing)
               .frame(width: 100).textFieldStyle(.paper).monospacedDigit()
               #if os(iOS)
                 .keyboardType(.decimalPad)
@@ -353,12 +428,13 @@ struct ExpenseForm: View {
           }
         }
         TextField("Note, only for you", text: $draft.note, axis: .vertical)
+          .accessibilityLabel("Note, only for you")
           .textFieldStyle(.paper)
       }.padding(.top, 12)
     } label: {
       VStack(alignment: .leading, spacing: 3) {
         Text("More details").font(.headline)
-        Text(summary).font(.callout).foregroundStyle(Color.subtle)
+        Text(summary.tied).font(.callout).foregroundStyle(Color.subtle)
       }.multilineTextAlignment(.leading).frame(minHeight: 44)
     }.folio()
   }
@@ -384,16 +460,26 @@ struct ExpenseForm: View {
         if problem == .name {
           Text("Add what it was for to save.").font(.callout).foregroundStyle(Color.subtle)
             .fixedSize(horizontal: false, vertical: true)
-        } else if let name = draft.duplicate(plan) {
+        } else if let row = draft.unmatched(plan) {
           Label(
-            "\(name) for the same amount is already saved for this day.",
+            "\(row.title) in your bank no longer matches this, so both will count.",
             systemImage: "exclamationmark.circle"
           ).font(.callout).foregroundStyle(Color.amber)
+            .fixedSize(horizontal: false, vertical: true)
+        } else if let twin = draft.twin(plan) {
+          Label(
+            "\(twin.name) for the same amount is already saved on \(twin.date.brief).",
+            systemImage: "exclamationmark.circle"
+          ).font(.callout).foregroundStyle(Color.amber)
+            .fixedSize(horizontal: false, vertical: true)
+          if let charge = twin.charge {
+            Button("Split that one instead") { use(ExpenseDraft(plan, splitting: charge)) }
+              .buttonStyle(.secondary)
+          }
         }
       }
-      HStack {
-        Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
+      ButtonRow(.edges) {
+        Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
         Button("Save", action: save).buttonStyle(.primary)
           .keyboardShortcut(.defaultAction).disabled(problem != nil)
       }.controlSize(.large)

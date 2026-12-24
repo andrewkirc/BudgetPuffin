@@ -40,10 +40,13 @@ struct SetupCard: View {
       row(3, "Your bills", "Rent, utilities and other bills", p.hasBills, addBill)
     }.folio()
       .sheet(item: $step) { step in
-        switch step {
-        case .balance: BalanceForm(balance: p.hasBalance ? p.checkingBeforeToday : nil, save: saveBalance)
-        case .pay: PayForm(p: p, save: savePay)
-        }
+        Group {
+          switch step {
+          case .balance:
+            BalanceForm(balance: p.hasBalance ? p.checkingBeforeToday : nil, save: saveBalance)
+          case .pay: PayForm(p: p, save: savePay)
+          }
+        }.foldSheet()
       }
   }
 
@@ -120,7 +123,7 @@ private struct PayForm: View {
         DatePicker("Next payday", selection: $date, in: p.today...p.limit, displayedComponents: .date)
         Picker("Repeat", selection: $frequency) {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
-        }
+        }.wholeChoice()
         EarlierPayments(p: p, rule: rule, income: true, counts: $countsEarlier)
         LabeledContent("Name") {
           TextField("Name", text: $name).labelsHidden().multilineTextAlignment(.trailing)

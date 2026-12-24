@@ -23,6 +23,19 @@ func parse(_ text: String, decimalComma: Bool = Locale.current.decimalSeparator 
 
 func raw(_ n: Int) -> String { n == 0 ? "" : String(format: "%.2f", Double(n) / 100) }
 
+// The same, with commas for an amount box. Where a comma marks decimals, leave them out.
+func grouped(_ n: Int, decimalComma: Bool = Locale.current.decimalSeparator == ",") -> String {
+  guard !decimalComma, n.magnitude >= 100_000 else { return raw(n) }
+  let digits = String(n.magnitude / 100)
+  var whole = ""
+  for (i, digit) in digits.enumerated() {
+    if i > 0 && (digits.count - i) % 3 == 0 { whole.append(",") }
+    whole.append(digit)
+  }
+  let cents = n.magnitude % 100
+  return (n < 0 ? "-" : "") + whole + (cents < 10 ? ".0" : ".") + "\(cents)"
+}
+
 func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String {
   "\(n) " + (n == 1 ? one : many ?? one + "s")
 }

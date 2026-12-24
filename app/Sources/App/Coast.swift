@@ -54,10 +54,13 @@ extension View {
       .background(Color.panel, in: RoundedRectangle(cornerRadius: 18))
       .overlay(
         RoundedRectangle(cornerRadius: 18).strokeBorder(.primary.opacity(0.085), lineWidth: 1))
+      .valuesAtEdge()
   }
 }
 extension EnvironmentValues {
   @Entry var compactCanvas = false
+  // The narrowest phones, where a name and its amounts don't fit side by side.
+  @Entry var narrowCanvas = false
 }
 
 // The coastline and its resident are drawn in point space, so the lookout

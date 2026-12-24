@@ -33,9 +33,9 @@ struct BackupExportView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         HStack {
-          Text("Encrypted backup").font(.editorial(28))
+          Text("Encrypted backup").font(.editorial(28)).accessibilityAddTraits(.isHeader)
           Spacer()
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").oneLine().tappable() }.keyboardShortcut(.cancelAction)
         }
         Text(
           "This copy includes balances, transactions, receipt items, people’s names, tabs and events. Bank access and sharing stay on this device."
@@ -61,7 +61,7 @@ struct BackupExportView: View {
               board.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
               copied = board.setString(backup.code, forType: .string)
             #endif
-          }.buttonStyle(.bordered)
+          }.buttonStyle(.secondary)
           Text("Copying puts the code on your clipboard.").font(.callout).foregroundStyle(
             Color.subtle)
           Toggle("I saved the code separately", isOn: $confirmed)
@@ -107,8 +107,10 @@ struct BackupImportButton: View {
 
   var body: some View {
     if session.screen == .start && !session.hasPersonalBook {
-      Button("Import encrypted backup", systemImage: "square.and.arrow.down") { showing = true }
-        .sheet(isPresented: $showing) { BackupImportView(session: session) }
+      Button { showing = true } label: {
+        Label("Import encrypted backup", systemImage: "square.and.arrow.down").tappable()
+      }
+        .sheet(isPresented: $showing) { BackupImportView(session: session).foldSheet() }
     }
   }
 }
@@ -129,9 +131,9 @@ private struct BackupImportView: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 16) {
         HStack {
-          Text("Import backup").font(.editorial(28))
+          Text("Import backup").font(.editorial(28)).accessibilityAddTraits(.isHeader)
           Spacer()
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(busy)
+          Button { dismiss() } label: { Text("Cancel").oneLine().tappable() }.keyboardShortcut(.cancelAction).disabled(busy)
         }
         Text(
           "Only open your own BudgetPuffin files. This creates an independent budget on this device. Reconnect banks and set up sharing separately."
@@ -166,10 +168,11 @@ private struct BackupImportView: View {
           }
         } else {
           Button("Choose encrypted file", systemImage: "folder") { choosing = true }
-            .buttonStyle(.bordered).disabled(busy)
+            .buttonStyle(.secondary).disabled(busy)
           if let file {
             Text(verbatim: name).font(.callout).lineLimit(2)
-            SecureField("Recovery code", text: $code).textFieldStyle(.paper)
+            SecureField("Recovery code", text: $code)
+              .accessibilityLabel("Recovery code").textFieldStyle(.paper)
               .autocorrectionDisabled()
               #if os(iOS)
                 .textInputAutocapitalization(.never)
@@ -194,7 +197,7 @@ private struct BackupImportView: View {
           if busy { ProgressView() }
         }
         if let problem { Text(problem).foregroundStyle(Color.coral) }
-      }.padding(24).frame(maxWidth: 520)
+      }.valuesAtEdge().padding(24).frame(maxWidth: 520)
     }
     #if os(macOS)
       .frame(width: 480, height: 380)

@@ -27,7 +27,7 @@ The dedicated Keychain entry is labeled **BudgetPuffin · SimpleFIN discovery te
 | `names` | Prints counts and the full institution and account names of eligible rows without a suggestion or hint. |
 | `self-test` | Exercises Keychain storage, reuse and cleanup with a temporary synthetic entry and an offline response. |
 
-The three discovery commands use the app's classifier and balances-only requests. They do not print balances, fetch transaction history, change mappings or import anything. Names can contain personal details and account numbers. Keep named output private and create synthetic examples for regression tests.
+The three discovery commands use the app's classifier and balances-only requests. They sort accounts by name and account type alone. In the app, setup also reads recent activity, so it can recognize more accounts than these commands do. They do not print balances, fetch transaction history, change mappings or import anything. Names can contain personal details and account numbers. Keep named output private and create synthetic examples for regression tests.
 
 Each discovery attempt, including automatic retries, counts toward the rolling 24-hour limit. If a check times out, retry with the saved connection. If another test holds the lock, let it finish first. A saved entry confirms local setup only. A successful check confirms that Bridge still accepts the credential.
 

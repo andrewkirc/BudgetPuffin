@@ -38,24 +38,31 @@ extension Workspace {
           "Add a partner, family member or roommate. BudgetPuffin keeps track of who paid and who owes whom."
       ) {
         VStack(spacing: 12) {
-          Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
-            .buttonStyle(.primary)
-          Button("Split an expense") { splitExpense() }.buttonStyle(.bordered)
-          Button("Start a trip or event") { newEvent() }.buttonStyle(.borderless)
+          ButtonRow {
+            Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
+              .buttonStyle(.primary)
+            Button("Split an expense") { splitExpense() }.buttonStyle(.secondary)
+          }
+          Button { newEvent() } label: { Text("Start a trip or event").tappable() }
+            .buttonStyle(.quiet)
         }
-      }
+      }.part(.first)
+      if !p.isDemo || !p.isSolo { tabSetup.part(.rest) }
     } else {
-      tabTotals(book)
-      LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 14) {
-        ForEach(people) { personCard($0, book) }
+      PageColumns {
+        tabTotals(book)
+        LazyVGrid(columns: cardColumns, alignment: .leading, spacing: 14) {
+          ForEach(people) { personCard($0, book) }
+        }
+        if people.isEmpty {
+          Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
+            .buttonStyle(.secondary).controlSize(.large)
+        }
+      } side: {
+        eventCards(book)
+        if !p.isDemo || !p.isSolo { tabSetup }
       }
-      if people.isEmpty {
-        Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
-          .buttonStyle(.bordered).controlSize(.large)
-      }
-      eventCards(book)
     }
-    if !p.isDemo || !p.isSolo { tabSetup }
   }
 
   private var cardColumns: [GridItem] {
@@ -68,30 +75,33 @@ extension Workspace {
     let figures =
       type.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-      : AnyLayout(HStackLayout(alignment: .top, spacing: 18))
+      : AnyLayout(EvenRow(spacing: 18))
+    // Beside both buttons, the amounts need more room than the narrowest wide page has.
+    let stacked = compact || width < 660
     let bar =
-      compact
+      stacked
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 16))
       : AnyLayout(HStackLayout(alignment: .center, spacing: 20))
-    // Both amounts shrink together, so one never looks more important than the other.
-    func pair(_ size: CGFloat) -> some View {
-      figures {
-        tabFigure("You’re owed", totals.owed, Color.inkAccent, size)
-        tabFigure("You owe", totals.owing, Color.amber, size)
-      }
+    // Both amounts shrink together, so one never looks more important than the other. The
+    // longer one gets more of the line, or it would shrink alone.
+    @ViewBuilder func amounts(_ size: CGFloat) -> some View {
+      tabFigure("You’re owed", totals.owed, Color.inkAccent, size)
+      tabFigure("You owe", totals.owing, Color.amber, size)
     }
+    func pair(_ size: CGFloat) -> some View { figures { amounts(size) } }
     return bar {
       ViewThatFits(in: .horizontal) {
         if !compact { pair(35) }
         pair(27)
         pair(21)
+        // Too long to share a line at any size, so each gets its own.
+        VStack(alignment: .leading, spacing: 14) { amounts(27) }
       }.frame(maxWidth: .infinity, alignment: .leading)
-      FlowLayout(spacing: 10) {
-        Button("Split an expense", systemImage: "plus") { splitExpense() }
-          .buttonStyle(.primary)
+      ButtonRow {
+        Button("Split an expense", systemImage: "plus") { splitExpense() }.buttonStyle(.primary)
         Button("Add someone", systemImage: "person.badge.plus") { edit = .person }
-          .buttonStyle(.bordered)
-      }.controlSize(.large).fixedSize(horizontal: !compact, vertical: false)
+          .buttonStyle(.secondary)
+      }.controlSize(.large).fixedSize(horizontal: !stacked, vertical: false)
     }.folio()
   }
 
@@ -108,11 +118,7 @@ extension Workspace {
   // The balance and Settle up fit side by side until the text gets large.
   private func personCard(_ person: TabPerson, _ book: TabBook) -> some View {
     let balance = book.balance(person)
-    let layout =
-      type.isAccessibilitySize
-      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
-      : AnyLayout(HStackLayout(alignment: .center, spacing: 10))
-    return layout {
+    return SideAction(leaving: 170) {
       Button {
         tabFocus = .person(person.id)
       } label: {
@@ -120,20 +126,29 @@ extension Workspace {
           PersonBadge(name: person.name, id: person.tint, size: 44)
           VStack(alignment: .leading, spacing: 3) {
             Text(person.name).font(.headline).lineLimit(2)
-            Text(person.standing(balance)).fontWeight(.semibold).monospacedDigit()
-              .foregroundStyle(balance.tabColor).fixedSize(horizontal: false, vertical: true)
+            // A slightly smaller size beats a second line, but only when that's enough.
+            let standing = Text(person.standing(balance)).fontWeight(.semibold).monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+              standing.lineLimit(1)
+              standing.font(.callout).lineLimit(1)
+              standing.fixedSize(horizontal: false, vertical: true)
+            }.foregroundStyle(balance.tabColor)
+            // Side by side, an empty line keeps the cards one height.
             if let line = dueLine(person, book) {
               Text(line.text).font(.callout)
                 .foregroundStyle(line.late ? Color.coral : Color.subtle)
+            } else if twoColumns {
+              Text(" ").font(.callout).accessibilityHidden(true)
             }
-          }
-          Spacer(minLength: 0)
+          }.frame(maxWidth: .infinity, alignment: .leading)
         }.frame(minHeight: 48).contentShape(Rectangle())
       }.buttonStyle(.plain).accessibilityElement(children: .combine)
         .accessibilityHint("Shows your history with \(person.name)")
+    } action: {
       if balance != 0 {
         Button("Settle up") { edit = .settlement(person, nil, nil) }
-          .buttonStyle(.primary).controlSize(.large)
+          // On a phone, the smaller size leaves the amount its line.
+          .buttonStyle(.primary).controlSize(compact ? .regular : .large)
           .accessibilityLabel("Settle up with \(person.name)")
       } else {
         Image(systemName: "chevron.right").foregroundStyle(Color.subtle).accessibilityHidden(true)
@@ -151,10 +166,11 @@ extension Workspace {
 
   @ViewBuilder private func eventCards(_ book: TabBook) -> some View {
     VStack(alignment: .leading, spacing: 14) {
-      HStack {
+      HeadingRow {
         Text("Events").font(.editorial(compact ? 22 : 25)).accessibilityAddTraits(.isHeader)
-        Spacer()
-        Button("New event", systemImage: "plus") { newEvent() }.buttonStyle(.bordered)
+      } action: {
+        Button("New event", systemImage: "plus") { newEvent() }.buttonStyle(.secondary)
+          .help("New event")
       }
       if ledgers.isEmpty {
         hint("Keep the costs of a trip, a wedding or a shared project in one place, with a budget.")
@@ -180,7 +196,7 @@ extension Workspace {
           Text(ledger.name).font(.headline).lineLimit(2)
           Text(eventStanding(position)).fontWeight(.semibold).monospacedDigit()
             .foregroundStyle((position ?? 0).tabColor)
-          Text("\(view.spent.usd) spent · \(plural(view.people.count, "person", "people"))")
+          Text("\(view.spent.usd) spent · \(plural(view.people.count, "person", "people"))".tied)
             .font(.callout).foregroundStyle(Color.subtle)
         }
         Spacer(minLength: 0)
@@ -224,7 +240,7 @@ extension Workspace {
               ForEach(p.cards) { card in
                 Divider()
                 setupRow(
-                  p.cardName(card), p.cardSplits[card]?.title(p.members) ?? "Only yours",
+                  p.shortCardName(card), p.cardSplits[card]?.title(p.members) ?? "Only yours",
                   "creditcard"
                 ) { edit = .split(card) }
               }
@@ -234,12 +250,9 @@ extension Workspace {
               }
             }.padding(.top, 10)
           } label: {
-            VStack(alignment: .leading, spacing: 3) {
-              Text("Cards you always split").font(.headline)
-              Text(split == 0 ? "None yet" : plural(split, "card")).font(.callout)
-                .foregroundStyle(Color.subtle)
-            }.multilineTextAlignment(.leading)
-              .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            SetupLabel(
+              title: "Cards you always split",
+              detail: split == 0 ? "None yet" : plural(split, "card"), icon: "creditcard")
           }
         }
         if p.isDemo && p.includeOpening {
@@ -253,10 +266,10 @@ extension Workspace {
               Toggle("Collect future shares in February", isOn: $p.early)
             }.toggleStyle(.row).padding(.top, 10)
           } label: {
-            Text("Sample balances").font(.headline).frame(minHeight: 44)
+            SetupLabel(title: "Sample balances", icon: "slider.horizontal.3")
           }
         }
-      }.folio()
+      }.disclosureGroupStyle(SetupDisclosure()).folio()
     }
   }
 
@@ -264,16 +277,51 @@ extension Workspace {
     _ title: String, _ detail: String, _ icon: String, _ action: @escaping () -> Void
   ) -> some View {
     Button(action: action) {
-      HStack(spacing: 12) {
-        Image(systemName: icon).foregroundStyle(Color.inkAccent).frame(minWidth: 26)
-          .accessibilityHidden(true)
-        VStack(alignment: .leading, spacing: 3) {
-          Text(title).font(.headline)
-          Text(detail).font(.callout).foregroundStyle(Color.subtle)
-        }
-        Spacer(minLength: 0)
-        Image(systemName: "chevron.right").foregroundStyle(Color.subtle).accessibilityHidden(true)
-      }.multilineTextAlignment(.leading).frame(minHeight: 44).contentShape(Rectangle())
+      SetupRow { SetupLabel(title: title, detail: detail, icon: icon) }
     }.buttonStyle(.plain)
+  }
+}
+
+// Every row in the Set up card looks the same, whether it opens a sheet or unfolds in place.
+private struct SetupLabel: View {
+  let title: String
+  var detail: String?
+  let icon: String
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: icon).foregroundStyle(Color.inkAccent).frame(minWidth: 28)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1).accessibilityHidden(true)
+      VStack(alignment: .leading, spacing: 3) {
+        if detail == nil { Text(title).font(.headline).oneLine() } else { Text(title).font(.headline) }
+        if let detail { Text(detail.tied).font(.callout).foregroundStyle(Color.subtle) }
+      }
+    }
+  }
+}
+
+private struct SetupRow<Label: View>: View {
+  var open = false
+  @ViewBuilder let label: () -> Label
+  var body: some View {
+    HStack(spacing: 12) {
+      label()
+      Spacer(minLength: 0)
+      Image(systemName: "chevron.right").foregroundStyle(Color.subtle)
+        .rotationEffect(.degrees(open ? 90 : 0)).accessibilityHidden(true)
+    }.multilineTextAlignment(.leading).frame(minHeight: 44).contentShape(Rectangle())
+  }
+}
+
+private struct SetupDisclosure: DisclosureGroupStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Button {
+        configuration.isExpanded.toggle()
+      } label: {
+        SetupRow(open: configuration.isExpanded) { configuration.label }
+      }.buttonStyle(.plain)
+        .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+      if configuration.isExpanded { configuration.content }
+    }
   }
 }

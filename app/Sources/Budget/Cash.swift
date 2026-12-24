@@ -8,7 +8,9 @@ extension Workspace {
     LedgerPage(
       register: register, plan: $p, mode: $cashMode, showLow: $focusLow, page: $page,
       edit: $edit, animation: animation, gutter: gutter, phone: phone, change: change,
-      openCharge: openCharge, openPayment: openPayment, openPerson: openPerson
+      openCharge: openCharge, openPayment: openPayment, openPerson: openPerson,
+      pull: PullToRefresh(connection: connection, on: canPull, refresh: sync),
+      scroller: scrollerWidth
     ) {
       topBar(.cash)
     } schedules: {
@@ -39,12 +41,16 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   let openCharge: (UUID) -> Void
   let openPayment: (UUID) -> Void
   let openPerson: (Int) -> Void
+  let pull: PullToRefresh
+  let scroller: CGFloat
   @ViewBuilder let bar: () -> Bar
   @ViewBuilder let schedules: () -> Schedules
 
   private enum Sheet: Identifiable {
     case spending, whatIf, date
     var id: Self { self }
+    // Leaves the forecast behind it in view.
+    var heights: Set<PresentationDetent> { self == .whatIf ? [.medium, .large] : [.large] }
   }
   // A row to scroll to, once the list holds it.
   private struct Goal: Equatable {
@@ -55,12 +61,25 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   @State private var pick = DayPick()
   @State private var filter = Register.Filter.all
   @State private var search = ""
+  @FocusState private var searching: Bool
   @State private var earlier = false
   @State private var expanded = Set<String>()
   @State private var marked: String?
   @State private var goal: Goal?
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.narrowCanvas) private var narrow
   @Environment(\.dynamicTypeSize) private var type
+
+  // A phone has no room to keep the figures in view. Very large text needs the whole screen.
+  private var pins: Bool { !type.isAccessibilitySize && !phone }
+
+  // Room to keep the search at the top while a short list of results sits above the keyboard.
+  private var room: CGFloat {
+    #if os(iOS)
+      if searching { return 450 }
+    #endif
+    return 0
+  }
 
   private var isEmpty: Bool {
     !plan.isDemo && plan.schedules.isEmpty && plan.rules.isEmpty && register.past.isEmpty
@@ -72,42 +91,37 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
 
   var body: some View {
     ScrollViewReader { proxy in
-      ScrollView {
+      // The chart keeps its side of the fold while the days scroll on the other.
+      FoldStack(gutter: gutter, view: mode, long: mode == 0, holds: lists) {
         VStack(alignment: .leading, spacing: compact ? 16 : 20) {
-          // Very large text needs the whole screen, so nothing stays pinned there.
-          if type.isAccessibilitySize {
-            bar()
-            if showsFigures { pinned }
-          }
-          Picker("View", selection: $mode) {
-            Text("Day by day").tag(0)
-            Text("Monthly").tag(2)
-            Text("Schedules").tag(1)
-          }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
-            .frame(maxWidth: compact ? .infinity : 420, alignment: .leading)
+          if type.isAccessibilitySize { bar().part(.first) }
+          if !pins && showsFigures { pinned.part(.first) }
+          // Under a chart, the choice of view goes with the list it changes.
+          views.part(.first, below: true)
+          if mode != 0 && !isEmpty { outlook.part(.first).whenApart(true) }
           switch mode {
-          case 1: schedules()
+          case 1:
+            VStack(alignment: .leading, spacing: compact ? 16 : 20) { schedules() }.part(.rest)
           case 2:
-            lookAhead
-            RegisterMonths(register: register)
+            lookAhead.whenApart(false)
+            RegisterMonths(register: register).part(.rest)
           default:
             if isEmpty {
-              start
+              start.part(.first)
             } else {
-              outlook
-              list
+              outlook.part(.first)
+              list.padding(.bottom, room).part(.rest)
             }
           }
-        }.padding(.horizontal, gutter).padding(.top, 8).padding(.bottom, 32)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }.scrollDismissesKeyboard(.interactively)
+        }
+      }.environment(\.scroller, proxy).environment(\.pageJump, goal?.id).modifier(pull)
         .safeAreaInset(edge: .top, spacing: 0) {
           if !type.isAccessibilitySize {
             VStack(alignment: .leading, spacing: phone ? 8 : 12) {
               bar()
-              if showsFigures { pinned }
+              if pins && showsFigures { pinned }
             }.padding(.horizontal, gutter).padding(.top, phone ? 4 : 18).padding(.bottom, 10)
-              .background(Color.paper.ignoresSafeArea(edges: .top))
+              .padding(.trailing, scroller).background(Color.paper.ignoresSafeArea(edges: .top))
           }
         }
         .background(Color.paper.ignoresSafeArea())
@@ -121,7 +135,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             case .date:
               DateSheet(register: register, start: pick.kept ?? register.today, show: show)
             }
-          }.tint(Color.inkAccent)
+          }.tint(Color.inkAccent).foldSheet(item.heights)
         }
         .onChange(of: goal) { _, goal in
           // Jump, then point the row out. Rows on the way there may not exist yet, so an
@@ -134,6 +148,22 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     }
   }
 
+  @ViewBuilder private var views: some View {
+    if type.isAccessibilitySize {
+      // A segmented control doesn't grow with the text.
+      ChoiceRow(
+        choices: [(0, "Day by day", "Day by day"), (2, "Monthly", "Monthly"), (1, "Schedules", "Schedules")],
+        selection: $mode)
+    } else {
+      Picker("View", selection: $mode) {
+        Text("Day by day").tag(0)
+        Text("Monthly").tag(2)
+        Text("Schedules").tag(1)
+      }.labelsHidden().pickerStyle(.segmented).controlSize(.large)
+        .frame(maxWidth: compact ? .infinity : 420, alignment: .leading)
+    }
+  }
+
   // MARK: The figures that stay in view
 
   private var pinned: some View {
@@ -143,7 +173,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
         : AnyLayout(HStackLayout(alignment: .top, spacing: compact ? 10 : 28))
       layout {
-        figure("In checking now", register.current, nil)
+        figure(
+          "In checking now", register.current, plan.checkingStale.map { "As of \($0.brief)" })
         figure(
           "Lowest ahead", register.low.balance,
           register.name(register.low.date) + (register.low.cause.map { ", after \($0)" } ?? ""))
@@ -200,7 +231,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       if compact {
         lookAhead
         // The lowest day and its cause are already in view above.
-        ForecastStatus(register: register, brief: true)
+        ForecastStatus(register: register, short: true)
       } else {
         HStack(alignment: .top, spacing: 20) {
           ForecastStatus(register: register)
@@ -225,12 +256,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
           .font(.callout).foregroundStyle(Color.subtle)
           .fixedSize(horizontal: false, vertical: true)
       }
-      if type.isAccessibilitySize {
-        VStack(alignment: .leading, spacing: 8) { adjustments }
-      } else {
-        ScrollView(.horizontal) { HStack(spacing: 8) { adjustments } }
-          .scrollIndicators(.hidden).scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-      }
+      adjustments
       if let available = plan.feed.checkingAvailable, !plan.isDemo {
         Toggle(
           "Start from your bank’s available balance, \(available.usd)", isOn: $plan.useAvailable
@@ -240,13 +266,16 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   }
 
   private var adjustments: some View {
-    Group {
+    ToolRow {
       if !plan.isDemo {
         Button(
           register.monthly == 0
-            ? "Add everyday spending" : "Everyday \(register.monthly.wholeUSD) a month",
+            ? "Add spending" : "Everyday \(register.monthly.wholeUSD)",
           systemImage: "cart"
         ) { sheet = .spending }
+          .accessibilityLabel(
+            register.monthly == 0
+              ? "Add everyday spending" : "Everyday spending, \(register.monthly.wholeUSD) a month")
         Button("Keep \(register.keep.wholeUSD)", systemImage: "umbrella") { edit = .budget }
           .accessibilityLabel("Always keep \(register.keep.wholeUSD) in checking")
       }
@@ -255,10 +284,9 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       if plan.isDemo {
         Button("Edit budget", systemImage: "slider.horizontal.3") { edit = .budget }
       } else {
-        Button("Card payments", systemImage: "creditcard") { edit = .cardPayments }
+        Button("Card payments", systemImage: "creditcard") { edit = .cardPayments() }
       }
-    }.buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color.inkAccent)
-      .controlSize(phone ? .large : .regular)
+    }.buttonStyle(.secondary).buttonBorderShape(.capsule).tint(Color.inkAccent)
   }
 
   private var start: some View {
@@ -267,23 +295,31 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       message:
         "Add what’s in checking, then your next paycheck and bills. Your ledger fills in day by day."
     ) {
-      VStack(spacing: 10) {
-        Button("Add your checking balance") { edit = .budget }.buttonStyle(.primary)
+      ButtonRow {
+        Button("Add checking balance") { edit = .budget }.buttonStyle(.primary)
         Button("Add income or a bill") {
           edit = .schedule(
             CashSchedule(
               rule: Rule(
                 name: "", amount: 0, start: plan.today.plus(1), frequency: .monthly,
                 until: plan.limit)))
-        }.buttonStyle(.bordered)
+        }.buttonStyle(.secondary)
       }
     }
   }
 
   // MARK: The register
 
+  private var months: [Register.Month] {
+    register.months(filter, search: search, earlier: earlier)
+  }
+
+  private func lists(_ row: String) -> Bool {
+    months.contains { $0.rows.contains { $0.id == row } }
+  }
+
   private var list: some View {
-    let months = register.months(filter, search: search, earlier: earlier)
+    let months = months
     let filtered = filter != .all || !search.trimmingCharacters(in: .whitespaces).isEmpty
     return VStack(alignment: .leading, spacing: 10) {
       let layout =
@@ -294,23 +330,24 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         searchField
         ChoiceRow(
           choices: Register.Filter.allCases.map { ($0, $0.rawValue, "Show \($0.rawValue.lowercased())") },
-          selection: $filter, fills: compact)
+          selection: $filter, fills: compact
+        ).layoutPriority(1)
       }
       if filtered {
         let found = months.flatMap(\.entries)
         Text(
           found.isEmpty
             ? "Nothing matches between \(register.name(register.start)) and \(register.name(register.end))."
-            : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total"
+            : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total".tied
         ).font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Color.subtle)
-      } else if type.isAccessibilitySize {
+      } else if type.stacksRows(compact, narrow: narrow) {
         // Stacked rows have no columns to name.
         Text("Each entry shows its amount, then your balance after it.")
           .font(.caption).foregroundStyle(Color.subtle)
       } else {
         HStack(spacing: 0) {
           if register.ahead.contains(where: \.isEveryday) {
-            Text("Balances include everyday spending day by day.")
+            Text("Balances also count everyday spending, shown at the end of its week or month.")
               .fixedSize(horizontal: false, vertical: true)
           }
           Spacer(minLength: 12)
@@ -327,7 +364,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
       RegisterList(
         register: register, months: months, filtered: filtered, earlier: earlier, marked: marked,
-        linked: plan.feed.checkingLinked, expanded: $expanded,
+        linked: plan.feed.checkingLinked, stale: plan.checkingStale, expanded: $expanded,
         showEarlier: {
           // Stay where you are. The older rows appear above.
           earlier = true
@@ -339,15 +376,18 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   private var searchField: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
-      TextField("Search name or amount", text: $search).textFieldStyle(.plain)
-        .autocorrectionDisabled()
+      TextField("Name, amount or date", text: $search)
+        .accessibilityLabel("Search by name, amount or date").textFieldStyle(.plain)
+        .autocorrectionDisabled().keepsTyping($searching)
       if !search.isEmpty {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
           .frame(minWidth: phone ? 44 : 24, minHeight: phone ? 44 : 24).contentShape(Rectangle())
+          .help("Clear search")
       }
     }.padding(.horizontal, 12).frame(minHeight: phone ? 44 : 34)
       .background(Color.rail, in: RoundedRectangle(cornerRadius: 11))
+      .staysInView(whileTyping: searching, anchor: .top)
   }
 
   private func show(_ date: Date) {
@@ -370,7 +410,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
 
   private func act(_ action: RegisterRow.Action, _ entry: LedgerEntry) {
     switch (action, entry.source) {
-    case (.open, let source): open(source)
+    case (.open, let source): open(source, card: entry.card)
     case (.expand, _):
       withAnimation(animation) {
         if expanded.remove(entry.id) == nil { expanded.insert(entry.id) }
@@ -398,6 +438,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       }
     case (.undoClear, .cleared(let key)):
       change("\(entry.name) is expected again.") { plan.undoCash(key) }
+    case (.elsewhere, .paying(let id)):
+      change("This payment no longer counts against checking.") { plan.paidElsewhere(id) }
     case (.undoClear, .transfer): withAnimation(animation) { plan.buffer = 0 }
     case (.record, .planned(_, let key)):
       edit = .charge(plan.newCharge(on: plan.usualSource, name: entry.name, amount: -entry.amount, match: key))
@@ -412,7 +454,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     if schedule(id) != nil { edit = .occurrence(id, date) }
   }
 
-  private func open(_ source: LedgerEntry.Source) {
+  private func open(_ source: LedgerEntry.Source, card: Card?) {
     switch source {
     case .schedule(let id, let date): openScheduled(id, on: date)
     case .cleared(let key):
@@ -422,12 +464,13 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
     case .charge(let id): openCharge(id)
     case .planned(let id, _):
       if let rule = plan.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
-    case .cards: edit = plan.isDemo ? .budget : .cardPayments
+    case .cards: edit = plan.isDemo ? .budget : .cardPayments(card)
+    case .paying(let id): edit = .paying(id)
     case .rate: sheet = .spending
     case .allowance: edit = .budget
     case .person(let member): openPerson(member)
     case .payback(let id): openPayment(id)
-    case .bank: page = .bank
+    case .bank(let id): edit = .bankEntry(id)
     case .transfer: sheet = .whatIf
     case .none: break
     }
@@ -448,10 +491,11 @@ private struct DayReadout: View {
         caption(day, balance)
         Spacer(minLength: 0)
         Button("Show in list", systemImage: "arrow.down.to.line") { show(day) }
-          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.bordered)
+          .labelStyle(AdaptiveLabels(iconOnly: compact)).buttonStyle(.secondary).help("Show in list")
         Button("Clear", systemImage: "xmark.circle.fill") { pick.kept = nil }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
           .frame(minWidth: phone ? 44 : 28, minHeight: phone ? 44 : 28).contentShape(Rectangle())
+          .help("Clear")
       } else if let day = pick.preview, let balance = register.balance(on: day) {
         caption(day, balance)
         Spacer(minLength: 0)
@@ -466,7 +510,7 @@ private struct DayReadout: View {
   private func caption(_ day: Date, _ balance: Int) -> some View {
     let names = register.entries(on: day).map(\.name)
     return VStack(alignment: .leading, spacing: 2) {
-      Text("\(register.name(day)) · \(balance.usd)").fontWeight(.semibold).monospacedDigit()
+      Text("\(register.name(day)) · \(balance.usd)".tied).fontWeight(.semibold).monospacedDigit()
         .foregroundStyle(balance < 0 ? Color.coral : Color.primary)
       Text(names.isEmpty ? "No bills or income that day" : names.joined(separator: ", "))
         .font(.callout).foregroundStyle(Color.subtle).lineLimit(1)
@@ -477,7 +521,11 @@ private struct DayReadout: View {
 // Answer the question first: does checking cover what's coming?
 struct ForecastStatus: View {
   let register: Register
-  var brief = false
+  var short = false
+  @Environment(\.paneHeight) private var pane
+
+  // Half a screen needs the room for its chart, and the figures above already say the rest.
+  private var brief: Bool { short || pane != nil }
 
   private var lowest: String {
     let low = register.low
@@ -525,24 +573,24 @@ struct CoverButtons: View {
 
   var body: some View {
     if register.coverAll > 0 {
-      ViewThatFits(in: .horizontal) {
-        HStack(spacing: 10) { buttons }
-        VStack(alignment: .leading, spacing: 8) { buttons }
-      }.buttonStyle(.bordered).tint(Color.inkAccent).monospacedDigit()
-        .help("See the forecast with a transfer from savings today. No money moves.")
-        #if os(iOS)
-          .controlSize(.large)
-        #endif
+      VStack(alignment: .leading, spacing: 8) {
+        // Say what they're for, since the headline shows a different amount.
+        Text("See it with money from savings. Nothing really moves.")
+          .font(.callout).foregroundStyle(Color.subtle)
+          .fixedSize(horizontal: false, vertical: true)
+        ToolRow { buttons }.buttonStyle(.secondary).tint(Color.inkAccent).monospacedDigit()
+      }
     }
   }
 
   @ViewBuilder private var buttons: some View {
     if let first = register.coverFirst {
-      Button("Cover through \(first.month.formatted(.dateTime.month(.wide))), \(first.amount.usd)") {
-        cover(first.amount)
-      }
+      Button(
+        "Try \(first.amount.usd) through \(first.month.formatted(.dateTime.month(.abbreviated)))",
+        systemImage: "wand.and.stars"
+      ) { cover(first.amount) }
     }
-    Button("Cover everything, \(register.coverAll.usd)", systemImage: "arrow.left.arrow.right") {
+    Button("Try \(register.coverAll.usd), all of it", systemImage: "wand.and.stars") {
       cover(register.coverAll)
     }
   }
@@ -559,7 +607,7 @@ struct ForecastCard<Title: View>: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       title()
-      ForecastStatus(register: register, brief: true)
+      ForecastStatus(register: register, short: true)
       RegisterChart(register: register, height: compact ? 140 : 156, pick: pick)
       RegisterLegend(register: register)
       HStack {
@@ -574,7 +622,7 @@ struct ForecastCard<Title: View>: View {
           Label("What-if: \(buffer.usd) from savings", systemImage: "wand.and.stars")
             .foregroundStyle(Color.sea)
           Spacer()
-          Button("Undo") { withAnimation(animation) { buffer = 0 } }.buttonStyle(.bordered)
+          Button("Undo") { withAnimation(animation) { buffer = 0 } }.buttonStyle(.secondary)
             .accessibilityLabel("Undo what-if")
         }.font(.callout.weight(.medium))
       }

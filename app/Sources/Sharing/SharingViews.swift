@@ -42,9 +42,9 @@ struct StatementCenter: View {
     }
     VStack(spacing: 0) {
       HStack {
-        Text("Statements").font(.editorial(30))
+        Text("Statements").font(.editorial(30)).accessibilityAddTraits(.isHeader)
         Spacer()
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction)
       }.padding(20)
       ScrollViewReader { reader in
         ScrollView {
@@ -60,11 +60,11 @@ struct StatementCenter: View {
             if let member, let statement {
               VStack(alignment: .leading, spacing: 12) {
                 if targets.count > 1 {
-                  Picker(
+                  NamePicker(
                     "Statement for",
                     selection: Binding(
                       get: { member.id }, set: { selected = $0 }
-                    )
+                    ), shows: member.name
                   ) {
                     ForEach(targets) { Text($0.name).tag($0.id) }
                   }
@@ -110,7 +110,7 @@ struct StatementCenter: View {
       }
     }
     .background(Color.paper)
-    .buttonStyle(.bordered).controlSize(.large)
+    .buttonStyle(.secondary).controlSize(.large)
     #if os(macOS)
       .frame(width: 540, height: 590)
     #endif
@@ -142,13 +142,14 @@ struct StatementPreview: View {
   let statement: MemberStatement
 
   var body: some View {
+    // Purchases and payments each give up half of this space, so their touch areas meet.
     VStack(alignment: .leading, spacing: 10) {
-      Text(statement.member).font(.editorial(23))
+      Text(statement.member).font(.editorial(23)).accessibilityAddTraits(.isHeader)
       LabeledContent(
         statement.balance < 0 ? "Credit" : "Balance due", value: abs(statement.balance).usd
       )
       .font(.headline)
-      DisclosureGroup("Purchases (\(statement.rows.count))") {
+      DisclosureGroup {
         LazyVStack(alignment: .leading) {
           ForEach(statement.rows.indices, id: \.self) { index in
             let row = statement.rows[index]
@@ -156,16 +157,18 @@ struct StatementPreview: View {
               Divider()
               LabeledContent(row.name, value: row.share.usd)
               Text(
-                row.paidByMember == true
+                (row.paidByMember == true
                   ? "\(row.purchased) · \(statement.member) paid · Due \(row.due)"
-                  : "\(row.purchased) · \(row.pending ? "Pending" : "Posted") · Due \(row.due)")
+                  : "\(row.purchased) · \(row.pending ? "Pending" : "Posted") · Due \(row.due)").tied)
                 .font(.footnote).foregroundStyle(Color.subtle)
             }
           }
         }
-      }.disabled(statement.rows.isEmpty)
+      } label: {
+        Text("Purchases (\(statement.rows.count))").oneLine().tappable(.leading)
+      }.closeTargetGap(5).disabled(statement.rows.isEmpty)
       if !statement.payments.isEmpty {
-        DisclosureGroup("Payments · \(statement.paid.usd)") {
+        DisclosureGroup {
           LazyVStack(alignment: .leading) {
             ForEach(statement.payments.indices, id: \.self) { index in
               let payment = statement.payments[index]
@@ -174,7 +177,9 @@ struct StatementPreview: View {
               )
             }
           }
-        }
+        } label: {
+          Text("Payments · \(statement.paid.usd)").oneLine().tappable(.leading)
+        }.closeTargetGap(5)
       }
       if statement.rows.contains(where: \.pending) {
         Text("Balance includes pending amounts.").font(.callout).foregroundStyle(Color.subtle)
@@ -207,10 +212,10 @@ struct StatementPreview: View {
 
     var body: some View {
       VStack(alignment: .leading, spacing: 12) {
-        Text("Private iCloud sharing").font(.editorial(23))
+        Text("Private iCloud sharing").font(.editorial(23)).accessibilityAddTraits(.isHeader)
         if let invitation = invitation ?? sharing.pending {
           Text("Accept a read-only statement from \(identity(invitation.ownerIdentity))?")
-          HStack {
+          ButtonRow {
             Button("Accept invitation") {
               run {
                 let entry = try await CloudStatement.accept(invitation)
@@ -226,7 +231,7 @@ struct StatementPreview: View {
             }
           }
         } else {
-          DisclosureGroup("Have an invitation link?") {
+          DisclosureGroup {
             TextField("Paste iCloud link", text: $address)
               .textFieldStyle(.paper).autocorrectionDisabled()
               #if os(iOS)
@@ -240,7 +245,9 @@ struct StatementPreview: View {
                 address = ""
               }
             }.disabled(address.isEmpty)
-          }
+          } label: {
+            Text("Have an invitation link?").oneLine().tappable(.leading)
+          }.closeTargetGap()
         }
         Text(
           "Use separate Apple Accounts. Only the invited account can read a statement. Refresh here to see changes."
@@ -259,7 +266,8 @@ struct StatementPreview: View {
           Text(warning).font(.callout).foregroundStyle(Color.coral)
         }
         if let member, sharing.automatic[member.sharingID] != nil, chosen?.authorization == nil {
-          Button("Pause updates for \(member.name)") { sharing.pause(member.sharingID) }
+          Button("Pause updates") { sharing.pause(member.sharingID) }
+            .accessibilityLabel("Pause updates for \(member.name)")
         }
         if outgoing != nil, let member, let statement {
           Divider()

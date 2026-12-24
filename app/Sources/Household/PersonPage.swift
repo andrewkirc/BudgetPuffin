@@ -14,21 +14,28 @@ extension Workspace {
   }
 
   @ViewBuilder func personPage(_ person: TabPerson, _ book: TabBook) -> some View {
-    backToTabs()
-    personHeader(person, book)
-    let rows = book.rows(person)
+    backToTabs().part(.first)
     if twoColumns {
+      personHeader(person, book)
       HStack(alignment: .top, spacing: 20) {
-        PersonHistory(person: person, book: book, rows: rows) { openRow($0, person) } remove: {
-          removeRow($0)
-        }
+        personHistory(person, book)
         personDue(person, book).frame(width: sideWidth)
       }
     } else {
-      personDue(person, book)
-      PersonHistory(person: person, book: book, rows: rows) { openRow($0, person) } remove: {
-        removeRow($0)
+      PageColumns {
+        personHeader(person, book)
+        personDue(person, book)
+      } side: {
+        personHistory(person, book)
       }
+    }
+  }
+
+  private func personHistory(_ person: TabPerson, _ book: TabBook) -> some View {
+    PersonHistory(person: person, book: book, rows: book.rows(person), filter: $historyScope) {
+      openRow($0, person)
+    } remove: {
+      removeRow($0)
     }
   }
 
@@ -43,7 +50,7 @@ extension Workspace {
             .foregroundStyle(balance.tabColor).lineLimit(2).minimumScaleFactor(0.7)
         }
       }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-      FlowLayout(spacing: 10) {
+      ButtonRow {
         if balance != 0 {
           Button("Settle up", systemImage: "checkmark.circle") {
             edit = .settlement(person, nil, nil)
@@ -51,7 +58,7 @@ extension Workspace {
         }
         Button("Add expense", systemImage: "plus") { splitExpense(with: person.id) }
         Button("Send summary", systemImage: "square.and.arrow.up") { edit = .message(person) }
-      }.buttonStyle(.bordered).controlSize(.large)
+      }.buttonStyle(.secondary).controlSize(.large)
       if book.offsets(person) {
         Divider()
         VStack(alignment: .leading, spacing: 8) {
@@ -64,7 +71,7 @@ extension Workspace {
                 Settlement(date: p.today, toChecking: false, member: 0, amount: 0), to: &p)
               finances.reconcile(p.members.map(\.id))
             }
-          }.buttonStyle(.bordered)
+          }.buttonStyle(.secondary)
         }
       }
     }.folio()
@@ -91,16 +98,17 @@ extension Workspace {
         }
         if days.count > 6 { hint("And \(plural(days.count - 6, "later date"))") }
         if late {
-          Button("Move late shares to next month") {
+          Button("Move to next month") {
             change("Late shares moved to next month.") { p.carry(person.member!) }
-          }.buttonStyle(.bordered)
+          }.buttonStyle(.secondary)
+            .accessibilityLabel("Move late shares to next month")
             .help("Moves each late bill, including what other people on it owe you.")
         }
         if !bills.isEmpty {
           Button("See it in your Ledger", systemImage: "chart.xyaxis.line") {
             cashMode = 0
             page = .cash
-          }.buttonStyle(.borderless)
+          }.buttonStyle(.quiet)
         }
         if inEvents != 0 {
           hint(
@@ -178,9 +186,10 @@ struct PersonHistory: View {
   let person: TabPerson
   let book: TabBook
   let rows: [TabRow]
+  // The page keeps it, since folding or resizing makes a new list.
+  @Binding var filter: TabScope?
   let open: (TabRow) -> Void
   let remove: (TabRow) -> Void
-  @State private var filter: TabScope?
 
   private var events: [(id: UUID, name: String)] {
     book.ledgers.filter { ledger in rows.contains { $0.scope == .event(ledger.id) } }
@@ -192,7 +201,7 @@ struct PersonHistory: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("History").font(.editorial(23)).accessibilityAddTraits(.isHeader)
       if !events.isEmpty {
-        FlowLayout {
+        Wrap {
           Chip(title: "All", selected: filter == nil) { filter = nil }
           Chip(title: "Home", selected: filter == .home) { filter = .home }
           ForEach(events, id: \.id) { event in
@@ -228,7 +237,7 @@ struct PersonHistory: View {
     } label: {
       VStack(alignment: .leading, spacing: 4) {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-          Text(row.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+          Text(row.name.tied).font(.headline).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 6)
           Text(row.effect == 0 ? "—" : row.effect.signedUSD).font(.headline).monospacedDigit()
             .foregroundStyle(row.effect > 0 ? Color.inkAccent : Color.primary).fixedSize()
@@ -240,7 +249,7 @@ struct PersonHistory: View {
             Text(after(row)).monospacedDigit().lineLimit(1)
           }
           VStack(alignment: .leading, spacing: 3) {
-            Text(detail(row))
+            Text(detail(row).tied)
             Text("Then: " + after(row).lowercasedFirst).monospacedDigit()
           }
         }.font(.callout).foregroundStyle(Color.subtle)
@@ -312,9 +321,8 @@ struct MessageForm: View {
       Text(
         "Check the purchase names before you send it. It leaves out your cards, your notes and what anyone else owes."
       ).font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
-      HStack {
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-        Spacer()
+      ButtonRow(.edges) {
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction)
         ShareLink(item: message) { Label("Send", systemImage: "square.and.arrow.up") }
           .buttonStyle(.primary)
           .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

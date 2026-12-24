@@ -116,7 +116,7 @@ struct SavingsChart: View {
             position: .top, spacing: 3, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)
           ) {
             Text("Today").font(.caption.weight(.semibold)).foregroundStyle(Color.subtle)
-          }
+          }.accessibilityHidden(true)
         if let selected {
           let active = active(selected)
           RuleMark(x: .value("Selected", active.date))
@@ -169,7 +169,7 @@ struct SavingsChart: View {
           }
         }
       #endif
-      .frame(height: compact ? 210 : 252)
+      .chartHeight(compact ? 210 : 252)
       .padding(.top, labelRoom)
       .accessibilityLabel("Recorded balance and forecast")
       .accessibilityValue(spoken)
@@ -242,7 +242,7 @@ struct SavingsChart: View {
   }
 }
 
-// A few choices in one row, large enough to tap. Very large text gets a menu.
+// A few choices in one row, large enough to tap. A menu takes over when they don't all fit.
 struct ChoiceStrip<Choice: Hashable>: View {
   let title: String
   let choices: [(value: Choice, name: String)]
@@ -251,32 +251,43 @@ struct ChoiceStrip<Choice: Hashable>: View {
 
   var body: some View {
     if type.isAccessibilitySize {
-      Picker(title, selection: $selection) {
-        ForEach(choices, id: \.value) { Text($0.name).tag($0.value) }
-      }.pickerStyle(.menu).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+      menu
     } else {
-      HStack(spacing: 2) {
-        ForEach(choices, id: \.value) { choice in
-          let on = selection == choice.value
-          Button {
-            selection = choice.value
-          } label: {
-            Text(choice.name).font(.callout.weight(on ? .semibold : .regular)).lineLimit(1)
-              .minimumScaleFactor(0.75)
-              .foregroundStyle(on ? Color.paper : Color.primary)
-              .padding(.horizontal, 10)
-              #if os(iOS)
-                .frame(maxWidth: .infinity, minHeight: 44)
-              #else
-                .frame(maxWidth: .infinity, minHeight: 28)
-              #endif
-              .background(on ? Color.inkAccent : .clear, in: Capsule())
-              .contentShape(Capsule())
-          }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
-        }
+      ViewThatFits(in: .horizontal) {
+        strip(padding: 10, font: .callout)
+        strip(padding: 4, font: .subheadline)
+        menu
       }
-      .padding(3).background(Color.rail, in: Capsule())
-      .accessibilityElement(children: .contain).accessibilityLabel(title)
     }
+  }
+
+  private var menu: some View {
+    Picker(title, selection: $selection) {
+      ForEach(choices, id: \.value) { Text($0.name).tag($0.value) }
+    }.pickerStyle(.menu).labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func strip(padding: CGFloat, font: Font) -> some View {
+    EvenRow(spacing: 2) {
+      ForEach(choices, id: \.value) { choice in
+        let on = selection == choice.value
+        Button {
+          selection = choice.value
+        } label: {
+          Text(choice.name).font(font.weight(on ? .semibold : .regular)).lineLimit(1)
+            .foregroundStyle(on ? Color.paper : Color.primary)
+            .padding(.horizontal, padding)
+            #if os(iOS)
+              .frame(maxWidth: .infinity, minHeight: 44)
+            #else
+              .frame(maxWidth: .infinity, minHeight: 28)
+            #endif
+            .background(on ? Color.inkAccent : .clear, in: Capsule())
+            .contentShape(Capsule())
+        }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
+      }
+    }
+    .padding(3).background(Color.rail, in: Capsule())
+    .accessibilityElement(children: .contain).accessibilityLabel(title)
   }
 }

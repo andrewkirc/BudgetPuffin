@@ -24,11 +24,11 @@ struct SpendingSheet: View {
       Section {
         MoneyField("Each month", text: $amount)
         if register.suggested > 0 && cents != register.suggested {
-          Button(
-            "Use \(register.suggested.usd)"
-              + (register.fromPlan ? " from your plan" : ", from this period’s spending")
-          ) {
+          Button {
             amount = raw(register.suggested)
+          } label: {
+            LabeledContent(
+              "Use \(register.suggested.usd)", value: register.fromPlan ? "From your plan" : "From this period")
           }
         }
       } footer: {
@@ -65,9 +65,9 @@ struct WhatIfSheet: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack {
-        Text("What if?").font(.editorial(27))
+        Text("What if?").font(.editorial(27)).accessibilityAddTraits(.isHeader)
         Spacer()
-        Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.defaultAction)
           .buttonStyle(.primary)
       }.controlSize(.large).padding(20)
       PaperForm {
@@ -82,8 +82,11 @@ struct WhatIfSheet: View {
               }
             }
           if register.coverAll > 0 {
-            Button("Cover everything, \(register.coverAll.usd)\(plan.buffer > 0 ? " more" : "")") {
+            Button {
               amount = raw(plan.buffer + register.coverAll)
+            } label: {
+              LabeledContent(
+                "Cover everything", value: register.coverAll.usd + (plan.buffer > 0 ? " more" : ""))
             }
           }
           if plan.isDemo {
@@ -109,8 +112,6 @@ struct WhatIfSheet: View {
     }
     #if os(macOS)
       .frame(width: 480, height: 430)
-    #else
-      .presentationDetents([.medium, .large])
     #endif
   }
 }
@@ -130,9 +131,9 @@ struct DateSheet: View {
     ScrollView {
       VStack(alignment: .leading, spacing: 14) {
         HStack {
-          Text("Go to date").font(.editorial(27))
+          Text("Go to date").font(.editorial(27)).accessibilityAddTraits(.isHeader)
           Spacer()
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").oneLine().tappable() }.keyboardShortcut(.cancelAction)
         }
         if ready {
           DatePicker(
@@ -152,17 +153,178 @@ struct DateSheet: View {
           dismiss()
           show(day)
         } label: {
-          Text("Show in list").frame(maxWidth: .infinity)
-        }.buttonStyle(.primary).keyboardShortcut(.defaultAction)
+          Text("Show in list")
+        }.buttonStyle(.primary).fullWidth().keyboardShortcut(.defaultAction)
       }.controlSize(.large).padding(20)
     }.onAppear {
       date = min(register.end, max(register.start, start))
       ready = true
     }
     #if os(macOS)
-      .frame(width: 380, height: 520)
-    #else
-      .presentationDetents([.large])
+      .frame(width: 380, height: 430)
     #endif
+  }
+}
+
+// One entry from the bank: what it was, and what you can do about it.
+struct BankEntrySheet: View {
+  @Binding var plan: Plan
+  let id: String
+  let open: (Editor) -> Void
+  let find: (String) -> Void
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.change) private var change
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16) {
+          if let row = plan.feed.records[id]?.transaction {
+            summary(row)
+            actions(row)
+            original(row)
+          } else {
+            Text("Your bank no longer lists this entry.").foregroundStyle(Color.subtle)
+          }
+        }.padding(20).frame(maxWidth: .infinity, alignment: .leading)
+      }
+      Divider()
+      HStack {
+        Spacer()
+        Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).buttonStyle(.primary)
+      }.controlSize(.large).padding(18)
+    }.background(Color.paper)
+      #if os(macOS)
+        .frame(width: 470, height: 560)
+      #endif
+  }
+
+  private func summary(_ row: BankTransaction) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text(row.title.tied).font(.editorial(27)).accessibilityAddTraits(.isHeader)
+        .fixedSize(horizontal: false, vertical: true)
+      Text(row.amount.signedUSD).font(.editorial(38)).monospacedDigit()
+        .foregroundStyle(row.amount > 0 ? Color.inkAccent : Color.primary)
+        .lineLimit(1).minimumScaleFactor(0.6)
+      let account = plan.feed.accounts.first { $0.id == row.account }
+      Text(
+        [
+          row.date.formatted(date: .abbreviated, time: .omitted), account?.label,
+          account?.bankLabel, row.pending ? "Not final yet" : nil,
+        ].compactMap { $0 }.joined(separator: " · ").tied
+      ).font(.callout).foregroundStyle(Color.subtle)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  private func original(_ row: BankTransaction) -> some View {
+    VStack(alignment: .leading, spacing: 6) {
+      Text("Your bank’s own words").font(.headline)
+      Text(row.name).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+      if let memo = row.memo, !memo.isEmpty, memo != row.name {
+        Text(memo).textSelection(.enabled).font(.callout).foregroundStyle(Color.subtle)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+    }.folio()
+  }
+
+  @ViewBuilder private func actions(_ row: BankTransaction) -> some View {
+    let income = row.amount > 0
+    VStack(alignment: .leading, spacing: 4) {
+      switch plan.use(of: row) {
+      case .payment(let match, let chosen):
+        if let name = plan.schedules.first(where: { $0.id == match.scheduleID })?.rule.name {
+          Text("Counted as \(name).").font(.callout)
+        }
+        if chosen {
+          button("Undo this match", "arrow.uturn.backward") {
+            change("Match removed.") { plan.matchChecking(row.id, occurrence: nil) }
+          }
+        } else if !row.pending {
+          // The app would only match it again, so say what it was instead.
+          matches(row, income ? "Match to other income" : "Match to another bill", besides: match.key)
+          if !income {
+            button("Count as a purchase", "cart") {
+              open(.charge(plan.purchase(for: row)))
+            }.accessibilityLabel("Count as a purchase instead")
+          }
+        }
+      case .card(let card):
+        Text("Counted as a payment to \(plan.shortCardName(card)).").font(.callout)
+          .fixedSize(horizontal: false, vertical: true)
+        button("See card payments", "creditcard") { open(.cardPayments(card)) }
+      case .free where !row.pending:
+        button(income ? "Make this income" : "Make this a bill", "repeat") {
+          open(.schedule(repeating(row), income: income))
+        }
+        matches(row, income ? "Match to income" : "Match to a bill")
+        if !income {
+          button("Add to a tab", "person.2") {
+            open(.expense(ExpenseDraft(plan, splitting: row)))
+          }
+        } else if !plan.isSolo {
+          Menu {
+            ForEach(plan.members.dropFirst()) { member in
+              Button(member.name) {
+                open(
+                  .repaid(
+                    TabPerson(id: member.sharingID, name: member.name, member: member.id), row.id))
+              }
+            }
+          } label: {
+            label("They paid you back", "person.2")
+          }
+        }
+      case .free, .other: EmptyView()
+      }
+      button("Find it in Activity", "magnifyingglass") { find(row.title) }
+    }.folio()
+  }
+
+  @ViewBuilder private func matches(
+    _ row: BankTransaction, _ title: String, besides key: String? = nil
+  ) -> some View {
+    let options = plan.bankOccurrences(for: row).filter { $0.key != key }
+    if !options.isEmpty {
+      Menu {
+        ForEach(options, id: \.key) { item in
+          // Every choice goes the same way as the entry, so a minus sign says nothing here.
+          Button("\(item.name) · \(item.date.unbroken) · \(abs(item.amount).usd)") {
+            change("Matched to \(item.name).") {
+              plan.matchChecking(row.id, occurrence: item)
+            }
+          }
+        }
+      } label: {
+        label(title, "link")
+      }
+    }
+  }
+
+  // A monthly series that starts after this entry, so it isn't counted a second time.
+  private func repeating(_ row: BankTransaction) -> CashSchedule {
+    var months = 1
+    var next = row.date
+    repeat {
+      next = cal.date(byAdding: .month, value: months, to: cal.startOfDay(for: row.date)) ?? row.date
+      months += 1
+    } while next <= plan.today && months < 600
+    var rule = Rule(
+      name: row.title, amount: row.amount, start: next, frequency: .monthly, until: Rule.never,
+      ends: false)
+    rule.merchant = row.merchant
+    return CashSchedule(rule: rule)
+  }
+
+  private func button(_ title: String, _ icon: String, _ action: @escaping () -> Void)
+    -> some View
+  {
+    Button(action: action) { label(title, icon) }.buttonStyle(.plain)
+  }
+
+  private func label(_ title: String, _ icon: String) -> some View {
+    Label(title, systemImage: icon).foregroundStyle(Color.inkAccent).fontWeight(.medium).rowWords()
+      .labelStyle(LinedLabel(room: 28))
+      .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
   }
 }

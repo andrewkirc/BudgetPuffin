@@ -13,7 +13,11 @@ import SwiftUI
   let connection = BankConnection()
   private(set) lazy var pendingSetup = PendingBankSetup(store: store)
   @Published var editor: Editor?
+  // The Mac's menu bar asks for a refresh here. An open window answers it once.
+  @Published var wantsRefresh = false
   @Published private(set) var erasing = false
+  // Today sums up a new bank setup until it's dismissed or the app closes.
+  @Published var justSetUp = false
   // Every edit moves this forward, so Undo never overwrites newer work.
   private(set) var revision = 0
   private struct UndoPoint {
@@ -157,6 +161,7 @@ import SwiftUI
     ] { UserDefaults.standard.removeObject(forKey: key) }
     screen = .start
     editor = nil
+    justSetUp = false
     undoPoint = nil
     book = .demo
     failure = nil
@@ -184,7 +189,6 @@ struct StartBudget: View {
   @ObservedObject var session: BudgetSession
   @State private var start: BudgetSetup.Path?
   @State private var recover = false
-  @Environment(\.dynamicTypeSize) private var type
 
   var body: some View {
     if let start, session.screen == .start {
@@ -194,31 +198,23 @@ struct StartBudget: View {
         var book = BudgetBook.personal(on: plan.today)
         book.plan = plan
         session.start(book)
+        session.justSetUp = plan.feed.linked
       }
     } else {
-      GeometryReader { geo in
-        let wide = geo.size.width > 810 && type <= .xxLarge
-        let layout =
-          wide ? AnyLayout(HStackLayout(spacing: 44)) : AnyLayout(VStackLayout(spacing: 24))
-        ScrollView {
-          layout {
-            VStack(alignment: .leading, spacing: 18) {
-              Coast().frame(height: wide ? 218 : 142).background(Color.tide)
-                .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
-              Text(session.screen == .locked ? "BudgetPuffin" : "What can I\nspend today?")
-                .font(.editorial(wide ? 51 : 39)).tracking(-1).accessibilityAddTraits(.isHeader)
-            }.frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 16) {
-              if session.screen == .locked {
-                locked
-              } else {
-                welcome
-              }
-            }.frame(maxWidth: .infinity, alignment: .leading)
-          }.frame(maxWidth: wide ? 870 : 440).padding(24).frame(maxWidth: .infinity)
-        }.defaultScrollAnchor(.center, for: .alignment)
-          .background(Color.paper.ignoresSafeArea())
-      }
+      SetupPage(gutter: 24, spacing: 24, wide: 810) { room in
+        Coast().frame(height: room.roomy ? 218 : 142).background(Color.tide)
+          .clipShape(RoundedRectangle(cornerRadius: 22)).accessibilityHidden(true)
+        Text(session.screen == .locked ? "BudgetPuffin" : "What can I\nspend today?")
+          .font(.editorial(room.roomy ? 51 : 39)).tracking(-1).accessibilityAddTraits(.isHeader)
+      } steps: {
+        VStack(alignment: .leading, spacing: 16) {
+          if session.screen == .locked {
+            locked
+          } else {
+            welcome
+          }
+        }
+      }.background(Color.paper.ignoresSafeArea())
     }
   }
 
@@ -232,13 +228,13 @@ struct StartBudget: View {
       start = .banks
     } label: {
       Label(session.pendingSetup.exists ? "Continue bank setup" : "Connect my banks", systemImage: "building.columns")
-        .frame(maxWidth: .infinity, minHeight: 32)
-    }.buttonStyle(.primary).controlSize(.large).keyboardShortcut(.defaultAction)
+        .frame(minHeight: 32)
+    }.buttonStyle(.primary).fullWidth().controlSize(.large).keyboardShortcut(.defaultAction)
     Button {
       start = .manual
     } label: {
-      Text("Set up manually").frame(maxWidth: .infinity, minHeight: 32)
-    }.buttonStyle(.bordered).controlSize(.large)
+      Text("Set up manually").frame(minHeight: 32)
+    }.buttonStyle(.secondary).fullWidth().controlSize(.large)
     Label(
       "Read-only access through SimpleFIN. Your budget is saved on this device.",
       systemImage: "lock"
@@ -246,9 +242,11 @@ struct StartBudget: View {
     .foregroundStyle(Color.subtle).font(.callout).fixedSize(horizontal: false, vertical: true)
     Divider()
     Group {
-      Button("Explore a sample household", systemImage: "play.circle") { session.demo() }
+      Button { session.demo() } label: {
+        Label("Explore a sample household", systemImage: "play.circle").tappable()
+      }
       BackupImportButton(session: session)
-    }.buttonStyle(.borderless).font(.callout)
+    }.buttonStyle(.quiet).font(.callout)
   }
 
   @ViewBuilder private var locked: some View {

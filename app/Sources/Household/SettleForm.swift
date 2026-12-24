@@ -9,6 +9,9 @@ struct SettleForm: View {
   let person: TabPerson
   var scope: TabScope?
   var existing: Settlement?
+  // The bank's entry for money they already sent you. It settles how much, how and when, so
+  // the entry can't be left over to record again.
+  var bankRow: BankTransaction?
   @State private var amount = ""
   @State private var date = Date()
   @State private var note = ""
@@ -20,11 +23,13 @@ struct SettleForm: View {
   var body: some View {
     let terms = SettleTerms(plan, ledgers, with: person, in: scope, editing: existing)
     let owed = terms.owed
-    let paysYou = terms.paysYou
+    let paysYou = bankRow.map { $0.amount > 0 } ?? terms.paysYou
     let cents = parse(amount) ?? 0
     let signed = paysYou ? cents : -cents
     DraftSheet(
-      title: existing == nil ? "Settle up with \(person.name)" : "Edit payment",
+      title: existing != nil
+        ? "Edit payment"
+        : bankRow != nil ? "From \(person.name)" : "Settle up with \(person.name)",
       valid: cents > 0
     ) {
       save(signed, terms)
@@ -37,12 +42,12 @@ struct SettleForm: View {
         }
         MoneyField(
           paysYou ? "\(person.name) pays you" : "You pay \(person.name)", text: $amount,
-          allowsZero: false)
-        if owed != 0 && (owed > 0) == paysYou {
-          HStack(spacing: 10) {
+          allowsZero: false
+        ).disabled(bankRow != nil)
+        if bankRow == nil && owed != 0 && (owed > 0) == paysYou {
+          Wrap(spacing: 10) {
             quick("Full", abs(owed), cents)
             quick("Half", (abs(owed) + 1) / 2, cents)
-            Spacer()
           }
         }
       } footer: {
@@ -52,14 +57,14 @@ struct SettleForm: View {
         Picker(paysYou ? "Where it went" : "How you paid", selection: $method) {
           Text(paysYou ? "Into checking" : "From checking").tag(Settlement.Method.checking)
           Text("Cash").tag(Settlement.Method.cash)
-          Text(paysYou ? "Already in my bank balance" : "Already out of my bank balance")
+          Text(paysYou ? "Already in my bank" : "Already out of my bank")
             .tag(Settlement.Method.bank)
           if existing?.method == .group { Text("No money moved").tag(Settlement.Method.group) }
-        }
+        }.wholeChoice().disabled(bankRow != nil)
         if ready {
           DatePicker(
             "Date", selection: $date, in: Limits.earliest...plan.today, displayedComponents: .date
-          ).disabled(plan.isDemo)
+          ).disabled(plan.isDemo || bankRow != nil)
         }
         TextField("Note, only for you", text: $note)
       } footer: {
@@ -83,8 +88,9 @@ struct SettleForm: View {
       }
     }.onAppear {
       guard !ready else { return }
-      amount = raw(abs(existing?.amount ?? owed))
-      date = existing?.date ?? plan.today
+      amount = grouped(abs(existing?.amount ?? bankRow?.amount ?? owed))
+      date = existing?.date ?? bankRow.map { min(plan.today, cal.startOfDay(for: $0.date)) }
+        ?? plan.today
       note = existing?.note ?? ""
       method =
         existing.map { $0.method ?? ($0.toChecking ? .checking : .bank) } ?? .checking
@@ -93,8 +99,8 @@ struct SettleForm: View {
   }
 
   private func quick(_ title: String, _ value: Int, _ cents: Int) -> some View {
-    Button("\(title) · \(value.usd)") { amount = raw(value) }
-      .buttonStyle(.bordered).disabled(value == cents)
+    // The chosen one reads as chosen, not switched off.
+    Chip(title: "\(title) · \(value.usd)", selected: value == cents) { amount = grouped(value) }
   }
 
   private func effect(_ signed: Int, _ terms: SettleTerms) -> String {
@@ -104,7 +110,7 @@ struct SettleForm: View {
     if plan.feed.checkingLinked {
       if signed != 0, let row = listed(payment(signed), terms) {
         return
-          "Your bank already lists \(row.name) for \(abs(row.amount).usd) on \(row.date.brief). It counts once. \(record)"
+          "Your bank already lists \(row.title) for \(abs(row.amount).usd) on \(row.date.brief). It counts once. \(record)"
       }
       if method == .checking {
         return signed < 0
@@ -129,6 +135,7 @@ struct SettleForm: View {
     payment.toChecking = method == .checking
     payment.method = method
     payment.note = Limits.note(note)
+    if let bankRow, method == .checking { payment.bankEntry = bankRow.id }
     return payment
   }
 

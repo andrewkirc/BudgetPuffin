@@ -73,10 +73,28 @@ extension Plan {
     return isDemo || feed.linkedCards.contains(.primary) ? .primary : .checking
   }
 
-  // Filters list checking and cash only once something was paid that way.
+  // Filters list only what something was paid with.
   var usedSources: [Card] {
-    let used = Set(offCard.map(\.card))
-    return [.checking, .cash].filter(used.contains) + cards
+    let used = Set(charges.map(\.card))
+    return paymentSources.filter(used.contains)
+  }
+
+  // The cards used last, for a short list of choices. New cards fill any space left.
+  func recentCards(_ limit: Int) -> [Card] {
+    var seen = Set<Card>()
+    let used = charges.map(\.card).filter { $0.isCredit && seen.insert($0).inserted }
+    return Array((used + cards.filter { !seen.contains($0) }).prefix(limit))
+  }
+
+  // Short enough for a phone, unless another card would then read the same.
+  func shortCardName(_ card: Card) -> String {
+    let full = cardName(card)
+    guard card.isCredit else { return full }
+    let short = AccountName.saved(full)
+    let clash = cardAccounts.contains {
+      $0.id != card && AccountName.saved($0.name).caseInsensitiveCompare(short) == .orderedSame
+    }
+    return clash ? full : short
   }
 
   // Everything bought from checking or with cash, never owed to a card.
@@ -95,6 +113,7 @@ extension Plan {
       }
       && ids.isSuperset(of: cardBalances.keys) && ids.isSuperset(of: manualOpening.keys)
       && ids.isSuperset(of: paymentDay.keys) && ids.isSuperset(of: manualSchedules)
+      && ids.isSuperset(of: (cardPayoffs ?? [:]).keys)
       && ids.isSuperset(of: cardSplits.keys) && ids.isSuperset(of: feed.linkedCards)
       && feed.statementCard.map(ids.contains) != false
       && charges.allSatisfy { ids.contains($0.card) || !$0.card.isCredit }

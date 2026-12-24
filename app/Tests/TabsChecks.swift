@@ -22,6 +22,7 @@ import Foundation
     editing()
     editingPayments()
     names()
+    guestColors()
     messages()
     try statements()
     try backups()
@@ -188,7 +189,7 @@ import Foundation
       link(&m, balance: posted ? 198_000 : 200_000)
       if posted { post(&m, "z", -2_000) }
       precondition(m.automaticBudget!.spending == 2_000)
-      // "Already out of my bank balance" has nothing left to wait for.
+      // "Already out of my bank" has nothing left to wait for.
       precondition(waiting(m) == (method == .checking && !posted ? [-2_000] : []))
       let before = m.automaticBudget
       m.unlinkBank()
@@ -502,10 +503,10 @@ import Foundation
     post(&late, "p1", -2_000, day(1, 2))
     precondition(late.settlements[0].bankEntry == "p1" && late.automaticBudget!.spending == 2_000)
     precondition(!late.flows.contains { $0.name.hasPrefix("Pending") })
-    // Or under the same ID for more. That isn't what you paid Priya.
+    // Or under the same ID for more. It's the same payment, so it follows the bank.
     post(&same, "h1", -2_500, day(1, 2))
-    precondition(same.settlements[0].bankEntry == nil && same.unreportedSettlements.count == 1)
-    precondition(same.automaticBudget!.spending == 4_500)
+    precondition(same.settlements[0].bankEntry == "h1" && same.settlements[0].amount == -2_500)
+    precondition(same.unreportedSettlements.isEmpty && same.automaticBudget!.spending == 2_000)
 
     var before = matched
     before.removeSettlement(matched.settlements[0].id)
@@ -1334,6 +1335,123 @@ import Foundation
     }
   }
 
+  // What the bank brought in can be shared as it is, before anyone else exists.
+  static func splittingImports() {
+    var p = Plan.personal(on: day(1, 20))
+    var ledgers = [Ledger]()
+    var bought = p.newCharge(on: .primary, name: "Trattoria", amount: 8_000)
+    bought.source = "SimpleFIN"
+    bought.purchaseDate = day(1, 12)
+    p.record(bought)
+    precondition(p.splittable(5).map(\.name) == ["Trattoria"])
+    // Typing the same amount days later is probably the same dinner.
+    var typed = ExpenseDraft(p)
+    typed.name = "Dinner out"
+    typed.amount = 8_000
+    precondition(typed.twin(p)?.charge?.id == bought.id)
+    typed.date = day(2, 20)
+    precondition(typed.twin(p) == nil)
+
+    var split = ExpenseDraft(p, splitting: bought)
+    precondition(split.fromBank && !split.existing && split.twin(p) == nil)
+    let friend = TabPerson(id: UUID(), name: "Lee")
+    split.added = [friend]
+    split.people.insert(friend.id)
+    insist(&split, friend.id)
+    split.save(to: &p, &ledgers)
+    precondition(p.expenses.isEmpty && p.charges[0].foreign == nil, "The bank says you paid")
+    precondition(p.charges.count == 1 && p.charges[0].source == "SimpleFIN")
+    precondition(p.charges[0].mine == 4_000 && p.charges[0].owed == 4_000)
+    precondition(p.splittable(5).isEmpty && !p.canSplit(p.charges[0]))
+  }
+
+  // Try everything that would make a bank purchase something else.
+  static func insist(_ draft: inout ExpenseDraft, _ other: UUID) {
+    let (people, date) = (draft.people, draft.date)
+    draft.youOweAll(other)
+    precondition(draft.people == people, "Nothing changes, not even who shares it")
+    draft.payer = other
+    draft.currency = "EUR"
+    draft.rate = 12_000
+    draft.date = date.plus(-20)
+    precondition(draft.payerIsYou && draft.foreign == nil && draft.date == date)
+  }
+
+  // One checking entry is one purchase, however the split is changed before it's saved.
+  static func splittingChecking() {
+    var p = plan()
+    var none = [Ledger]()
+    link(&p, balance: 200_000)
+    p.receiveTransactions([row("m", "CORNER MARKET", -6_000, day(1, 2))], for: .checking)
+    let entry = p.feed.records["m"]!.transaction
+    let spent = p.automaticBudget!.spending
+    precondition(spent == 6_000 && p.splittable(5).map(\.id) == ["m"])
+    var split = ExpenseDraft(p, splitting: entry, with: priya.sharingID)
+    precondition(split.fromBank && !split.isBlank)
+    insist(&split, priya.sharingID)
+    split.splitEqually()
+    var saved = p
+    split.save(to: &saved, &none)
+    precondition(saved.charges.map(\.bankEntry) == ["m"] && saved.expenses.isEmpty)
+    precondition(saved.automaticBudget!.spending == 3_000 && saved.balance(for: 1) == 3_000)
+    precondition(saved.splittable(5).isEmpty && saved.use(of: entry) == .other)
+
+    // An entry chosen by hand can still be changed or taken back.
+    var typed = ExpenseDraft(p, with: priya.sharingID)
+    precondition(typed.isBlank)
+    typed.name = "Groceries"
+    typed.amount = 6_000
+    typed.bankEntry = "m"
+    precondition(!typed.fromBank && typed.unmatched(p) == nil)
+    // When the rest no longer fits it, say so. Saved like this, both count.
+    for change in [
+      { $0.youOweAll(priya.sharingID) }, { $0.card = .cash }, { $0.date = day(12, 10) },
+      { $0.currency = "EUR" },
+    ] as [(inout ExpenseDraft) -> Void] {
+      var other = typed
+      change(&other)
+      precondition(other.unmatched(p)?.id == "m")
+      var both = p
+      other.save(to: &both, &none)
+      precondition(both.openEntries().map(\.id) == ["m"])
+    }
+    typed.bankEntry = ""
+    typed.youOweAll(priya.sharingID)
+    precondition(typed.payer == priya.sharingID && typed.unmatched(p) == nil)
+    // Editing it later follows the same rule.
+    var edit = ExpenseDraft(saved, editing: saved.charges[0])
+    precondition(!edit.fromBank && edit.unmatched(saved) == nil)
+    edit.youOweAll(priya.sharingID)
+    precondition(edit.unmatched(saved)?.id == "m")
+
+    // Splitting the bank's copy of a planned cost still replaces the plan.
+    var trip = Ledger(name: "Trip", kind: .travel, people: p.members)
+    trip.entries = [
+      Entry(name: "Hotel", kind: .estimate, payer: 0, amount: 20_000, weights: [0: 100, 1: 100])
+    ]
+    var hotel = p.newCharge(on: .primary, name: "HOTEL", amount: 20_000)
+    hotel.source = "SimpleFIN"
+    p.record(hotel)
+    var trips = [trip]
+    let paying = ExpenseDraft(p, paying: trip.entries[0], in: trip)
+    let instead = paying.replaced(by: ExpenseDraft(p, splitting: paying.twin(p)!.charge!))
+    precondition(instead.fromBank && instead.event == trip.id && instead.people == paying.people)
+    instead.save(to: &p, &trips)
+    precondition(trips[0].entries.isEmpty && TabBook(p, trips).view(trips[0]).planned == 0)
+    precondition(p.charges.count == 1 && p.charges[0].event == trip.id)
+  }
+
+  // A guest's badge color doesn't come from their random id.
+  static func guestColors() {
+    var p = plan()
+    let guest = Member(id: 9, name: "Noor", sharingID: UUID())
+    let ledger = Ledger(name: "Trip", kind: .travel, people: [p.members[0], guest])
+    let color = TabBook(p, [ledger]).guests.first?.tint
+    precondition(color == 3, "You, Priya and Sam have the first three")
+    p.setHousehold([p.members[0], priya])
+    precondition(TabBook(p, [ledger]).guests.first?.tint == 2)
+  }
+
   static func editing() {
     var p = plan()
     var ledgers = [Ledger]()
@@ -1348,6 +1466,8 @@ import Foundation
     precondition(!p.canEditAsSplit(own) && ExpenseDraft(p, editing: own).problem == .nobody)
 
     precondition(d.duplicate(p) == "Dinner" && ExpenseDraft(p, editing: p.charges[0]).duplicate(p) == nil)
+    splittingImports()
+    splittingChecking()
 
     // Change who paid. Checking gets its money back and nothing is counted twice.
     var edit = ExpenseDraft(p, editing: p.charges[0])

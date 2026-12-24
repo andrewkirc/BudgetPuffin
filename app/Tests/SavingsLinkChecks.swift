@@ -132,5 +132,63 @@ extension FeedChecks {
     precondition(manual.value.finances.accounts[0].balance == 560_000)
     precondition(
       manual.value.plan.schedules.contains { $0.saveTo == manual.value.finances.accounts[0].id })
+
+    // Loans and holdings, from the first setup through a refresh and a disconnect.
+    func loans(owed: String, home: String, holdings: String, hours: Int = 0) -> String {
+      let stamp = Int(clock.timeIntervalSince1970) - 7200 + hours * 60
+      func paid(_ id: String, _ text: String, _ amount: String) -> String {
+        [62, 32, 2].map {
+          "{\"id\":\"\(id)\($0)\",\"description\":\"\(text)\",\"amount\":\"\(amount)\",\"posted\":\(stamp - $0 * 86400)}"
+        }.joined(separator: ",")
+      }
+      return """
+        {"errlist":[],"connections":[{"conn_id":"h","name":"Harbor"}],"accounts":[
+        {"conn_id":"h","id":"c","currency":"USD","name":"Checking (0001)","balance":"1200",
+         "balance-date":\(stamp),"holdings":[],"transactions":[\(paid("c", "SAMPLE MOTORS PMT", "-350"))]},
+        {"conn_id":"h","id":"a","currency":"USD","name":"Truck Loan (0002)","balance":"\(owed)",
+         "balance-date":\(stamp),"holdings":[],"transactions":[\(paid("a", "Payment received", "350"))]},
+        {"conn_id":"h","id":"m","currency":"USD","name":"HOME LOAN (0003)","balance":"\(home)",
+         "balance-date":\(stamp),"holdings":[],"transactions":[]},
+        {"conn_id":"h","id":"r","currency":"USD","name":"Roth IRA (0004)","balance":"9000",
+         "balance-date":\(stamp),"transactions":[],"holdings":[\(holdings)]}]}
+        """
+    }
+    let fund =
+      "{\"symbol\":\"AAA\",\"description\":\"Sample Fund\",\"shares\":\"2\",\"market_value\":\"8950.125\"}"
+    bridge.json = loans(owed: "-9000.00", home: "-200000.00", holdings: fund)
+    let owing = Book()
+    owing.value = .personal(on: clock)
+    try await connect(owing)
+    func f() -> Finances { owing.value.finances }
+    precondition(f().home.loan.amount == 20_000_000 && f().home.loan.payment == 0)
+    precondition(f().debts.map(\.name) == ["Truck Loan"] && f().debts[0].amount == 900_000)
+    precondition(f().debts[0].payment == 35_000 && f().debts[0].rate == nil)
+    let bill = owing.value.plan.schedules.first { $0.rule.amount == -35_000 }
+    precondition(bill != nil && f().debts[0].bill == bill?.id)
+    precondition(f().accounts.map(\.name) == ["Roth IRA"] && f().accounts[0].value == 900_000)
+    precondition(f().accounts[0].holdingLines.map(\.cents) == [895_013, 4_987])
+    precondition(
+      f().summary(owing.value.plan, owner: nil).worth == 120_000 + 900_000 - 900_000 - 20_000_000)
+    bridge.json = loans(owed: "-8650.00", home: "-199500.00", holdings: fund, hours: 1)
+    connection.refresh(plan: owing.plan, notice: Binding(get: { notice }, set: { notice = $0 }))
+    while connection.busy { await Task.yield() }
+    precondition(f().home.loan.amount == 19_950_000 && f().debts.map(\.amount) == [865_000], notice)
+    precondition(owing.value.plan.charges.isEmpty && f().accounts[0].bankHoldings?.count == 1)
+    // Changing accounts keeps both when this reply leaves out holdings and loan payments.
+    bridge.json = bridge.json.replacingOccurrences(of: "\"holdings\":[\(fund)]", with: "\"extra\":{}")
+      .replacingOccurrences(of: "\"amount\":\"350\"", with: "\"amount\":\"-350\"")
+    let manage = BankSetupModel(client: client, vault: vault)
+    manage.start(owing.value.plan, updating: true)
+    await manage.discover(now: clock)
+    var managed: Plan?
+    await manage.review(now: clock) { plan, _, _ in managed = plan }
+    let kept = managed?.feed.accounts ?? []
+    precondition(kept.count == 4, manage.problem ?? "")
+    precondition(kept.compactMap(\.holdings).contains { $0.count == 1 })
+    precondition(kept.compactMap(\.loanPayment) == [35_000])
+    connection.disconnect(plan: owing.plan, notice: Binding(get: { notice }, set: { notice = $0 }))
+    while connection.busy { await Task.yield() }
+    precondition(f().home.loan.amount == 19_950_000 && f().debts.map(\.amount) == [865_000])
+    precondition(f().debts[0].bill == bill?.id)
   }
 }

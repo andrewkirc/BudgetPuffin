@@ -46,17 +46,20 @@ extension Workspace {
     scheduleGroup(true, current.filter { $0.schedule.rule.amount > 0 }, listed)
     scheduleGroup(false, current.filter { $0.schedule.rule.amount <= 0 }, listed)
     if !finished.isEmpty || !p.cashHistory.isEmpty {
+      // Each row gives up half of this space, so their touch areas meet.
       VStack(alignment: .leading, spacing: 14) {
         if !p.cashHistory.isEmpty { paidHistory }
         if !finished.isEmpty {
-          DisclosureGroup("Finished (\(finished.count))") {
+          DisclosureGroup {
             VStack(alignment: .leading, spacing: 12) {
               ForEach(finished, id: \.schedule.id) { row in
                 Divider()
                 scheduleLink(row)
               }
             }.padding(.top, 10)
-          }
+          } label: {
+            Text("Finished (\(finished.count))").oneLine().tappable(.leading)
+          }.closeTargetGap(7)
         }
       }.folio()
     }
@@ -118,7 +121,7 @@ extension Workspace {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
           Image(systemName: skipped ? "forward.end" : "pencil").font(.caption)
             .accessibilityHidden(true)
-          Text("\(item.date.brief) · \(p.changeDetail(part, item) ?? "")")
+          Text("\(item.date.brief) · \(p.changeDetail(part, item) ?? "")".tied)
             .fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 6)
           Button("Restore") {
@@ -158,7 +161,7 @@ extension Workspace {
       HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 4) {
           line(rule.name, abs(rule.amount).usd, true)
-          Text(detail).font(.callout).foregroundStyle(Color.subtle)
+          Text(detail.tied).font(.callout).foregroundStyle(Color.subtle)
             .fixedSize(horizontal: false, vertical: true)
         }
         Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(Color.subtle)
@@ -169,7 +172,7 @@ extension Workspace {
   }
 
   private var paidHistory: some View {
-    DisclosureGroup("Marked paid or received (\(p.cashHistory.count))") {
+    DisclosureGroup {
       VStack(alignment: .leading, spacing: 10) {
         ForEach(p.cashHistory.reversed()) { entry in
           HStack {
@@ -183,7 +186,9 @@ extension Workspace {
           }
         }
       }.padding(.top, 10)
-    }
+    } label: {
+      Text("Marked paid or received (\(p.cashHistory.count))").oneLine().tappable(.leading)
+    }.closeTargetGap(7)
   }
 
   private var touchHeight: CGFloat {

@@ -3,7 +3,20 @@ import CryptoKit
 import Foundation
 
 @main struct SavingsChecks {
+  // A bill with "save" in its name isn't always money you put aside.
+  static func savingWords() {
+    func saves(_ name: String) -> Bool {
+      CashSchedule(rule: Rule(name: name, amount: -2_500, start: Date(), frequency: .monthly))
+        .soundsLikeSaving
+    }
+    for name in ["Save for a trip", "Auto save", "Save 50", "Transfer to savings", "Roth IRA"] {
+      precondition(saves(name), name)
+    }
+    for name in ["Save the Bay", "Save Mart", "Rent"] { precondition(!saves(name), name) }
+  }
+
   static func main() throws {
+    savingWords()
     growth()
     contributions()
     editedDuringRefresh()
@@ -28,6 +41,7 @@ import Foundation
     randomTransfers()
     bankAccounts()
     oneBankEach()
+    familiarAccounts()
     goals()
     lateGoals()
     sentences()
@@ -161,7 +175,9 @@ import Foundation
     book.plan.cleared = [book.plan.schedules[0].key(day(3, 10))]
     precondition(now(0).once.isEmpty)
 
-    // The Retirement deposit is the total. A schedule into an account is part of it.
+    // The Retirement deposit is the total. A schedule into an account is part of it. New
+    // budgets count retirement accounts only, until someone includes other investments.
+    book.finances.otherInvestments = true
     book.plan.schedules = [schedule(40_000, into: market)]
     book.finances.rate = 0
     book.finances.profiles = [0: Profile(age: 40, stop: 60, monthly: 100_000)]
@@ -1545,6 +1561,36 @@ import Foundation
       book.finances.contributions(to: book.finances.accounts[0], book.plan).monthly == 40_000)
   }
 
+  // Adding everything at once leaves out accounts that are probably here already.
+  static func familiarAccounts() {
+    var book = linked(
+      [
+        bank("b1", "Harbor · Rainy Day Savings", 510_000), bank("b2", "Harbor · Travel", 80_000),
+        bank("b3", "Harbor · Tax", 30_000),
+      ], roles: ["b1": .savings, "b2": .savings, "b3": .savings])
+    book.finances.accounts = [fund(.cash, 500_000)]
+    book.finances.accounts[0].name = "Emergency"
+    book.settleSavings(after: nil)
+    func familiar() -> [Bool] { book.finances.bankOffers(book.plan.feed).map(\.familiar) }
+    // Another name for nearly the same amount. The page can't be sure, so it asks.
+    precondition(book.finances.bankOffers(book.plan.feed).allSatisfy { $0.likely == nil })
+    precondition(familiar() == [true, false, false])
+    // An overdrawn account isn't the one with that much in it. It could be the overdrawn one.
+    let rainy = book.plan.feed.accounts[1]
+    book.plan.feed.accounts[1] = bank("b1", "Harbor · Rainy Day Savings", -510_000)
+    precondition(familiar() == [false, false, false])
+    book.finances.accounts[0].balance = -500_000
+    precondition(familiar() == [true, false, false])
+    book.plan.feed.accounts[1] = rainy
+    // An old balance with part of the same name.
+    book.finances.accounts[0].name = "Travel fund"
+    book.finances.accounts[0].balance = 5_000
+    precondition(familiar() == [false, true, false])
+    // Investments aren't savings, whatever they hold.
+    book.finances.accounts[0].kind = .market
+    precondition(familiar() == [false, false, false])
+  }
+
   // Bank accounts are linked, added or left out only when someone says so.
   static func oneBankEach() {
     let first = bank("b1", "Harbor · Savings", 500_000)
@@ -1677,7 +1723,7 @@ import Foundation
     precondition(text(.everything).contains("8.5%") && !text(.savings).contains("8.5%"))
     book.finances.accounts.append(fund(.market, 1))
     book.finances.accounts[1].yearlyReturn = 400
-    precondition(text(.everything).contains("the return you set for each investment, or 8.5%"))
+    precondition(text(.everything).contains("each investment’s own return, or 8.5%"))
   }
 
   static func goals() {

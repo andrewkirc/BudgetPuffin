@@ -1,5 +1,25 @@
 [
   {
+    "version": "0.7.0",
+    "changes": [
+      "See the names of stores and people in place of bank codes. Your bank’s own words are one tap away.",
+      "Connect a bank with far fewer taps. BudgetPuffin works out most account types and asks only about the rest. Change them later under Manage accounts.",
+      "Regular pay, bills and savings transfers are found much more reliably. Anything we’re unsure about waits at the top of setup and doesn’t count until you include it.",
+      "If you typed in your pay or bills before connecting, they link to the bank’s version instead of counting twice.",
+      "Far fewer bank entries need your review. See what was Sorted for you in Activity, and choose Change if one looks wrong.",
+      "Payments to your linked cards don’t count as spending. If your bank doesn’t say where a payment went, it counts as money out until the card shows it.",
+      "With enough history, a card’s forecast uses your last statement and leaves newer purchases for next month. You can plan for the full balance or a set amount instead.",
+      "Loans and mortgages from your bank count in Debt payoff, Mortgage and net worth, and stay up to date. Rates and terms say Not set until you add them.",
+      "Open an investment account to see what it holds, when your bank lists it.",
+      "Open a bank entry to make it a bill, match it to one or add it to someone’s tab. Or split an expense by picking a recent bank purchase.",
+      "Search Activity and Ledger by name, amount, date or your bank’s own words. Pull down on iPhone or iPad to check your bank.",
+      "In a new budget, cards you pay in full stay off Debt payoff, and Retirement counts only your retirement accounts.",
+      "Pages fit iPad windows of any size, and button labels are shorter and easier to read.",
+      "On iPhone Duo, an open screen shows two columns that meet at the fold, so nothing important sits on it.",
+      "On Mac, the File menu lists the shortcuts for adding and refreshing, and they work on every page. ⌘Z undoes your typing first."
+    ]
+  },
+  {
     "version": "0.6.0",
     "changes": [
       "Record purchases you paid for from checking or with cash, not just by card.",

@@ -61,12 +61,13 @@ struct LedgerEditor: View {
       })
     WealthSheet(title: exists ? "Event details" : "New event", footer: footer) {
       TextField("Event name", text: $l.name, prompt: Text("Lake weekend, kitchen remodel"))
+        .accessibilityLabel("Event name")
       LabeledContent("Type") {
-        Picker("Type", selection: $l.kind) {
+        NamePicker("Type", selection: $l.kind, shows: l.kind.rawValue) {
           ForEach(EventKind.allCases, id: \.self) { kind in
             Label(kind.rawValue, systemImage: kind.icon).tag(kind)
           }
-        }.labelsHidden().pickerStyle(.menu)
+        }.labelsHidden()
       }
       Input("Budget ($) · optional", $l.budget)
       if l.kind == .wedding { Input("Guest count", $l.guests, 0, 0...9999) }
@@ -81,16 +82,18 @@ struct LedgerEditor: View {
       ForEach($l.people) { $m in
         row($m, others, staying: staying.contains(m.id))
       }
-      Menu("Add person", systemImage: "person.badge.plus") {
-        ForEach(others, id: \.sharingID) { person in
-          Button(person.name) { l.join(person) }
+      ToolRow {
+        MenuButton("Add person", systemImage: "person.badge.plus") {
+          ForEach(others, id: \.sharingID) { person in
+            Button(person.name) { l.join(person) }
+          }
+          Button("Someone new") {
+            let id = (l.people.map(\.id).max() ?? 0) + 1
+            l.people.append(Member(id: id, name: ""))
+            naming = id
+          }
         }
-        Button("Someone new") {
-          let id = (l.people.map(\.id).max() ?? 0) + 1
-          l.people.append(Member(id: id, name: ""))
-          naming = id
-        }
-      }.fixedSize()
+      }
       if l.people.count < 2 {
         Text("Add at least one more person.").font(.callout).foregroundStyle(Color.subtle)
       } else if l.people.count > 2
@@ -101,7 +104,7 @@ struct LedgerEditor: View {
       }
       if exists {
         Divider()
-        Button("Delete event…", role: .destructive) { deleting = true }.frame(minHeight: 44)
+        Button(role: .destructive) { deleting = true } label: { Text("Delete event…").oneLine().tappable() }
           .confirmationDialog(
             "Delete \(l.name)?", isPresented: $deleting, titleVisibility: .visible
           ) {
@@ -135,23 +138,27 @@ struct LedgerEditor: View {
         Text(match.id == Member.owner ? "You" : match.name)
         Spacer()
       } else {
-        TextField("Name", text: person.name).focused($naming, equals: m.id)
+        TextField("Name", text: person.name)
+          .accessibilityLabel("Name").focused($naming, equals: m.id)
         if !others.isEmpty && named {
-          Menu("This is…") {
+          Menu {
             ForEach(others, id: \.sharingID) { other in
               Button(other.id == Member.owner ? "This is me" : "Same as \(other.name)") {
                 person.wrappedValue.sharingID = other.sharingID
                 person.wrappedValue.name = other.name
               }
             }
-          }.fixedSize()
+          } label: {
+            Text("This is…").tappable()
+          }.fixedSize().closeTargetGap()
         }
       }
       if match?.id != Member.owner {
         Button("Remove \(match?.name ?? m.name)", systemImage: "minus.circle", role: .destructive) {
           for i in l.entries.indices { l.entries[i].weights[m.id] = nil }
           l.people.removeAll { $0.id == m.id }
-        }.labelStyle(.iconOnly).disabled(staying).frame(minWidth: 44, minHeight: 44)
+        }.labelStyle(.iconOnly).roomToTap().disabled(staying).frame(minWidth: 44, minHeight: 44)
+          .help("Remove \(match?.name ?? m.name)")
       }
     }
   }
@@ -165,8 +172,9 @@ struct EntryEditor: View {
 
   private func memberPicker(_ title: String, _ id: Binding<Int>) -> some View {
     LabeledContent(title) {
-      Picker(title, selection: id) { ForEach(l.people) { Text(names.person($0.id)).tag($0.id) } }
-        .labelsHidden().pickerStyle(.menu)
+      NamePicker(title, selection: id, shows: names.person(id.wrappedValue)) {
+        ForEach(l.people) { Text(names.person($0.id)).tag($0.id) }
+      }.labelsHidden()
     }
   }
 
@@ -176,7 +184,7 @@ struct EntryEditor: View {
       HStack {
         Text("Currency code")
         Spacer()
-        TextField("USD", text: $e.currency)
+        TextField("USD", text: $e.currency).accessibilityLabel("Currency")
           .autocorrectionDisabled()
           #if os(iOS)
             .textInputAutocapitalization(.characters)
@@ -208,7 +216,7 @@ struct EntryEditor: View {
           e.weights = l.newEntry().weights
           // Replace any in-progress share draft, even if its field is still focused.
           splitRevision += 1
-        }
+        }.oneLine().roomToTap()
       }
       Text("Use 1 for a full share, 0.5 for half or 0 to exclude.")
         .font(.callout).foregroundStyle(Color.subtle)
@@ -237,11 +245,11 @@ struct EntryEditor: View {
       save: { l.save(e) })
     WealthSheet(title: l.name, footer: footer) {
       LabeledContent("Type") {
-        Picker("Type", selection: $e.kind) {
+        NamePicker("Type", selection: $e.kind, shows: e.kind.rawValue) {
           ForEach(EntryKind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.pickerStyle(.menu).labelsHidden()
+        }.labelsHidden()
       }
-      TextField("Description", text: $e.name)
+      TextField("Description", text: $e.name).accessibilityLabel("Description")
       DatePicker(
         "Date", selection: $e.date, in: Limits.earliest...Limits.latest, displayedComponents: .date)
       money
@@ -300,10 +308,10 @@ extension Workspace {
   // One event: its budget, everything on it and who owes whom.
   @ViewBuilder func eventPage(_ stored: Ledger, _ book: TabBook) -> some View {
     let l = book.view(stored)
-    backToTabs()
-    eventHeader(stored, l, book)
-    VStack(alignment: .leading, spacing: 16) { ledgerBudget(l) }.folio()
-    wealthColumns {
+    backToTabs().part(.first)
+    eventHeader(stored, l, book).part(.first)
+    VStack(alignment: .leading, spacing: 16) { ledgerBudget(l) }.folio().part(.first)
+    wealthColumns(first: .rest) {
       VStack(alignment: .leading, spacing: 10) {
         Text("Costs and payments").font(.editorial(23)).accessibilityAddTraits(.isHeader)
         if l.entries.isEmpty { hint("Add the first cost, or plan one to see it in the budget.") }
@@ -330,7 +338,7 @@ extension Workspace {
             .foregroundStyle((position ?? 0).tabColor).lineLimit(2).minimumScaleFactor(0.7)
         }
       }.accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
-      FlowLayout(spacing: 10) {
+      ButtonRow {
         if position == nil {
           Button("Choose yourself", systemImage: "person.crop.circle") { edit = .ledger(stored) }
             .buttonStyle(.primary)
@@ -338,17 +346,17 @@ extension Workspace {
           Button("Add expense", systemImage: "plus") { splitExpense(in: stored) }
             .buttonStyle(.primary)
         }
-        Menu("Add other", systemImage: "ellipsis.circle") {
+        MenuButton("Add other", systemImage: "ellipsis.circle") {
           Button("Planned cost", systemImage: "calendar") { newEntry(.estimate, in: stored) }
           Button("Refund", systemImage: "arrow.uturn.left") { newEntry(.refund, in: stored) }
           Button("Payment between others", systemImage: "arrow.left.arrow.right") {
             newEntry(.transfer, in: stored)
           }
-        }.fixedSize()
+        }
         Button("Details", systemImage: "slider.horizontal.3") { edit = .ledger(stored) }
         Button("Use again", systemImage: "doc.on.doc") { edit = .ledger(stored.reuse()) }
           .help("Copy the people and budget without the costs")
-      }.buttonStyle(.bordered).controlSize(.large)
+      }.buttonStyle(.secondary).controlSize(.large)
     }.folio()
   }
 
@@ -405,14 +413,21 @@ extension Workspace {
       e.included ? nil : "Not counted",
     ].compactMap { $0 }
     let own = stored.entries.contains { $0.id == e.id }
-    return HStack(spacing: 10) {
+    // Very large text puts the amount and the button under the name.
+    let large = type.isAccessibilitySize
+    let row = large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8)) : AnyLayout(HStackLayout(spacing: 10))
+    let words = large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline))
+    return row {
       Button {
         openEntry(e.id, in: l.id)
       } label: {
         VStack(alignment: .leading, spacing: 5) {
-          HStack(alignment: .firstTextBaseline) {
+          words {
             Text(e.name).font(.headline).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 6)
+            if !large { Spacer(minLength: 6) }
             Text(e.total.usd).monospacedDigit().strikethrough(!e.included).fontWeight(.semibold)
               .fixedSize()
               .foregroundStyle(
@@ -427,7 +442,7 @@ extension Workspace {
         .accessibilityHint("Opens \(e.name)")
       if own && e.kind == .estimate && e.included && you != nil {
         Button("Mark paid") { edit = .expense(ExpenseDraft(p, paying: e, in: stored)) }
-          .buttonStyle(.bordered).accessibilityLabel("Mark \(e.name) paid")
+          .buttonStyle(.secondary).accessibilityLabel("Mark \(e.name) paid")
       }
     }
   }
@@ -467,7 +482,7 @@ extension Workspace {
               payment.date = p.today
               payment.name = "Payment"
               edit = .entry(stored.id, payment)
-            }.buttonStyle(.bordered)
+            }.buttonStyle(.secondary)
           }
         }
       }
@@ -502,7 +517,7 @@ extension Workspace {
       hint("On \(cleared.date.brief) you evened out what your tabs still showed. No money moved.")
       Button("Open those amounts again") {
         change("Those amounts are open again.") { p.removeSettlement(cleared.id) }
-      }.buttonStyle(.bordered)
+      }.buttonStyle(.secondary)
     }
   }
 }

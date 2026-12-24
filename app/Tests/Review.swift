@@ -22,7 +22,7 @@ extension BudgetBook {
       id: "dinner", account: "test", date: p.today, name: "Dinner", amount: -9600, pending: false)
     p.receiveTransactions([final], for: .card(shared))
     let grocery = BankTransaction(
-      id: "grocery", account: "test2", date: p.today, name: "Groceries", amount: -18650,
+      id: "grocery", account: "test2", date: p.today, name: "Groceries", amount: -9650,
       pending: false)
     p.receiveTransactions([grocery], for: .card(.primary))
     precondition(p.charges.count == 1 && p.charges[0].mine == 4800 && p.feed.reviewCount == 1)
@@ -155,6 +155,10 @@ extension Workspace {
   }
   @MainActor func runReview() async {
     let args = ProcessInfo.processInfo.arguments
+    #if os(iOS)
+      if let prepare = ButtonCheck.prepare { return prepare(self) }
+      if args.contains("button-check") { return await ButtonCheck.run(args) }
+    #endif
     if args.contains("storage-check") {
       note = Self.checkStorage() ? "Encrypted storage and Keychain verified" : "Storage test failed"
       return

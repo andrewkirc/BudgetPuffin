@@ -138,15 +138,30 @@ struct BankOffer: Identifiable {
   var likely: Account? {
     matches.first.flatMap { bank.names.contains($0.name.lowercased()) ? $0 : nil }
   }
+  // Probably here already, by name or for nearly the same amount.
+  var familiar: Bool {
+    matches.contains { bank.sharesName(with: $0.name) || isNear(bank.balance, $0.value) }
+  }
 }
 
-extension BankAccount {
-  fileprivate var names: [String] { [name.lowercased(), shortName.lowercased()] }
+// Within 5%, and on the same side of zero.
+func isNear(_ a: Int, _ b: Int) -> Bool { abs(a - b) <= max(abs(a), abs(b)) / 20 }
 
-  // "Chase · Savings" reads as "Savings" under its bank.
-  var shortName: String {
-    guard let institution, name.hasPrefix(institution + " · ") else { return name }
-    return String(name.dropFirst(institution.count + 3))
+extension BankAccount {
+  fileprivate var names: [String] {
+    [name.lowercased(), accountName.lowercased(), title.lowercased()]
+  }
+  // One name holds the other. Enough to ask about, but not to suggest.
+  func sharesName(with other: String) -> Bool {
+    let other = other.lowercased()
+    guard !other.isEmpty else { return false }
+    return names.contains { !$0.isEmpty && ($0.contains(other) || other.contains($0)) }
+  }
+}
+
+extension BankFeed {
+  func origin(of bank: String?) -> String? {
+    linked ? accounts.first { $0.id == bank }?.origin : nil
   }
 }
 
@@ -209,9 +224,18 @@ extension Finances {
     var next = draft
     // Turning off bank updates here is an edit too, and it stays.
     if draft.bankAccount == opened.bankAccount {
-      if draft.balance == opened.balance { next.balance = accounts[i].balance }
       next.bankAccount = accounts[i].bankAccount
       next.bankUpdated = accounts[i].bankUpdated
+      if draft.balance == opened.balance {
+        next.balance = accounts[i].balance
+        // The list is the bank's too. Nil here means someone removed it.
+        if draft.bankHoldings != nil || opened.bankHoldings == nil {
+          next.bankHoldings = accounts[i].bankHoldings
+        }
+      } else {
+        // The bank's list doesn't explain a balance someone typed.
+        next.bankHoldings = nil
+      }
     }
     accounts[i] = next
   }
@@ -233,27 +257,43 @@ extension Finances {
       accounts[i].bankAccount = bank.id
       accounts[i].balance = bank.balance
       accounts[i].bankUpdated = bank.updated
+      accounts[i].take(bank.holdings)
       return true
     }
     leftOut?.remove(bank.id)
     let taken = Set(accounts.map { $0.name.lowercased() })
-    let short = bank.shortName
+    let short = bank.title
     let words = Set(bank.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
     let retirement = !words.isDisjoint(with: [
       "ira", "roth", "401k", "401", "403b", "403", "457b", "pension", "retirement", "sep",
     ])
-    accounts.append(
-      Account(
-        name: String((taken.contains(short.lowercased()) ? bank.name : short).prefix(80)),
-        owner: Member.owner, kind: role == .savings ? .cash : retirement ? .retirement : .market,
-        balance: bank.balance, bankAccount: bank.id, bankUpdated: bank.updated))
+    var account = Account(
+      name: String((taken.contains(short.lowercased()) ? bank.name : short).prefix(80)),
+      owner: Member.owner, kind: role == .savings ? .cash : retirement ? .retirement : .market,
+      balance: bank.balance, bankAccount: bank.id, bankUpdated: bank.updated)
+    account.take(bank.holdings)
+    if role != .savings && bank.soundsSteady { account.yearlyReturn = Self.steadyReturn }
+    accounts.append(account)
     return true
   }
+
+  // Bonds and cash don't grow like stocks. Shown on the account's row and editable there.
+  static let steadyReturn = 400
 
   mutating func leaveOut(_ id: String) { leftOut = (leftOut ?? []).union([id]) }
 
   // Consider it again. It's added if it can't be here already, and offered if it could.
   mutating func bringBack(_ id: String) { leftOut?.remove(id) }
+}
+
+extension BankAccount {
+  fileprivate var soundsSteady: Bool {
+    let words = accountName.lowercased().split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    return [
+      "bond", "bonds", "treasury", "treasuries", "fixed income", "money market", "stable value",
+      "cash", "emergency", "rainy day", "safety net",
+    ].contains { " \(words) ".contains(" \($0) ") }
+  }
 }
 
 extension Account {
@@ -263,7 +303,45 @@ extension Account {
     balance -= holdingsValue  // The bank balance included them. The total stays put.
     bankAccount = nil
     bankUpdated = nil
+    bankHoldings = nil
   }
+
+  // A reply without a list keeps the last one. An empty list means there are none now.
+  fileprivate mutating func take(_ list: [BankHolding]?) {
+    guard let list else { return }
+    bankHoldings = list.isEmpty ? nil : list
+  }
+
+  // What's inside the account, largest first. The lines add up to the balance, or show no
+  // amounts when the bank's prices are too far from it to make sense.
+  var holdingLines: [HoldingLine] {
+    guard let bankHoldings, !bankHoldings.isEmpty else { return [] }
+    let gap = balance - bankHoldings.reduce(0) { $0 + $1.value }
+    let off = gap < 0 && -gap > abs(balance) / 20
+    var lines = bankHoldings.sorted { $0.value > $1.value }.map {
+      HoldingLine(
+        title: $0.symbol.isEmpty ? $0.name : $0.symbol,
+        detail: $0.symbol.isEmpty || $0.symbol == $0.name ? nil : $0.name,
+        cents: off ? nil : $0.value)
+    }
+    if gap > 0 { lines.append(HoldingLine(title: "Cash and other", cents: gap)) }
+    if gap < 0 && !off { lines.append(HoldingLine(title: "Priced at a different time", cents: gap)) }
+    return lines
+  }
+
+  // Set when the list is from an earlier day than the balance.
+  var holdingsDate: Date? {
+    guard let listed = bankHoldings?.compactMap(\.listed).min(), let bankUpdated,
+      cal.startOfDay(for: listed) < cal.startOfDay(for: bankUpdated)
+    else { return nil }
+    return listed
+  }
+}
+
+struct HoldingLine: Equatable {
+  var title: String
+  var detail: String?
+  var cents: Int?
 }
 
 // MARK: - One pass after every change
@@ -280,6 +358,7 @@ extension BudgetBook {
     var sources = [UUID: BalancePoint.Source]()
     if !plan.isDemo {
       refreshLinkedAccounts(after: before, &sources)
+      settleLoans(after: before)
       forgetRemovedAccounts()
       moveTransfers(after: before, &sources)
     } else {
@@ -306,9 +385,10 @@ extension BudgetBook {
     }
     return renamed || finances.history != start.0.history || finances.transfers != start.0.transfers
       || finances.leftOut != start.0.leftOut
+      || finances.debts != start.0.debts || finances.home != start.0.home
       || !finances.accounts.elementsEqual(start.0.accounts, by: { $0.isSame(as: $1) })
       || !plan.schedules.elementsEqual(start.1) {
-        $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank
+        $0.saveTo == $1.saveTo && $0.saveToBank == $1.saveToBank && $0.paysLoan == $1.paysLoan
       } || !plan.cashHistory.elementsEqual(start.2) { $0.amount == $1.amount }
   }
 
@@ -352,6 +432,7 @@ extension BudgetBook {
         // Keep the goal someone set here. Its money now shows in the other place.
         finances.accounts[i].bankAccount = nil
         finances.accounts[i].bankUpdated = nil
+        finances.accounts[i].bankHoldings = nil
         finances.accounts[i].balance = -account.holdingsValue
         sources[account.id] = .bank
       }
@@ -388,6 +469,7 @@ extension BudgetBook {
           sources[finances.accounts[i].id] = .bank
         }
         finances.accounts[i].bankUpdated = bank.updated
+        finances.accounts[i].take(bank.holdings)
       } else if first || chosen || !seen.contains(bank.id)
         || before?.finances.leftOut?.contains(bank.id) == true,
         let offer = finances.bankOffers(feed).first(where: { $0.id == bank.id }),
@@ -628,6 +710,7 @@ extension Account {
   fileprivate func isSame(as other: Account) -> Bool {
     id == other.id && balance == other.balance && kind == other.kind && name == other.name
       && bankAccount == other.bankAccount && bankUpdated == other.bankUpdated
+      && bankHoldings == other.bankHoldings
   }
 }
 
@@ -636,10 +719,16 @@ extension Account {
 extension CashSchedule {
   // A payment whose name says it moves money into savings.
   var soundsLikeSaving: Bool {
-    let words = Set(
-      rule.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
-    return !words.isDisjoint(with: [
-      "savings", "saving", "save", "autosave", "invest", "investing", "investment", "investments",
+    let words = rule.name.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
+    // "Save for a trip" and "Auto save" are savings. Save the Bay and Save Mart aren't.
+    let saves = words.indices.contains { i in
+      guard words[i] == "save" else { return false }
+      let next = i + 1 < words.count ? words[i + 1] : "for"
+      return ["for", "to", "into", "toward", "towards", "up"].contains(next)
+        || next.allSatisfy(\.isNumber)
+    }
+    return saves || !Set(words).isDisjoint(with: [
+      "savings", "saving", "autosave", "invest", "investing", "investment", "investments",
       "brokerage", "ira", "roth", "401k",
     ])
   }
@@ -655,16 +744,25 @@ extension Plan {
     }
   }
 
-  // Repeating bills in an average month, without money that goes into savings.
-  var monthlyBills: Int {
-    schedules.reduce(0) { sum, schedule in
-      let rule = schedule.rule
-      guard rule.amount < 0, rule.active, rule.until >= today, schedule.saveTo == nil,
-        schedule.saveToBank == nil, !schedule.soundsLikeSaving
-      else { return sum }
-      return sum - rule.monthlyAmount
-    }
+  // Repeating bills from checking, without money that goes into savings. A bill that changes
+  // later counts once, for what it costs until then.
+  var repeatingBills: [CashSchedule] {
+    lazy var status = paymentStatus
+    return current(
+      schedules.filter {
+        $0.rule.monthlyAmount < 0 && $0.rule.active && $0.rule.until >= today && $0.saveTo == nil
+          && $0.saveToBank == nil && !$0.soundsLikeSaving
+          && (follower(of: $0.id) == nil || nextOpen($0, status) != nil)
+      })
   }
+
+  // What those come to in an average month.
+  var monthlyBills: Int { repeatingBills.monthly }
+}
+
+extension [CashSchedule] {
+  // What these take in an average month.
+  var monthly: Int { reduce(0) { $0 - $1.rule.monthlyAmount } }
 }
 
 // MARK: - Sample
@@ -694,6 +792,7 @@ extension Finances {
     }
     edit("IRA", 0) { $0.contribution = 40000 }
     edit("IRA", 1) { $0.contribution = 50000 }
+    f.home.loan.payment = BudgetSeed.mortgage
 
     // Thousandths above or below a steady climb. Fixed, so the sample never changes.
     let sway = [0, 6, -7, 12, 3, -10, 8, 15, -6, 2, 13, -12, 5, 9, -4, 7, 1, -9, 4]

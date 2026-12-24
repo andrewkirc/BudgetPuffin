@@ -2,12 +2,16 @@
 import SwiftUI
 
 // Where each line of the explanation leads.
-enum EstimateLink { case schedules, forecast, plan, activity, budget }
+enum EstimateLink {
+  case schedules, forecast, plan, activity, budget
+  case items(PeriodItem.Part)
+}
 
 // The arithmetic behind today's figure, one line at a time.
 struct HowWeGotThis: View {
   let p: Plan
   let estimate: AutomaticBudget?
+  var later: String?
   let go: (EstimateLink) -> Void
   @Environment(\.dismiss) private var dismiss
 
@@ -34,10 +38,11 @@ struct HowWeGotThis: View {
 
   @ViewBuilder private func personal(_ estimate: AutomaticBudget) -> some View {
     group("This period, \(p.periodStart.brief) – \(p.end.brief)") {
-      row("Income this period", estimate.income.usd, .schedules)
-      row("Minus bills and savings", estimate.bills.usd, .schedules)
-      row("Minus planned purchases", estimate.planned.usd, .plan)
-      row("Minus already spent", estimate.spending.usd, .activity)
+      ForEach(estimate.parts, id: \.self) { part in
+        row(
+          part == .income ? part.title : (part == .otherIncome ? "Plus " : "Minus ") + part.title.lowercased(),
+          estimate.amount(part).usd, .items(part))
+      }
       total("Income left", estimate.remaining)
     }
     group("What limits it") {
@@ -60,8 +65,9 @@ struct HowWeGotThis: View {
       } else if estimate.available < estimate.remaining {
         row("Checking has to stay above \(p.minimumChecking.usd) until more pay arrives.", "", .forecast)
       } else {
-        row("Nothing else holds it back. Checking stays covered.", "", .forecast)
+        row("Nothing else holds it back. Checking stays covered this period.", "", .forecast)
       }
+      if let later { row(later, "", .forecast) }
       row("Always keep in checking", p.minimumChecking.usd, .budget)
     }
     group("Days left") {
@@ -89,11 +95,15 @@ struct HowWeGotThis: View {
       row("Spending budget", p.cap.usd, .budget)
       row("Minus planned purchases", p.planned.usd, .plan)
       row("Minus already spent", p.spent.usd, .activity)
-      total("Left to spend", p.remaining)
     }
     group("Days left") {
       row("\(plural(p.days.count, "day")). Weekends get \(p.weekendPercent)%.", "", .budget)
+      // The same figures Today shows, so the sheet ends where Today starts.
+      total("Left to spend", p.remaining)
+      line("Each weekday", p.weekday.usd)
+      line("Each two-day weekend", p.weekend.usd)
       row("Checking is forecast separately.", "", .forecast)
+      if let later { row(later, "", .forecast) }
     }
   }
 

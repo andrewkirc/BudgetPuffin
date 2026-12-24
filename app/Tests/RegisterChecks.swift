@@ -7,12 +7,14 @@ import Foundation
     sample()
     horizonLeavesTheBudgetAlone()
     laterSpending()
+    pendingTwins()
     plannedPurchasesContinue()
     byHand()
     linked()
     transfersBetweenChecking()
     disconnected()
     purchasesTheBankReports()
+    whatAnEntryPaid()
     clearSkipAndRestore()
     shortfalls()
     months()
@@ -21,6 +23,7 @@ import Foundation
     closesMatchTheBudget()
     remembersTheLastAnswer()
     anyOrderAddsUp()
+    onTheWayAndWhichCard()
     try saving()
     staysQuick()
     print("Register, look-ahead, history, shortfall and monthly checks passed")
@@ -48,6 +51,11 @@ import Foundation
       precondition(row.amount == days(row).reduce(0) { $0 + $1.amount }, label)
       precondition(row.balance == days(row).last!.balance, label)
       precondition(row.from == days(row).first!.date && row.date == days(row).last!.date, label)
+    }
+    // A day's last row, the banner and the chart all name the same balance.
+    for (row, next) in zip(r.ahead, r.ahead.dropFirst().map(Optional.some) + [nil])
+    where row.counts && row.date != next?.date {
+      precondition(row.balance == r.balance(on: row.date), "\(label): one balance a day")
     }
     let total = r.ahead.filter(\.counts).reduce(0) { $0 + $1.amount }
     precondition(r.ending == r.current + total, label)
@@ -113,6 +121,65 @@ import Foundation
   ) -> BankTransaction {
     BankTransaction(
       id: id, account: account, date: date, name: name, amount: amount, pending: pending)
+  }
+
+  // A pending deposit is listed but not counted, and a card payment row knows its card.
+  static func onTheWayAndWhichCard() {
+    var p = plan()
+    bank(&p, [("a", 400_000)], since: day(1, 1))
+    let other = p.saveCard(name: "Second")!
+    p.record(p.newCharge(on: other, name: "Shoes", amount: 6_000))
+    p.receiveTransactions([row("old", day(1, 2), "Grocer", -700)], for: .checking)
+    let before = Register(p)
+    precondition(before.ahead.contains { $0.source == .cards && $0.card == other })
+    p.feed.records["in"] = BankRecord(
+      transaction: row("in", day(1, 3), "MOBILE DEPOSIT 88", 12_345, pending: true),
+      destination: .checking, status: .checking)
+    let after = Register(p)
+    let waiting = after.ahead.first { $0.id == "pending-in" }
+    precondition(waiting?.counts == false && waiting?.source == .bank("in"))
+    precondition(after.ending == before.ending && after.low == before.low)
+    precondition(Register.matches(waiting!, "deposit 88") && Register.matches(waiting!, "Jan 4"))
+    // It's listed today. The bank's own day finds it too.
+    precondition(Register.matches(waiting!, "Jan 3") && !Register.matches(waiting!, "Jan 2"))
+    // A row is found by the day it's listed under, which isn't always today.
+    let posted = after.past.first { $0.id == "bank-old" }!
+    precondition(Register.matches(posted, "Jan 2") && !Register.matches(posted, "Jan 4"))
+  }
+
+  // Two pending entries can look the same. Each keeps its own row, words and place to open.
+  static func pendingTwins() {
+    var p = plan()
+    bank(&p, [("a", 400_000)], since: day(1, 1))
+    let pay = CashSchedule(
+      rule: Rule(
+        name: "Fernway payroll", amount: 50_000, start: day(1, 5), frequency: .monthly,
+        until: p.limit))
+    p.schedules = [pay]
+    func add(_ entry: BankTransaction) {
+      p.feed.records[entry.id] = BankRecord(
+        transaction: entry, destination: .checking, status: .checking)
+    }
+    add(row("one", day(1, 4), "Fernway payroll", 50_000, pending: true))
+    p.feed.checkingMatches["one"] = CheckingMatch(scheduleID: pay.id, date: day(1, 5))
+    add(row("two", day(1, 4), "MOBILE DEPOSIT 88", 50_000, pending: true))
+    // The first is the planned pay. The second still shows, and isn't counted yet.
+    var r = Register(p)
+    var held = r.ahead.filter { if case .bank = $0.source { return true } else { return false } }
+    precondition(held.map(\.source) == [.bank("one"), .bank("two")], "\(held)")
+    precondition(held.map(\.counts) == [true, false])
+
+    // A row left behind by a replaced account looks the same as the new one.
+    for (id, account) in [("a-old", "gone"), ("b-new", "a")] {
+      var hold = row(id, day(1, 3), "Quarry Hardware", -7_300, account, pending: true)
+      hold.memo = "AISLE NINE"
+      add(hold)
+    }
+    r = Register(p)
+    held = r.ahead.filter { $0.amount == -7_300 }
+    precondition(held.map(\.source) == [.bank("b-new")] && held.map(\.id) == ["pending-b-new"])
+    precondition(Register.matches(held[0], "aisle") && Register.matches(held[0], "quarry"))
+    precondition(Register.matches(held[0], "Jan 3"))
   }
 
   static func sample() {
@@ -1086,6 +1153,58 @@ import Foundation
     precondition(sections[0].rows.prefix(2).map(\.id) == ["opening", "today"])
     precondition(r.row(for: day(2, 15), in: sections) == p.schedules[0].key(day(2, 15)))
     precondition(r.row(for: day(1, 4), in: sections) != nil)
+  }
+
+  // The bank settles a bill, pay or a card payment by its amount alone. The entry already has
+  // a job then, so nothing else may claim it until someone says it was something else.
+  static func whatAnEntryPaid() {
+    var p = plan(on: day(1, 20))
+    let card = p.saveCard(name: "Second")!
+    let gym = repeating("Gym", -12_000, day(1, 15), p)
+    let club = repeating("Club", -11_000, day(1, 18), p)
+    let pay = repeating("Pay", 90_000, day(1, 16), p)
+    p.schedules = [gym, club, pay]
+    p.payments = [CardPayment(card: card, amount: 45_000, date: day(1, 17))]
+    bank(&p, [("a", 250_000)], since: day(1, 1))
+    p.receiveTransactions(
+      [
+        row("gym", day(1, 16), "NORTHSIDE LLC", -12_000), row("pay", day(1, 16), "FERNWAY", 90_000),
+        row("card", day(1, 18), "EPAY 88", -45_000), row("shop", day(1, 18), "CORNER SHOP", -3_000),
+        row("hold", day(1, 20), "CORNER CAFE", -700, pending: true),
+      ], for: .checking)
+    func use(_ id: String) -> Plan.EntryUse { p.use(of: p.feed.records[id]!.transaction) }
+    let paidGym = CheckingMatch(scheduleID: gym.id, date: day(1, 15))
+    precondition(use("gym") == .payment(paidGym, chosen: false))
+    precondition(
+      use("pay") == .payment(CheckingMatch(scheduleID: pay.id, date: day(1, 16)), chosen: false))
+    precondition(use("card") == .card(card) && use("shop") == .free && use("hold") == .free)
+    precondition(p.splittable(5).map(\.id) == ["shop"], "Only what nothing else explains")
+
+    // Search finds the row by the bill's name, and it's listed as a bill.
+    var rows = check(p, "matched by the bank").past
+    let found = rows.filter { Register.matches($0, "gym") }
+    precondition(found.map(\.id) == ["bank-gym"] && found[0].kind == .bill)
+    precondition(found[0].name == "Northside LLC" && found[0].source == .bank("gym"))
+    precondition(rows.first { $0.id == "bank-shop" }!.kind == .spending)
+
+    // It was the other bill. The gym is still to pay, and undoing gives the first answer again.
+    let entry = p.feed.records["gym"]!.transaction
+    let other = p.bankOccurrences(for: entry).first { $0.id == club.id }!
+    let spending = p.automaticBudget!.spending
+    precondition(p.matchChecking("gym", occurrence: other))
+    precondition(use("gym") == .payment(CheckingMatch(scheduleID: club.id, date: day(1, 18)), chosen: true))
+    precondition(p.overdueCash.map(\.name) == ["Gym"] && p.automaticBudget!.spending == spending)
+    precondition(p.matchChecking("gym", occurrence: nil))
+    precondition(use("gym") == .payment(paidGym, chosen: false))
+
+    // It was shopping. It counts once, as spending, and the gym is still to pay.
+    let bought = p.purchase(for: entry)
+    p.record(bought)
+    precondition(p.charges.count == 1 && p.charges[0].bankEntry == "gym" && use("gym") == .other)
+    precondition(p.overdueCash.map(\.name) == ["Gym", "Club"])
+    precondition(p.automaticBudget!.spending == spending + 12_000)
+    rows = check(p, "bought instead").past
+    precondition(rows.filter { $0.amount == -12_000 }.map(\.source) == [.charge(bought.id)])
   }
 
   static func searching() {

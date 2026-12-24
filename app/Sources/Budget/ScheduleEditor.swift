@@ -57,7 +57,7 @@ private struct ScheduleSheet<Content: View>: View {
     }
   }
   private var cancelButton: some View {
-    Button(save == nil ? "Done" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+    Button(save == nil ? "Done" : "Cancel") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction)
   }
   private func saveButton(_ save: @escaping () -> Void) -> some View {
     Button(action, action: save).keyboardShortcut(.defaultAction)
@@ -300,7 +300,7 @@ struct ScheduleEditor: View {
     .sheet(item: $changing, onDismiss: { if replaced { dismiss() } }) { item in
       OccurrenceEditor(
         model: $model, notice: $notice, id: item.schedule, original: item.original,
-        onSeriesChange: { replaced = true })
+        onSeriesChange: { replaced = true }).foldSheet()
     }
   }
 
@@ -334,11 +334,11 @@ struct ScheduleEditor: View {
         displayedComponents: .date)
       Picker("Repeats", selection: $frequency) {
         ForEach(Frequency.allCases, id: \.self) { Text($0.title).tag($0) }
-      }.pickerStyle(.menu)
+      }.pickerStyle(.menu).wholeChoice()
       if frequency == .twice {
         Picker("Also on the", selection: $otherDay) {
           ForEach(1...31, id: \.self) { Text(ordinalDay($0)).tag($0) }
-        }.pickerStyle(.menu)
+        }.pickerStyle(.menu).wholeChoice()
       }
       // Jan 31 clamps by itself. Feb 28 can't say whether it means the 28th.
       if lands && frequency != .yearly && lastOfMonth && cal.component(.day, from: date) < 31 {
@@ -355,7 +355,7 @@ struct ScheduleEditor: View {
         Picker("Ends", selection: $ends) {
           Text("Never").tag(false)
           Text("On a date").tag(true)
-        }.pickerStyle(.menu)
+        }.pickerStyle(.menu).wholeChoice()
         if ends {
           DatePicker(
             "Last date", selection: $last, in: min(date, last)...max(model.limit, last),
@@ -501,8 +501,8 @@ struct ScheduleEditor: View {
         : "The \(kept) already counted stay in your totals."
     let effect = [leaves, stays].compactMap { $0 }
     return Section {
-      Button("Remove \(schedule.rule.name)", role: .destructive) { confirming = true }
-        .confirmationDialog(
+      Button("Remove this \(income ? "income" : "bill")", role: .destructive) { confirming = true }
+        .oneLine().confirmationDialog(
           "Remove \(schedule.rule.name)?", isPresented: $confirming, titleVisibility: .visible
         ) {
           Button("Remove", role: .destructive) {
@@ -638,17 +638,21 @@ struct OccurrenceEditor: View {
         else { return refused = true }
         model.clearCash(latest, date: target.original)
         finish("\(item.name) marked \(income ? "received" : "paid").")
-      }.disabled(!ready)
+      }.rowWords().disabled(!ready)
       Button("Skip this one", systemImage: "forward.end") {
         model.skipCash(schedule, date: original)
         finish("\(item.name) skipped on \(item.date.brief).")
-      }
+      }.rowWords()
       if let edit = schedule.edit(on: original), edit.date != nil || edit.amount != nil {
-        Button("Put back to \(abs(schedule.rule.amount).usd) on \(schedule.usualDate(original).brief)",
-          systemImage: "arrow.uturn.backward"
-        ) {
+        Button {
           model.restoreOccurrence(id, on: original)
           finish("\(item.name) put back.")
+        } label: {
+          LabeledContent {
+            Text("\(abs(schedule.rule.amount).usd) on \(schedule.usualDate(original).brief)")
+          } label: {
+            Label("Put it back", systemImage: "arrow.uturn.backward")
+          }
         }
       }
     } footer: {
@@ -671,7 +675,7 @@ struct OccurrenceEditor: View {
       let row = (matched ?? found).flatMap { model.feed.records[$0]?.transaction }
       LabeledContent("Amount", value: abs(row?.amount ?? entry?.amount ?? item.amount).usd)
         .monospacedDigit()
-      if let row { LabeledContent("Bank entry", value: "\(row.name) · \(row.date.brief)") }
+      if let row { LabeledContent("Bank entry", value: "\(row.title) · \(row.date.brief)") }
       if let entry { LabeledContent("Marked \(done)", value: entry.date.brief) }
       if let note = item.note { LabeledContent("Note", value: note) }
       if !paid {

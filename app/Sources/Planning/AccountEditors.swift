@@ -1,15 +1,28 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
-// How fresh a bank balance is, in words.
-func bankNote(_ account: Account, _ feed: BankFeed, now: Date = .now) -> String? {
-  guard account.bankAccount != nil, let updated = account.bankUpdated else { return nil }
-  guard feed.updates(account) else {
+// How fresh a bank balance is, in words. With the bank's name, that says where it's from.
+private func bankNote(_ updated: Date, live: Bool, from bank: String?, now: Date) -> String {
+  guard live else {
     return "Last from bank \(updated.formatted(date: .abbreviated, time: .omitted))"
   }
-  if now.timeIntervalSince(updated) < 60 { return "From bank, updated just now" }
-  let ago = updated.formatted(.relative(presentation: .numeric).locale(Locale(identifier: "en_US")))
-  return "From bank, updated \(ago)"
+  let ago =
+    now.timeIntervalSince(updated) < 60
+    ? "just now"
+    : updated.formatted(.relative(presentation: .numeric).locale(Locale(identifier: "en_US")))
+  return (bank ?? "From bank") + ", updated " + ago
+}
+func bankNote(_ account: Account, _ feed: BankFeed, from bank: String? = nil, now: Date = .now)
+  -> String?
+{
+  guard account.bankAccount != nil, let updated = account.bankUpdated else { return nil }
+  return bankNote(updated, live: feed.updates(account), from: bank, now: now)
+}
+func bankNote(_ debt: Debt, _ feed: BankFeed, from bank: String? = nil, now: Date = .now)
+  -> String?
+{
+  guard debt.bankAccount != nil, let updated = debt.bankUpdated else { return nil }
+  return bankNote(updated, live: feed.updates(debt), from: bank, now: now)
 }
 
 // The percent editor writes nil for the default, so later changes to it still apply.
@@ -28,6 +41,7 @@ struct AccountEditor: View {
   @State private var monthly: String
   @State private var locked: String
   @State private var more: Bool
+  @State private var listed: Bool
 
   init(f: Binding<Finances>, plan: Plan, a: Account) {
     _f = f
@@ -40,6 +54,7 @@ struct AccountEditor: View {
     _more = State(
       initialValue: a.locked > 0 || !a.holdings.isEmpty || a.contribution != nil
         || a.yearlyReturn != nil)
+    _listed = State(initialValue: a.bankHoldings.map { $0.count <= 10 } ?? false)
   }
 
   private var exists: Bool { f.accounts.contains { $0.id == a.id } }
@@ -81,33 +96,36 @@ struct AccountEditor: View {
       TextField("Name", text: $a.name, prompt: Text("Such as Rainy day fund"))
         .accessibilityLabel("Account name")
       LabeledContent("Type") {
-        Picker("Type", selection: $a.kind) {
+        NamePicker("Type", selection: $a.kind, shows: a.kind.title) {
           ForEach(AssetKind.allCases, id: \.self) { Text($0.title).tag($0) }
-        }.labelsHidden().pickerStyle(.menu)
+        }.labelsHidden()
       }
       if fromBank {
         LabeledContent("Balance", value: a.balance.usd).monospacedDigit().font(.headline)
-        if let note = bankNote(a, plan.feed) { small(note) }
+        if let note = bankNote(a, plan.feed, from: plan.feed.origin(of: a.bankAccount)) {
+          small(note)
+        }
         Button("Stop updating from the bank") {
           // Only the draft changes here. Saving it also stops the bank adding it again.
           a.stopBankUpdates()
           balance = raw(a.balance)
-        }.buttonStyle(.borderless)
+        }.buttonStyle(.quiet)
       } else {
         MoneyField(
           a.holdings.isEmpty || a.bankAccount != nil ? "Balance" : "Cash besides holdings",
           text: $balance,
-          note: a.bankAccount == nil ? nil : "Edit this until you reconnect the bank.",
+          note: a.bankAccount == nil ? nil : "You can edit this while the bank isn’t updating it.",
           allowsNegative: a.balance < 0)
         if let note = bankNote(a, plan.feed) { small(note) }
       }
+      if !a.holdingLines.isEmpty { bankHoldings }
       Divider()
       DisclosureGroup(isExpanded: $more) {
         VStack(alignment: .leading, spacing: 15) { options }.padding(.top, 14)
       } label: {
-        Text("More options").font(.headline).frame(maxWidth: .infinity, alignment: .leading)
-          .contentShape(Rectangle())
-      }
+        Text("More options").font(.headline).oneLine().tappable(.leading)
+          .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+      }.closeTargetGap()
     }
   }
 
@@ -129,9 +147,9 @@ struct AccountEditor: View {
   @ViewBuilder private var options: some View {
     if !plan.isSolo {
       LabeledContent("Owner") {
-        Picker("Owner", selection: $a.owner) {
+        NamePicker("Owner", selection: $a.owner, shows: plan.members.first { $0.id == a.owner }?.name ?? "") {
           ForEach(plan.members) { Text($0.name).tag($0.id) }
-        }.labelsHidden().pickerStyle(.menu)
+        }.labelsHidden()
       }
     }
     if a.kind.saved {
@@ -153,7 +171,7 @@ struct AccountEditor: View {
           ? "Your bank calls this APY."
           : a.yearlyReturn == nil
             ? "Follows the return on the Retirement page."
-            : "Replaces the return on the Retirement page for this account.")
+            : "Replaces the \(rateText(f.rate)) on the Retirement page for this account.")
     }
     if a.kind == .cash {
       MoneyField(
@@ -166,18 +184,52 @@ struct AccountEditor: View {
           .font(.callout).foregroundStyle(Color.coral)
       }
     }
-    if a.kind.invested || !a.holdings.isEmpty { holdings }
+    // The bank's own list takes the place of one typed by hand, which is kept. That one still
+    // has to go before the type can change, so then it shows either way.
+    if a.kind.invested ? a.bankHoldings == nil : !a.holdings.isEmpty { holdings }
+  }
+
+  private var bankHoldings: some View {
+    let lines = a.holdingLines
+    return DisclosureGroup(isExpanded: $listed) {
+      VStack(alignment: .leading, spacing: 10) {
+        ForEach(lines.indices, id: \.self) { i in
+          HStack(alignment: .firstTextBaseline) {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(lines[i].title)
+              if let detail = lines[i].detail { small(detail) }
+            }
+            Spacer(minLength: 12)
+            if let cents = lines[i].cents { Text(cents.usd).monospacedDigit() }
+          }.accessibilityElement(children: .combine)
+        }
+        if lines.allSatisfy({ $0.cents == nil }) {
+          small("The bank’s prices don’t add up to this balance right now, so they’re left out.")
+        } else if let date = a.holdingsDate {
+          small(
+            "Prices as of \(date.formatted(date: .abbreviated, time: .omitted)). The balance is newer."
+          )
+        }
+        if !fromBank {
+          small("This is the bank’s last list. A new balance removes it.")
+          Button("Remove this list") { a.bankHoldings = nil }.buttonStyle(.quiet)
+        }
+      }.padding(.vertical, 12)
+    } label: {
+      Text(plural(a.bankHoldings?.count ?? 0, "holding")).font(.headline).oneLine().tappable(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }.closeTargetGap(3)  // Any more, and it reaches the button above.
   }
 
   private var holdings: some View {
     VStack(alignment: .leading, spacing: 12) {
       Divider()
-      HStack {
+      HeadingRow {
         Text("Holdings").font(.headline)
-        Spacer()
+      } action: {
         Button("Add holding", systemImage: "plus") {
           a.holdings.append(Holding(symbol: "", units: 0, price: 0))
-        }.disabled(!a.kind.invested)
+        }.disabled(!a.kind.invested).help("Add holding")
       }
       small(
         !a.kind.invested
@@ -188,19 +240,22 @@ struct AccountEditor: View {
       )
       ForEach($a.holdings) { $h in
         let id = h.id
+        let name = h.symbol.isEmpty ? "holding" : h.symbol
         VStack(spacing: 10) {
           HStack {
-            TextField("Symbol", text: $h.symbol)
+            TextField("Symbol", text: $h.symbol).accessibilityLabel("Symbol")
             Text(h.value.usd).monospacedDigit()
             Button(role: .destructive) {
               a.holdings.removeAll { $0.id == id }
             } label: {
-              Label("Remove holding", systemImage: "minus.circle").labelStyle(.iconOnly).tappable()
-            }
+              Label("Remove \(name)", systemImage: "minus.circle").labelStyle(.iconOnly).tappable()
+            }.help("Remove holding")
           }
           Input("Units", $h.units, 6, 0...999_999_999_999)
           Input("Price ($)", $h.price, 2, 0...99_999_999)
         }.folio()
+          // Every holding has the same fields, so say which one they belong to.
+          .accessibilityElement(children: .contain).accessibilityLabel(name)
       }
       if !a.holdings.isEmpty && a.bankAccount == nil {
         LabeledContent("Account total", value: ((centsOrZero(balance) ?? 0) + a.holdingsValue).usd)
@@ -262,17 +317,23 @@ struct GoalEditor: View {
     WealthSheet(title: isNew ? "Add goal" : a.name, footer: footer) {
       if isNew && !plan.isSolo {
         LabeledContent("Whose goal") {
-          Picker("Whose goal", selection: Binding(get: { a.owner }, set: give)) {
+          NamePicker(
+            "Whose goal", selection: Binding(get: { a.owner }, set: give),
+            shows: plan.members.first { $0.id == a.owner }?.name ?? ""
+          ) {
             ForEach(plan.members) { Text($0.name).tag($0.id) }
-          }.labelsHidden().pickerStyle(.menu)
+          }.labelsHidden()
         }
       }
       if isNew && !free.isEmpty {
         LabeledContent("Save it in") {
-          Picker("Save it in", selection: Binding(get: { a.id }, set: choose)) {
+          NamePicker(
+            "Save it in", selection: Binding(get: { a.id }, set: choose),
+            shows: free.first { $0.id == a.id }?.name ?? "A new account"
+          ) {
             Text("A new account").tag(known ? UUID.none : a.id)
             ForEach(free) { Text("\($0.name) · \($0.value.wholeUSD)").tag($0.id) }
-          }.labelsHidden().pickerStyle(.menu)
+          }.labelsHidden()
         }
       }
       if !known {
@@ -338,7 +399,7 @@ struct GoalEditor: View {
           monthly = raw(amount)
         } label: {
           Text("Use \(amount.wholeUSD) a month").tapHeight()
-        }.buttonStyle(.bordered)
+        }.buttonStyle(.secondary)
       }
       if draft.kind.invested && draft.gap > 0 {
         note("Assumes a \(rateText(f.yearlyReturn(draft))) yearly return.")
@@ -386,6 +447,7 @@ extension GoalOutlook {
 
 struct GoalStatus: View {
   let outlook: GoalOutlook
+  @Environment(\.dynamicTypeSize) private var type
   var body: some View {
     switch outlook.status {
     case .funded: label("Reached", "checkmark.circle.fill", .inkAccent)
@@ -398,5 +460,8 @@ struct GoalStatus: View {
   }
   private func label(_ text: String, _ icon: String, _ color: Color) -> some View {
     Label(text, systemImage: icon).font(.callout.weight(.semibold)).foregroundStyle(color)
+      // A single word never breaks in the middle, even beside a long name. Very large text
+      // needs that room.
+      .fixedSize(horizontal: !text.contains(" ") && !type.isAccessibilitySize, vertical: false)
   }
 }

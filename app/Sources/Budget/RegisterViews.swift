@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: MPL-2.0
 import SwiftUI
 
+extension DynamicTypeSize {
+  // On a phone, a name and its amounts stop fitting side by side before the accessibility sizes.
+  func stacksRows(_ compact: Bool, narrow: Bool) -> Bool {
+    isAccessibilitySize || narrow || (compact && self > .xLarge)
+  }
+}
+
 // One entry. The date, amount and balance keep the same place on every row.
 struct RegisterRow: View {
-  enum Action { case open, clear, skip, restore, undoClear, record, expand }
+  enum Action { case open, clear, skip, restore, undoClear, record, elsewhere, expand }
   let entry: LedgerEntry
   var showsDate = true
   var expanded = false
@@ -12,6 +19,7 @@ struct RegisterRow: View {
   var linked = false
   let act: (Action) -> Void
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.narrowCanvas) private var narrow
   @Environment(\.dynamicTypeSize) private var type
 
   static let dateWidth: CGFloat = 42
@@ -20,7 +28,7 @@ struct RegisterRow: View {
 
   var body: some View {
     Group {
-      if type.isAccessibilitySize { stacked } else { columns }
+      if type.stacksRows(compact, narrow: narrow) { stacked } else { columns }
     }
     .monospacedDigit()
     .background(
@@ -87,13 +95,15 @@ struct RegisterRow: View {
 
   private var title: some View {
     VStack(alignment: .leading, spacing: 3) {
-      Text(entry.name).fontWeight(.medium).lineLimit(2).strikethrough(entry.state == .skipped)
+      // A phone's narrow column needs more lines for "Chase Credit Card ·1234 payment".
+      Text(entry.name.tied).fontWeight(.medium).lineLimit(compact ? 4 : 2)
+        .strikethrough(entry.state == .skipped)
         .foregroundStyle(entry.state == .skipped ? Color.subtle : Color.primary)
         .multilineTextAlignment(.leading)
       if let detail {
         HStack(spacing: 4) {
           if let icon { Image(systemName: icon).imageScale(.small).accessibilityHidden(true) }
-          Text(detail).lineLimit(2).multilineTextAlignment(.leading)
+          Text(detail.tied).lineLimit(compact ? 3 : 2).multilineTextAlignment(.leading)
         }.font(.caption).foregroundStyle(entry.state == .overdue ? Color.coral : Color.subtle)
       }
     }.padding(.vertical, 6)
@@ -125,6 +135,7 @@ struct RegisterRow: View {
         .labelStyle(.iconOnly).buttonStyle(.plain).rotationEffect(.degrees(expanded ? 180 : 0))
         .foregroundStyle(Color.inkAccent)
         .frame(width: Self.menuWidth, height: 44).contentShape(Rectangle())
+        .help(expanded ? "Hide \(parts)" : "Show \(parts)")
     } else if entry.state == .skipped {
       Button("Restore \(entry.name)", systemImage: "arrow.uturn.backward") { act(.restore) }
         .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.inkAccent)
@@ -137,7 +148,7 @@ struct RegisterRow: View {
         Image(systemName: "ellipsis").foregroundStyle(Color.subtle)
           .frame(width: Self.menuWidth, height: 44).contentShape(Rectangle())
       }.menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-        .accessibilityLabel("Options for \(entry.name)")
+        .accessibilityLabel("Options for \(entry.name)").help("Options")
     }
   }
 
@@ -149,6 +160,9 @@ struct RegisterRow: View {
     case .transfer: "Change what-if"
     case .person: "Open tab"
     case .payback: "Edit payment"
+    case .paying: "See why it’s held"
+    case .cards: "Card payments"
+    case .bank: "Details"
     default: entry.amount > 0 ? "Edit income" : "Edit bill"
     }
   }
@@ -162,13 +176,14 @@ struct RegisterRow: View {
       [
         (
           linked
-            ? "Already in my bank balance" : entry.amount > 0 ? "Mark received" : "Mark cleared",
+            ? "Already in my bank" : entry.amount > 0 ? "Mark as received" : "Mark as paid",
           .clear
         ), ("Skip this one", .skip),
       ]
     case (.cleared, _): [("Mark as not cleared", .undoClear)]
     case (.planned, _) where entry.amount < 0: [("Record purchase", .record)]
     case (.transfer, .simulated): [("Undo what-if", .undoClear)]
+    case (.paying, _): [("Paid from somewhere else", .elsewhere)]
     default: []
     }
   }
@@ -207,19 +222,22 @@ struct RegisterList: View {
   let earlier: Bool
   let marked: String?
   let linked: Bool
+  // When the bank's balance is from, once it's old.
+  var stale: Date?
   @Binding var expanded: Set<String>
   let showEarlier: () -> Void
   let act: (RegisterRow.Action, LedgerEntry) -> Void
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.narrowCanvas) private var narrow
   @Environment(\.dynamicTypeSize) private var type
 
   // Very large text stacks what normally sits side by side.
   private func across(_ alignment: VerticalAlignment) -> AnyLayout {
-    type.isAccessibilitySize
+    type.stacksRows(compact, narrow: narrow)
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
       : AnyLayout(HStackLayout(alignment: alignment, spacing: 8))
   }
-  private var edge: CGFloat { type.isAccessibilitySize ? 0 : RegisterRow.menuWidth }
+  private var edge: CGFloat { type.stacksRows(compact, narrow: narrow) ? 0 : RegisterRow.menuWidth }
 
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
@@ -239,7 +257,7 @@ struct RegisterList: View {
           header(month)
         }
       }
-    }
+    }.scrollTargetLayout()
   }
 
   private func header(_ month: Register.Month) -> some View {
@@ -247,7 +265,7 @@ struct RegisterList: View {
     let line = across(.firstTextBaseline)
     return line {
       Text(month.id.formatted(.dateTime.month(.wide).year())).font(.editorial(20))
-      if !type.isAccessibilitySize { Spacer(minLength: 0) }
+      if !type.stacksRows(compact, narrow: narrow) { Spacer(minLength: 0) }
       HStack(spacing: 8) {
         Text(whole ? "Ends at" : "On \(month.closing.date.brief)").foregroundStyle(Color.subtle)
         Text(month.closing.balance.usd).fontWeight(.semibold).monospacedDigit()
@@ -291,15 +309,26 @@ struct RegisterList: View {
     return line {
       HStack(spacing: 8) {
         Image(systemName: "sun.max.fill").accessibilityHidden(true)
-        Text("Today").fontWeight(.bold)
-        Text(register.today.brief)
+        VStack(alignment: .leading, spacing: 1) {
+          HStack(spacing: 8) {
+            Text("Today").fontWeight(.bold)
+            Text(register.today.brief)
+          }
+          // A phone has no room for this beside the date and the amount.
+          if compact, let stale {
+            Text("Balance as of \(stale.brief)").font(.caption).foregroundStyle(Color.subtle)
+          }
+        }
       }
-      if !type.isAccessibilitySize { Spacer(minLength: 0) }
-      if !compact { Text("In checking now").foregroundStyle(Color.subtle) }
+      if !type.stacksRows(compact, narrow: narrow) { Spacer(minLength: 0) }
+      if !compact {
+        Text(stale.map { "In checking as of \($0.brief)" } ?? "In checking now")
+          .foregroundStyle(Color.subtle)
+      }
       Text(register.current.usd).fontWeight(.bold).monospacedDigit()
         .foregroundStyle(register.current < 0 ? Color.coral : Color.deep)
     }.lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 12).padding(.trailing, edge)
-      .padding(.vertical, type.isAccessibilitySize ? 8 : 0)
+      .padding(.vertical, type.stacksRows(compact, narrow: narrow) ? 8 : 0)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .foregroundStyle(Color.deep).background(Color.tide, in: RoundedRectangle(cornerRadius: 10))
       .overlay {
@@ -308,7 +337,8 @@ struct RegisterList: View {
       }
       .padding(.vertical, 6)
       .accessibilityElement(children: .combine)
-      .accessibilityLabel("Today, \(register.today.brief). In checking now, \(register.current.usd)")
+      .accessibilityLabel(
+        "Today, \(register.today.brief). In checking \(stale.map { "as of \($0.brief)" } ?? "now"), \(register.current.usd)")
   }
 
   private var opening: some View {
@@ -320,7 +350,7 @@ struct RegisterList: View {
         Text(register.start.formatted(date: .long, time: .omitted)).font(.caption)
           .foregroundStyle(Color.subtle)
       }
-      if !type.isAccessibilitySize { Spacer(minLength: 0) }
+      if !type.stacksRows(compact, narrow: narrow) { Spacer(minLength: 0) }
       Text(register.opening.usd).monospacedDigit().foregroundStyle(Color.subtle)
     }.padding(.vertical, 8).padding(.trailing, edge)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -335,16 +365,25 @@ struct ChoiceRow<Value: Hashable>: View {
   @Binding var selection: Value
   var fills = false
   @Environment(\.dynamicTypeSize) private var type
+  // Room for a choice such as Day by day, which grows with the text.
+  @ScaledMetric(relativeTo: .callout) private var words = 84
 
   var body: some View {
     if type.isAccessibilitySize {
       // Wrap instead of shortening the words. The look-ahead choices are short.
-      let least: CGFloat = choices.allSatisfy { $0.title.count < 4 } ? 88 : 136
+      let least = choices.allSatisfy { $0.title.count < 4 } ? 88 : max(136, words)
       LazyVGrid(columns: [GridItem(.adaptive(minimum: least), spacing: 8)], spacing: 8) {
         choice(wide: true, padding: 8)
       }
     } else {
-      HStack(spacing: fills ? 6 : 8) { choice(wide: fills, padding: fills ? 4 : 14) }
+      ViewThatFits(in: .horizontal) {
+        if fills {
+          EvenRow(spacing: 6) { choice(wide: true, padding: 4) }
+        } else {
+          HStack(spacing: 8) { choice(wide: false, padding: 14) }
+        }
+        Wrap { choice(wide: false, padding: 14) }
+      }
     }
   }
 
@@ -352,8 +391,8 @@ struct ChoiceRow<Value: Hashable>: View {
     ForEach(choices, id: \.value) { choice in
       let on = selection == choice.value
       Button { selection = choice.value } label: {
-        Text(choice.title).font(.callout.weight(on ? .semibold : .medium)).lineLimit(1)
-          .minimumScaleFactor(0.8).foregroundStyle(on ? Color.paper : Color.primary)
+        Text(choice.title).font(.callout.weight(on ? .semibold : .medium)).oneLine()
+          .foregroundStyle(on ? Color.paper : Color.primary)
           .padding(.horizontal, padding).padding(.vertical, 4)
           .frame(minWidth: 40, maxWidth: wide ? .infinity : nil, minHeight: 32)
           .background(on ? Color.inkAccent : Color.rail, in: Capsule())

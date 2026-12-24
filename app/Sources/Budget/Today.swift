@@ -9,51 +9,72 @@ extension Workspace {
     let estimate = register.budget
     if !p.isDemo {
       if p.end < p.today {
-        Button("This budget ended on \(p.end.brief). Set a new period.") { edit = .budget }
-          .buttonStyle(.primary)
+        SideAction {
+          Text("This budget ended on \(p.end.brief).").font(.headline)
+        } action: {
+          Button("Set a new period") { edit = .budget }.buttonStyle(.primary)
+        }.part(.first)
+      } else if session.justSetUp && !p.isBlank && p.feed.issue == nil {
+        // Right after setup this takes the place of the reminder below.
+        SetupSummary(
+          p: p, nothingToSpend: estimate?.available == 0,
+          matchAccounts: !finances.bankOffers(p.feed).isEmpty
+            || !finances.loanOffers(p.feed).isEmpty,
+          go: { page = $0 }, dismiss: { session.justSetUp = false }
+        ).part(.first)
       } else if p.feed.reviewCount > 0 || p.feed.issue != nil {
         Button {
           page = .bank
         } label: {
-          Label(
-            p.feed.reviewCount > 0
-              ? "Review \(plural(p.feed.reviewCount, "bank entry", "bank entries")) before relying on this budget"
-              : "Check your bank connection in Activity", systemImage: "exclamationmark.circle"
-          ).foregroundStyle(Color.coral)
-        }.tint(Color.coral)
+          HStack(spacing: 10) {
+            Image(systemName: "exclamationmark.circle").accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+              if p.feed.reviewCount > 0 {
+                Text("Review \(plural(p.feed.reviewCount, "bank entry", "bank entries"))")
+                  .fontWeight(.semibold)
+                Text("Do this before relying on this budget.").font(.callout)
+              } else {
+                Text("Check your bank connection").fontWeight(.semibold)
+                Text("Open Activity to fix it.").font(.callout)
+              }
+            }.multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.caption.bold()).accessibilityHidden(true)
+          }.foregroundStyle(Color.coral).tappable()
+        }.buttonStyle(.plain).part(.first)
       }
     }
     if p.isBlank {
-      setupCard.frame(maxWidth: 560)
-      if !p.charges.isEmpty { activityPreview.frame(maxWidth: 560) }
+      setupCard.frame(maxWidth: 560).part(.first)
+      if !p.charges.isEmpty {
+        activityPreview.frame(maxWidth: 560).part(.rest)
+      }
     } else {
-      if !p.isDemo && !(p.hasBalance && p.hasPay) { setupCard }
+      if !p.isDemo && !(p.hasBalance && p.hasPay) { setupCard.part(.first) }
       estimateCards(estimate)
     }
   }
 
-  @ViewBuilder private func estimateCards(_ estimate: AutomaticBudget?) -> some View {
-    if twoColumns {
-      HStack(alignment: .top, spacing: 22) {
-        VStack(alignment: .leading, spacing: 22) {
-          allowance(estimate)
-          forecast
-          activityPreview
-        }
-        VStack(alignment: .leading, spacing: 22) {
-          nextBills
-          planSummary(estimate)
-          if !p.isSolo { sharedPreview }
-        }.frame(width: sideWidth)
-      }
-    } else {
+  private func estimateCards(_ estimate: AutomaticBudget?) -> some View {
+    // Two columns, or two panes that meet at a fold.
+    let pair = twoColumns || split != nil
+    let single = compact && !pair
+    return PageColumns(aside: twoColumns ? sideWidth : nil) {
       allowance(estimate)
-      if compact && !p.isDemo {
+      if single && !p.isDemo {
         nextBills
         planSummary(estimate)
       }
-      forecast
-      if compact {
+      forecast.whenStacked(false)
+      if pair { activityPreview }
+    } side: {
+      // Below today's amount there's no room left for a chart. The other half shows it whole.
+      forecast.whenStacked(true)
+      if pair {
+        nextBills
+        planSummary(estimate)
+        if !p.isSolo { sharedPreview }
+      } else if single {
         activityPreview
         if p.isDemo {
           planSummary(estimate)
@@ -104,13 +125,16 @@ extension Workspace {
     case .plan: page = .plan
     case .activity: page = .bank
     case .budget: edit = .budget
+    case .items(let part): edit = .period(part)
     }
   }
 
   func allowance(_ estimate: AutomaticBudget?, brief: Bool = false) -> some View {
-    Allowance(
-      p: p, estimate: estimate, small: compact, brief: brief, open: { edit = .budget },
-      go: open)
+    let short = register.short.flatMap { $0.date > p.end ? register.name($0.date) : nil }
+    return Allowance(
+      p: p, estimate: estimate, small: compact, brief: brief,
+      later: short.map { "Checking runs short on \($0), after this period." },
+      open: { edit = .budget }, go: open)
   }
 
   @ViewBuilder func planSummary(_ estimate: AutomaticBudget?) -> some View {
@@ -118,10 +142,15 @@ extension Workspace {
       VStack(alignment: .leading, spacing: 12) {
         heading("This period", "Adjust") { edit = .budget }
         Text("\(p.periodStart.brief) – \(p.end.brief)").font(.callout).foregroundStyle(Color.subtle)
-        line("Take-home income", estimate.income.usd, true)
-        line("Bills & savings", estimate.bills.usd)
-        line("Other spending", estimate.spending.usd)
-        line("Planned purchases", estimate.planned.usd)
+        ForEach(estimate.parts, id: \.self) { part in
+          Button { edit = .period(part) } label: {
+            HStack(spacing: 8) {
+              line(part.title, estimate.amount(part).usd, part == .income)
+              Image(systemName: "chevron.right").font(.caption.bold())
+                .foregroundStyle(Color.subtle).accessibilityHidden(true)
+            }.tappable()
+          }.buttonStyle(.plain).accessibilityHint("Shows the entries")
+        }
         Divider()
         line("Income left", estimate.remaining.usd, true)
           .foregroundStyle(estimate.remaining < 0 ? Color.coral : Color.primary)
@@ -149,19 +178,25 @@ extension Workspace {
           }
         }.font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
         Divider()
-        Button("Review income and bills", systemImage: "calendar") {
-          cashMode = 1
-          page = .cash
-        }
-        if current != .plan {
-          Button("Planned purchases", systemImage: "list.bullet") { page = .plan }
-        }
-        if p.feed.linked && !p.feed.needsToken {
-          Button("Add another bank", systemImage: "building.columns") {
-            edit = .bankSetup
-          }.disabled(connection.busy)
-        }
-      }.buttonStyle(.borderless).folio()
+        Group {
+          Button {
+            cashMode = 1
+            page = .cash
+          } label: {
+            Label("Review income and bills", systemImage: "calendar").tappable()
+          }
+          if current != .plan {
+            Button { page = .plan } label: {
+              Label("Planned purchases", systemImage: "list.bullet").tappable()
+            }
+          }
+          if p.feed.linked && !p.feed.needsToken {
+            Button { edit = .bankSetup } label: {
+              Label("Add another bank", systemImage: "building.columns").tappable()
+            }.disabled(connection.busy)
+          }
+        }.closeTargetGap(6)
+      }.buttonStyle(.quiet).folio()
     } else {
       sampleSummary
     }
@@ -198,8 +233,8 @@ extension Workspace {
       summaryRow("Spent", spent, .secondary.opacity(0.46))
       Divider()
       HStack {
-        Button("Edit budget") { edit = .budget }.buttonStyle(.plain).foregroundStyle(
-          Color.inkAccent)
+        Button("Edit budget") { edit = .budget }.oneLine().buttonStyle(.plain).roomToTap()
+          .foregroundStyle(Color.inkAccent)
         Spacer()
         Text(p.cap.usd).fontWeight(.semibold).monospacedDigit()
       }
@@ -243,7 +278,7 @@ extension Workspace {
           ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
           : AnyLayout(HStackLayout(spacing: 12))
         Button {
-          open(r.origin)
+          open(r)
         } label: {
           layout {
             VStack(spacing: 0) {
@@ -251,30 +286,39 @@ extension Workspace {
               Text(r.date.formatted(.dateTime.day())).font(.headline)
             }.padding(.horizontal, 4).frame(minWidth: 38, minHeight: 42).background(
               Color.rail, in: RoundedRectangle(cornerRadius: 9))
-            Text(r.name).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+            Text(upcomingName(r).tied).fontWeight(.medium)
+              .fixedSize(horizontal: false, vertical: true)
             if !type.isAccessibilitySize { Spacer(minLength: 0) }
             Text(r.amount.signedUSD).fontWeight(.medium).monospacedDigit()
               .foregroundStyle(r.amount > 0 ? Color.inkAccent : Color.primary).fixedSize()
           }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityElement(children: .combine)
+        }.buttonStyle(.plain).roomToTap().accessibilityElement(children: .combine)
       }
       if rows.isEmpty {
         Text("No bills or pay coming up.").foregroundStyle(Color.subtle)
         Button("Add a bill or income", systemImage: "plus") { newSchedule() }
-          .buttonStyle(.bordered)
+          .buttonStyle(.secondary)
       }
     }.folio()
   }
+  private func upcomingName(_ flow: Flow) -> String {
+    if case .card(let card) = flow.origin { return p.shortCardName(card) + " payment" }
+    return flow.name
+  }
+
   // Open what a coming payment is made from.
-  func open(_ origin: FlowOrigin) {
-    switch origin {
+  func open(_ flow: Flow) {
+    switch flow.origin {
     case .schedule(let id, let date), .overdue(let id, let date): edit = .occurrence(id, date)
     case .purchase(let id): openCharge(id)
     case .share(let member): openPerson(member)
     case .payback(let id): openPayment(id)
     case .planned(let id, _):
       if let rule = p.rules.first(where: { $0.id == id }) { edit = .rule(rule) }
-    case .card, .cards: edit = p.isDemo ? .budget : .cardPayments
+    case .card(let card), .paying(let card, nil): edit = p.isDemo ? .budget : .cardPayments(card)
+    case .cards: edit = p.isDemo ? .budget : .cardPayments()
+    case .paying(_, let id?): edit = .paying(id)
+    case .bank(let id), .pending(let id): edit = .bankEntry(id)
     default:
       cashMode = 0
       page = .cash
@@ -292,14 +336,14 @@ extension Workspace {
       }
       Button(p.isSolo ? "Add someone" : "Split an expense") {
         if p.isSolo { edit = .person } else { splitExpense() }
-      }
+      }.oneLine().roomToTap()
     }.folio()
   }
 
   var activityPreview: some View {
     VStack(alignment: .leading, spacing: 14) {
       jump("Activity", .bank)
-      if let c = p.charges.first {
+      if let c = p.newestPurchase {
         Button {
           openCharge(c.id)
         } label: {
@@ -307,32 +351,22 @@ extension Workspace {
             line(c.name, c.amount.usd, true)
             Text(
               [
-                c.purchaseDate.brief, p.cardName(c.card), c.pending ? "Not final yet" : nil,
+                c.purchaseDate.brief, p.shortCardName(c.card), c.pending ? "Not final yet" : nil,
                 p.isSolo ? nil : "Your share \(c.mine.usd)",
-              ].compactMap { $0 }.joined(separator: " · ")
+              ].compactMap { $0 }.joined(separator: " · ").tied
             ).font(.callout).foregroundStyle(Color.subtle)
           }.contentShape(Rectangle())
         }.buttonStyle(.plain)
         Divider()
       }
-      ViewThatFits(in: .horizontal) {
-        HStack {
-          updateHint.fixedSize()
-          Spacer()
-          runUpdate.fixedSize()
-        }
-        VStack(alignment: .leading, spacing: 14) {
-          updateHint
-          runUpdate
-        }
-      }
+      SideAction { updateHint } action: { runUpdate }
     }.folio()
   }
   @ViewBuilder var updateHint: some View {
     if !p.isDemo {
       Label(
         p.feed.lastSync.map { "Updated " + $0.formatted(.relative(presentation: .named)) }
-          ?? (p.feed.linked ? "Review linked accounts" : "Manual entry · Bank optional"),
+          ?? (p.feed.linked ? "Review linked accounts" : "Manual entry · Bank optional".tied),
         systemImage: "creditcard"
       )
       .foregroundStyle(Color.subtle)
@@ -341,7 +375,7 @@ extension Workspace {
         [
           "$80 dinner, not final yet · split 50/50", "$96 dinner with tip", "$186.50 grocery match",
           "Check for duplicates",
-        ][p.phase], systemImage: "creditcard"
+        ][p.phase].tied, systemImage: "creditcard"
       )
       .foregroundStyle(Color.subtle)
     }
@@ -349,22 +383,22 @@ extension Workspace {
   @ViewBuilder var runUpdate: some View {
     if !p.isDemo {
       if !p.feed.linked && !phone {
-        Button("Add a purchase") { newPurchase() }.buttonStyle(.bordered)
+        Button("Add a purchase") { newPurchase() }.buttonStyle(.secondary)
       } else {
         Button(p.feed.reviewCount > 0 ? "Review entries" : updateTitle) {
           if p.feed.reviewCount > 0 { page = .bank } else { sync() }
-        }.buttonStyle(.bordered).disabled(connection.busy)
+        }.buttonStyle(.secondary).disabled(connection.busy)
       }
     } else {
       Button(bank.review == nil ? "Simulate update" : "Review match") {
         if bank.review != nil { page = .bank } else { sync() }
-      }.buttonStyle(.bordered)
+      }.buttonStyle(.secondary)
     }
   }
 
   var examples: some View {
     VStack(alignment: .leading, spacing: 20) {
-      Text("Try a scenario").font(.editorial(30))
+      Text("Try a scenario").font(.editorial(30)).accessibilityAddTraits(.isHeader)
       Text(
         "Start fresh with your current household and card rules. This resets spending and checking. Planning and events stay as they are."
       ).foregroundStyle(Color.subtle)
@@ -405,7 +439,7 @@ extension Workspace {
         }.buttonStyle(.plain)
         Divider()
       }
-      Button("Cancel") { edit = nil }.keyboardShortcut(.cancelAction)
+      Button("Cancel") { edit = nil }.roomToTap().keyboardShortcut(.cancelAction)
     }.padding(24)
       #if os(macOS)
         .frame(width: 470)
@@ -419,10 +453,13 @@ struct Allowance: View {
   let small: Bool
   // The Spending plan page only needs the figure and rates.
   var brief = false
+  // Said in "How we got this" when checking runs short after this period.
+  var later: String?
   let open: () -> Void
   let go: (EstimateLink) -> Void
   @Environment(\.accessibilityReduceMotion) private var reduced
   @Environment(\.dynamicTypeSize) private var type
+  @Environment(\.paneHeight) private var pane
   @ScaledMetric(relativeTo: .title3) private var rateScale = 1.0
   @State private var blink = false
   @State private var explaining = false
@@ -432,6 +469,9 @@ struct Allowance: View {
   private var liveToday: AutomaticBudget? {
     p.allowanceStart <= p.today && p.days.first == p.today ? estimate : nil
   }
+
+  // Half a screen is as wide, but not as tall.
+  private var low: Bool { small || pane != nil }
 
   var body: some View {
     VStack(alignment: .leading, spacing: small ? 13 : 15) {
@@ -447,7 +487,7 @@ struct Allowance: View {
             liveToday?.today
             ?? (p.allowanceStart.weekend
               ? ((estimate?.weekend ?? p.weekend) + 1) / 2 : estimate?.weekday ?? p.weekday)
-          let size: CGFloat = brief ? (small ? 40 : 48) : (small ? 55 : 74)
+          let size: CGFloat = brief || pane != nil ? (small ? 40 : 48) : (small ? 55 : 74)
           Button {
             explaining = true
           } label: {
@@ -463,7 +503,7 @@ struct Allowance: View {
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
               }
-              Label("How we got this", systemImage: "info.circle")
+              Label("How we got this", systemImage: "info.circle").rowWords()
                 .font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent)
                 .frame(minHeight: small ? 44 : 30)
             }.multilineTextAlignment(.leading)
@@ -472,16 +512,15 @@ struct Allowance: View {
           }.buttonStyle(.plain).accessibilityHint("Shows how this amount was worked out")
           Button(action: open) {
             HStack(spacing: 6) {
-              Text("\(p.allowanceStart.brief) – \(p.end.brief)").font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
+              Text("\(p.allowanceStart.brief) – \(p.end.brief)").font(.callout).oneLine()
               Image(systemName: "slider.horizontal.3").font(.callout)
-            }.frame(
+            }.tappable().frame(
               maxWidth: type.isAccessibilitySize ? .infinity : small ? 190 : 280,
               minHeight: small ? 44 : 30, alignment: .leading)
           }.buttonStyle(.plain).accessibilityLabel(
             "Edit budget and dates, \(p.allowanceStart.brief) to \(p.end.brief)")
         }.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, small ? 18 : 24)
-          .padding(.top, small ? 12 : 20)
+          .padding(.top, low ? 12 : 20)
         Spacer(minLength: 0)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
@@ -511,7 +550,7 @@ struct Allowance: View {
       .padding(.bottom, small ? -13 : -15)
       VStack(alignment: .leading, spacing: 0) {
         Divider()
-        rates.padding(.vertical, small ? 13 : 18).padding(.horizontal, small ? 18 : 24)
+        rates.padding(.vertical, low ? 13 : 18).padding(.horizontal, small ? 18 : 24)
         if !brief {
           Divider()
           checking.padding(.vertical, 12).padding(.horizontal, small ? 18 : 24)
@@ -524,7 +563,7 @@ struct Allowance: View {
         if let destination { go(destination) }
         destination = nil
       }) {
-        HowWeGotThis(p: p, estimate: estimate) { destination = $0 }
+        HowWeGotThis(p: p, estimate: estimate, later: later) { destination = $0 }.foldSheet()
       }
   }
 
@@ -545,17 +584,15 @@ struct Allowance: View {
     }
   }
 
+  // The amount stays on the right. A long note wraps under the label instead.
   private var checking: some View {
-    ViewThatFits(in: .horizontal) {
-      HStack(alignment: .firstTextBaseline) {
-        checkingLabel
-        Spacer(minLength: 8)
-        checkingAmount
-      }
-      VStack(alignment: .leading, spacing: 4) {
-        checkingLabel
-        checkingAmount
-      }.frame(maxWidth: .infinity, alignment: .leading)
+    let layout =
+      type.isAccessibilitySize
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
+    return layout {
+      checkingLabel.frame(maxWidth: .infinity, alignment: .leading)
+      checkingAmount.fixedSize()
     }.accessibilityElement(children: .combine)
   }
 
@@ -563,6 +600,10 @@ struct Allowance: View {
     VStack(alignment: .leading, spacing: 2) {
       Text("In checking now").font(.headline)
       Text(p.checkingNote).font(.caption).fixedSize(horizontal: false, vertical: true)
+      if p.checkingStale != nil {
+        Label("More than two days old", systemImage: "exclamationmark.circle")
+          .font(.caption.weight(.semibold)).foregroundStyle(Color.coral)
+      }
     }
   }
 
