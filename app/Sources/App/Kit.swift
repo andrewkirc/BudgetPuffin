@@ -137,6 +137,10 @@ struct MoneyField: View {
 extension String {
   // A line can end with the dot between two facts, but never start with it.
   var tied: String { replacingOccurrences(of: " · ", with: "\u{A0}· ") }
+  // A label's last word keeps its unit beside it. One long word needs the whole line.
+  var unitTied: String {
+    split(separator: " ").count > 2 ? replacingOccurrences(of: " (", with: "\u{A0}(") : self
+  }
 }
 
 // Labels on the left, switches in one column on the right, on every platform.

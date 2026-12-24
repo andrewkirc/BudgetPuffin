@@ -21,7 +21,7 @@ The offline household reproduces the repository’s December 18, 2026 sample. It
 
 A personal budget starts with bank discovery or a manual checking balance. Users review suggested income, bills, savings, card payments and planned purchases before the first estimate. The app calculates weekday, two-day weekend and daily average amounts using the local calendar. The user can adjust the weekend share or the amount to keep in checking. Household setup and card splits are optional.
 
-A payment to a linked card moves money and is never spending. If the card shows it before checking does, the amount is held for up to a week. The checking forecast estimates each linked card’s last statement when there is enough history. The user can plan for the full balance, a fixed amount or their own schedule instead. The app settles bank entries it’s sure about, lists them, and asks only about the rest.
+A payment to a linked card moves money and isn’t spending. If the bank doesn’t say where a payment went, it counts as money out until the card shows it. If the card shows it before checking does, the amount is held for up to a week. The checking forecast estimates each linked card’s last statement when there is enough history. The user can plan for the full balance, a fixed amount or their own schedule instead. The app settles bank entries it’s sure about, lists them, and asks only about the rest.
 
 Savings shows recorded balances and a forecast on one timeline. Balances come from the user, from cleared payments that save into an account, or from a linked bank. Goals live on accounts and can have a date. Forecasts are estimates in whole dollars. An account's bank balance is always its total, and any investments the bank lists only explain it.
 

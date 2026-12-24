@@ -143,7 +143,8 @@ extension Workspace {
     } action: {
       if balance != 0 {
         Button("Settle up") { edit = .settlement(person, nil, nil) }
-          .buttonStyle(.primary).controlSize(.large)
+          // On a phone, the smaller size leaves the amount its line.
+          .buttonStyle(.primary).controlSize(compact ? .regular : .large)
           .accessibilityLabel("Settle up with \(person.name)")
       } else {
         Image(systemName: "chevron.right").foregroundStyle(Color.subtle).accessibilityHidden(true)

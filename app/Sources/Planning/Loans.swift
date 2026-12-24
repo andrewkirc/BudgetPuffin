@@ -33,10 +33,16 @@ private let otherLoans = [
   "heloc", "equity", "second", "2nd", "line of credit",
 ]
 
+// A payment or a bill for a loan, whoever the lender is.
+func namesLoan(_ text: String) -> Bool {
+  mentions(text, homeLoans + ["loan", "loans", "lending", "heloc", "line of credit"])
+}
+
 // Paid along with a mortgage, but not the mortgage itself.
 private let mortgageCover = ["mortgage insurance", "mortgage protection", "pmi"]
 
 extension CashSchedule {
+  var isLoan: Bool { paysLoan != nil || namesLoan(rule.name + " " + (rule.merchant ?? "")) }
   fileprivate var soundsLikeMortgage: Bool {
     let text = rule.name + " " + (rule.merchant ?? "")
     return mentions(text, homeLoans) && !mentions(text, otherLoans + mortgageCover)
@@ -508,6 +514,10 @@ extension BudgetBook {
   private mutating func noteOwnPayments(since old: Finances) {
     for place in finances.loanPlaces {
       guard var debt = finances[place], let was = old.loan(debt.id) else { continue }
+      // An amount someone types replaces the bill, even one that's paused.
+      if debt.bill == was.bill, debt.payment != was.payment, debt.bankPayment == was.bankPayment {
+        debt.bill = nil
+      }
       if debt.bill != nil {
         debt.ownPayment = nil
       } else if was.bill != nil {

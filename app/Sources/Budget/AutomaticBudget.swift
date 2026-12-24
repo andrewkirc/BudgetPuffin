@@ -401,6 +401,8 @@ extension AutomaticBudget {
     let byAccount = Dictionary(grouping: checkingEntries, by: \.tx.account)
     let checkingIDs = plan.feed.checkingIDs
     func entries(for schedule: CashSchedule) -> [CheckingEntry] {
+      // A lender can also have your card. What says it's for the card isn't for the loan.
+      if schedule.isLoan { return checkingEntries.filter { !CardText.namesCard($0.tx.name) } }
       guard schedule.rule.amount > 0, let source = schedule.incomeAccount,
         checkingIDs.contains(source) else { return checkingEntries }
       return byAccount[source] ?? []
@@ -684,7 +686,8 @@ extension AutomaticBudget {
         let hold = bestCheckingMatch(
           for: occ.name, signedAmount: occ.amount, near: occ.day,
           maxGapDays: editedMatchMaxGap(for: occ.schedule.rule.frequency), requireNameMatch: true,
-          allowSameDayAmount: true, pending: true, in: checkingEntries, excluding: consumedTxIDs)
+          allowSameDayAmount: true, pending: true, in: entries(for: occ.schedule),
+          excluding: consumedTxIDs)
       else { return true }
       consumedTxIDs.insert(hold.tx.id)
       billed[hold.tx.id] = occ.schedule.id
@@ -756,7 +759,7 @@ extension AutomaticBudget {
         let pendingMatch = bestCheckingMatch(
           for: occ.name, signedAmount: occ.amount, near: occ.day,
           maxGapDays: max(3, tolerance), requireNameMatch: true, allowSameDayAmount: true,
-          pending: true, in: checkingEntries, excluding: consumedTxIDs)
+          pending: true, in: entries(for: occ.schedule), excluding: consumedTxIDs)
       {
         settle(occ, with: pendingMatch)
         if !holdsAreOut {
@@ -816,42 +819,38 @@ extension AutomaticBudget {
     // Every page reads this one answer.
     for match in bankMatches { billed[match.row] = match.schedule }
     let payer = CardPayer(plan.feed)
-    // Does this bill pay the card? Only a card whose payments you schedule can have a bill for
-    // another amount, or without the bank's name. A loan at the same bank reads the same way.
-    func covers(_ rule: Rule, _ card: Card, _ cents: Int? = nil) -> Bool {
-      let bill = BankTransaction(
-        id: "", account: "", date: today, name: rule.name, amount: rule.amount, pending: false)
-      guard let rank = payer.rank(bill, for: card) else { return false }
-      guard plan.manualSchedules.contains(card) else { return rank < 2 && cents == -rule.amount }
-      return rank < 2 || cents != nil && rank == 2 || cents == -rule.amount
-        || rule.name.localizedCaseInsensitiveContains(plan.cardName(card))
+    // Does the bill's name say it pays the card? A loan never does, even at the card's own bank.
+    func isFor(_ card: Card, _ bill: CashSchedule) -> Bool {
+      !bill.isLoan
+        && (payer.pays(bill.rule, card) || plan.manualSchedules.contains(card)
+          && bill.rule.name.localizedCaseInsensitiveContains(plan.cardName(card)))
     }
+    // You schedule these cards' payments, and only the exact amount can say which bill it is.
+    let unnamed = plan.manualSchedules.filter { card in !plan.schedules.contains { isFor(card, $0) } }
     func schedules(_ occ: ScheduleOccurrence, _ payment: CardCash.Payment) -> Bool {
+      let bill = occ.schedule, card = payment.card, gap = abs(daysBetween(occ.day, payment.day))
+      guard occ.amount != -payment.amount else {
+        return gap <= editedMatchMaxGap(for: bill.rule.frequency)
+          && (isFor(card, bill) || unnamed.contains(card) && !bill.isLoan)
+      }
       // For another amount it has to be close by, or it's an extra payment.
-      let same = occ.amount == -payment.amount
-      let reach = same ? editedMatchMaxGap(for: occ.schedule.rule.frequency) : 5
-      guard occ.amount < 0, abs(daysBetween(occ.day, payment.day)) <= reach else { return false }
-      var rule = occ.schedule.rule
-      rule.amount = occ.amount
-      return covers(rule, payment.card, payment.amount)
-    }
-    func cards(paidBy bill: UUID) -> [Card] {
-      guard let rule = plan.schedules.first(where: { $0.id == bill })?.rule else { return [] }
-      return plan.cards.filter { plan.feed.linkedCards.contains($0) && covers(rule, $0) }
+      return occ.amount < 0 && gap <= 5 && plan.manualSchedules.contains(card) && isFor(card, bill)
     }
     let cards = CardCash(
       plan, rows: checkingEntries.map { ($0.tx, $0.day) },
-      use: { id in
-        billed[id].map { .bill(cards(paidBy: $0)) } ?? (consumedTxIDs.contains(id) ? .other : .open)
+      bill: { id in
+        guard let paid = billed[id] else { return consumedTxIDs.contains(id) ? [] : nil }
+        // A bill that's gone can't say.
+        guard let bill = plan.schedules.first(where: { $0.id == paid }) else { return plan.cards }
+        return plan.cards.filter { isFor($0, bill) || unnamed.contains($0) && !bill.isLoan }
       },
-      awaited: { row, card in
+      awaited: { row in
         let day = cal.startOfDay(for: row.date)
-        let payment = CardCash.Payment(card: card, amount: -row.amount, day: day)
         return plan.oldPaybacks.contains {
           $0.amount == row.amount && abs(daysBetween(day, cal.startOfDay(for: $0.date))) <= 7
         }
-          || unreportedClears.contains {
-            $0.amount == row.amount && abs(daysBetween(day, $0.day)) <= 14 && !schedules($0, payment)
+          || (unreportedClears + occurrences.filter { !handledOccKeys.contains($0.key) }).contains {
+            $0.amount == row.amount && abs(daysBetween(day, $0.day)) <= 14
           }
       },
       held: { payments in
