@@ -145,9 +145,17 @@ extension Charge {
     return result
   }
   mutating func post(_ finalAmount: Int) {
-    let delta = finalAmount - amount
+    var delta = finalAmount - amount
     if delta != 0 && !items.isEmpty {
-      items.append(ReceiptItem(name: "Posting adjustment", cents: delta, split: .proportional))
+      // One line holds every change so far, and goes away when there's none left.
+      let name = "Posting adjustment"
+      if let last = items.last, last.name == name, last.split == .proportional {
+        delta += last.cents
+        items.removeLast()
+      }
+      if delta != 0 || items.isEmpty {
+        items.append(ReceiptItem(name: name, cents: delta, split: .proportional))
+      }
     }
     amount = finalAmount
     pending = false

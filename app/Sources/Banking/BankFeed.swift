@@ -285,12 +285,17 @@ struct BankFeed: Codable, Equatable {
         date: row.date, amount: row.amount,
         pays: cards.isEmpty && !CardPayer.paysSomeCard(row) ? nil : cards)
     }
-    kept = kept.filter { $0.value.date >= today.plus(-100) }
+    // Two monthly payments and what was bought before them reach back almost four months.
+    let first = today.plus(-120)
+    kept = kept.filter { $0.value.date >= first }
     earlier = kept.isEmpty ? nil : kept
-    guard let since else { return }
-    for card in covered {
-      earlierSince = (earlierSince ?? [:]).merging([card: since]) { min($0, $1) }
+    if let since {
+      for card in covered {
+        earlierSince = (earlierSince ?? [:]).merging([card: since]) { min($0, $1) }
+      }
     }
+    // It covers no more than what was kept.
+    earlierSince = earlierSince?.mapValues { max($0, first) }
   }
 
   mutating func paidElsewhere(_ id: UUID) {
@@ -305,10 +310,11 @@ struct BankFeed: Codable, Equatable {
 
   // The first day every checking account's card payments are here.
   var checkingSince: Date? {
-    let starts = linkedChecking.compactMap { account in
+    let rows = linkedChecking
+    let starts = rows.compactMap { account in
       account.since.map { max($0, importStarts?[account.id] ?? $0) }
     }
-    guard let start = starts.max() else { return nil }
+    guard starts.count == rows.count, let start = starts.max() else { return nil }
     return min(start, earlierSince?[.checking] ?? start)
   }
 
@@ -362,6 +368,17 @@ struct BankFeed: Codable, Equatable {
     for i in accounts.indices where mapping[accounts[i].id] != proposed[accounts[i].id] {
       accounts[i].since = nil
       accounts[i].through = nil
+    }
+    // What came before the first import belongs to the account it's from, not to the card.
+    for target in Set(mapping.values) {
+      let old = Set(mapping.filter { $0.value == target }.keys)
+      let new = Set(proposed.filter { $0.value == target }.keys)
+      guard old != new else { continue }
+      var card = Card.checking
+      if case .card(let linked) = target { card = linked }
+      earlierSince?[card] = nil
+      guard !new.isEmpty, !old.isSubset(of: new) else { continue }
+      earlier = earlier?.filter { ($0.value.card ?? .checking) != card && $0.value.pays != [card] }
     }
     mapping = proposed
     loanAccounts?.subtract(proposed.keys)
@@ -621,6 +638,7 @@ extension Plan {
     for entry in entries {
       feed.records[entry.id]?.status = .review
       feed.records[entry.id]?.decided = nil
+      feed.records[entry.id]?.replaces = nil
     }
     guard charge.reversalOf == nil, (charge.amount > 0) == (row.amount < 0),
       let index = charges.firstIndex(where: { $0.id == id })

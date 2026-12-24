@@ -12,6 +12,7 @@ import Foundation
     checkRefunds()
     try checkChangingADecision()
     try checkCorrections()
+    checkRenamedPurchase()
     checkAcceptingSuggestions()
     try checkPaymentsOnTheirWay()
     checkCheckingFirst()
@@ -22,6 +23,8 @@ import Foundation
     checkAccountsThatStopped()
     checkManyEntries()
     try checkEarlierRows()
+    checkSwappedAccounts()
+    checkOldestRows()
     checkUnnamedDebits()
     checkScheduledPayoff()
     checkForecast()
@@ -317,6 +320,32 @@ import Foundation
     // A cancelled order can count again.
     precondition(plan.reopenBank("h") && plan.feed.reviews.contains { $0.id == "h" })
     precondition(plan.resolveBank("h", as: .add) && plan.spent == 6_400)
+    // A tip came with the final amount. Asking again gives back the hold as it was.
+    for receipt in [false, true] {
+      var dinner = linked()
+      let hold = row("t", "rew", day(12, 14), "Juniper Cafe", -8_000, pending: true)
+      refresh(&dinner, [hold])
+      if receipt {
+        dinner.charges[0].items = [ReceiptItem(name: "Dinner for two", cents: 8_000)]
+      }
+      let before = dinner.charges
+      refresh(&dinner, [row("t2", "rew", day(12, 15), "Juniper Cafe", -9_600)])
+      if dinner.feed.reviewCount == 1 {
+        precondition(dinner.resolveBank("t2", as: .link(before[0].id)))
+      }
+      precondition(dinner.spent == 9_600 && dinner.charges.count == 1)
+      precondition(dinner.reopenBank("t2") && dinner.spent == 8_000)
+      precondition(dinner.charges.map(\.amount) == [8_000] && dinner.charges[0].pending)
+      precondition(dinner.charges[0].items == before[0].items)
+      precondition(dinner.feed.records["t"]?.chargeID == before[0].id)
+      precondition(dinner.feed.reviews.map(\.id) == ["t2"])
+      precondition(dinner.feed.records["t2"]?.replaces == nil)
+      precondition(dinner.resolveBank("t2", as: .link(before[0].id)) && dinner.spent == 9_600)
+      // The bank says money came in after all. It isn't the purchase that hold became.
+      refresh(&dinner, [row("t2", "rew", day(12, 15), "Juniper Cafe", 9_600)])
+      precondition(dinner.feed.records["t2"]?.replaces == nil)
+      precondition(dinner.feed.records["t2"]?.status == .review)
+    }
     // The app's own Undo restores the whole plan, and saving keeps every answer.
     let saved = try JSONDecoder().decode(Plan.self, from: JSONEncoder().encode(first))
     precondition(saved == first && saved.decidedEntries.count == first.decidedEntries.count)
@@ -482,6 +511,24 @@ import Foundation
     precondition(spread.home == -500 && spread.events == [trip: -2_000])
     spread.post(6_500)
     precondition(spread.home == 6_500 && spread.places.isEmpty)
+  }
+
+  // A purchase you renamed can have two bank entries. The refund may only read like one of
+  // them, and it doesn't matter which.
+  static func checkRenamedPurchase() {
+    for seed in 0..<12 {
+      var plan = linked()
+      refresh(&plan, [row("x\(seed)", "rew", day(12, 5), "HO 5512 ONLINE", -7_777)])
+      plan.charges[0].name = "Birthday present"
+      let id = plan.charges[0].id
+      var other = BankRecord(
+        transaction: row("y\(seed)", "rew", day(12, 5), "Harbor Outfitters", -7_777),
+        destination: .card(rewards))
+      other.status = .charge(id)
+      plan.feed.records["y\(seed)"] = other
+      refresh(&plan, [row("r", "rew", day(12, 11), "Harbor Outfitters", 7_777)])
+      precondition(plan.charges.first?.reversalOf == id && plan.spent == 0, "\(seed)")
+    }
   }
 
   static func checkAcceptingSuggestions() {
@@ -1016,6 +1063,75 @@ import Foundation
 
   // Some banks only write "ACH withdrawal". Around the start of the period, the amount and the
   // day still say it paid the card.
+  // A card can move to another account. What the first one did before isn't on the new one.
+  static func checkSwappedAccounts() {
+    let start = day(12, 18).plus(-80)
+    func rows(_ account: String, _ name: String, _ cents: Int) -> [BankTransaction] {
+      [
+        row(account + "a", account, day(12, 1).plus(-20), "Harbor Outfitters", -cents),
+        row(account + "p", account, day(12, 1).plus(-4), "Payment Thank You - Web", cents),
+        row(account + "c", "chk", day(12, 1).plus(-3), name + " CARD PAYMENT", -cents),
+        row(account + "b", account, day(12, 1).plus(-1), "Fern Grocer", -cents),
+        row(account + "n", account, day(12, 5), "Tidewater Books", -cents - 100),
+      ]
+    }
+    func open(_ cards: [String]) -> Plan {
+      var plan = linked(owed: 60_000)
+      plan.feed.accounts.append(account("new", "Dune Union · Everyday (4444)", -70_000, bank: "Dune Union"))
+      let old = rows("rew", "BIRCH BANK", 20_000), new = rows("new", "DUNE UNION", 30_000)
+      for card in cards {
+        precondition(plan.mapBank(["chk": .checking, card: .card(rewards), "trv": .card(travel)]))
+        refresh(&plan, (old + new).filter { $0.account != (card == "rew" ? "new" : "rew") }, since: start)
+      }
+      return plan
+    }
+    let fresh = open(["new"]), swapped = open(["rew", "new"])
+    precondition(swapped.feed.earlier!.values.filter { $0.card == rewards }.count == 3)
+    precondition(swapped.feed.knownSince(rewards) == fresh.feed.knownSince(rewards))
+    precondition(estimates(swapped).map(\.amount) == estimates(fresh).map(\.amount))
+    precondition(swapped.likelyDues() == fresh.likelyDues() && worth(swapped) == worth(fresh))
+    // Before the next refresh nobody knows what the new account did, so plan for all of it.
+    var waiting = open(["rew"])
+    precondition(waiting.mapBank(["chk": .checking, "new": .card(rewards), "trv": .card(travel)]))
+    precondition(waiting.feed.earlier?.values.contains { $0.card == rewards } != true)
+    precondition(waiting.feed.knownSince(rewards) == nil)
+    precondition(waiting.likelyDues()[rewards]?.amount == 70_000)
+    // Another checking account beside the first keeps what's known, for the days both cover.
+    var beside = open(["rew"])
+    let kept = beside.feed.earlier
+    precondition(
+      beside.mapBank([
+        "chk": .checking, "new": .checking, "rew": .card(rewards), "trv": .card(travel),
+      ]))
+    precondition(beside.feed.earlier == kept && beside.feed.checkingSince == nil)
+  }
+
+  // Two equal payments aren't an installment when what was bought before the first is all
+  // there was to pay. That purchase is almost four months old by the time it matters.
+  static func checkOldestRows() {
+    let start = day(12, 18), later = day(12, 18).plus(30)
+    let rows = [
+      row("a", "rew", later.plus(-109), "Harbor Outfitters", -30_000),
+      row("p1", "rew", later.plus(-90), "Payment Thank You - Web", 30_000),
+      row("b", "rew", later.plus(-80), "Fern Grocer", -20_000),
+      row("c", "rew", later.plus(-60), "Fern Grocer", -30_000),
+      row("p2", "rew", later.plus(-45), "Payment Thank You - Web", 30_000),
+    ]
+    var plan = linked(owed: 50_000)
+    plan.paymentDay = [rewards: 21]
+    refresh(&plan, rows, on: start, since: start.plus(-89))
+    refresh(&plan, [], on: later)
+    let due = plan.likelyDues()[rewards]!
+    precondition(due.note == "Estimate of your last statement" && due.amount == 50_000, "\(due)")
+    // Months later the oldest rows are gone, and nothing claims to know those days.
+    for day in stride(from: 40, through: 120, by: 10) {
+      refresh(&plan, [], on: start.plus(day))
+      let first = plan.feed.knownSince(rewards)!
+      precondition(first >= start.plus(day - 120), "\(day)")
+      precondition(plan.feed.earlier?.values.allSatisfy { $0.date >= start.plus(day - 120) } != false)
+    }
+  }
+
   static func checkUnnamedDebits() {
     let first = day(12, 1), on = day(12, 3)
     func plan(_ card: Date, _ checking: Date?, _ amount: Int = 30_000) -> Plan {

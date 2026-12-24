@@ -161,7 +161,10 @@ extension Plan {
 
   private func alike(_ row: BankTransaction, _ charge: Charge, _ facts: ReviewFacts) -> Bool {
     if row.isFrom(charge.name) { return true }
-    if let entry = facts.entries[charge.id]?.first, row.isFrom(entry.transaction) { return true }
+    // A purchase can have a hold and a final entry, each with its own text.
+    if facts.entries[charge.id]?.contains(where: { row.isFrom($0.transaction) }) == true {
+      return true
+    }
     // "Maplepass Credit" for a purchase from "Maple Pass".
     let (a, b) = (CardText.squashed(row.title), CardText.squashed(charge.name))
     return min(a.count, b.count) >= 5 && (a.contains(b) || b.contains(a))
@@ -421,14 +424,16 @@ extension Plan {
     case .payment: removePayment(of: record)
     case .charge(let charge):
       guard let entry = charges.first(where: { $0.id == charge }), !hasRefund(entry) else { return false }
-      // Give the purchase back to the hold it came from. Without a link, don't guess which.
+      // Give the purchase back to the hold it came from, without the tip. If no link says which
+      // hold that is, don't guess.
       if let hold = record.replaces.flatMap({ feed.records[$0] }), hold.status == .superseded,
-        hold.transaction.amount == record.transaction.amount
+        let i = charges.firstIndex(where: { $0.id == charge })
       {
         feed.records[hold.id]?.status = .charge(charge)
-        if let i = charges.firstIndex(where: { $0.id == charge }) {
-          charges[i].pending = hold.transaction.pending
+        if charges[i].amount == -record.transaction.amount {
+          charges[i].post(-hold.transaction.amount)
         }
+        charges[i].pending = hold.transaction.pending
       } else {
         removeActivity(charge)
       }
