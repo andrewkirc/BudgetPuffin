@@ -5,6 +5,7 @@ import SwiftUI
 //
 //   .primary, .secondary, .quiet   how a button looks, with one-line words built in
 //   ButtonRow      actions that belong together
+//   ButtonColumn   small actions one above the other
 //   ToolRow        small tools of equal weight (Kit.swift)
 //   SideAction     words with one button beside them
 //   HeadingRow     a heading with a small action at its far end
@@ -23,9 +24,20 @@ extension EnvironmentValues {
 
 private struct OneLine: ViewModifier {
   @Environment(\.dynamicTypeSize) private var type
+  // The largest text shrinks to fit a full-width button, but never below the usual 17 points.
+  // These are the sizes of callout text, the smallest a button uses.
+  private var least: CGFloat {
+    switch type {
+    case .accessibility1: 17 / 26
+    case .accessibility2: 17 / 32
+    case .accessibility3: 17 / 38
+    case .accessibility4: 17 / 44
+    case .accessibility5: 17 / 51
+    default: 0.9
+    }
+  }
   func body(content: Content) -> some View {
-    // The largest text shrinks to fit a full-width button. It's still bigger than usual text.
-    content.lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.3 : 0.9)
+    content.lineLimit(1).minimumScaleFactor(least).allowsTightening(type.isAccessibilitySize)
       .multilineTextAlignment(.center)
   }
 }
@@ -34,7 +46,8 @@ private struct RowWords: ViewModifier {
   private struct Beside: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
       HStack(spacing: 10) {
-        configuration.icon
+        // The words need the room more than their icon does.
+        configuration.icon.font(.body).dynamicTypeSize(...DynamicTypeSize.accessibility1)
         configuration.title
       }
     }
@@ -49,6 +62,7 @@ private struct ButtonWords: ViewModifier {
   @Environment(\.fillsButtons) private var fills
   @Environment(\.yieldsIcons) private var yields
   @Environment(\.controlSize) private var size
+  @Environment(\.dynamicTypeSize) private var type
   // The system's own padding brings this to 44 points. Larger buttons are already there.
   private var least: CGFloat? {
     #if os(iOS)
@@ -60,7 +74,7 @@ private struct ButtonWords: ViewModifier {
   func body(content: Content) -> some View {
     if fills {
       content.iconYields().oneLine().levelIcon().frame(maxWidth: .infinity, minHeight: least)
-    } else if yields {
+    } else if yields || type.isAccessibilitySize {
       content.iconYields().oneLine().levelIcon().frame(minHeight: least)
     } else {
       content.oneLine().levelIcon()
@@ -111,8 +125,8 @@ extension View {
       labelStyle(.titleOnly)
     }
   }
-  // For a button in a form. The system wraps the largest text around its icon there, so words
-  // kept on one line would cover it.
+  // For a row with an icon. In a form, the system wraps the largest text around the icon, so
+  // words kept on one line would cover it.
   func rowWords() -> some View { modifier(RowWords()) }
   // For the system's own picker in a form. It breaks or cuts a choice that's too long for its
   // line, and only stops growing when told to.
@@ -126,8 +140,11 @@ extension View {
 #if os(iOS)
   // At least 44 points each way, around the middle of what's drawn.
   private struct Fingertip: Shape {
+    static let size: CGFloat = 44
+    // How far touches reach past each edge of something this long.
+    static func reach(_ length: CGFloat) -> CGFloat { max(0, (size - length) / 2) }
     func path(in rect: CGRect) -> Path {
-      Path(rect.insetBy(dx: min(0, (rect.width - 44) / 2), dy: min(0, (rect.height - 44) / 2)))
+      Path(rect.insetBy(dx: -Self.reach(rect.width), dy: -Self.reach(rect.height)))
     }
   }
 #endif
@@ -366,18 +383,31 @@ struct ButtonRow<Content: View>: View {
       }
       let full = room.map { $0.isFinite ? $0 : needed } ?? needed
       var y: CGFloat = 0
+      var above: CGFloat?
       for line in shape.lines(views.count) {
         let width = (full - spacing * CGFloat(line.count - 1)) / CGFloat(line.count)
         let line = line.map { order[$0] }
         let height = line.map { views[$0].sizeThatFits(.init(width: width, height: nil)).height }
           .max() ?? 0
+        if let above { y += gap(above, height) }
+        above = height
         for (column, index) in line.enumerated() {
           frames[index] = CGRect(
             x: CGFloat(column) * (width + spacing), y: y, width: width, height: height)
         }
-        y += height + spacing
+        y += height
       }
-      return (frames, CGSize(width: full, height: max(0, y - spacing)))
+      return (frames, CGSize(width: full, height: y))
+    }
+
+    // Buttons with no background can be shorter than the area they take touches in. Two lines
+    // of those sit further apart, so the areas never overlap.
+    private func gap(_ above: CGFloat, _ below: CGFloat) -> CGFloat {
+      #if os(iOS)
+        max(spacing, Fingertip.reach(above) + Fingertip.reach(below))
+      #else
+        spacing
+      #endif
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
@@ -394,6 +424,23 @@ struct ButtonRow<Content: View>: View {
             ? .unspecified : ProposedViewSize(width: frame.width, height: nil))
       }
     }
+  }
+}
+
+// Small buttons one above the other. Each takes up the height its touches need, so the areas
+// meet and never overlap.
+struct ButtonColumn<Content: View>: View {
+  var alignment = HorizontalAlignment.leading
+  @ViewBuilder let content: Content
+
+  var body: some View {
+    #if os(iOS)
+      VStack(alignment: alignment, spacing: 0) {
+        Group { content }.frame(minHeight: Fingertip.size)
+      }
+    #else
+      VStack(alignment: alignment, spacing: 10) { content }
+    #endif
   }
 }
 

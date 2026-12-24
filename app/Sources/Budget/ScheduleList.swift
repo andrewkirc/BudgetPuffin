@@ -46,6 +46,7 @@ extension Workspace {
     scheduleGroup(true, current.filter { $0.schedule.rule.amount > 0 }, listed)
     scheduleGroup(false, current.filter { $0.schedule.rule.amount <= 0 }, listed)
     if !finished.isEmpty || !p.cashHistory.isEmpty {
+      // Each row gives up half of this space, so their touch areas meet.
       VStack(alignment: .leading, spacing: 14) {
         if !p.cashHistory.isEmpty { paidHistory }
         if !finished.isEmpty {
@@ -57,8 +58,8 @@ extension Workspace {
               }
             }.padding(.top, 10)
           } label: {
-            Text("Finished (\(finished.count))").tappable(.leading)
-          }.closeTargetGap()
+            Text("Finished (\(finished.count))").oneLine().tappable(.leading)
+          }.closeTargetGap(7)
         }
       }.folio()
     }
@@ -186,8 +187,8 @@ extension Workspace {
         }
       }.padding(.top, 10)
     } label: {
-      Text("Marked paid or received (\(p.cashHistory.count))").tappable(.leading)
-    }.closeTargetGap()
+      Text("Marked paid or received (\(p.cashHistory.count))").oneLine().tappable(.leading)
+    }.closeTargetGap(7)
   }
 
   private var touchHeight: CGFloat {

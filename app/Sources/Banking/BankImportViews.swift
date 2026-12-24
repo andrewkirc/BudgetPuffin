@@ -47,11 +47,12 @@ struct BankPanel: View {
           }.buttonStyle(.primary)
         }
       }
-      Button(reading ? "Reading file…" : "Import Apple Card CSV", systemImage: "doc.badge.plus") {
-        filePicker = true
-      }.disabled(reading || connection.busy).font(.callout).buttonStyle(.quiet)
-      Button("Card payments", systemImage: "creditcard") { open(.cardPayments()) }
-        .font(.callout).buttonStyle(.quiet)
+      ButtonColumn {
+        Button(reading ? "Reading file…" : "Import Apple Card CSV", systemImage: "doc.badge.plus") {
+          filePicker = true
+        }.disabled(reading || connection.busy)
+        Button("Card payments", systemImage: "creditcard") { open(.cardPayments()) }
+      }.font(.callout).buttonStyle(.quiet)
     }
     .fileImporter(isPresented: $filePicker, allowedContentTypes: [.commaSeparatedText, .plainText])
     { result in
@@ -286,7 +287,7 @@ struct BankDecided: View {
           }
         }.padding(.top, 12)
       } label: {
-        Text("Sorted for you (\(entries.count))").font(.headline).tappable(.leading)
+        Text("Sorted for you (\(entries.count))").font(.headline).oneLine().tappable(.leading)
       }.closeTargetGap().folio()
     }
   }
@@ -342,7 +343,7 @@ struct CheckingActivity: View {
           }
         }.padding(.top, 12)
       } label: {
-        Text("Checking activity (\(rows.count))").font(.headline).tappable(.leading)
+        Text("Checking activity (\(rows.count))").font(.headline).oneLine().tappable(.leading)
       }.closeTargetGap().folio()
     }
   }

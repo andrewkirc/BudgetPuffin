@@ -513,7 +513,12 @@ extension Workspace {
 
   private func debtPanel(_ d: Debt, narrow: Bool) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      HStack {
+      // Very large text puts the amount and the button under the name.
+      let large = type.isAccessibilitySize
+      let row =
+        large
+        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4)) : AnyLayout(HStackLayout())
+      row {
         VStack(alignment: .leading, spacing: 3) {
           Text(d.name).font(.headline)
           hint(
@@ -521,10 +526,11 @@ extension Workspace {
               + (d.rate.map { "\(rateText($0)) APR" } ?? "Rate not set"))
           if let note = bankNote(d, p.feed, from: p.feed.origin(of: d.bankAccount)) { hint(note) }
         }
-        Spacer()
+        if !large { Spacer() }
         Text(d.amount.usd).font(.headline).monospacedDigit()
-        Button { edit = .loan(d) } label: { Text("Edit").oneLine().tappable(.trailing) }
-          .accessibilityLabel("Edit \(d.name)")
+        Button { edit = .loan(d) } label: {
+          Text("Edit").oneLine().tappable(large ? .leading : .trailing)
+        }.accessibilityLabel("Edit \(d.name)")
       }
       if d.limit > 0 {
         WealthTrack(part: d.amount, total: d.limit, color: d.amount > d.limit ? .coral : .inkAccent)
@@ -755,7 +761,7 @@ extension Workspace {
     } label: {
       Text("What recurring bills include").font(.callout).oneLine().foregroundStyle(Color.subtle)
         .tappable(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-    }.closeTargetGap()
+    }
   }
 }
 
@@ -988,7 +994,7 @@ extension Workspace {
           message:
             "Enter your age and what you put away each month below, or add a retirement account."
         ) {
-          VStack(spacing: 10) {
+          ButtonColumn(alignment: .center) {
             Button("Add retirement account") {
               edit = .account(Account(name: "", owner: owner ?? 0, kind: .retirement))
             }.buttonStyle(.primary)

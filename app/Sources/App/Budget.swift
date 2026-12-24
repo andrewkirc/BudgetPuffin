@@ -668,7 +668,7 @@ struct Workspace: View {
         Divider()
         if p.isDemo {
           Button(leaveSampleLabel, systemImage: "person.crop.circle") { session.leaveDemo() }
-            .roomToTap()
+            .rowWords().roomToTap()
         }
         Text(
           p.isDemo
@@ -686,7 +686,7 @@ struct Workspace: View {
       showMore = false
     } label: {
       HStack {
-        Label(item.rawValue, systemImage: item.icon)
+        Label(item.rawValue, systemImage: item.icon).rowWords()
         Spacer()
         Image(systemName: "chevron.right").foregroundStyle(Color.subtle)
       }.frame(minHeight: 44).contentShape(Rectangle())
@@ -990,13 +990,18 @@ struct Workspace: View {
   func newRule() { edit = .newRule(p) }
   func newSchedule(income: Bool = false) { edit = .newSchedule(p, income: income) }
   func heading(_ name: String, _ action: String, _ work: @escaping () -> Void) -> some View {
-    HStack {
+    // Very large text puts the button under its heading.
+    let large = type.isAccessibilitySize
+    let layout =
+      large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout())
+    return layout {
       Text(name).font(.editorial(compact ? 22 : 25)).accessibilityAddTraits(.isHeader)
-      Spacer()
+      if !large { Spacer() }
       Button(action: work) {
         Text(action).font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent)
-          .oneLine().fixedSize(horizontal: !type.isAccessibilitySize, vertical: true)
-          .tappable(.trailing)
+          .oneLine().fixedSize(horizontal: !large, vertical: true)
+          .tappable(large ? .leading : .trailing)
       }.buttonStyle(.plain)
     }
   }

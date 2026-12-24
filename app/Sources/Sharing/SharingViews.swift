@@ -142,6 +142,7 @@ struct StatementPreview: View {
   let statement: MemberStatement
 
   var body: some View {
+    // Purchases and payments each give up half of this space, so their touch areas meet.
     VStack(alignment: .leading, spacing: 10) {
       Text(statement.member).font(.editorial(23)).accessibilityAddTraits(.isHeader)
       LabeledContent(
@@ -165,7 +166,7 @@ struct StatementPreview: View {
         }
       } label: {
         Text("Purchases (\(statement.rows.count))").oneLine().tappable(.leading)
-      }.closeTargetGap().disabled(statement.rows.isEmpty)
+      }.closeTargetGap(5).disabled(statement.rows.isEmpty)
       if !statement.payments.isEmpty {
         DisclosureGroup {
           LazyVStack(alignment: .leading) {
@@ -177,8 +178,8 @@ struct StatementPreview: View {
             }
           }
         } label: {
-          Text("Payments · \(statement.paid.usd)").tappable(.leading)
-        }.closeTargetGap()
+          Text("Payments · \(statement.paid.usd)").oneLine().tappable(.leading)
+        }.closeTargetGap(5)
       }
       if statement.rows.contains(where: \.pending) {
         Text("Balance includes pending amounts.").font(.callout).foregroundStyle(Color.subtle)
@@ -245,7 +246,7 @@ struct StatementPreview: View {
               }
             }.disabled(address.isEmpty)
           } label: {
-            Text("Have an invitation link?").tappable(.leading)
+            Text("Have an invitation link?").oneLine().tappable(.leading)
           }.closeTargetGap()
         }
         Text(

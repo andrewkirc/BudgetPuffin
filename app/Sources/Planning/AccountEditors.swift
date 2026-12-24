@@ -123,7 +123,7 @@ struct AccountEditor: View {
       DisclosureGroup(isExpanded: $more) {
         VStack(alignment: .leading, spacing: 15) { options }.padding(.top, 14)
       } label: {
-        Text("More options").font(.headline).tappable(.leading)
+        Text("More options").font(.headline).oneLine().tappable(.leading)
           .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
       }.closeTargetGap()
     }
@@ -216,7 +216,7 @@ struct AccountEditor: View {
         }
       }.padding(.top, 12)
     } label: {
-      Text(plural(a.bankHoldings?.count ?? 0, "holding")).font(.headline).tappable(.leading)
+      Text(plural(a.bankHoldings?.count ?? 0, "holding")).font(.headline).oneLine().tappable(.leading)
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }.closeTargetGap()
   }

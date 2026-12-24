@@ -455,7 +455,7 @@ struct AccountList: View {
   }
 
   private func actionLabel(_ title: String, _ icon: String, role: ButtonRole? = nil) -> some View {
-    Label(title, systemImage: icon).oneLine()
+    Label(title, systemImage: icon).rowWords()
       .foregroundStyle(role == .destructive ? Color.coral : Color.inkAccent)
       .padding(.vertical, 6)
       .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading).contentShape(Rectangle())
