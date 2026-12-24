@@ -248,7 +248,7 @@ struct FoldStack<Page: View>: View {
       scroll(trailing: split == nil ? gutter : 0).environment(\.pagePart, apart ? .first : nil)
         .environment(\.paneHeight, large ? nil : panes?.top)
         .frame(width: split.map { gutter + $0.main }, height: raised ? 0 : panes?.top)
-        .opacity(raised ? 0 : 1).accessibilityHidden(raised)
+        .opacity(raised ? 0 : 1)
       if apart {
         Color.clear.frame(width: split?.gap, height: raised ? 0 : panes?.gap)
         scroll(leading: split == nil ? gutter : 0).environment(\.pagePart, .rest)
