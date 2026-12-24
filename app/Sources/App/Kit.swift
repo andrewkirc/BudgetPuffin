@@ -277,6 +277,7 @@ struct PickButton: View {
   let name: String
   let detail: String
   let action: () -> Void
+  @Environment(\.dynamicTypeSize) private var type
 
   init(_ verb: String, _ name: String, detail: String, action: @escaping () -> Void) {
     self.verb = verb
@@ -286,16 +287,23 @@ struct PickButton: View {
   }
 
   var body: some View {
+    // Very large text puts the short word under the name.
+    let large = type.isAccessibilitySize
+    let layout =
+      large
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+      : AnyLayout(HStackLayout(spacing: 12))
     Button(action: action) {
-      HStack(spacing: 12) {
+      layout {
         VStack(alignment: .leading, spacing: 2) {
           Text(name.tied).fontWeight(.medium).foregroundStyle(Color.primary)
           Text(detail.tied).font(.callout).monospacedDigit().foregroundStyle(Color.subtle)
-        }.fixedSize(horizontal: false, vertical: true)
-        Spacer(minLength: 0)
+        }.lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+        if !large { Spacer(minLength: 0) }
         Text(verb).fontWeight(.semibold).foregroundStyle(Color.inkAccent).lineLimit(1).fixedSize()
       }.multilineTextAlignment(.leading).padding(.horizontal, 14).padding(.vertical, 9)
-        .frame(minHeight: 44).background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: large ? .infinity : nil, minHeight: 44, alignment: .leading)
+        .background(Color.rail, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(RoundedRectangle(cornerRadius: 12))
     }.buttonStyle(.plain).accessibilityElement(children: .ignore)
       .accessibilityAddTraits(.isButton).accessibilityLabel("\(verb) \(name), \(detail)")

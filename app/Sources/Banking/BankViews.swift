@@ -95,7 +95,7 @@ private struct ActivityJournal: View {
             }
           }
         } label: {
-          Text("Skipped imports").tappable(.leading)
+          Text("Skipped imports").oneLine().tappable(.leading)
         }.closeTargetGap().folio()
       }
     }
@@ -204,16 +204,18 @@ private struct ActivityJournal: View {
         Text("Try sample accounts on this device. No sign-in or real transfers.")
           .foregroundStyle(Color.subtle)
       }
-      if bank.connection == .linked && bank.expired == nil {
-        Button("Manage connection") { managing = true }.buttonStyle(.secondary)
-      } else {
-        Button(bank.connection == .preview ? "Connect accounts" : "Reconnect accounts") {
-          managing = true
-        }.buttonStyle(.primary).controlSize(.large)
+      ButtonColumn {
+        if bank.connection == .linked && bank.expired == nil {
+          Button("Manage connection") { managing = true }.buttonStyle(.secondary)
+        } else {
+          Button(bank.connection == .preview ? "Connect accounts" : "Reconnect accounts") {
+            managing = true
+          }.buttonStyle(.primary).controlSize(.large)
+        }
+        Button("Import a sample", systemImage: "doc.badge.plus") {
+          notice = bank.importApple()
+        }.font(.callout).buttonStyle(.quiet).disabled(bank.review != nil)
       }
-      Button("Import a sample", systemImage: "doc.badge.plus") {
-        notice = bank.importApple()
-      }.font(.callout).buttonStyle(.quiet).disabled(bank.review != nil)
     }.frame(maxWidth: .infinity, alignment: .leading)
   }
 

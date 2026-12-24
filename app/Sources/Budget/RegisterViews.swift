@@ -391,8 +391,8 @@ struct ChoiceRow<Value: Hashable>: View {
     ForEach(choices, id: \.value) { choice in
       let on = selection == choice.value
       Button { selection = choice.value } label: {
-        Text(choice.title).font(.callout.weight(on ? .semibold : .medium)).lineLimit(1)
-          .minimumScaleFactor(0.9).foregroundStyle(on ? Color.paper : Color.primary)
+        Text(choice.title).font(.callout.weight(on ? .semibold : .medium)).oneLine()
+          .foregroundStyle(on ? Color.paper : Color.primary)
           .padding(.horizontal, padding).padding(.vertical, 4)
           .frame(minWidth: 40, maxWidth: wide ? .infinity : nil, minHeight: 32)
           .background(on ? Color.inkAccent : Color.rail, in: Capsule())

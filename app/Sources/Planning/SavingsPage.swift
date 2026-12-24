@@ -15,7 +15,7 @@ extension Workspace {
           message:
             "Add a savings or investment account. You’ll see how it changes and what it could grow to."
         ) {
-          VStack(spacing: 10) {
+          ButtonColumn(alignment: .center) {
             Button("Add account") { newAccount() }.buttonStyle(.primary)
             if !p.isDemo {
               Button(p.feed.linked ? "Choose bank accounts" : "Connect a bank") { manageBank() }.roomToTap()

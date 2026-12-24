@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Opt-in, local QA only. A standard build does not compile this file.
 //
-// Finds buttons whose words break onto a second line, get cut short or run off the page.
+// Finds buttons whose words break onto a second line, get cut short, run off the page or shrink
+// too far, and buttons whose touch areas overlap, so a tap on one could press the other.
 // It lays out every page, sheet and setup screen in windows of fixed widths, wider than the
 // phone too, then compares where each button is with how many lines its words take.
 // Launch the review build with "button-check" and read Documents/button-check.txt. Optional:
@@ -25,6 +26,9 @@
     }
     struct Words: Equatable {
       var rect: CGRect
+      // The height of one line, which follows the size the words are drawn at.
+      var line: CGFloat
+      var letters: Int
       var lines: Int
       var cut: Bool
     }
@@ -43,6 +47,8 @@
               let box = item.layout.reduce(CGRect.null) { $0.union($1.typographicBounds.rect) }
               return Words(
                 rect: box.offsetBy(dx: origin.x + corner.x, dy: origin.y + corner.y),
+                line: item.layout.map(\.typographicBounds.rect.height).min() ?? 0,
+                letters: item.layout.flatMap { $0 }.reduce(0) { $0 + $1.count },
                 lines: item.layout.count, cut: item.layout.isTruncated)
             }
             Color.clear.onChange(of: words, initial: true) { found.words = words }
@@ -51,19 +57,37 @@
       }
     }
 
-    static func buttons(_ item: NSObject, depth: Int = 0) -> [(name: String, frame: CGRect)] {
+    // Each frame is the area that takes touches, which can be larger than what's drawn.
+    static func buttons(
+      _ item: NSObject, switches: Bool = false, depth: Int = 0
+    ) -> [(name: String, frame: CGRect)] {
       // The tab bar floats over the page, so its frame says nothing about the words there.
       if depth > 80 || (item as? UIView)?.isHidden == true || item is UITabBar { return [] }
       if item.isAccessibilityElement {
         // The words beside a switch may wrap.
         let traits = item.accessibilityTraits
-        guard traits.contains(.button) || traits.contains(.link), !traits.contains(.toggleButton)
+        guard traits.contains(.button) || traits.contains(.link),
+          switches || !traits.contains(.toggleButton)
         else { return [] }
         return [(item.accessibilityLabel ?? "", item.accessibilityFrame)]
       }
       var children = (item.accessibilityElements ?? []).compactMap { $0 as? NSObject }
       if children.isEmpty, let view = item as? UIView { children = view.subviews }
-      return children.flatMap { buttons($0, depth: depth + 1) }
+      return children.flatMap { buttons($0, switches: switches, depth: depth + 1) }
+    }
+
+    // Two buttons that share more than a sliver of touch area.
+    static func overlaps(
+      _ window: UIWindow, above end: CGFloat
+    ) -> [(one: String, other: String, shared: CGRect)] {
+      let all = buttons(window, switches: true).filter { $0.frame.minY < end }
+      return all.indices.flatMap { index in
+        all[(index + 1)...].compactMap { other in
+          let shared = all[index].frame.intersection(other.frame)
+          guard !shared.isNull, shared.width > 0.5, shared.height > 0.5 else { return nil }
+          return (all[index].name, other.name, shared)
+        }
+      }
     }
 
     // Pickers draw their own words, so the page doesn't know about them.
@@ -94,7 +118,8 @@
       let widths =
         list("widths")?.compactMap(Double.init) ?? [320, 375, 390, 466, 669, 744, 951, 1024, 1180, 1310]
       let named: [String: (DynamicTypeSize, UIContentSizeCategory)] = [
-        "large": (.large, .large), "xxLarge": (.xxLarge, .extraExtraLarge),
+        "xSmall": (.xSmall, .extraSmall), "large": (.large, .large),
+        "xxLarge": (.xxLarge, .extraExtraLarge), "accessibility1": (.accessibility1, .accessibilityMedium),
         "accessibility2": (.accessibility2, .accessibilityLarge),
         "accessibility5": (.accessibility5, .accessibilityExtraExtraExtraLarge),
       ]
@@ -183,6 +208,10 @@
               }
               // Words cut short are wrong anywhere, however small and whatever is beside them.
               if texts.contains(where: \.cut) { problems.append("cut") }
+              // Text that was made very large never shrinks below the usual 17 points.
+              if type.isAccessibilitySize && texts.contains(where: { $0.line < 20 && $0.letters > 2 }) {
+                problems.append("small")
+              }
               if frame.minX < -4 || frame.maxX > width + 4 { problems.append("off") }
               for problem in problems {
                 totals[problem, default: [:]][key, default: 0] += 1
@@ -191,6 +220,13 @@
                     + "\(Int(button.frame.width))x\(Int(button.frame.height)) at "
                     + "\(Int(button.frame.minX)),\(Int(button.frame.minY))")
               }
+            }
+            for (one, other, shared) in overlaps(window, above: tall) {
+              totals["overlap", default: [:]][key, default: 0] += 1
+              lines.append(
+                "overlap\t\(key)\t\(screen.name)\t\(one) | \(other)\t"
+                  + "\(Int(shared.width))x\(Int(shared.height)) at "
+                  + "\(Int(shared.minX)),\(Int(shared.minY))")
             }
             for (problem, name) in systemWords(window) {
               totals[problem, default: [:]][key, default: 0] += 1
@@ -213,7 +249,7 @@
         }
       }
       var summary = ["\(screens.count) screens, \(seen) buttons looked at"]
-      for problem in ["wraps", "cut", "off", "unread"] {
+      for problem in ["wraps", "cut", "small", "off", "overlap", "unread"] {
         for size in sizes {
           let counts = widths.map { width in
             "\(Int(width)): \(totals[problem]?["\(Int(width)) \(size)"] ?? 0)"
@@ -542,7 +578,12 @@
       p.schedules = [
         CashSchedule(rule: Rule(name: "Mistwood Lakes Power and Water Service", amount: -218_450, start: p.today.plus(3), frequency: .monthly, until: far)),
         CashSchedule(rule: Rule(name: "Northwest Regional Hospital Payroll", amount: 245_000, start: p.today.plus(9), frequency: .monthly, until: far)),
+        CashSchedule(rule: Rule(name: "Piano lessons", amount: -9_000, start: p.today.plus(-90), frequency: .monthly, until: p.today.plus(-20))),
       ]
+      p.cashHistory = [
+        ClearedCash(id: "ended", date: p.today.plus(-20), name: "Piano lessons", amount: -9_000)
+      ]
+      p.settlements = [Settlement(member: 1, amount: 5_000)]
       p.rules = [Rule(name: "Groceries and household supplies", amount: 20_000, start: p.today, until: p.limit)]
       p.feed.linked = true
       p.feed.lastSync = .now

@@ -336,7 +336,7 @@ extension Workspace {
       }
       Button(p.isSolo ? "Add someone" : "Split an expense") {
         if p.isSolo { edit = .person } else { splitExpense() }
-      }.roomToTap()
+      }.oneLine().roomToTap()
     }.folio()
   }
 
@@ -503,7 +503,7 @@ struct Allowance: View {
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
                 }
               }
-              Label("How we got this", systemImage: "info.circle")
+              Label("How we got this", systemImage: "info.circle").rowWords()
                 .font(.callout.weight(.semibold)).foregroundStyle(Color.inkAccent)
                 .frame(minHeight: small ? 44 : 30)
             }.multilineTextAlignment(.leading)
