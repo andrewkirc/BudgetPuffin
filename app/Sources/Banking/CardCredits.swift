@@ -144,7 +144,10 @@ struct CardPayer {
 
   // Linked cards this entry clearly pays: the one it names, or every card at that bank.
   func cards(paidBy row: BankTransaction) -> [Card] {
-    guard row.amount < 0 else { return [] }
+    // Most entries are purchases. Only a card's number or the words of a payment get further.
+    guard row.amount < 0,
+      Self.paysSomeCard(row) || BankName.mask(in: row.name).map(masks.contains) == true
+    else { return [] }
     let ranks = issuers.map { (card: $0.card, rank: rank(row, for: $0.card) ?? 9) }
     let best = ranks.map(\.rank).min() ?? 9
     return best <= 1 ? ranks.filter { $0.rank == best }.map(\.card) : []
@@ -176,5 +179,9 @@ struct EarlierRow: Codable, Equatable {
   let amount: Int
   var card: Card?  // Nil for money that left checking to pay a card.
   var payment = false
-  var pays: [Card]?  // The linked cards that checking entry could be for.
+  // The linked cards that checking entry could be for. Nil when only its amount says so.
+  var pays: [Card]?
+  // Only for payments, so one can be told it came from somewhere else.
+  var id: UUID?
+  var elsewhere: Bool?
 }

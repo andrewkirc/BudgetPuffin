@@ -583,6 +583,7 @@ extension Workspace {
   @ViewBuilder var reservePage: some View {
     let s = statement
     let safety = finances.safety(s, owner: owner)
+    let moving = s.moving(afterCards: finances.holdCards)
     let basic = safety.runway(benefits: false)
     let full = safety.runway(benefits: true)
     let bills = finances.essentials(p)
@@ -609,7 +610,10 @@ extension Workspace {
           scope("If income stops")
           Divider()
           WealthMetrics(
-            (safety.cash.usd, "Cash you could use", "After card balances"),
+            (
+              safety.cash.usd, "Cash you could use",
+              finances.holdCards ? "After card balances" : "Before card balances"
+            ),
             (length(basic), "Would last", "Without benefits"),
             (length(full), "With benefits", "While they last"),
             warning: safety.cash < 0)
@@ -631,7 +635,7 @@ extension Workspace {
           Divider()
           line("Checking and cash accounts", s.cash.usd)
           line("Kept out of the emergency fund", (s.cash - s.available).usd)
-          if s.moving != 0 { line(s.movingTitle, s.moving.usd) }
+          if moving != 0 { line(Statement.movingTitle(moving), moving.usd) }
           Toggle(
             "Pay off cards first (\((s.cards + s.pending).usd))", isOn: $finances.holdCards
           ).toggleStyle(.row)

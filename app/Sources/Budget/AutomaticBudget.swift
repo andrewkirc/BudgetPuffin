@@ -71,6 +71,16 @@ extension AutomaticBudget {
   // Card payments that only one side of the bank shows so far.
   static func cardCash(for plan: Plan) -> CardCash { project(plan).cards }
 
+  // The same, with everything else checking lists as pending. Once the bank is gone, nobody
+  // will report the rest.
+  static func unfinished(for plan: Plan) -> (cards: CardCash, pending: Int) {
+    var plan = plan
+    plan.useAvailable = false
+    let result = project(plan)
+    let pending = result.events.filter { if case .pending = $0.origin { true } else { false } }
+    return (result.cards, pending.reduce(0) { $0 + $1.amount })
+  }
+
   // Payments already accounted for, by a person or by the bank, and those still late.
   static func status(for plan: Plan) -> PaymentStatus { project(plan).status }
 
@@ -358,7 +368,9 @@ extension AutomaticBudget {
 
     let availableAccountBalance =
       plan.useAvailable ? plan.feed.checkingAvailable : nil
-    let useAvailableBalance = availableAccountBalance != nil
+    // The bank's available balance leaves out what's pending. So does a balance without its
+    // bank, because disconnecting took it out.
+    let holdsAreOut = availableAccountBalance != nil || !plan.feed.checkingLinked
     let startingChecking = availableAccountBalance ?? plan.currentChecking
 
     // Gather checking transactions recorded from the feed (kept across disconnect/backups).
@@ -457,7 +469,7 @@ extension AutomaticBudget {
     // A posted arrival is already in the receiving balance while a pending
     // departure is not yet out of the sending one. Hold that amount today.
     for pair in transferPairs
-    where pair.out.pending && !pair.in.pending && !useAvailableBalance
+    where pair.out.pending && !pair.in.pending && !holdsAreOut
       && cal.startOfDay(for: pair.out.date) <= today
     {
       events.append(
@@ -486,7 +498,7 @@ extension AutomaticBudget {
     // disconnect, the hold has already left the balance.
     for purchase in plan.charges where purchase.card == .checking && purchase.amount > 0 {
       if let row = plan.bankEntry(for: purchase), consumedTxIDs.insert(row.id).inserted {
-        if row.pending && !useAvailableBalance && plan.feed.checkingLinked {
+        if row.pending && !holdsAreOut {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + purchase.name, amount: row.amount, schedule: nil,
@@ -504,7 +516,7 @@ extension AutomaticBudget {
     // A payment between you and someone else is neither income, a bill nor spending.
     for payment in plan.settlements {
       guard let row = plan.bankEntry(for: payment), consumedTxIDs.insert(row.id).inserted,
-        row.pending, row.amount < 0, !useAvailableBalance, plan.feed.checkingLinked
+        row.pending, row.amount < 0, !holdsAreOut
       else { continue }
       events.append(
         CashEvent(
@@ -563,7 +575,7 @@ extension AutomaticBudget {
       handledOccKeys.insert(key)
       handledCashHistoryIDs.insert(key)
       settle(match.scheduleID, key, entry)
-      if entry.tx.pending && !useAvailableBalance {
+      if entry.tx.pending && !holdsAreOut {
         events.append(
           CashEvent(
             date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
@@ -676,7 +688,7 @@ extension AutomaticBudget {
       consumedTxIDs.insert(hold.tx.id)
       billed.insert(hold.tx.id)
       if occ.inPeriod { recordBudgetCash(hold.tx.amount, for: occ, on: hold.day) }
-      if !useAvailableBalance {
+      if !holdsAreOut {
         events.append(
           CashEvent(
             date: today, name: "Pending · " + hold.tx.title, amount: hold.tx.amount,
@@ -746,7 +758,7 @@ extension AutomaticBudget {
           pending: true, in: checkingEntries, excluding: consumedTxIDs)
       {
         settle(occ, with: pendingMatch)
-        if !useAvailableBalance {
+        if !holdsAreOut {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + pendingMatch.tx.title,
@@ -887,7 +899,7 @@ extension AutomaticBudget {
     // 6a: Payments to a card only move money (never spending).
     var paid = cards.paid
     func hold(_ entry: CheckingEntry) {
-      guard entry.tx.pending && !useAvailableBalance else { return }
+      guard entry.tx.pending && !holdsAreOut else { return }
       events.append(
         CashEvent(
           date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
@@ -915,7 +927,7 @@ extension AutomaticBudget {
         usedSettlementIDs.insert(settlement.id)
         paid[settlement.id] = entry.tx.id
         consumedTxIDs.insert(entry.tx.id)
-        if entry.tx.pending && !useAvailableBalance {
+        if entry.tx.pending && !holdsAreOut {
           events.append(
             CashEvent(
               date: today, name: "Pending · " + entry.tx.title, amount: entry.tx.amount,
@@ -932,6 +944,7 @@ extension AutomaticBudget {
 
     // 6c: Explicitly flagged payment/transfer checking debits (tx.payment == true).
     var early = cards.early
+    var owedLess = cards.owedLess
     for entry in checkingEntries
     where !consumedTxIDs.contains(entry.tx.id) && entry.tx.amount < 0 && entry.tx.payment {
       consumedTxIDs.insert(entry.tx.id)
@@ -940,12 +953,14 @@ extension AutomaticBudget {
       let magnitude = -entry.tx.amount
       if entry.tx.pending,
         let card = plan.cards.first(where: {
-          let posted = plan.posted($0) - early[$0, default: 0]
+          let posted = plan.posted($0) - owedLess[$0, default: 0]
           return !plan.manualSchedules.contains($0)
             && (posted == magnitude || posted + plan.pending($0) == magnitude)
         })
       {
-        early[card, default: 0] += magnitude
+        owedLess[card, default: 0] += magnitude
+        early.append(
+          CardCash.Payment(card: card, amount: magnitude, day: entry.day, onCard: false))
       }
     }
 
@@ -996,7 +1011,7 @@ extension AutomaticBudget {
         } else {
           recordBudgetCash(entry, in: .spending)
           if entry.day == today {
-            if !entry.tx.pending || useAvailableBalance {
+            if !entry.tx.pending || holdsAreOut {
               checkingSpentTodayAlreadyInStart -= entry.tx.amount
             } else {
               checkingSpentTodayPending -= entry.tx.amount

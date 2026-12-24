@@ -267,6 +267,7 @@ struct Finances: Codable {
   }
   func summary(_ p: Plan, owner: Int?) -> Statement {
     let primary = owner == nil || owner == 0
+    let cards = primary && !p.isDemo && p.feed.linked ? AutomaticBudget.cardCash(for: p) : nil
     return Statement(
       accounts: accounts.filter { owner == nil || $0.owner == owner },
       debts: debts.filter { owner == nil || $0.owner == owner },
@@ -274,7 +275,7 @@ struct Finances: Codable {
       cards: primary ? p.cards.map(p.posted).reduce(0, +) : 0,
       pending: primary ? p.cards.map(p.pending).reduce(0, +) : 0,
       property: part(home.value, owner), mortgage: part(home.loan.amount, owner),
-      moving: primary ? p.cardMoneyMoving : 0)
+      leaving: cards?.leaving ?? 0, early: cards?.owedLess.values.reduce(0, +) ?? 0)
   }
   func safety(_ s: Statement, owner: Int?) -> Safety {
     let people = profiles.filter { owner == nil || owner == $0.key }.map { key, value in
@@ -284,7 +285,8 @@ struct Finances: Codable {
       return copy
     }
     return Safety(
-      cash: s.available - s.moving - (holdCards ? s.cards + s.pending : 0), people: people)
+      cash: s.available - s.moving(afterCards: holdCards) - (holdCards ? s.cards + s.pending : 0),
+      people: people)
   }
   // Yearly view of the same forecast the Savings page draws, plus the home. A rate
   // answers "what if every investment returned this?" Nil uses each account's own.
@@ -313,11 +315,14 @@ struct Finances: Codable {
 struct Statement {
   let accounts: [Account], debts: [Debt]
   let checking: Int, cards: Int, pending: Int, property: Int, mortgage: Int
-  // Card payments only one side of the bank shows so far. Above zero, the card has the money and
-  // checking still counts it. Below zero, it left checking and the card doesn't show it.
-  var moving = 0
-  var movingTitle: String {
-    moving < 0 ? "Paid, not on the card yet" : "Card payments on the way"
+  // Card payments that aren't in every balance yet: ones checking still counts, and ones the
+  // cards don't show.
+  var leaving = 0, early = 0
+  // What to take off besides the cards. When the cards aren't taken off, a payment that left
+  // checking has nothing to lower.
+  func moving(afterCards: Bool = true) -> Int { leaving - (afterCards ? early : 0) }
+  static func movingTitle(_ cents: Int) -> String {
+    cents < 0 ? "Paid, not on the card yet" : "Card payments on the way"
   }
   var goals: [Account] { accounts.filter { $0.target > 0 } }
   func gap(pooled: Bool) -> Int {
@@ -328,7 +333,7 @@ struct Statement {
   }
   var assets: Int { accounts.reduce(checking + property) { $0 + $1.value } }
   var loans: Int { debts.reduce(0) { $0 + $1.amount } }
-  var liabilities: Int { mortgage + cards + loans + moving }
+  var liabilities: Int { mortgage + cards + loans + moving() }
   var worth: Int { assets - liabilities }
   var cash: Int { accounts.filter { $0.kind == .cash }.reduce(checking) { $0 + $1.value } }
   var available: Int { accounts.reduce(checking) { $0 + $1.available } }

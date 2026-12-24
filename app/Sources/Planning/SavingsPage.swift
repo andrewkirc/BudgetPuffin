@@ -318,7 +318,7 @@ extension Workspace {
     ].filter { $0.1 != 0 }
     let owe = [
       ("Mortgage", s.mortgage), ("Loans", s.loans), ("Card balances", s.cards),
-      (s.movingTitle, s.moving),
+      (Statement.movingTitle(s.moving()), s.moving()),
     ].filter { $0.1 != 0 }
     return VStack(alignment: .leading, spacing: 16) {
       line("Net worth", s.worth.usd, true).font(.title3)
