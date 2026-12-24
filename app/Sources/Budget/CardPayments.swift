@@ -75,7 +75,7 @@ struct CardPaymentsEditor: View {
       HStack {
         Text("Card payments").font(.editorial(26)).accessibilityAddTraits(.isHeader)
         Spacer()
-        Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.defaultAction)
       }.padding(20)
       PaperForm {
         Section {
@@ -99,7 +99,7 @@ struct CardPaymentsEditor: View {
               guard let cents = parse(opening) else { return }
               model.manualOpening[card] = cents
               message = "Opening balance updated."
-            }.disabled(
+            }.oneLine().disabled(
               parse(opening) == nil || parse(opening) == model.manualOpening[card, default: 0])
           }
         } footer: {
@@ -112,7 +112,7 @@ struct CardPaymentsEditor: View {
         Section("Checking forecast") {
           Picker("Plan to pay", selection: plan) {
             ForEach(PayPlan.allCases) { Text($0.rawValue).tag($0) }
-          }
+          }.wholeChoice()
           if plan.wrappedValue == .fixed {
             MoneyField("Each month", text: $fixed, allowsZero: false)
           }
@@ -147,7 +147,7 @@ struct CardPaymentsEditor: View {
                   fromChecking: debit && !model.feed.checkingLinked))
               amount = ""
               message = "Recorded \(cents.usd) on \(model.cardName(card))."
-            }.disabled((parse(amount) ?? 0) <= 0)
+            }.oneLine().disabled((parse(amount) ?? 0) <= 0)
           } header: {
             Text("Already paid")
           } footer: {
@@ -275,7 +275,7 @@ struct CardNameButton: View {
         Text("Choose a unique name up to 64 characters. “Checking” is reserved.")
           .font(.callout).foregroundStyle(Color.subtle)
         ButtonRow(.edges) {
-          Button("Cancel") { editing = false }.keyboardShortcut(.cancelAction)
+          Button("Cancel") { editing = false }.roomToTap().keyboardShortcut(.cancelAction)
           Button("Save") {
             guard let id = plan.saveCard(existing, name: name) else { return }
             saved(id)
@@ -283,12 +283,11 @@ struct CardNameButton: View {
           }.disabled(!plan.canNameCard(name, replacing: existing))
             .buttonStyle(.primary).keyboardShortcut(.defaultAction)
         }
-      }.padding(20).controlSize(.large).presentationBackground(Color.paper)
+      }.padding(20).controlSize(.large)
         #if os(macOS)
           .frame(width: 400)
-        #else
-          .presentationDetents([.medium, .large])
         #endif
+        .foldSheet([.medium, .large])
     }
   }
 }

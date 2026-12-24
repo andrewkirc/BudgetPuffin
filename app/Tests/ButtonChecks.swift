@@ -6,6 +6,7 @@ import Foundation
     lines()
     names()
     try styles()
+    try sheets()
     print("Button checks passed")
   }
 
@@ -55,11 +56,7 @@ import Foundation
   // Raw system styles let words wrap, and a plain HStack squeezes the buttons inside it.
   // A comment on the HStack's own line says why one is fine.
   static func styles() throws {
-    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-      .deletingLastPathComponent().appendingPathComponent("Sources")
-    let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)!
-      .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
-    precondition(files.count > 20)
+    let files = sources()
     var problems = [String]()
     let raw = try Regex(#"buttonStyle\(\s*\.(bordered|borderedProminent|borderless)\)"#)
     for file in files where file.lastPathComponent != "Buttons.swift" {
@@ -87,5 +84,35 @@ import Foundation
       print(problems.sorted().joined(separator: "\n"))
       exit(1)
     }
+  }
+
+  // A sheet as tall as the screen would cross the fold of a bent phone.
+  static func sheets() throws {
+    var missing = [String]()
+    for file in sources() {
+      let lines = try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n")
+      for (index, line) in lines.enumerated() where line.contains(".sheet(") {
+        let indent = line.prefix { $0 == " " }.count
+        let inside = lines[(index + 1)...].prefix {
+          $0.isEmpty || $0.prefix { $0 == " " }.count > indent || $0.contains("}) {")
+        }
+        let end = min(lines.count, index + inside.count + 2)
+        // A Mac has no fold.
+        let mac = lines[..<index].last { $0.contains(#/^ *#(if|else|endif)/#) }?.contains("macOS") == true
+        if !mac && !lines[index..<end].contains(where: { $0.contains(".foldSheet(") }) {
+          missing.append("\(file.lastPathComponent):\(index + 1)")
+        }
+      }
+    }
+    precondition(missing.isEmpty, "Add .foldSheet() to the sheet at \(missing.joined(separator: ", "))")
+  }
+
+  static func sources() -> [URL] {
+    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().appendingPathComponent("Sources")
+    let files = FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil)!
+      .compactMap { $0 as? URL }.filter { $0.pathExtension == "swift" }
+    precondition(files.count > 20)
+    return files
   }
 }

@@ -80,12 +80,12 @@ private struct ActivityJournal: View {
         CheckingActivity(plan: $plan) { open(.bankEntry($0)) }
       }
       if !plan.isDemo && !plan.feed.skippedEntries.isEmpty {
-        DisclosureGroup("Skipped imports") {
+        DisclosureGroup {
           LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(plan.feed.skippedEntries) { entry in
               Divider()
               LabeledContent(entry.transaction.title, value: (-entry.transaction.amount).usd)
-              Text("\(entry.destination.name(in: plan)) · \(entry.transaction.date.brief)")
+              Text("\(entry.destination.name(in: plan)) · \(entry.transaction.date.brief)".tied)
                 .font(.callout).foregroundStyle(Color.subtle)
               Button("Review again") {
                 change("Returned to review at the top of Activity.") {
@@ -94,7 +94,9 @@ private struct ActivityJournal: View {
               }
             }
           }
-        }.folio()
+        } label: {
+          Text("Skipped imports").tappable(.leading)
+        }.closeTargetGap().folio()
       }
     }
     #if os(iOS)
@@ -177,10 +179,10 @@ private struct ActivityJournal: View {
         Text((posted + held).usd)
           .font(.editorial(compact ? 34 : 42)).foregroundStyle(Color.inkAccent)
           .monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-        Text("\(posted.usd) final · \(held.usd) not final yet").monospacedDigit()
+        Text("\(posted.usd) final · \(held.usd) not final yet".tied).monospacedDigit()
         if !plan.isSolo {
           Text(
-            "Your share of purchases \((plan.spent - plan.periodExpenses.reduce(0) { $0 + $1.mine }).usd) · Others \(plan.periodCharges.reduce(0) { $0 + $1.owed }.usd)"
+            "Your share of purchases \((plan.spent - plan.periodExpenses.reduce(0) { $0 + $1.mine }).usd) · Others \(plan.periodCharges.reduce(0) { $0 + $1.owed }.usd)".tied
           )
           .font(.callout).foregroundStyle(Color.subtle).monospacedDigit()
         }
@@ -306,7 +308,7 @@ private struct ActivityJournal: View {
     } label: {
       VStack(alignment: .leading, spacing: 4) {
         layout {
-          Text(row.title).font(.headline)
+          Text(row.title.tied).font(.headline)
           if !type.isAccessibilitySize { Spacer(minLength: 0) }
           Text(row.amount.signedUSD).font(.headline).monospacedDigit().fixedSize()
         }
@@ -359,7 +361,7 @@ private struct ActivityJournal: View {
       plan.isSolo || charge.owed == 0
         ? nil : "You \(charge.mine.usd) · Others \(charge.owed.usd)",
       charge.items.isEmpty ? nil : plural(charge.items.count, "receipt line"),
-    ].compactMap { $0 }.joined(separator: " · ")
+    ].compactMap { $0 }.joined(separator: " · ").tied
     let heading =
       type.isAccessibilitySize
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
@@ -370,7 +372,7 @@ private struct ActivityJournal: View {
       } label: {
         VStack(alignment: .leading, spacing: 4) {
           heading {
-            Text(charge.name).font(.headline)
+            Text(charge.name.tied).font(.headline)
             if !type.isAccessibilitySize { Spacer(minLength: 0) }
             Text(charge.amount.usd).font(.headline).monospacedDigit().fixedSize()
           }
@@ -437,7 +439,7 @@ private struct ActivityJournal: View {
       Divider()
       LabeledContent(plan.isDemo ? "Checking at the start" : "Checking", value: plan.currentChecking.usd)
         .font(.headline).monospacedDigit()
-      Text(plan.isDemo ? source(bank.checkingUpdated) : bankSource(plan, target: .checking)).font(
+      Text((plan.isDemo ? source(bank.checkingUpdated) : bankSource(plan, target: .checking)).tied).font(
         .callout
       ).foregroundStyle(Color.subtle)
     }
@@ -475,9 +477,9 @@ private struct ActivityJournal: View {
           }
         }
         Text(
-          !plan.isDemo
+          (!plan.isDemo
             ? bankSource(plan, target: .card(card))
-            : "\(caption) · \(coversHolds ? "Includes purchases that aren’t final" : "Purchases that aren’t final don’t show up")"
+            : "\(caption) · \(coversHolds ? "Includes purchases that aren’t final" : "Purchases that aren’t final don’t show up")").tied
         )
         .font(.callout).foregroundStyle(Color.subtle)
         if compact {
@@ -633,11 +635,11 @@ private struct ImportReview: View {
       Label("Review before adding", systemImage: "arrow.triangle.merge")
         .font(.headline).foregroundStyle(Color.coral)
       LabeledContent(event.name, value: event.amount.usd).font(.headline).monospacedDigit()
-      Text("\(plan.cardName(event.card)) · Dec 18 · \(event == .dinner ? "Not final yet" : "Final")")
+      Text("\(plan.cardName(event.card)) · Dec 18 · \(event == .dinner ? "Not final yet" : "Final")".tied)
         .foregroundStyle(Color.subtle)
       if let booking {
         Toggle(
-          "Replace \(booking.name) · \(booking.date.brief) · \(booking.amount.usd)",
+          "Replace \(booking.name) · \(booking.date.brief) · \(booking.amount.usd)".tied,
           isOn: $useReserve)
         Text("This takes the place of the planned amount.")
           .font(.callout).foregroundStyle(Color.subtle)
@@ -658,7 +660,7 @@ private struct ImportReview: View {
         Button("Cancel") {
           bank.cancelReview()
           notice = "No changes made."
-        }
+        }.roomToTap()
         Button(matches.isEmpty ? "Add purchase" : "Add separately") {
           notice = bank.accept(&plan, useReserve: useReserve)
         }.buttonStyle(.primary)
@@ -1032,7 +1034,7 @@ struct ChargeForm: View {
         Text(
           model.members.compactMap { member in
             amounts[member.id].map { "\(member.name) \($0.usd)" }
-          }.joined(separator: " · ")
+          }.joined(separator: " · ").tied
         ).font(.callout).monospacedDigit()
       }
     }.folio()
@@ -1042,7 +1044,7 @@ struct ChargeForm: View {
     let name =
       charge.amount < 0
       ? (charge.reversalOf == nil ? "Remove credit" : "Undo refund") : "Delete purchase"
-    return Button(role: .destructive) { removing = true } label: { Text(name).tappable() }
+    return Button(role: .destructive) { removing = true } label: { Text(name).oneLine().tappable() }
       .confirmationDialog("\(name)?", isPresented: $removing, titleVisibility: .visible) {
         Button(name, role: .destructive) {
           guard current == original else { return }

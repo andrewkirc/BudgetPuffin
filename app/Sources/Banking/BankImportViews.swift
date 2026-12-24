@@ -97,7 +97,7 @@ private struct BankStatementPreview: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("Apple Card statement").font(.editorial(26)).accessibilityAddTraits(.isHeader)
       Text(
-        "\(plural(rows.count - payments - credits, "purchase")) · \(plural(credits, "credit")) · \(plural(payments, "payment"))"
+        "\(plural(rows.count - payments - credits, "purchase")) · \(plural(credits, "credit")) · \(plural(payments, "payment"))".tied
       ).font(.headline)
       if rows.count != file.rows.count {
         Text("\(file.rows.count - rows.count) already imported or after today.").foregroundStyle(
@@ -227,8 +227,8 @@ private struct BankReview: View {
     VStack(alignment: .leading, spacing: 8) {
       LabeledContent(row.title, value: (-row.amount).usd).font(.headline).monospacedDigit()
       Text(
-        "\(record.destination.name(in: plan)) · \(row.date.formatted(date: .abbreviated, time: .omitted))"
-          + (row.pending ? " · Not final yet" : "")
+        ("\(record.destination.name(in: plan)) · \(row.date.formatted(date: .abbreviated, time: .omitted))"
+          + (row.pending ? " · Not final yet" : "")).tied
       ).font(.callout).foregroundStyle(Color.subtle)
       Text(question.why).fixedSize(horizontal: false, vertical: true)
       // Every answer in the list keeps the same shape, whatever its words.
@@ -246,7 +246,7 @@ private struct BankReview: View {
       Divider()
       Button("Skip this entry") { resolve(.init(id: -1, title: "", decision: .ignore)) }
     } label: {
-      Text("Something else").buttonWords().frame(minHeight: 30)
+      Text("Something else").buttonWords().tappable()
     }.accessibilityLabel("Something else for \(record.transaction.title)")
   }
 
@@ -277,7 +277,7 @@ struct BankDecided: View {
             Divider()
             LabeledContent(row.title, value: (-row.amount).usd).font(.headline).monospacedDigit()
             Text(plan.decision(for: record)).fixedSize(horizontal: false, vertical: true)
-            Text("\(record.destination.name(in: plan)) · \(row.date.brief)")
+            Text("\(record.destination.name(in: plan)) · \(row.date.brief)".tied)
               .font(.callout).foregroundStyle(Color.subtle)
             Button("Change") {
               change("\(row.title) is back in the review list.") { plan.reopenBank(record.id) }
@@ -286,8 +286,8 @@ struct BankDecided: View {
           }
         }.padding(.top, 12)
       } label: {
-        Text("Sorted for you (\(entries.count))").font(.headline)
-      }.folio()
+        Text("Sorted for you (\(entries.count))").font(.headline).tappable(.leading)
+      }.closeTargetGap().folio()
     }
   }
 }
@@ -335,15 +335,15 @@ struct CheckingActivity: View {
                     }
                   }
                 } label: {
-                  Text("Match to schedule").accessibilityLabel("Match \(row.title) to schedule")
+                  Text("Match to schedule").tappable().accessibilityLabel("Match \(row.title) to schedule")
                 }.fixedSize()
               }
             }
           }
         }.padding(.top, 12)
       } label: {
-        Text("Checking activity (\(rows.count))").font(.headline)
-      }.folio()
+        Text("Checking activity (\(rows.count))").font(.headline).tappable(.leading)
+      }.closeTargetGap().folio()
     }
   }
 }

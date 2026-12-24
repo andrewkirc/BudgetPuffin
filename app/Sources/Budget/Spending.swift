@@ -31,7 +31,7 @@ extension Workspace {
           HStack {
             VStack(alignment: .leading, spacing: 4) {
               line(r.name, r.amount.usd)
-              Text("\(r.frequency.rawValue) · From \(r.start.brief)").font(.callout)
+              Text("\(r.frequency.rawValue) · From \(r.start.brief)".tied).font(.callout)
                 .foregroundStyle(Color.subtle)
             }
             Button("Review") { edit = .rule(r) }
@@ -68,15 +68,14 @@ extension Workspace {
               VStack(alignment: .leading, spacing: 6) {
                 line(rule.name, (rows.count * rule.amount).usd, true)
                 // With none left this period, say when the next one is instead of "0 ×".
-                Text(
+                let facts =
                   rows.first.map {
                     "\(rule.frequency.rawValue) · \(rows.count) × \(rule.amount.usd) · Next \($0.date.brief)"
                   }
                     ?? "\(rule.frequency.rawValue) · \(rule.amount.usd) · "
                     + (rule.dates(through: p.limit).first { $0 >= p.today }
                       .map { "Next \($0.brief), after this period" } ?? "No dates left")
-                )
-                .font(.callout).foregroundStyle(Color.subtle)
+                Text(facts.tied).font(.callout).foregroundStyle(Color.subtle)
               }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
@@ -322,7 +321,7 @@ struct RuleForm: View {
         MoneyField("Amount", text: $amount, allowsNegative: true, allowsZero: false)
         Picker("Repeat", selection: $rule.frequency) {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
-        }
+        }.wholeChoice()
         DatePicker(
           "First date", selection: $rule.start,
           in: min(model.periodStart, rule.start)...model.limit, displayedComponents: .date)

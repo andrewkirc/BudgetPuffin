@@ -15,13 +15,10 @@ extension Workspace {
 
   @ViewBuilder func personPage(_ person: TabPerson, _ book: TabBook) -> some View {
     backToTabs().part(.first)
-    let rows = book.rows(person)
     if twoColumns {
       personHeader(person, book)
       HStack(alignment: .top, spacing: 20) {
-        PersonHistory(person: person, book: book, rows: rows) { openRow($0, person) } remove: {
-          removeRow($0)
-        }
+        personHistory(person, book)
         personDue(person, book).frame(width: sideWidth)
       }
     } else {
@@ -29,10 +26,16 @@ extension Workspace {
         personHeader(person, book)
         personDue(person, book)
       } side: {
-        PersonHistory(person: person, book: book, rows: rows) { openRow($0, person) } remove: {
-          removeRow($0)
-        }
+        personHistory(person, book)
       }
+    }
+  }
+
+  private func personHistory(_ person: TabPerson, _ book: TabBook) -> some View {
+    PersonHistory(person: person, book: book, rows: book.rows(person), filter: $historyScope) {
+      openRow($0, person)
+    } remove: {
+      removeRow($0)
     }
   }
 
@@ -183,9 +186,10 @@ struct PersonHistory: View {
   let person: TabPerson
   let book: TabBook
   let rows: [TabRow]
+  // The page keeps it, since folding or resizing makes a new list.
+  @Binding var filter: TabScope?
   let open: (TabRow) -> Void
   let remove: (TabRow) -> Void
-  @State private var filter: TabScope?
 
   private var events: [(id: UUID, name: String)] {
     book.ledgers.filter { ledger in rows.contains { $0.scope == .event(ledger.id) } }
@@ -233,7 +237,7 @@ struct PersonHistory: View {
     } label: {
       VStack(alignment: .leading, spacing: 4) {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
-          Text(row.name).font(.headline).fixedSize(horizontal: false, vertical: true)
+          Text(row.name.tied).font(.headline).fixedSize(horizontal: false, vertical: true)
           Spacer(minLength: 6)
           Text(row.effect == 0 ? "—" : row.effect.signedUSD).font(.headline).monospacedDigit()
             .foregroundStyle(row.effect > 0 ? Color.inkAccent : Color.primary).fixedSize()
@@ -245,7 +249,7 @@ struct PersonHistory: View {
             Text(after(row)).monospacedDigit().lineLimit(1)
           }
           VStack(alignment: .leading, spacing: 3) {
-            Text(detail(row))
+            Text(detail(row).tied)
             Text("Then: " + after(row).lowercasedFirst).monospacedDigit()
           }
         }.font(.callout).foregroundStyle(Color.subtle)
@@ -318,7 +322,7 @@ struct MessageForm: View {
         "Check the purchase names before you send it. It leaves out your cards, your notes and what anyone else owes."
       ).font(.callout).foregroundStyle(Color.subtle).fixedSize(horizontal: false, vertical: true)
       ButtonRow(.edges) {
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction)
         ShareLink(item: message) { Label("Send", systemImage: "square.and.arrow.up") }
           .buttonStyle(.primary)
           .disabled(message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

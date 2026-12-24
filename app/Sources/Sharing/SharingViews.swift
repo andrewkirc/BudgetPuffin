@@ -44,7 +44,7 @@ struct StatementCenter: View {
       HStack {
         Text("Statements").font(.editorial(30)).accessibilityAddTraits(.isHeader)
         Spacer()
-        Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction)
       }.padding(20)
       ScrollViewReader { reader in
         ScrollView {
@@ -148,7 +148,7 @@ struct StatementPreview: View {
         statement.balance < 0 ? "Credit" : "Balance due", value: abs(statement.balance).usd
       )
       .font(.headline)
-      DisclosureGroup("Purchases (\(statement.rows.count))") {
+      DisclosureGroup {
         LazyVStack(alignment: .leading) {
           ForEach(statement.rows.indices, id: \.self) { index in
             let row = statement.rows[index]
@@ -156,16 +156,18 @@ struct StatementPreview: View {
               Divider()
               LabeledContent(row.name, value: row.share.usd)
               Text(
-                row.paidByMember == true
+                (row.paidByMember == true
                   ? "\(row.purchased) · \(statement.member) paid · Due \(row.due)"
-                  : "\(row.purchased) · \(row.pending ? "Pending" : "Posted") · Due \(row.due)")
+                  : "\(row.purchased) · \(row.pending ? "Pending" : "Posted") · Due \(row.due)").tied)
                 .font(.footnote).foregroundStyle(Color.subtle)
             }
           }
         }
-      }.disabled(statement.rows.isEmpty)
+      } label: {
+        Text("Purchases (\(statement.rows.count))").oneLine().tappable(.leading)
+      }.closeTargetGap().disabled(statement.rows.isEmpty)
       if !statement.payments.isEmpty {
-        DisclosureGroup("Payments · \(statement.paid.usd)") {
+        DisclosureGroup {
           LazyVStack(alignment: .leading) {
             ForEach(statement.payments.indices, id: \.self) { index in
               let payment = statement.payments[index]
@@ -174,7 +176,9 @@ struct StatementPreview: View {
               )
             }
           }
-        }
+        } label: {
+          Text("Payments · \(statement.paid.usd)").tappable(.leading)
+        }.closeTargetGap()
       }
       if statement.rows.contains(where: \.pending) {
         Text("Balance includes pending amounts.").font(.callout).foregroundStyle(Color.subtle)
@@ -226,7 +230,7 @@ struct StatementPreview: View {
             }
           }
         } else {
-          DisclosureGroup("Have an invitation link?") {
+          DisclosureGroup {
             TextField("Paste iCloud link", text: $address)
               .textFieldStyle(.paper).autocorrectionDisabled()
               #if os(iOS)
@@ -240,7 +244,9 @@ struct StatementPreview: View {
                 address = ""
               }
             }.disabled(address.isEmpty)
-          }
+          } label: {
+            Text("Have an invitation link?").tappable(.leading)
+          }.closeTargetGap()
         }
         Text(
           "Use separate Apple Accounts. Only the invited account can read a statement. Refresh here to see changes."

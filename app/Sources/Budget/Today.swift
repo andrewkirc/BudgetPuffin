@@ -233,8 +233,8 @@ extension Workspace {
       summaryRow("Spent", spent, .secondary.opacity(0.46))
       Divider()
       HStack {
-        Button("Edit budget") { edit = .budget }.buttonStyle(.plain).foregroundStyle(
-          Color.inkAccent)
+        Button("Edit budget") { edit = .budget }.oneLine().buttonStyle(.plain).roomToTap()
+          .foregroundStyle(Color.inkAccent)
         Spacer()
         Text(p.cap.usd).fontWeight(.semibold).monospacedDigit()
       }
@@ -286,13 +286,13 @@ extension Workspace {
               Text(r.date.formatted(.dateTime.day())).font(.headline)
             }.padding(.horizontal, 4).frame(minWidth: 38, minHeight: 42).background(
               Color.rail, in: RoundedRectangle(cornerRadius: 9))
-            Text(upcomingName(r)).fontWeight(.medium)
+            Text(upcomingName(r).tied).fontWeight(.medium)
               .fixedSize(horizontal: false, vertical: true)
             if !type.isAccessibilitySize { Spacer(minLength: 0) }
             Text(r.amount.signedUSD).fontWeight(.medium).monospacedDigit()
               .foregroundStyle(r.amount > 0 ? Color.inkAccent : Color.primary).fixedSize()
           }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-        }.buttonStyle(.plain).accessibilityElement(children: .combine)
+        }.buttonStyle(.plain).roomToTap().accessibilityElement(children: .combine)
       }
       if rows.isEmpty {
         Text("No bills or pay coming up.").foregroundStyle(Color.subtle)
@@ -336,7 +336,7 @@ extension Workspace {
       }
       Button(p.isSolo ? "Add someone" : "Split an expense") {
         if p.isSolo { edit = .person } else { splitExpense() }
-      }
+      }.roomToTap()
     }.folio()
   }
 
@@ -353,7 +353,7 @@ extension Workspace {
               [
                 c.purchaseDate.brief, p.shortCardName(c.card), c.pending ? "Not final yet" : nil,
                 p.isSolo ? nil : "Your share \(c.mine.usd)",
-              ].compactMap { $0 }.joined(separator: " · ")
+              ].compactMap { $0 }.joined(separator: " · ").tied
             ).font(.callout).foregroundStyle(Color.subtle)
           }.contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -366,7 +366,7 @@ extension Workspace {
     if !p.isDemo {
       Label(
         p.feed.lastSync.map { "Updated " + $0.formatted(.relative(presentation: .named)) }
-          ?? (p.feed.linked ? "Review linked accounts" : "Manual entry · Bank optional"),
+          ?? (p.feed.linked ? "Review linked accounts" : "Manual entry · Bank optional".tied),
         systemImage: "creditcard"
       )
       .foregroundStyle(Color.subtle)
@@ -375,7 +375,7 @@ extension Workspace {
         [
           "$80 dinner, not final yet · split 50/50", "$96 dinner with tip", "$186.50 grocery match",
           "Check for duplicates",
-        ][p.phase], systemImage: "creditcard"
+        ][p.phase].tied, systemImage: "creditcard"
       )
       .foregroundStyle(Color.subtle)
     }
@@ -439,7 +439,7 @@ extension Workspace {
         }.buttonStyle(.plain)
         Divider()
       }
-      Button("Cancel") { edit = nil }.keyboardShortcut(.cancelAction)
+      Button("Cancel") { edit = nil }.roomToTap().keyboardShortcut(.cancelAction)
     }.padding(24)
       #if os(macOS)
         .frame(width: 470)
@@ -512,8 +512,7 @@ struct Allowance: View {
           }.buttonStyle(.plain).accessibilityHint("Shows how this amount was worked out")
           Button(action: open) {
             HStack(spacing: 6) {
-              Text("\(p.allowanceStart.brief) – \(p.end.brief)").font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
+              Text("\(p.allowanceStart.brief) – \(p.end.brief)").font(.callout).oneLine()
               Image(systemName: "slider.horizontal.3").font(.callout)
             }.tappable().frame(
               maxWidth: type.isAccessibilitySize ? .infinity : small ? 190 : 280,

@@ -329,7 +329,7 @@ struct PaymentReview: View {
             kind: kind, name: "", amount: 0, date: plan.today,
             frequency: kind == .income ? .biweekly : kind == .reserve ? .once : .monthly)
         } label: {
-          Label(add, systemImage: "plus").font(.body.weight(.semibold))
+          Label(add, systemImage: "plus").font(.body.weight(.semibold)).oneLine()
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(Color.inkAccent).padding(.bottom, -8)
@@ -383,9 +383,9 @@ struct PaymentReview: View {
       }
       stack {
         VStack(alignment: .leading, spacing: 3) {
-          Text(name).fontWeight(.medium).strikethrough(excluded)
+          Text(name.tied).fontWeight(.medium).strikethrough(excluded)
           if let account { Text(account).font(.subheadline).foregroundStyle(Color.subtle) }
-          Text(detail).font(.subheadline).foregroundStyle(Color.subtle)
+          Text(detail.tied).font(.subheadline).foregroundStyle(Color.subtle)
           if let note { Text(note).font(.subheadline).foregroundStyle(Color.subtle) }
         }.frame(maxWidth: .infinity, alignment: .leading)
         Text(amount.usd).monospacedDigit().fontWeight(.semibold).strikethrough(excluded)
@@ -595,7 +595,7 @@ struct PaymentEditor: View {
               // The same words as in Card payments.
               Text(likely ? "What’s likely due" : "Full balance").tag(false)
               Text("Set amount").tag(true)
-            }.pickerStyle(.menu)
+            }.pickerStyle(.menu).wholeChoice()
             if paysSet { amountField("Each month ($)") }
             cardDay
             LabeledContent(
@@ -657,7 +657,7 @@ struct PaymentEditor: View {
               // Turning off "Same as my …" says it's a different payment.
               excluded.isAnother = !draft.follows
               save(excluded)
-            }
+            }.oneLine()
           }
         }
         if !draft.history.isEmpty { history }
@@ -711,7 +711,7 @@ struct PaymentEditor: View {
       displayedComponents: .date)
     Picker("Repeat", selection: $draft.frequency) {
       ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-    }.pickerStyle(.menu)
+    }.pickerStyle(.menu).wholeChoice()
     if draft.kind != .reserve {
       EarlierPayments(
         p: plan,
@@ -759,7 +759,7 @@ struct PaymentEditor: View {
       })
     return Picker("Monthly due day", selection: selection) {
       ForEach(1...31, id: \.self) { Text(String($0)).tag($0) }
-    }.pickerStyle(.menu)
+    }.pickerStyle(.menu).wholeChoice()
   }
 
   private var history: some View {

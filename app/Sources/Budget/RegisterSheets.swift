@@ -67,7 +67,7 @@ struct WhatIfSheet: View {
       HStack {
         Text("What if?").font(.editorial(27)).accessibilityAddTraits(.isHeader)
         Spacer()
-        Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+        Button("Done") { dismiss() }.roomToTap().keyboardShortcut(.defaultAction)
           .buttonStyle(.primary)
       }.controlSize(.large).padding(20)
       PaperForm {
@@ -112,8 +112,6 @@ struct WhatIfSheet: View {
     }
     #if os(macOS)
       .frame(width: 480, height: 430)
-    #else
-      .presentationDetents([.medium, .large])
     #endif
   }
 }
@@ -135,7 +133,7 @@ struct DateSheet: View {
         HStack {
           Text("Go to date").font(.editorial(27)).accessibilityAddTraits(.isHeader)
           Spacer()
-          Button { dismiss() } label: { Text("Cancel").tappable() }.keyboardShortcut(.cancelAction)
+          Button { dismiss() } label: { Text("Cancel").oneLine().tappable() }.keyboardShortcut(.cancelAction)
         }
         if ready {
           DatePicker(
@@ -164,8 +162,6 @@ struct DateSheet: View {
     }
     #if os(macOS)
       .frame(width: 380, height: 430)
-    #else
-      .foldSheet()
     #endif
   }
 }
@@ -205,7 +201,7 @@ struct BankEntrySheet: View {
 
   private func summary(_ row: BankTransaction) -> some View {
     VStack(alignment: .leading, spacing: 6) {
-      Text(row.title).font(.editorial(27)).accessibilityAddTraits(.isHeader)
+      Text(row.title.tied).font(.editorial(27)).accessibilityAddTraits(.isHeader)
         .fixedSize(horizontal: false, vertical: true)
       Text(row.amount.signedUSD).font(.editorial(38)).monospacedDigit()
         .foregroundStyle(row.amount > 0 ? Color.inkAccent : Color.primary)
@@ -215,7 +211,7 @@ struct BankEntrySheet: View {
         [
           row.date.formatted(date: .abbreviated, time: .omitted), account?.label,
           account?.bankLabel, row.pending ? "Not final yet" : nil,
-        ].compactMap { $0 }.joined(separator: " · ")
+        ].compactMap { $0 }.joined(separator: " · ").tied
       ).font(.callout).foregroundStyle(Color.subtle)
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -327,8 +323,7 @@ struct BankEntrySheet: View {
   }
 
   private func label(_ title: String, _ icon: String) -> some View {
-    Label(title, systemImage: icon).foregroundStyle(Color.inkAccent).fontWeight(.medium)
-      .multilineTextAlignment(.leading)
+    Label(title, systemImage: icon).foregroundStyle(Color.inkAccent).fontWeight(.medium).oneLine()
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
   }
 }

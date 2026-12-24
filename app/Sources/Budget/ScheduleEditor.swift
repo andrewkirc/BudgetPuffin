@@ -57,7 +57,7 @@ private struct ScheduleSheet<Content: View>: View {
     }
   }
   private var cancelButton: some View {
-    Button(save == nil ? "Done" : "Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+    Button(save == nil ? "Done" : "Cancel") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction)
   }
   private func saveButton(_ save: @escaping () -> Void) -> some View {
     Button(action, action: save).keyboardShortcut(.defaultAction)
@@ -334,11 +334,11 @@ struct ScheduleEditor: View {
         displayedComponents: .date)
       Picker("Repeats", selection: $frequency) {
         ForEach(Frequency.allCases, id: \.self) { Text($0.title).tag($0) }
-      }.pickerStyle(.menu)
+      }.pickerStyle(.menu).wholeChoice()
       if frequency == .twice {
         Picker("Also on the", selection: $otherDay) {
           ForEach(1...31, id: \.self) { Text(ordinalDay($0)).tag($0) }
-        }.pickerStyle(.menu)
+        }.pickerStyle(.menu).wholeChoice()
       }
       // Jan 31 clamps by itself. Feb 28 can't say whether it means the 28th.
       if lands && frequency != .yearly && lastOfMonth && cal.component(.day, from: date) < 31 {
@@ -355,7 +355,7 @@ struct ScheduleEditor: View {
         Picker("Ends", selection: $ends) {
           Text("Never").tag(false)
           Text("On a date").tag(true)
-        }.pickerStyle(.menu)
+        }.pickerStyle(.menu).wholeChoice()
         if ends {
           DatePicker(
             "Last date", selection: $last, in: min(date, last)...max(model.limit, last),
@@ -502,7 +502,7 @@ struct ScheduleEditor: View {
     let effect = [leaves, stays].compactMap { $0 }
     return Section {
       Button("Remove this \(income ? "income" : "bill")", role: .destructive) { confirming = true }
-        .confirmationDialog(
+        .oneLine().confirmationDialog(
           "Remove \(schedule.rule.name)?", isPresented: $confirming, titleVisibility: .visible
         ) {
           Button("Remove", role: .destructive) {
@@ -638,11 +638,11 @@ struct OccurrenceEditor: View {
         else { return refused = true }
         model.clearCash(latest, date: target.original)
         finish("\(item.name) marked \(income ? "received" : "paid").")
-      }.disabled(!ready)
+      }.rowWords().disabled(!ready)
       Button("Skip this one", systemImage: "forward.end") {
         model.skipCash(schedule, date: original)
         finish("\(item.name) skipped on \(item.date.brief).")
-      }
+      }.rowWords()
       if let edit = schedule.edit(on: original), edit.date != nil || edit.amount != nil {
         Button {
           model.restoreOccurrence(id, on: original)

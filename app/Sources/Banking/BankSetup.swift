@@ -225,7 +225,7 @@ struct BankSetup: View {
       SecureField("Setup token", text: $typedToken).accessibilityLabel("Setup token")
         .textFieldStyle(.paper)
         .autocorrectionDisabled()
-        .focused($tokenFieldFocused)
+        .keepsTyping($tokenFieldFocused)
         .privacySensitive()
         #if os(iOS)
           .textInputAutocapitalization(.never).submitLabel(.go)

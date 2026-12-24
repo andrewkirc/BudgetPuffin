@@ -3,7 +3,9 @@ import SwiftUI
 
 extension DynamicTypeSize {
   // On a phone, a name and its amounts stop fitting side by side before the accessibility sizes.
-  func stacksRows(_ compact: Bool) -> Bool { isAccessibilitySize || (compact && self > .xLarge) }
+  func stacksRows(_ compact: Bool, narrow: Bool) -> Bool {
+    isAccessibilitySize || narrow || (compact && self > .xLarge)
+  }
 }
 
 // One entry. The date, amount and balance keep the same place on every row.
@@ -17,6 +19,7 @@ struct RegisterRow: View {
   var linked = false
   let act: (Action) -> Void
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.narrowCanvas) private var narrow
   @Environment(\.dynamicTypeSize) private var type
 
   static let dateWidth: CGFloat = 42
@@ -25,7 +28,7 @@ struct RegisterRow: View {
 
   var body: some View {
     Group {
-      if type.stacksRows(compact) { stacked } else { columns }
+      if type.stacksRows(compact, narrow: narrow) { stacked } else { columns }
     }
     .monospacedDigit()
     .background(
@@ -93,14 +96,14 @@ struct RegisterRow: View {
   private var title: some View {
     VStack(alignment: .leading, spacing: 3) {
       // A phone's narrow column needs a third line for "Chase Credit Card ·1234 payment".
-      Text(entry.name).fontWeight(.medium).lineLimit(compact ? 3 : 2)
+      Text(entry.name.tied).fontWeight(.medium).lineLimit(compact ? 3 : 2)
         .strikethrough(entry.state == .skipped)
         .foregroundStyle(entry.state == .skipped ? Color.subtle : Color.primary)
         .multilineTextAlignment(.leading)
       if let detail {
         HStack(spacing: 4) {
           if let icon { Image(systemName: icon).imageScale(.small).accessibilityHidden(true) }
-          Text(detail).lineLimit(2).multilineTextAlignment(.leading)
+          Text(detail.tied).lineLimit(2).multilineTextAlignment(.leading)
         }.font(.caption).foregroundStyle(entry.state == .overdue ? Color.coral : Color.subtle)
       }
     }.padding(.vertical, 6)
@@ -225,15 +228,16 @@ struct RegisterList: View {
   let showEarlier: () -> Void
   let act: (RegisterRow.Action, LedgerEntry) -> Void
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.narrowCanvas) private var narrow
   @Environment(\.dynamicTypeSize) private var type
 
   // Very large text stacks what normally sits side by side.
   private func across(_ alignment: VerticalAlignment) -> AnyLayout {
-    type.stacksRows(compact)
+    type.stacksRows(compact, narrow: narrow)
       ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
       : AnyLayout(HStackLayout(alignment: alignment, spacing: 8))
   }
-  private var edge: CGFloat { type.stacksRows(compact) ? 0 : RegisterRow.menuWidth }
+  private var edge: CGFloat { type.stacksRows(compact, narrow: narrow) ? 0 : RegisterRow.menuWidth }
 
   var body: some View {
     LazyVStack(alignment: .leading, spacing: 0, pinnedViews: .sectionHeaders) {
@@ -253,7 +257,7 @@ struct RegisterList: View {
           header(month)
         }
       }
-    }
+    }.scrollTargetLayout()
   }
 
   private func header(_ month: Register.Month) -> some View {
@@ -261,7 +265,7 @@ struct RegisterList: View {
     let line = across(.firstTextBaseline)
     return line {
       Text(month.id.formatted(.dateTime.month(.wide).year())).font(.editorial(20))
-      if !type.stacksRows(compact) { Spacer(minLength: 0) }
+      if !type.stacksRows(compact, narrow: narrow) { Spacer(minLength: 0) }
       HStack(spacing: 8) {
         Text(whole ? "Ends at" : "On \(month.closing.date.brief)").foregroundStyle(Color.subtle)
         Text(month.closing.balance.usd).fontWeight(.semibold).monospacedDigit()
@@ -316,7 +320,7 @@ struct RegisterList: View {
           }
         }
       }
-      if !type.stacksRows(compact) { Spacer(minLength: 0) }
+      if !type.stacksRows(compact, narrow: narrow) { Spacer(minLength: 0) }
       if !compact {
         Text(stale.map { "In checking as of \($0.brief)" } ?? "In checking now")
           .foregroundStyle(Color.subtle)
@@ -324,7 +328,7 @@ struct RegisterList: View {
       Text(register.current.usd).fontWeight(.bold).monospacedDigit()
         .foregroundStyle(register.current < 0 ? Color.coral : Color.deep)
     }.lineLimit(1).minimumScaleFactor(0.75).padding(.leading, 12).padding(.trailing, edge)
-      .padding(.vertical, type.stacksRows(compact) ? 8 : 0)
+      .padding(.vertical, type.stacksRows(compact, narrow: narrow) ? 8 : 0)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
       .foregroundStyle(Color.deep).background(Color.tide, in: RoundedRectangle(cornerRadius: 10))
       .overlay {
@@ -346,7 +350,7 @@ struct RegisterList: View {
         Text(register.start.formatted(date: .long, time: .omitted)).font(.caption)
           .foregroundStyle(Color.subtle)
       }
-      if !type.stacksRows(compact) { Spacer(minLength: 0) }
+      if !type.stacksRows(compact, narrow: narrow) { Spacer(minLength: 0) }
       Text(register.opening.usd).monospacedDigit().foregroundStyle(Color.subtle)
     }.padding(.vertical, 8).padding(.trailing, edge)
       .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

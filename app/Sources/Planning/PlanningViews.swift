@@ -324,7 +324,7 @@ struct DebtOutlook: View {
         Color.coral)
     case .done(let months, let interest):
       VStack(alignment: .leading, spacing: 6) {
-        Text("Paid off in \(plural(months, "month")) · \(interest.usd) interest").font(.headline)
+        Text("Paid off in \(plural(months, "month")) · \(interest.usd) interest".tied).font(.headline)
         if debt.extra > 0, let base = debt.payoff(debt.payment) {
           Text(
             "Extra payments save \(plural(base.months - months, "month")) and \((base.interest - interest).usd) in interest."
@@ -369,7 +369,7 @@ extension Workspace {
   }
 
   func hint(_ text: String) -> some View {
-    Text(text).font(.callout).foregroundStyle(Color.subtle).fixedSize(
+    Text(text.tied).font(.callout).foregroundStyle(Color.subtle).fixedSize(
       horizontal: false, vertical: true)
   }
 }
@@ -431,7 +431,7 @@ extension Workspace {
           }
         }
       } label: {
-        Text("Include a card balance").tappable().multilineTextAlignment(.leading)
+        Text("Include a card balance").oneLine().tappable()
       }
       // On one line, very large text would push the page past both edges of a phone.
       .fixedSize(horizontal: !type.isAccessibilitySize, vertical: true).closeTargetGap()
@@ -523,7 +523,7 @@ extension Workspace {
         }
         Spacer()
         Text(d.amount.usd).font(.headline).monospacedDigit()
-        Button { edit = .loan(d) } label: { Text("Edit").tappable() }
+        Button { edit = .loan(d) } label: { Text("Edit").oneLine().tappable(.trailing) }
           .accessibilityLabel("Edit \(d.name)")
       }
       if d.limit > 0 {
@@ -713,7 +713,7 @@ extension Workspace {
           ? "Your mortgage, \(payment.usd) a month, isn’t counted yet."
           : "Your mortgage’s payment isn’t known yet.") + " One of your bills may already pay it."
       )
-      Menu("Choose the bill") {
+      Menu {
         ForEach(bills) { bill in
           Button("\(bill.rule.name) · \((-bill.rule.monthlyAmount).usd)") {
             change("\(bill.rule.name) pays your mortgage.") { finances.home.loan.bill = bill.id }
@@ -728,7 +728,9 @@ extension Workspace {
               bills.map(\.id))
           }
         }
-      }.fixedSize()
+      } label: {
+        Text("Choose the bill").tappable()
+      }.fixedSize().closeTargetGap()
     }
   }
 
@@ -751,9 +753,9 @@ extension Workspace {
         hint("Leaves out food and anything you pay by card. Add those yourself.")
       }.padding(.top, 8)
     } label: {
-      Text("What recurring bills include").font(.callout).foregroundStyle(Color.subtle)
-        .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-    }
+      Text("What recurring bills include").font(.callout).oneLine().foregroundStyle(Color.subtle)
+        .tappable(.leading).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+    }.closeTargetGap()
   }
 }
 
@@ -995,7 +997,7 @@ extension Workspace {
                 change("Other investments included.") { finances.otherInvestments = true }
               } label: {
                 ShortName("Use my investments · \(otherInvestments.wholeUSD)")
-              }
+              }.roomToTap()
             }
           }
         }

@@ -49,6 +49,8 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   private enum Sheet: Identifiable {
     case spending, whatIf, date
     var id: Self { self }
+    // Leaves the forecast behind it in view.
+    var heights: Set<PresentationDetent> { self == .whatIf ? [.medium, .large] : [.large] }
   }
   // A row to scroll to, once the list holds it.
   private struct Goal: Equatable {
@@ -65,6 +67,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   @State private var marked: String?
   @State private var goal: Goal?
   @Environment(\.compactCanvas) private var compact
+  @Environment(\.narrowCanvas) private var narrow
   @Environment(\.dynamicTypeSize) private var type
 
   // A phone has no room to keep the figures in view. Very large text needs the whole screen.
@@ -89,7 +92,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   var body: some View {
     ScrollViewReader { proxy in
       // The chart keeps its side of the fold while the days scroll on the other.
-      FoldStack(gutter: gutter) {
+      FoldStack(gutter: gutter, long: mode == 0) {
         VStack(alignment: .leading, spacing: compact ? 16 : 20) {
           if type.isAccessibilitySize { bar().part(.first) }
           if !pins && showsFigures { pinned.part(.first) }
@@ -111,7 +114,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             }
           }
         }
-      }.environment(\.scroller, proxy).modifier(pull)
+      }.environment(\.scroller, proxy).environment(\.pageJump, goal?.id).modifier(pull)
         .safeAreaInset(edge: .top, spacing: 0) {
           if !type.isAccessibilitySize {
             VStack(alignment: .leading, spacing: phone ? 8 : 12) {
@@ -132,7 +135,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
             case .date:
               DateSheet(register: register, start: pick.kept ?? register.today, show: show)
             }
-          }.tint(Color.inkAccent).presentationBackground(Color.paper)
+          }.tint(Color.inkAccent).foldSheet(item.heights)
         }
         .onChange(of: goal) { _, goal in
           // Jump, then point the row out. Rows on the way there may not exist yet, so an
@@ -327,9 +330,9 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
         Text(
           found.isEmpty
             ? "Nothing matches between \(register.name(register.start)) and \(register.name(register.end))."
-            : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total"
+            : "\(plural(found.count, "entry", "entries")) · \(found.filter(\.counts).reduce(0) { $0 + $1.amount }.signedUSD) in total".tied
         ).font(.callout.weight(.medium)).monospacedDigit().foregroundStyle(Color.subtle)
-      } else if type.stacksRows(compact) {
+      } else if type.stacksRows(compact, narrow: narrow) {
         // Stacked rows have no columns to name.
         Text("Each entry shows its amount, then your balance after it.")
           .font(.caption).foregroundStyle(Color.subtle)
@@ -367,7 +370,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
       Image(systemName: "magnifyingglass").foregroundStyle(Color.subtle).accessibilityHidden(true)
       TextField("Name, amount or date", text: $search)
         .accessibilityLabel("Search by name, amount or date").textFieldStyle(.plain)
-        .autocorrectionDisabled().focused($searching)
+        .autocorrectionDisabled().keepsTyping($searching)
       if !search.isEmpty {
         Button("Clear search", systemImage: "xmark.circle.fill") { search = "" }
           .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(Color.subtle)
@@ -499,7 +502,7 @@ private struct DayReadout: View {
   private func caption(_ day: Date, _ balance: Int) -> some View {
     let names = register.entries(on: day).map(\.name)
     return VStack(alignment: .leading, spacing: 2) {
-      Text("\(register.name(day)) · \(balance.usd)").fontWeight(.semibold).monospacedDigit()
+      Text("\(register.name(day)) · \(balance.usd)".tied).fontWeight(.semibold).monospacedDigit()
         .foregroundStyle(balance < 0 ? Color.coral : Color.primary)
       Text(names.isEmpty ? "No bills or income that day" : names.joined(separator: ", "))
         .font(.callout).foregroundStyle(Color.subtle).lineLimit(1)

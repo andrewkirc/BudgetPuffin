@@ -59,6 +59,8 @@ extension View {
 }
 extension EnvironmentValues {
   @Entry var compactCanvas = false
+  // The narrowest phones, where a name and its amounts don't fit side by side.
+  @Entry var narrowCanvas = false
 }
 
 // The coastline and its resident are drawn in point space, so the lookout

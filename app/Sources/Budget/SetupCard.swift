@@ -123,7 +123,7 @@ private struct PayForm: View {
         DatePicker("Next payday", selection: $date, in: p.today...p.limit, displayedComponents: .date)
         Picker("Repeat", selection: $frequency) {
           ForEach(Frequency.allCases, id: \.self) { Text($0.rawValue) }
-        }
+        }.wholeChoice()
         EarlierPayments(p: p, rule: rule, income: true, counts: $countsEarlier)
         LabeledContent("Name") {
           TextField("Name", text: $name).labelsHidden().multilineTextAlignment(.trailing)

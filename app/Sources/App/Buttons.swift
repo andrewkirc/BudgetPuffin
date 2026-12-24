@@ -24,9 +24,24 @@ extension EnvironmentValues {
 private struct OneLine: ViewModifier {
   @Environment(\.dynamicTypeSize) private var type
   func body(content: Content) -> some View {
-    // The largest text sizes can need a second line. The button is full width by then.
-    content.lineLimit(type.isAccessibilitySize ? 2 : 1).minimumScaleFactor(0.9)
+    // The largest text shrinks to fit a full-width button. It's still bigger than usual text.
+    content.lineLimit(1).minimumScaleFactor(type.isAccessibilitySize ? 0.3 : 0.9)
       .multilineTextAlignment(.center)
+  }
+}
+
+private struct RowWords: ViewModifier {
+  private struct Beside: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+      HStack(spacing: 10) {
+        configuration.icon
+        configuration.title
+      }
+    }
+  }
+  @Environment(\.dynamicTypeSize) private var type
+  @ViewBuilder func body(content: Content) -> some View {
+    if type.isAccessibilitySize { content.labelStyle(Beside()).oneLine() } else { content.oneLine() }
   }
 }
 
@@ -96,10 +111,38 @@ extension View {
       labelStyle(.titleOnly)
     }
   }
+  // For a button in a form. The system wraps the largest text around its icon there, so words
+  // kept on one line would cover it.
+  func rowWords() -> some View { modifier(RowWords()) }
+  // For the system's own picker in a form. It breaks or cuts a choice that's too long for its
+  // line, and only stops growing when told to.
+  func wholeChoice() -> some View { dynamicTypeSize(...DynamicTypeSize.accessibility1) }
   // For the label of a button or menu that can't use the styles below.
   func buttonWords() -> some View { modifier(ButtonWords()) }
   // For one button, or a few, across the whole width.
   func fullWidth() -> some View { environment(\.fillsButtons, true) }
+}
+
+#if os(iOS)
+  // At least 44 points each way, around the middle of what's drawn.
+  private struct Fingertip: Shape {
+    func path(in rect: CGRect) -> Path {
+      Path(rect.insetBy(dx: min(0, (rect.width - 44) / 2), dy: min(0, (rect.height - 44) / 2)))
+    }
+  }
+#endif
+
+extension View {
+  // A button smaller than a fingertip takes touches a little past its edges. Nothing moves or
+  // looks different. It has to go on the button. Inside its label, or on a menu, it does
+  // nothing. A menu needs a taller label instead.
+  func roomToTap() -> some View {
+    #if os(iOS)
+      contentShape(Fingertip())
+    #else
+      self
+    #endif
+  }
 }
 
 // A system style with one-line words. The button gets its room before any text beside it.
@@ -110,7 +153,7 @@ struct OneLineButton<Base: PrimitiveButtonStyle>: PrimitiveButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     Button(role: configuration.role, action: configuration.trigger) {
       configuration.label.buttonWords()
-    }.buttonStyle(base).layoutPriority(rank)
+    }.buttonStyle(base).roomToTap().layoutPriority(rank)
   }
 }
 
@@ -142,7 +185,7 @@ extension PrimitiveButtonStyle where Self == OneLineButton<BorderlessButtonStyle
               configuration.label
             }
           }.buttonWords()
-        }.buttonStyle(.borderedProminent).layoutPriority(3)
+        }.buttonStyle(.borderedProminent).roomToTap().layoutPriority(3)
       }
     }
   }
@@ -207,6 +250,7 @@ struct NamePicker<Value: Hashable, Choices: View>: View {
   let shows: String
   let choices: Choices
   @Environment(\.labelsVisibility) private var labels
+  @Environment(\.dynamicTypeSize) private var type
 
   init(
     _ title: String, selection: Binding<Value>, shows: String, @ViewBuilder choices: () -> Choices
@@ -228,10 +272,12 @@ struct NamePicker<Value: Hashable, Choices: View>: View {
         SpareRoom {
           HStack(spacing: 5) {
             ShortName(shows)
-            Image(systemName: "chevron.up.chevron.down").font(.footnote)
+            Image(systemName: "chevron.up.chevron.down").font(.footnote).accessibilityHidden(true)
           }
-        }.frame(minHeight: 34).contentShape(Rectangle().inset(by: -5))
+        }.frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
       }
+      // Tall enough for a fingertip, without pushing the rows around it apart.
+      .padding(.vertical, type.isAccessibilitySize ? 0 : -5)
       if labels == .hidden {
         menu
       } else {

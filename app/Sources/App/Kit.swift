@@ -134,6 +134,11 @@ struct MoneyField: View {
   }
 }
 
+extension String {
+  // A line can end with the dot between two facts, but never start with it.
+  var tied: String { replacingOccurrences(of: " · ", with: "\u{A0}· ") }
+}
+
 // Labels on the left, switches in one column on the right, on every platform.
 struct RowToggleStyle: ToggleStyle {
   func makeBody(configuration: Configuration) -> some View {
@@ -178,9 +183,10 @@ extension View {
   }
 
   // Use inside the label of a small text or icon button, so a fingertip can hit it.
-  func tappable() -> some View {
+  // Say where the words sit when they line up with an edge.
+  func tappable(_ words: Alignment = .center) -> some View {
     #if os(iOS)
-      frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+      frame(minWidth: 44, minHeight: 44, alignment: words).contentShape(Rectangle())
     #else
       contentShape(Rectangle())
     #endif
@@ -246,7 +252,7 @@ struct Chip: View {
           PersonBadge(name: person.name, id: person.tint, size: 24)
         }
         ShortName(title).font(.callout.weight(selected ? .semibold : .regular))
-        if selected { Image(systemName: "checkmark").font(.caption.bold()) }
+        if selected { Image(systemName: "checkmark").font(.caption.bold()).accessibilityHidden(true) }
       }
       .padding(.leading, person == nil ? 14 : 8).padding(.trailing, 14)
       #if os(iOS)
@@ -283,8 +289,8 @@ struct PickButton: View {
     Button(action: action) {
       HStack(spacing: 12) {
         VStack(alignment: .leading, spacing: 2) {
-          Text(name).fontWeight(.medium).foregroundStyle(Color.primary)
-          Text(detail).font(.callout).monospacedDigit().foregroundStyle(Color.subtle)
+          Text(name.tied).fontWeight(.medium).foregroundStyle(Color.primary)
+          Text(detail.tied).font(.callout).monospacedDigit().foregroundStyle(Color.subtle)
         }.fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 0)
         Text(verb).fontWeight(.semibold).foregroundStyle(Color.inkAccent).lineLimit(1).fixedSize()

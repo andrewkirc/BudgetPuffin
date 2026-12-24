@@ -52,7 +52,7 @@ struct BudgetSettings: View {
           Text("System").tag(Appearance.system)
           Text("Light").tag(Appearance.light)
           Text("Dark").tag(Appearance.dark)
-        }
+        }.wholeChoice()
       }
       if session.screen == .book {
         Group {
@@ -77,20 +77,20 @@ struct BudgetSettings: View {
               ) {
                 returnToApp()
                 session.leaveDemo()
-              }
+              }.rowWords()
             }
           } else {
             Section {
               Button("Explore a sample", systemImage: "play.circle") {
                 returnToApp()
                 session.demo()
-              }.disabled(session.failure != nil || connection.busy)
+              }.rowWords().disabled(session.failure != nil || connection.busy)
             }
             Section {
               action("Export a backup", "square.and.arrow.up", .backup)
               Button("Erase and start over…", systemImage: "trash", role: .destructive) {
                 open(.erase)
-              }.disabled(connection.busy)
+              }.rowWords().disabled(connection.busy)
             } header: {
               Text("Data on this device")
             } footer: {
@@ -111,7 +111,7 @@ struct BudgetSettings: View {
           NavigationLink {
             Changelog()
           } label: {
-            Label("Changelog", systemImage: "list.bullet.rectangle")
+            Label("Changelog", systemImage: "list.bullet.rectangle").rowWords()
           }
         #endif
         if let source = Bundle.main.object(forInfoDictionaryKey: "BudgetPuffinSource") as? String,
@@ -123,7 +123,7 @@ struct BudgetSettings: View {
             } label: {
               // Mac links stay blue beside the other rows unless told otherwise.
               Label("Source code", systemImage: "chevron.left.forwardslash.chevron.right")
-                .foregroundStyle(Color.inkAccent)
+                .foregroundStyle(Color.inkAccent).rowWords()
             }
           }
         }
@@ -132,7 +132,7 @@ struct BudgetSettings: View {
   }
 
   private func action(_ title: String, _ icon: String, _ editor: Editor) -> some View {
-    Button(title, systemImage: icon) { open(editor) }
+    Button(title, systemImage: icon) { open(editor) }.rowWords()
   }
 
   private func open(_ editor: Editor) {
@@ -183,7 +183,7 @@ struct EraseBudget: View {
               }
             }
           }.buttonStyle(.secondary).controlSize(.large)
-          Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).controlSize(.large)
+          Button("Cancel") { dismiss() }.roomToTap().keyboardShortcut(.cancelAction).controlSize(.large)
         }
       }.padding(24).frame(maxWidth: 480)
     }

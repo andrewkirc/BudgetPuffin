@@ -60,7 +60,7 @@ struct SettleForm: View {
           Text(paysYou ? "Already in my bank" : "Already out of my bank")
             .tag(Settlement.Method.bank)
           if existing?.method == .group { Text("No money moved").tag(Settlement.Method.group) }
-        }.disabled(bankRow != nil)
+        }.wholeChoice().disabled(bankRow != nil)
         if ready {
           DatePicker(
             "Date", selection: $date, in: Limits.earliest...plan.today, displayedComponents: .date
