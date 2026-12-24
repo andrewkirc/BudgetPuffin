@@ -352,6 +352,17 @@ import Foundation
     // A cancelled order can count again.
     precondition(plan.reopenBank("h") && plan.feed.reviews.contains { $0.id == "h" })
     precondition(plan.resolveBank("h", as: .add) && plan.spent == 6_400)
+    // Anything added to a purchase would go with it, so the app asks first.
+    precondition(!plan.reopeningLosesDetails(plan.feed.records["h"]!))
+    let added: [(inout Charge) -> Void] = [
+      { $0.items = [ReceiptItem(name: "Atlas", cents: 6_400)] }, { $0.note = "For the trip" },
+      { $0.event = UUID() }, { $0.overrideShare = .personal },
+    ]
+    for add in added {
+      var edited = plan
+      add(&edited.charges[edited.charges.firstIndex { $0.id == edited.feed.records["h"]!.chargeID }!])
+      precondition(edited.reopeningLosesDetails(edited.feed.records["h"]!))
+    }
     // A tip came with the final amount. Asking again gives back the hold as it was.
     for receipt in [false, true] {
       var dinner = linked()
@@ -366,6 +377,7 @@ import Foundation
         precondition(dinner.resolveBank("t2", as: .link(before[0].id)))
       }
       precondition(dinner.spent == 9_600 && dinner.charges.count == 1)
+      precondition(!dinner.reopeningLosesDetails(dinner.feed.records["t2"]!))
       precondition(dinner.reopenBank("t2") && dinner.spent == 8_000)
       precondition(dinner.charges.map(\.amount) == [8_000] && dinner.charges[0].pending)
       precondition(dinner.charges[0].items == before[0].items)

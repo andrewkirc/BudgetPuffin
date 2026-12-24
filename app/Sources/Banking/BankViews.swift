@@ -361,7 +361,7 @@ private struct ActivityJournal: View {
       plan.shortCardName(charge.card), charge.source,
       charge.match == nil ? nil : "Planned",
       plan.isSolo || charge.owed == 0
-        ? nil : "You \(charge.mine.usd) · Others \(charge.owed.usd)",
+        ? nil : "You\u{A0}\(charge.mine.usd) · Others\u{A0}\(charge.owed.usd)",
       charge.items.isEmpty ? nil : plural(charge.items.count, "receipt line"),
     ].compactMap { $0 }.joined(separator: " · ").tied
     let heading =
@@ -764,7 +764,7 @@ struct ChargeForm: View {
               "\(model.shortCardName(charge.card)) · \(charge.purchaseDate.formatted(date: .abbreviated, time: .omitted))"
             )
             if !model.isSolo {
-              Text("You \(charge.mine.usd) · Others \(charge.owed.usd)").monospacedDigit()
+              Text("You\u{A0}\(charge.mine.usd) · Others\u{A0}\(charge.owed.usd)").monospacedDigit()
             }
           } else if locked {
             Text("Undo the refund in Activity before editing this purchase.")

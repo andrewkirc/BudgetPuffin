@@ -66,9 +66,13 @@ extension Plan {
 
   // Nobody has changed the purchase this hold made.
   private func isUntouched(_ charge: Charge, from row: BankTransaction) -> Bool {
-    charge.pending && charge.items.isEmpty && charge.overrideShare == nil && charge.event == nil
-      && charge.note == nil && charge.amount == -row.amount
+    charge.pending && charge.amount == -row.amount && !hasDetails(charge)
       && [row.name, row.purchaseName].contains(charge.name)
+  }
+
+  // What someone added to a purchase. The bank can't give it back.
+  private func hasDetails(_ charge: Charge) -> Bool {
+    !charge.items.isEmpty || charge.overrideShare != nil || charge.event != nil || charge.note != nil
   }
 
   func cardCredit(_ row: BankTransaction, _ facts: ReviewFacts? = nil) -> CardCredit {
@@ -412,6 +416,15 @@ extension Plan {
   // A purchase with a refund has to lose the refund first.
   func canReopen(_ record: BankRecord) -> Bool {
     charges.first { $0.id == record.chargeID }.map { !hasRefund($0) } ?? true
+  }
+
+  // The purchase goes away until it's sorted again, so what was added to it is lost. One that
+  // goes back to its hold keeps everything.
+  func reopeningLosesDetails(_ record: BankRecord) -> Bool {
+    guard let charge = charges.first(where: { $0.id == record.chargeID }), hasDetails(charge) else {
+      return false
+    }
+    return record.replaces.flatMap { feed.records[$0] }?.status != .superseded
   }
 
   // Takes back any answer, the app's or your own. It waits in the review list from then on.

@@ -265,6 +265,11 @@ private struct BankReview: View {
 struct BankDecided: View {
   @Binding var plan: Plan
   @Environment(\.change) private var change
+  @State private var confirming: String?
+
+  private func reopen(_ record: BankRecord) {
+    change("\(record.transaction.title) is back in the review list.") { plan.reopenBank(record.id) }
+  }
 
   var body: some View {
     let entries = plan.decidedEntries
@@ -281,9 +286,19 @@ struct BankDecided: View {
             Text("\(record.destination.name(in: plan)) · \(row.date.brief)".tied)
               .font(.callout).foregroundStyle(Color.subtle)
             Button("Change") {
-              change("\(row.title) is back in the review list.") { plan.reopenBank(record.id) }
+              if plan.reopeningLosesDetails(record) { confirming = record.id } else { reopen(record) }
             }.accessibilityLabel("Change \(row.title), \(abs(row.amount).usd)")
               .disabled(!plan.canReopen(record))
+              .confirmationDialog(
+                "Change \(row.title)?",
+                isPresented: Binding(
+                  get: { confirming == record.id }, set: { if !$0 { confirming = nil } }),
+                titleVisibility: .visible
+              ) {
+                Button("Remove and review again", role: .destructive) { reopen(record) }
+              } message: {
+                Text("This also removes the items, split, event or note you added to it.")
+              }
           }
         }.padding(.top, 12)
       } label: {
