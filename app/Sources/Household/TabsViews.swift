@@ -126,8 +126,13 @@ extension Workspace {
           PersonBadge(name: person.name, id: person.tint, size: 44)
           VStack(alignment: .leading, spacing: 3) {
             Text(person.name).font(.headline).lineLimit(2)
-            Text(person.standing(balance)).fontWeight(.semibold).monospacedDigit()
-              .foregroundStyle(balance.tabColor).fixedSize(horizontal: false, vertical: true)
+            // A slightly smaller size beats a second line, but only when that's enough.
+            let standing = Text(person.standing(balance)).fontWeight(.semibold).monospacedDigit()
+            ViewThatFits(in: .horizontal) {
+              standing.lineLimit(1)
+              standing.font(.callout).lineLimit(1)
+              standing.fixedSize(horizontal: false, vertical: true)
+            }.foregroundStyle(balance.tabColor)
             // Side by side, an empty line keeps the cards one height.
             if let line = dueLine(person, book) {
               Text(line.text).font(.callout)

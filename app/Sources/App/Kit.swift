@@ -135,8 +135,12 @@ struct MoneyField: View {
 }
 
 extension String {
-  // A line can end with the dot between two facts, but never start with it.
-  var tied: String { replacingOccurrences(of: " · ", with: "\u{A0}· ") }
+  // A line can end with the dot between two facts, but never start with it. A range such as
+  // "Dec 24–27" stays whole.
+  var tied: String {
+    replacingOccurrences(of: " · ", with: "\u{A0}· ")
+      .replacingOccurrences(of: "–", with: "\u{2060}–\u{2060}")
+  }
   // A label's last word keeps its unit beside it. One long word needs the whole line.
   var unitTied: String {
     split(separator: " ").count > 2 ? replacingOccurrences(of: " (", with: "\u{A0}(") : self

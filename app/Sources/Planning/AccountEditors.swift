@@ -218,7 +218,7 @@ struct AccountEditor: View {
     } label: {
       Text(plural(a.bankHoldings?.count ?? 0, "holding")).font(.headline).oneLine().tappable(.leading)
         .frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-    }.closeTargetGap()
+    }.closeTargetGap(3)  // Any more, and it reaches the button above.
   }
 
   private var holdings: some View {
