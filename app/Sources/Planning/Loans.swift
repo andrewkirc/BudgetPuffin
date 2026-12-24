@@ -33,10 +33,13 @@ private let otherLoans = [
   "heloc", "equity", "second", "2nd", "line of credit",
 ]
 
+// Paid along with a mortgage, but not the mortgage itself.
+private let mortgageCover = ["mortgage insurance", "mortgage protection", "pmi"]
+
 extension CashSchedule {
   fileprivate var soundsLikeMortgage: Bool {
     let text = rule.name + " " + (rule.merchant ?? "")
-    return mentions(text, homeLoans) && !mentions(text, otherLoans)
+    return mentions(text, homeLoans) && !mentions(text, otherLoans + mortgageCover)
   }
 }
 
@@ -115,12 +118,16 @@ extension Finances {
     loanPlaces.first { self[$0]?.bankAccount == bank }
   }
 
+  fileprivate func loan(_ id: UUID) -> Debt? {
+    home.loan.id == id ? home.loan : debts.first { $0.id == id }
+  }
+
   // Ask before adding a loan that may already be here.
   func loanOffers(_ feed: BankFeed) -> [LoanOffer] {
     feed.loanBalances.compactMap { bank in
       guard leftOut?.contains(bank.id) != true, place(of: bank.id) == nil else { return nil }
       let names = [bank.name, bank.accountName, bank.title].map { $0.lowercased() }
-      func near(_ place: LoanPlace) -> Bool { bank.isNear(self[place]?.amount ?? 0) }
+      func near(_ place: LoanPlace) -> Bool { isNear(bank.owed, self[place]?.amount ?? 0) }
       let open = loanPlaces.filter { place in
         guard let debt = self[place], debt.amount > 0, !feed.updates(debt) else { return false }
         // A car loan isn't the home's loan, unless it's for nearly the same amount.
@@ -183,7 +190,11 @@ extension Finances {
       var next = draft
       if draft.bankAccount == opened.bankAccount {
         if draft.amount == opened.amount { next.amount = debts[i].amount }
-        if draft.payment == opened.payment { next.payment = debts[i].payment }
+        if draft.payment == opened.payment {
+          next.payment = debts[i].payment
+          if draft.bill == opened.bill { next.bill = debts[i].bill }
+        }
+        next.ownPayment = debts[i].ownPayment
         next.bankAccount = debts[i].bankAccount
         next.bankUpdated = debts[i].bankUpdated
         next.bankPayment = debts[i].bankPayment
@@ -243,9 +254,14 @@ extension Finances {
     return bills.map { Essential(name: $0.rule.name, cents: -$0.rule.monthlyAmount) } + loans
   }
 
-  // Whether a repeating bill already is the mortgage payment. When these bills could be and
+  // Whether repeating bills already are the mortgage payment. When these bills could be and
   // nothing settles it, the payment isn't counted until someone chooses.
-  enum MortgageBill: Equatable { case paid, none, unsure([CashSchedule]) }
+  enum MortgageBill: Equatable {
+    case paid([CashSchedule])
+    case none
+    case unsure([CashSchedule])
+    var paying: [CashSchedule]? { if case .paid(let bills) = self { bills } else { nil } }
+  }
 
   func mortgageBill(_ p: Plan) -> MortgageBill {
     let loan = home.loan
@@ -253,21 +269,46 @@ extension Finances {
     let taken = Set(debts.compactMap(\.bill))
     let said = loan.otherBills ?? []
     let bills = p.repeatingBills
-    if bills.contains(where: { $0.id == loan.bill }) || !p.bills(paying: loan).isEmpty {
-      return .paid
-    }
+    if let bill = bills.first(where: { $0.id == loan.bill }) { return .paid([bill]) }
+    let paying = p.bills(paying: loan)
+    if !paying.isEmpty { return .paid(paying) }
     let open = bills.filter {
-      $0.paysLoan == nil && !taken.contains($0.id) && !said.contains($0.id)
-        // Editing a series can carry it on as a new one.
-        && $0.continues.map(said.contains) != true
+      $0.paysLoan == nil && !taken.contains($0.id)
+        // Editing a series can carry it on as a new one, any number of times.
+        && !p.lineage(of: $0).contains {
+          said.contains($0.id) || $0.continues.map(said.contains) == true
+        }
     }
-    if open.contains(where: { -$0.rule.monthlyAmount == payment }) { return .paid }
+    let named = open.filter(\.soundsLikeMortgage)
+    // With no amount to compare, a name is a reason to ask and not an answer.
+    guard payment > 0 else { return named.isEmpty ? .none : .unsure(named) }
+    if let bill = open.first(where: { -$0.rule.monthlyAmount == payment }) { return .paid([bill]) }
     // Taxes and insurance can make a bill larger than the loan's own figure, but not smaller.
     let large = open.filter { -$0.rule.monthlyAmount >= payment - payment / 10 }
-    let named = open.filter(\.soundsLikeMortgage)
-    if named.count == 1, large.contains(named[0]) { return .paid }
+    if named.count == 1, large.contains(named[0]) { return .paid(named) }
     let could = open.filter { large.contains($0) || named.contains($0) }
     return could.isEmpty ? .none : .unsure(could)
+  }
+
+  // How Emergency fund counts the payment, shown under it on Mortgage.
+  func mortgageNote(_ p: Plan) -> String {
+    let payment = home.loan.payment
+    switch mortgageBill(p) {
+    case .paid(let bills):
+      let names = ListFormatter.localizedString(byJoining: bills.map(\.rule.name))
+      return (bills.count == 1 ? "Your bill \(names) pays" : "Your bills \(names) pay")
+        + " this, \(bills.monthly.usd) a month. Emergency fund counts it once."
+        + (payment == 0 ? " You can leave this empty." : "")
+        + (home.ready && bills.monthly > home.payment ? " It can include taxes and insurance." : "")
+    case .unsure:
+      return "One of your bills may already pay this. Choose it here or on Emergency fund."
+    case .none where payment > 0:
+      return "Emergency fund uses this. It can include taxes and insurance."
+    case .none:
+      return home.ready
+        ? "Until you add it, Emergency fund uses \(home.payment.usd), your principal and interest."
+        : "Emergency fund uses this once you add it."
+    }
   }
 
   // Until someone knows what the mortgage takes, its rate and time left give the principal
@@ -277,11 +318,12 @@ extension Finances {
     return known == 0 && place == .home && home.ready ? home.payment : known
   }
 
-  // The mortgage and bank loans whose monthly payment nobody knows yet.
-  var loansWithoutPayment: [String] {
+  // The mortgage and bank loans whose monthly payment nobody knows yet, and no bill shows.
+  func loansWithoutPayment(_ p: Plan) -> [String] {
     loanPlaces.compactMap { place in
       guard let debt = self[place], place == .home || debt.bankAccount != nil,
-        debt.owner == Member.owner, debt.amount > 0, monthlyPayment(place) == 0
+        debt.owner == Member.owner, debt.amount > 0, monthlyPayment(place) == 0,
+        p.bills(paying: debt).isEmpty
       else { return nil }
       return place == .home ? "your mortgage" : debt.name
     }
@@ -312,7 +354,7 @@ extension Debt {
   // budgets didn't note what the bank showed, so they say what was `known`.
   fileprivate mutating func follow(payment sent: Int?, known: Int?) {
     guard let sent else { return }
-    if payment == bankPayment ?? known ?? 0 { payment = sent }
+    if ownPayment != true, payment == bankPayment ?? known ?? 0 { payment = sent }
     bankPayment = sent
   }
 
@@ -372,6 +414,7 @@ extension BudgetBook {
   mutating func settleLoans(after before: BudgetBook?) {
     let feed = plan.feed
     let old = before?.finances
+    if let old { noteOwnPayments(since: old) }
     if feed.linked {
       // Money counted in checking, on a card or as savings can't also be a loan.
       let elsewhere = Set(feed.mapping.keys)
@@ -408,10 +451,8 @@ extension BudgetBook {
 
     // Connecting again can give a loan a new id, and someone can stop its updates. The bills
     // seen paying it go along.
-    let earlierLoans = old.map { old in old.loanPlaces.compactMap { old[$0] } } ?? []
     for debt in finances.loanPlaces.compactMap({ finances[$0] }) {
-      guard let last = earlierLoans.first(where: { $0.id == debt.id })?.payee, last != debt.payee
-      else { continue }
+      guard let last = old?.loan(debt.id)?.payee, last != debt.payee else { continue }
       for i in plan.schedules.indices where plan.schedules[i].paysLoan == last {
         plan.schedules[i].paysLoan = debt.payee
       }
@@ -427,20 +468,49 @@ extension BudgetBook {
         if let bill, bills.contains(where: { $0.id == bill.id }) {
           debt.payment = -bill.rule.monthlyAmount
         }
-      } else if let bank = debt.bankAccount {
-        // The bill that pays this loan, or exactly one bill for the same payment to the cent.
-        // Look only when either one is new, so a choice someone made isn't changed later.
-        var fits = plan.bills(paying: debt)
-        if fits.isEmpty, debt.payment > 0,
-          feed.accounts.first(where: { $0.id == bank })?.loanPayment == debt.payment
-        {
-          fits = bills.filter { $0.rule.monthlyAmount == -debt.payment }
-        }
+      } else if let bank = debt.bankAccount, debt.ownPayment != true {
+        // Look only when the loan or the bill is new, so a choice someone made isn't changed
+        // later.
+        let fits = payers(of: debt)
         let taken = finances.loanPlaces.contains { finances[$0]?.bill == fits.first?.id }
         if fits.count == 1, !taken, old?.place(of: bank) == nil || !earlier.contains(fits[0].id) {
           debt.bill = fits[0].id
           debt.payment = -fits[0].rule.monthlyAmount
+        } else if let sent = debt.bankPayment, let was = old?.loan(debt.id),
+          was.bankPayment == nil, debt.payment != 0, debt.payment != sent
+        {
+          // Someone typed one before the bank showed its own.
+          debt.ownPayment = true
         }
+      }
+      if debt != finances[place] { finances[place] = debt }
+    }
+  }
+
+  // The bill that pays this loan, or any bill for the same payment to the cent.
+  private func payers(of debt: Debt) -> [CashSchedule] {
+    let paying = plan.bills(paying: debt)
+    guard paying.isEmpty, debt.payment > 0,
+      plan.feed.accounts.first(where: { $0.id == debt.bankAccount })?.loanPayment == debt.payment
+    else { return paying }
+    return plan.loanBills.filter { $0.rule.monthlyAmount == -debt.payment }
+  }
+
+  // Turning down the bill that pays a loan is an answer, and so is changing the payment its
+  // bank showed. Choosing a bill takes that back. So does typing what the bank shows, unless
+  // a bill would come with it.
+  private mutating func noteOwnPayments(since old: Finances) {
+    for place in finances.loanPlaces {
+      guard var debt = finances[place], let was = old.loan(debt.id) else { continue }
+      if debt.bill != nil {
+        debt.ownPayment = nil
+      } else if was.bill != nil {
+        debt.ownPayment = true
+      } else if debt.payment != was.payment, debt.bankPayment == was.bankPayment,
+        debt.bankPayment != nil || debt.bankAccount != nil
+      {
+        let follows = debt.payment == debt.bankPayment ?? 0 && payers(of: debt).isEmpty
+        debt.ownPayment = follows ? nil : true
       }
       if debt != finances[place] { finances[place] = debt }
     }

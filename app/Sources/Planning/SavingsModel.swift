@@ -140,9 +140,12 @@ struct BankOffer: Identifiable {
   }
   // Probably here already, by name or for nearly the same amount.
   var familiar: Bool {
-    matches.contains { bank.sharesName(with: $0.name) || bank.isNear($0.value) }
+    matches.contains { bank.sharesName(with: $0.name) || isNear(bank.balance, $0.value) }
   }
 }
+
+// Within 5%, and on the same side of zero.
+func isNear(_ a: Int, _ b: Int) -> Bool { abs(a - b) <= max(abs(a), abs(b)) / 20 }
 
 extension BankAccount {
   fileprivate var names: [String] {
@@ -153,10 +156,6 @@ extension BankAccount {
     let other = other.lowercased()
     guard !other.isEmpty else { return false }
     return names.contains { !$0.isEmpty && ($0.contains(other) || other.contains($0)) }
-  }
-  func isNear(_ cents: Int) -> Bool {
-    let size = abs(balance)
-    return abs(cents - size) <= max(cents, size) / 20
   }
 }
 
@@ -745,16 +744,22 @@ extension Plan {
     }
   }
 
-  // Repeating bills from checking, without money that goes into savings.
+  // Repeating bills from checking, without money that goes into savings. A bill that changes
+  // later counts once, for the new amount.
   var repeatingBills: [CashSchedule] {
     schedules.filter {
       $0.rule.monthlyAmount < 0 && $0.rule.active && $0.rule.until >= today && $0.saveTo == nil
-        && $0.saveToBank == nil && !$0.soundsLikeSaving
+        && $0.saveToBank == nil && !$0.soundsLikeSaving && follower(of: $0.id) == nil
     }
   }
 
   // What those come to in an average month.
-  var monthlyBills: Int { repeatingBills.reduce(0) { $0 - $1.rule.monthlyAmount } }
+  var monthlyBills: Int { repeatingBills.monthly }
+}
+
+extension [CashSchedule] {
+  // What these take in an average month.
+  var monthly: Int { reduce(0) { $0 - $1.rule.monthlyAmount } }
 }
 
 // MARK: - Sample
@@ -784,6 +789,7 @@ extension Finances {
     }
     edit("IRA", 0) { $0.contribution = 40000 }
     edit("IRA", 1) { $0.contribution = 50000 }
+    f.home.loan.payment = BudgetSeed.mortgage
 
     // Thousandths above or below a steady climb. Fixed, so the sample never changes.
     let sway = [0, 6, -7, 12, 3, -10, 8, 15, -6, 2, 13, -12, 5, 9, -4, 7, 1, -9, 4]
