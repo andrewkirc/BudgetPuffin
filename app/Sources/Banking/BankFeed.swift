@@ -81,6 +81,8 @@ struct BankRecord: Identifiable, Codable, Equatable {
   var asked: Bool?
   // The other half of a purchase the shop cancelled before it was final.
   var cancels: String?
+  // The hold whose purchase this entry took over. Older saves don't have it.
+  var replaces: String?
   var id: String { transaction.id }
   var chargeID: UUID? {
     if case .charge(let id) = status { return id }
@@ -515,6 +517,9 @@ extension Plan {
         }
         if record.status == .expired && !row.pending {
           record.status = target == .checking ? .checking : .review
+          if let other = record.cancels {
+            separateHold(other, listed: rows.contains { $0.id == other })
+          }
           record.cancels = nil
         }
         // A replaced hold that posts after all is a real entry of its own.
@@ -542,6 +547,8 @@ extension Plan {
         {
           charges[index].post(-row.amount)
         }
+        // It's waiting for an answer again, so the app didn't sort it.
+        if record.status == .review { record.decided = nil }
         feed.records[row.id] = record
         continue
       }
@@ -613,35 +620,33 @@ extension Plan {
     }
   }
 
-  // Purchases the bank lists apart from this one, so the same price is only a coincidence.
-  private func otherPurchases(than row: BankTransaction) -> Set<UUID> {
-    Set(
-      feed.records.values.compactMap { other -> UUID? in
-        let entry = other.transaction
-        guard let id = other.chargeID, other.id != row.id, entry.account == row.account, entry.amount < 0
-        else { return nil }
-        if entry.pending { return row.pending && other.missingSince == nil ? id : nil }
-        // Something bought on a later day isn't an old purchase that's still pending.
-        return !row.pending || row.date > entry.date ? id : nil
-      })
+  // The bank lists both, so the same price is only a coincidence.
+  private func isApart(_ other: BankRecord, from row: BankTransaction) -> Bool {
+    let entry = other.transaction
+    guard other.id != row.id, entry.account == row.account, entry.amount < 0 else { return false }
+    if entry.pending { return row.pending && other.missingSince == nil }
+    // Something bought on a later day isn't an old purchase that's still pending.
+    return !row.pending || row.date > entry.date
   }
 
   // A new bank ID is never enough to replace a manual charge or a different hold.
-  func bankMatches(_ record: BankRecord) -> [Charge] {
+  func bankMatches(_ record: BankRecord, _ facts: ReviewFacts? = nil) -> [Charge] {
     guard case .card(let card) = record.destination else { return [] }
     let row = record.transaction
-    let others = row.amount < 0 ? otherPurchases(than: row) : []
-    return charges.filter {
-      guard $0.card == card, !others.contains($0.id) else { return false }
+    let facts = facts ?? ReviewFacts(self)
+    return facts.charges(for: row.amount).filter {
+      guard $0.card == card,
+        row.amount > 0 || facts.entries[$0.id]?.contains(where: { isApart($0, from: row) }) != true
+      else { return false }
       if row.amount > 0 {
         return $0.amount == -row.amount
-          || ($0.amount == row.amount && !$0.pending && canItemize($0))
+          || ($0.amount == row.amount && !$0.pending && facts.canItemize($0))
       }
       guard $0.amount > 0, abs($0.purchaseDate.timeIntervalSince(row.date)) < 15 * 86400 else {
         return false
       }
       if $0.amount == -row.amount { return true }
-      guard $0.pending || $0.source == nil, canItemize($0) else { return false }
+      guard $0.pending || $0.source == nil, facts.canItemize($0) else { return false }
       let name = $0.name.trimmingCharacters(in: .whitespacesAndNewlines)
       return [row.name, row.title].contains { text in
         name.localizedCaseInsensitiveCompare(text) == .orderedSame
@@ -723,6 +728,7 @@ extension Plan {
         }
         for old in prior where old.transaction.pending {
           feed.records[old.id]?.status = .superseded
+          record.replaces = old.id
         }
         if charges[index].match == nil { charges[index].match = reserve }
         charges[index].source = row.source

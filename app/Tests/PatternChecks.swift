@@ -31,6 +31,11 @@ import Foundation
     settling()
     changingBills()
     plannedPurchases()
+    replacedHolds()
+    cancelledThenFinal()
+    twoPaychecksPlanned()
+    appsNamingNobody()
+    acceptingTogether()
     precondition(failures.isEmpty, failures.joined(separator: "\n"))
     print("Payment patterns, renamed payments, loans and card due dates passed")
   }
@@ -1041,5 +1046,209 @@ import Foundation
     check(plan.bookings.map(\.name) == ["Mum’s storage"] && plan.feed.reviewCount == 0)
     receive([late, row("card", "PIXELVAULT* 71CD34", -999, day(6, 13), payee: "Pixel Vault")], into: &plan)
     check(plan.bookings.isEmpty && plan.feed.reviewCount == 0 && plan.charges.count == 2)
+  }
+
+  static func hold(_ id: String, _ name: String, _ amount: Int, _ date: Date) -> BankTransaction {
+    BankTransaction(id: id, account: "card", date: date, name: name, amount: amount, pending: true)
+  }
+
+  // "Change" gives a purchase back to the hold it came from, and to no other.
+  static func replacedHolds() {
+    func bought(_ id: String, _ date: Date) -> BankTransaction {
+      row("card", "LANTERN VIDEO", -1_599, date, id: id)
+    }
+    var plan = home().plan
+    // The hold leaves the bank's list and the final charge takes its place.
+    receive([hold("h1", "LANTERN VIDEO", -1_599, day(6, 12))], into: &plan)
+    receive([bought("p1", day(6, 13))], into: &plan)
+    receive([bought("p1", day(6, 13))], into: &plan)
+    check(plan.charges.count == 1 && plan.feed.records["h1"]?.status == .superseded)
+    let june = plan.charges[0].id
+    // Next month's charge takes the place of a planned purchase. No hold came first.
+    plan.rules = [
+      Rule(
+        name: "Lantern Video", amount: 1_599, start: day(7, 12), frequency: .monthly,
+        until: day(12, 31))
+    ]
+    plan.advance(to: day(7, 14))
+    receive([bought("p2", day(7, 13))], into: &plan)
+    check(plan.charges.count == 2 && plan.bookings.isEmpty && plan.feed.reviewCount == 0)
+    var changed = plan
+    check(changed.reopenBank("p2") && changed.feed.reviews.map(\.id) == ["p2"])
+    check(changed.charges.map(\.id) == [june] && changed.bookings.count == 1)
+    check(changed.feed.records["h1"]?.status == .superseded)
+    // A save without the link can't say which hold it was, so none comes back.
+    changed = plan
+    changed.feed.records["p1"]?.replaces = nil
+    check(changed.reopenBank("p1") && changed.feed.records["h1"]?.status == .superseded)
+    check(changed.feed.reviews.map(\.id) == ["p1"] && !changed.charges.contains { $0.id == june })
+
+    // With a hold in both months, each charge goes back to its own.
+    plan = home().plan
+    receive([hold("h1", "LANTERN VIDEO", -1_599, day(6, 12))], into: &plan)
+    receive([bought("p1", day(6, 13))], into: &plan)
+    receive([bought("p1", day(6, 13))], into: &plan)
+    plan.advance(to: day(7, 14))
+    receive([hold("h2", "LANTERN VIDEO", -1_599, day(7, 12))], into: &plan)
+    receive([bought("p2", day(7, 13))], into: &plan)
+    receive([bought("p2", day(7, 13))], into: &plan)
+    check(plan.charges.count == 2 && plan.feed.reviewCount == 0)
+    for (final, first, other) in [("p1", "h1", "h2"), ("p2", "h2", "h1")] {
+      changed = plan
+      let charge = changed.feed.records[final]?.chargeID
+      check(changed.reopenBank(final) && changed.feed.records[first]?.chargeID == charge)
+      check(changed.feed.records[other]?.status == .superseded && changed.charges.count == 2)
+      check(changed.charges.filter(\.pending).map(\.id) == [charge])
+      // Saying it's the same purchase after all puts everything back.
+      check(changed.resolveBank(final, as: .link(charge!)) && changed.charges == plan.charges)
+      check(changed.reopenBank(final) && changed.feed.records[first]?.chargeID == charge)
+    }
+  }
+
+  // An order and its credit cancelled out. When either is final after all, they're two entries.
+  static func cancelledThenFinal() {
+    let order = hold("h", "TIDEWATER BOOKS", -6_400, day(6, 11))
+    let credit = hold("k", "TIDEWATER BOOKS", 6_400, day(6, 12))
+    func final(_ entry: BankTransaction) -> BankTransaction {
+      row("card", entry.name, entry.amount, entry.date, id: entry.id)
+    }
+    func sorted(_ plan: Plan) -> [String] { plan.decidedEntries.map(\.id) }
+
+    // You typed the same purchase, so the final one has to ask.
+    var (plan, card) = home()
+    var typed = plan.newCharge(on: card, name: "Tidewater Books", amount: 6_400)
+    typed.purchaseDate = day(6, 11)
+    plan.charges = [typed]
+    receive([order, credit], into: &plan)
+    check(sorted(plan) == ["h"] && plan.feed.reviewCount == 0)
+    receive([final(order), credit], into: &plan)
+    check(plan.feed.reviews.map(\.id) == ["h"] && sorted(plan).isEmpty)
+    check(plan.feed.records["k"]?.cancels == nil && plan.feed.records["k"]?.status == .awaitingCredit)
+    // The credit is final too, so it's the refund.
+    check(plan.resolveBank("h", as: .link(typed.id)) && plan.spent == 6_400)
+    receive([final(order), final(credit)], into: &plan)
+    check(plan.spent == 0 && plan.feed.reviewCount == 0 && sorted(plan) == ["k"])
+
+    // Only the credit is final. The order still on the list counts until the bank drops it.
+    plan = home().plan
+    receive([order, credit], into: &plan)
+    receive([order, final(credit)], into: &plan)
+    check(plan.feed.records["h"]?.cancels == nil)
+    check(plan.charges.map(\.amount) == [6_400] && plan.charges.allSatisfy(\.pending))
+    check(plan.feed.reviews.map(\.id) == ["k"] && sorted(plan) == ["h"])
+    let before = plan.feed.records["k"]
+    check(plan.reopenBank("h") && plan.feed.records["k"] == before)
+    // One the bank already dropped doesn't come back.
+    plan = home().plan
+    receive([order, credit], into: &plan)
+    receive([final(credit)], into: &plan)
+    check(plan.charges.isEmpty && sorted(plan).isEmpty && plan.feed.reviews.map(\.id) == ["k"])
+    // Both at once.
+    plan = home().plan
+    receive([order, credit], into: &plan)
+    receive([final(order), final(credit)], into: &plan)
+    check(plan.spent == 0 && plan.charges.count == 2 && plan.feed.reviewCount == 0)
+
+    // A refund the bank corrects later is asked about, not listed as sorted.
+    plan = home().plan
+    let kept = row("card", "TIDEWATER BOOKS", -6_400, day(6, 2), id: "b")
+    receive([kept, final(credit)], into: &plan)
+    check(sorted(plan) == ["k"])
+    receive([kept, row("card", "TIDEWATER BOOKS", 5_100, day(6, 12), id: "k")], into: &plan)
+    check(plan.feed.reviews.map(\.id) == ["k"] && sorted(plan).isEmpty)
+  }
+
+  // Two people typed similar pay. A deposit near one of them can be the other's.
+  static func twoPaychecksPlanned() {
+    let fridays = [day(5, 1), day(5, 15), day(5, 29), day(6, 12)]
+    let theirs = rows("chk", "QUILL HARBOR PAYROLL", 240_000, fridays)
+    let mine = rows("chk", "LUMEN WORKS PAYROLL", 249_000, fridays)
+    func planned(_ other: CashSchedule, _ history: [BankTransaction]) -> Plan {
+      var plan = home(history: history).plan
+      plan.schedules = [typed("My Pay", 250_000, day(6, 26), .biweekly), other]
+      return plan
+    }
+    let partner = typed("Partner Pay", 225_000, day(6, 26), .biweekly)
+    let plan = planned(partner, theirs)
+    var found = find(theirs, in: plan)
+    check(found.count == 1 && found[0].uncertain && !found[0].included && !found[0].follows, found)
+    check(found[0].twin?.name == "My Pay" && found[0].note?.contains("Partner Pay") == true, found)
+    // Keeping both as planned doesn't make it either person's pay.
+    func keeping(_ item: PaymentSuggestion, in plan: Plan) -> Plan {
+      var plan = plan
+      var item = item.following(false)
+      item.included = false
+      item.uncertain = false
+      plan.applyReviewedPayments([item])
+      return plan
+    }
+    let kept = keeping(found[0], in: plan)
+    check(kept.schedules == plan.schedules, found)
+    // So the real one still finds its plan.
+    found = find(mine, in: kept)
+    check(found.count == 1 && found[0].twin?.name == "My Pay", found)
+    // With one plan, turning off "Same as my …" says it's someone else's.
+    let raise = rows("chk", "QUILL HARBOR PAYROLL", 230_000, fridays)
+    var alone = home(history: raise).plan
+    alone.schedules = [plan.schedules[0]]
+    var other = find(raise, in: alone)[0]
+    check(other.uncertain && other.twin?.rival == nil, [other])
+    check(keeping(other, in: alone).schedules[0].rule.merchant == raise[0].merchant, [other])
+    other.isAnother = true
+    check(keeping(other, in: alone).schedules == alone.schedules, [other])
+    // Two unclear deposits that each fit their own plan best still belong to it.
+    found = find(mine + theirs, in: plan)
+    check(found.count == 2 && found.allSatisfy { $0.uncertain && $0.twin?.rival == nil }, found)
+
+    // Both paychecks at the bank, another week, another rhythm or the exact amount leave no doubt.
+    found = find(mine + rows("chk", "QUILL HARBOR PAYROLL", 226_000, fridays), in: plan)
+    check(found.count == 2 && found.allSatisfy(\.follows), found)
+    for other in [
+      typed("Partner Pay", 225_000, day(6, 19), .biweekly),
+      typed("Partner Pay", 487_500, day(7, 1), .monthly),
+      typed("Partner Pay", 160_000, day(6, 26), .biweekly),
+    ] {
+      found = find(theirs, in: planned(other, theirs))
+      check(found.count == 1 && found[0].follows && found[0].name == "My Pay", found)
+    }
+    let exact = rows("chk", "LUMEN WORKS PAYROLL", 250_000, fridays)
+    let near = typed("Partner Pay", 241_000, day(6, 19), .biweekly)
+    found = find(exact, in: planned(near, exact))
+    check(found.count == 1 && found[0].follows && found[0].name == "My Pay", found)
+  }
+
+  // "Zelle payment" says how it was paid, not who it's from. It can't be anyone's refund.
+  static func appsNamingNobody() {
+    let dates = [day(4, 5), day(5, 5), day(6, 5)]
+    for (out, back) in [
+      ("ZELLE PAYMENT", "ZELLE PAYMENT FROM SAM"), ("VENMO", "VENMO FROM SAM LORNE"),
+      ("TRANSFER TO IVY MARSH", "ZELLE TRANSFER FROM SAM LORNE"),
+      ("PAYPAL *PIXELVAULT", "PAYPAL *LANTERN TOYS"),
+    ] {
+      let paid = rows("chk", out, -98_000, dates)
+      let found = find(paid + [row("chk", back, 98_000, day(6, 9))])
+      check(found.count == 1 && found[0].history.count == 3, found)
+    }
+    // One that says it came back did, and so did one from the same shop.
+    for (out, back) in [
+      ("ZELLE PAYMENT", "ZELLE PAYMENT RETURNED"),
+      ("PAYPAL *PIXELVAULT 402-555-0142 CA", "PAYPAL *PIXELVAULT"),
+    ] {
+      let paid = rows("chk", out, -98_000, dates)
+      let found = find(paid + [row("chk", back, 98_000, day(6, 9))])
+      check(!found.contains { $0.history.count == 3 }, found)
+    }
+  }
+
+  // Two entries can both look like the purchase you typed. Only one of them is.
+  static func acceptingTogether() {
+    var (plan, card) = home()
+    var typed = plan.newCharge(on: card, name: "Juniper Cafe", amount: 1_250)
+    typed.purchaseDate = day(6, 10)
+    plan.charges = [typed]
+    receive(
+      ["a", "b"].map { row("card", "JUNIPER CAFE", -1_250, day(6, 10), id: $0) }, into: &plan)
+    check(plan.safeReviews.count == 2)
+    check(plan.acceptSafeReviews() == 1 && plan.feed.reviewCount == 1 && plan.charges.count == 1)
   }
 }
