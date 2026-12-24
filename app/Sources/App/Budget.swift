@@ -700,7 +700,7 @@ struct Workspace: View {
   }
 
   private func pageScroll(_ item: Page) -> some View {
-    FoldStack(gutter: gutter) {
+    FoldStack(gutter: gutter, long: item == .bank || tabFocus != nil) {
       VStack(alignment: .leading, spacing: compact ? 16 : 22) {
         if type.isAccessibilitySize { topBar(item).part(.first) }
         switch item {

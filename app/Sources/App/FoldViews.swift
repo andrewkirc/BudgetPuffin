@@ -221,6 +221,8 @@ struct FoldStack<Page: View>: View {
   // A short page with a line length of its own sits in the middle of the room it has.
   var column: CGFloat?
   var centered = true
+  // Holds a long list of rows.
+  var long = false
   // Built once and shown in both panes, so its figures aren't worked out twice.
   @ViewBuilder let page: Page
   @Environment(\.foldSplit) private var split
@@ -275,7 +277,7 @@ struct FoldStack<Page: View>: View {
         .coordinateSpace(.named(PagePlace.space))
     }.scrollDismissesKeyboard(.interactively)
       .defaultScrollAnchor(column != nil && centered ? .center : .top, for: .alignment)
-      .modifier(KeepsPlace(place: place))
+      .modifier(KeepsPlace(place: place, long: long))
   }
 }
 
@@ -345,32 +347,44 @@ private final class PagePlace {
   static let space = "page"
   // Where the second part starts while the page is in one piece, by view.
   var rest: [UUID: CGFloat] = [:]
-  var share: [PagePart: CGFloat] = [:]
+  private var kept: [PagePart: (points: CGFloat, share: CGFloat)] = [:]
   // The part you scrolled last.
   var latest = PagePart.first
+  // The list row at the top, for a list that names its rows and that you're well into. Its
+  // guessed length can put a distance from the start months away from where you were.
+  private(set) var row: String?
   // The part someone is typing in.
   var typing: Typing?
   struct Typing { let part: PagePart? }
 
-  func note(_ offset: CGFloat, of length: CGFloat, in part: PagePart?) {
+  func note(_ offset: CGFloat, of length: CGFloat, in part: PagePart?, row: String?) {
     guard length > 0 else { return }
+    func keep(_ part: PagePart, _ points: CGFloat, of length: CGFloat) {
+      kept[part] = (points, length > 0 ? points / length : 0)
+    }
     if let part {
       latest = part
-      share[part] = offset / length
+      keep(part, offset, of: length)
+      if part == .rest { self.row = row }
     } else {
       let start = rest.values.min() ?? length
       latest = offset < start ? .first : .rest
+      self.row = latest == .rest ? row : nil
       // Past the summary, a pane of its own shows it from the top.
-      share[.first] = latest == .first && start > 0 ? offset / start : 0
-      share[.rest] = length > start ? max(0, offset - start) / (length - start) : 0
+      keep(.first, latest == .first ? offset : 0, of: start)
+      keep(.rest, max(0, offset - start), of: length - start)
     }
   }
 
-  func offset(in part: PagePart?, of length: CGFloat) -> CGFloat {
-    if let part { return (share[part] ?? 0) * length }
+  // Text takes more or fewer lines at another width, so go as far down as before. A lazy list
+  // only guesses how long it is, and guesses again in a new pane. There, count from its start.
+  func offset(in part: PagePart?, of length: CGFloat, long: Bool) -> CGFloat {
+    func place(_ part: PagePart, _ length: CGFloat) -> CGFloat {
+      kept[part].map { long ? $0.points : $0.share * length } ?? 0
+    }
+    if let part { return place(part, length) }
     let start = rest.values.min() ?? length
-    return latest == .first
-      ? (share[.first] ?? 0) * start : start + (share[.rest] ?? 0) * (length - start)
+    return latest == .first ? min(place(.first, start), start) : start + place(.rest, length - start)
   }
 }
 
@@ -385,10 +399,14 @@ private struct KeepsPlace: ViewModifier {
     var room: Room?
     var settling: Task<Void, Never>?
     var scrolling = false
+    // The list row at the top.
+    var row: String?
   }
   let place: PagePlace
+  let long: Bool
   @Environment(\.pagePart) private var part
   @Environment(\.pageJump) private var jump
+  @Environment(\.scroller) private var scroller
   @State private var position = ScrollPosition()
   @State private var notes = Notes()
 
@@ -411,13 +429,14 @@ private struct KeepsPlace: ViewModifier {
         notes.room = new
         if old.size.width != new.size.width {
           settle()
-        } else if notes.settling == nil && old.offset != new.offset
-          && (notes.scrolling || old.length == new.length)
-        {
-          // Only a scroll moves your place. A page that changed length by itself didn't. A lazy
-          // list changes its length while you scroll it.
-          place.note(new.offset, of: new.length, in: part)
+        } else if notes.settling == nil && notes.scrolling && old.offset != new.offset {
+          // Only a scroll moves your place. A phone that's folding shifts the page by itself.
+          note(new)
         }
+      }
+      .onScrollTargetVisibilityChange(idType: String.self) { rows in
+        notes.row = rows.first
+        if notes.settling == nil, notes.scrolling, let room = notes.room { note(room) }
       }
       .onScrollPhaseChange { _, phase in
         notes.scrolling = phase != .idle
@@ -430,6 +449,13 @@ private struct KeepsPlace: ViewModifier {
       .onChange(of: jump) { follow() }
   }
 
+  private func note(_ room: Room) {
+    let list = part == nil ? place.rest.values.min() ?? 0 : 0
+    place.note(
+      room.offset, of: room.length, in: part,
+      row: room.offset > list + room.size.height ? notes.row : nil)
+  }
+
   // Sent to a row. Where that ends up is your place now, not the one you had.
   private func follow() {
     notes.settling?.cancel()
@@ -439,7 +465,7 @@ private struct KeepsPlace: ViewModifier {
       guard !Task.isCancelled else { return }
       notes.settling = nil
       if let room = notes.room, room.offset != start {
-        place.note(room.offset, of: room.length, in: part)
+        note(room)
       }
     }
   }
@@ -451,9 +477,13 @@ private struct KeepsPlace: ViewModifier {
       for wait in [0.02, 0.2, 0.4] {
         try? await Task.sleep(for: .seconds(wait))
         guard !Task.isCancelled else { return }
+        if part != .first && (part == .rest || place.latest == .rest), let row = place.row {
+          scroller?.scrollTo(row, anchor: .top)
+          continue
+        }
         guard let room = notes.room else { continue }
         let most = max(0, room.length + room.inset - room.size.height)
-        let offset = min(most, place.offset(in: part, of: room.length))
+        let offset = min(most, place.offset(in: part, of: room.length, long: long))
         if abs(offset - room.offset) > 1 { position.scrollTo(y: offset) }
       }
       try? await Task.sleep(for: .seconds(0.1))

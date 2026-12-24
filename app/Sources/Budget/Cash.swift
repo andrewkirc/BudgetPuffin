@@ -91,7 +91,7 @@ struct LedgerPage<Bar: View, Schedules: View>: View {
   var body: some View {
     ScrollViewReader { proxy in
       // The chart keeps its side of the fold while the days scroll on the other.
-      FoldStack(gutter: gutter) {
+      FoldStack(gutter: gutter, long: mode == 0) {
         VStack(alignment: .leading, spacing: compact ? 16 : 20) {
           if type.isAccessibilitySize { bar().part(.first) }
           if !pins && showsFigures { pinned.part(.first) }

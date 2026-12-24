@@ -253,7 +253,7 @@ struct RegisterList: View {
           header(month)
         }
       }
-    }
+    }.scrollTargetLayout()
   }
 
   private func header(_ month: Register.Month) -> some View {
