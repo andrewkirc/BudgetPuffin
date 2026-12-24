@@ -354,7 +354,13 @@ extension Debt {
   // budgets didn't note what the bank showed, so they say what was `known`.
   fileprivate mutating func follow(payment sent: Int?, known: Int?) {
     guard let sent else { return }
-    if ownPayment != true, payment == bankPayment ?? known ?? 0 { payment = sent }
+    if ownPayment != true {
+      if payment == bankPayment ?? known ?? 0 {
+        payment = sent
+      } else if hasOwnPayment {
+        ownPayment = true
+      }
+    }
     bankPayment = sent
   }
 
@@ -399,12 +405,15 @@ extension Plan {
     return named.count == 1 ? named : []
   }
 
-  // Editing a series can carry it on as a new one. Nil means the bill is gone.
-  fileprivate func carriedOn(_ id: UUID) -> CashSchedule? {
+  // Editing a series can carry it on as a new one. This is the part of it in `bills`, or else
+  // the last one. Nil means the bill is gone.
+  fileprivate func carriedOn(_ id: UUID, in bills: [CashSchedule]) -> CashSchedule? {
     var id = id
     var seen = Set<UUID>()
     while seen.insert(id).inserted, let next = follower(of: id) { id = next.id }
-    return schedules.first { $0.id == id }
+    guard let last = schedules.first(where: { $0.id == id }) else { return nil }
+    let parts = Set(lineage(of: last).map(\.id))
+    return bills.first { parts.contains($0.id) } ?? last
   }
 }
 
@@ -463,12 +472,13 @@ extension BudgetBook {
     for place in finances.loanPlaces {
       guard var debt = finances[place] else { continue }
       if let id = debt.bill {
-        let bill = plan.carriedOn(id)
+        let bill = plan.carriedOn(id, in: bills)
         debt.bill = bill?.id
+        if bill == nil { debt.ownPayment = false }
         if let bill, bills.contains(where: { $0.id == bill.id }) {
           debt.payment = -bill.rule.monthlyAmount
         }
-      } else if let bank = debt.bankAccount, debt.ownPayment != true {
+      } else if let bank = debt.bankAccount, !debt.hasOwnPayment {
         // Look only when the loan or the bill is new, so a choice someone made isn't changed
         // later.
         let fits = payers(of: debt)
@@ -476,11 +486,7 @@ extension BudgetBook {
         if fits.count == 1, !taken, old?.place(of: bank) == nil || !earlier.contains(fits[0].id) {
           debt.bill = fits[0].id
           debt.payment = -fits[0].rule.monthlyAmount
-        } else if let sent = debt.bankPayment, let was = old?.loan(debt.id),
-          was.bankPayment == nil, debt.payment != 0, debt.payment != sent
-        {
-          // Someone typed one before the bank showed its own.
-          debt.ownPayment = true
+          debt.ownPayment = nil
         }
       }
       if debt != finances[place] { finances[place] = debt }
@@ -506,9 +512,7 @@ extension BudgetBook {
         debt.ownPayment = nil
       } else if was.bill != nil {
         debt.ownPayment = true
-      } else if debt.payment != was.payment, debt.bankPayment == was.bankPayment,
-        debt.bankPayment != nil || debt.bankAccount != nil
-      {
+      } else if debt.payment != was.payment, debt.bankPayment == was.bankPayment {
         let follows = debt.payment == debt.bankPayment ?? 0 && payers(of: debt).isEmpty
         debt.ownPayment = follows ? nil : true
       }

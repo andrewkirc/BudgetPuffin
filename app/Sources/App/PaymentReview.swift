@@ -193,7 +193,7 @@ struct PaymentReview: View {
       return
     }
     guard let index = suggestions.firstIndex(where: { $0.id == item.id }) else { return }
-    suggestions[index] = item.following(included)
+    suggestions[index] = included ? item.following(true) : item.leftOut()
     suggestions[index].included = included
     suggestions[index].uncertain = false
     suggestions[index].reviewedTransfer = item.account != nil
@@ -650,13 +650,8 @@ struct PaymentEditor: View {
               draft.twin == nil ? "Leave out of my plan" : "Keep mine as planned",
               role: draft.twin == nil ? .destructive : nil
             ) {
-              var excluded = original.following(false)
-              excluded.included = false
-              excluded.uncertain = false
-              excluded.reviewedTransfer = excluded.account != nil
               // Turning off "Same as my …" says it's a different payment.
-              excluded.isAnother = !draft.follows
-              save(excluded)
+              save(original.leftOut(another: original.follows && !draft.follows))
             }.oneLine()
           }
         }

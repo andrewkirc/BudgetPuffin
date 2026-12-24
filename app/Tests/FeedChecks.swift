@@ -1200,7 +1200,9 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
        {"conn_id":"k","id":"1","currency":"USD","name":"Everyday checking","balance":"1000",
         "balance-date":\(timestamp),"transactions":[\(rows("c", "Kestrel card payment", "-100"))]},
        {"conn_id":"k","id":"2","currency":"USD","name":"Credit card","balance":"-800",
-        "balance-date":\(timestamp),"transactions":[\(rows("p", "Payment thank you", "100"))]}
+        "balance-date":\(timestamp),"transactions":[\(rows("p", "Payment thank you", "100")),
+         {"id":"h","description":"Fern Grocer","amount":"-7","pending":true,
+          "posted":0,"transacted_at":\(Int(now.plus(-20).timeIntervalSince1970))}]}
       ]}
       """
     let setup = BankSetupModel(
@@ -1224,6 +1226,8 @@ private final class FakeBridge: @unchecked Sendable { var json = "" }
     precondition(feed.knownSince(card) == asked && feed.checkingSince == asked)
     precondition(feed.earlier?.values.filter { $0.pays == [card] }.count == 2)
     precondition(feed.earlier?.values.filter { $0.payment && $0.card == card }.count == 2)
+    // What wasn't final last month still has to be paid.
+    precondition(reviewed?.pending(card) == 700)
     // So the same payment twice, with more owed, is planned again and not the whole balance.
     let payoff = found.first { $0.kind == .payoff }
     precondition(payoff?.amount == 10_000 && payoff?.frequency == .monthly, "\(payoff as Any)")

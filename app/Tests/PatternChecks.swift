@@ -1176,12 +1176,9 @@ import Foundation
     check(found.count == 1 && found[0].uncertain && !found[0].included && !found[0].follows, found)
     check(found[0].twin?.name == "My Pay" && found[0].note?.contains("Partner Pay") == true, found)
     // Keeping both as planned doesn't make it either person's pay.
-    func keeping(_ item: PaymentSuggestion, in plan: Plan) -> Plan {
+    func keeping(_ item: PaymentSuggestion, in plan: Plan, another: Bool = false) -> Plan {
       var plan = plan
-      var item = item.following(false)
-      item.included = false
-      item.uncertain = false
-      plan.applyReviewedPayments([item])
+      plan.applyReviewedPayments([item.leftOut(another: another)])
       return plan
     }
     let kept = keeping(found[0], in: plan)
@@ -1193,11 +1190,37 @@ import Foundation
     let raise = rows("chk", "QUILL HARBOR PAYROLL", 230_000, fridays)
     var alone = home(history: raise).plan
     alone.schedules = [plan.schedules[0]]
-    var other = find(raise, in: alone)[0]
+    let other = find(raise, in: alone)[0]
     check(other.uncertain && other.twin?.rival == nil, [other])
     check(keeping(other, in: alone).schedules[0].rule.merchant == raise[0].merchant, [other])
-    other.isAnother = true
-    check(keeping(other, in: alone).schedules == alone.schedules, [other])
+    check(keeping(other, in: alone, another: true).schedules == alone.schedules, [other])
+
+    // Two paychecks on the same days, and one plan either could be. Ask about both, and count
+    // neither until someone says.
+    for (first, second) in [(238_000, 237_000), (237_000, 238_000), (249_000, 239_000)] {
+      let pay = rows("chk", "QUILL HARBOR PAYROLL", first, fridays)
+        + rows("chk", "LUMEN WORKS PAYROLL", second, fridays)
+      var one = home(history: pay).plan
+      one.schedules = [plan.schedules[0]]
+      let both = find(pay, in: one)
+      check(both.count == 2 && both.allSatisfy { $0.uncertain && !$0.included && !$0.follows }, both)
+      check(both.allSatisfy { $0.twin?.name == "My Pay" }, both)
+      check(both[0].note?.contains("So could \(both[1].name).") == true, both)
+      check(both[1].note?.contains("So could \(both[0].name).") == true, both)
+      // Keeping the plan for either one doesn't give it that bank name.
+      check(keeping(both[0], in: one).schedules == one.schedules, both)
+      // One follows the plan and the other is added, so there are two paychecks in all.
+      var answers = both.map { $0.following(true) }
+      for i in 0...1 {
+        answers[i].included = true
+        answers[i].uncertain = false
+      }
+      answers[1] = answers[1].following(false)
+      var done = one
+      done.applyReviewedPayments(answers)
+      let next = done.schedules.filter { $0.rule.start >= day(6, 26) }.map(\.rule.amount)
+      check(next.sorted() == [first, second].sorted(), both)
+    }
     // Two unclear deposits that each fit their own plan best still belong to it.
     found = find(mine + theirs, in: plan)
     check(found.count == 2 && found.allSatisfy { $0.uncertain && $0.twin?.rival == nil }, found)

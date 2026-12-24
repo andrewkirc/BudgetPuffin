@@ -48,7 +48,7 @@ struct PaymentSuggestion: Identifiable {
     // What the bank calls it, and what to ask when nobody can be sure.
     let found: String
     let question: String
-    // Another planned payment fits too, so this could be that one's.
+    // Another planned payment fits this one, or another payment fits the plan.
     var rival: String? = nil
   }
   fileprivate(set) var twin: Twin? = nil
@@ -64,6 +64,17 @@ struct PaymentSuggestion: Identifiable {
     if !on && name == twin.name { item.name = twin.found }
     let planned = twin.amount == amount ? "" : " at \(twin.amount.usd)"
     item.note = on ? "Already planned\(planned). Follows \(twin.found) at your bank." : twin.question
+    return item
+  }
+
+  // "Keep mine". The planned one stays as it is, and this is still the bank's copy of it,
+  // unless someone said it's a different payment.
+  func leftOut(another: Bool = false) -> PaymentSuggestion {
+    var item = following(false)
+    item.included = false
+    item.uncertain = false
+    item.reviewedTransfer = account != nil
+    item.isAnother = another
     return item
   }
 
@@ -648,7 +659,8 @@ extension CashSchedule {
 }
 
 extension PaymentSuggestion {
-  private mutating func pair(with rule: Rule, or rival: String? = nil) {
+  // `rival` is another plan it could be, and `also` another payment that could be this plan.
+  private mutating func pair(with rule: Rule, or rival: String? = nil, also: String? = nil) {
     let what =
       switch kind {
       case .income: ownRows.contains { isPayrollDescription($0.wording) } ? "a paycheck" : "income"
@@ -663,8 +675,8 @@ extension PaymentSuggestion {
       id: rule.id, name: rule.name, amount: amount, found: name,
       question: [
         "You already have \(what) like this: \(planned).",
-        rival.map { "It could also be \($0)." }, doubt,
-      ].compactMap { $0 }.joined(separator: " "), rival: rival)
+        rival.map { "It could also be \($0)." }, also.map { "So could \($0)." }, doubt,
+      ].compactMap { $0 }.joined(separator: " "), rival: rival ?? also)
   }
 
   // Surely the planned payment, so the plan's one follows the bank.
@@ -683,8 +695,8 @@ extension PaymentSuggestion {
   }
 
   // Maybe the planned payment. Counting both would be worse than asking.
-  fileprivate mutating func ask(about rule: Rule, or rival: String? = nil) {
-    pair(with: rule, or: rival)
+  fileprivate mutating func ask(about rule: Rule, or rival: String? = nil, also: String? = nil) {
+    pair(with: rule, or: rival, also: also)
     self = following(false)
     included = false
     uncertain = true
@@ -1446,21 +1458,43 @@ extension Plan {
           }
       }.map { plans[$0.plan].rule.name }
     }
+    // The other way around: other payments at the bank that fit this plan, with no plan of
+    // their own to go with.
+    func others(for pair: Pair, taken: Set<Int> = []) -> [Pair] {
+      func fits(_ other: Pair) -> Bool {
+        other.fit.rawValue <= max(pair.fit.rawValue, Fit.likely.rawValue)
+      }
+      return pairs.filter { other in
+        other.plan == pair.plan && other.item != pair.item && fits(other)
+          && !pairs.contains {
+            $0.item == other.item && $0.plan != other.plan && fits($0) && !taken.contains($0.plan)
+          }
+      }
+    }
     let clear = pairs.filter { pair in
       pair.fit == .sure
         && pairs.filter {
           $0.fit == .sure && ($0.item == pair.item || $0.plan == pair.plan)
         }.count == 1
         // Pay that's only close to one plan can be someone else's.
-        && (pair.gap == 0 || rival(of: pair) == nil)
+        && (pair.gap == 0 || (rival(of: pair) == nil && others(for: pair).isEmpty))
     }
     for pair in clear { found[pair.item].follow(plans[pair.plan].rule, today: today) }
     let done = (Set(clear.map(\.item)), Set(clear.map(\.plan)))
     var open = pairs.filter { !done.0.contains($0.item) && !done.1.contains($0.plan) }
       .sorted { $0.order < $1.order }
     while let pair = open.first {
-      found[pair.item].ask(about: plans[pair.plan].rule, or: rival(of: pair))
-      open.removeAll { $0.item == pair.item || $0.plan == pair.plan }
+      let rule = plans[pair.plan].rule
+      // Two for exactly the planned amount are worth the same, so asking about one is enough.
+      let also =
+        pair.gap == 0
+        ? [] : others(for: pair, taken: done.1).filter { !done.0.contains($0.item) }
+      let other = also.first.map { found[$0.item].name }
+      found[pair.item].ask(about: rule, or: rival(of: pair), also: other)
+      // Only one of them can be the planned one. Adding the rest unasked could count it twice.
+      for other in also { found[other.item].ask(about: rule, also: found[pair.item].name) }
+      let asked = Set(also.map(\.item) + [pair.item])
+      open.removeAll { asked.contains($0.item) || $0.plan == pair.plan }
     }
   }
 

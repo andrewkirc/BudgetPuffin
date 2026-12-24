@@ -456,6 +456,27 @@ struct Settlement: Identifiable, Codable, Equatable {
   // An amount of zero can still clear one place against another.
   var isEmpty: Bool { amount == 0 && (events ?? [:]).isEmpty && (entries ?? [:]).isEmpty }
 
+  // The bank's final amount. What it covered changes along with it: a payment for one event
+  // stays there, and any other covers Home with the difference, as long as Home has enough.
+  mutating func post(_ final: Int) {
+    guard final != amount else { return }
+    let only = home == 0 && places.count == 1 ? places.first : nil
+    let sign = amount.signum()
+    var less = final.signum() == sign ? max(0, abs(amount) - abs(final) - max(0, home * sign)) : .max
+    for path in [\Settlement.events, \.entries] {
+      guard var part = self[keyPath: path] else { continue }
+      for (event, cents) in part.sorted(by: { $0.key.uuidString < $1.key.uuidString })
+      where less > 0 && (cents.signum() == sign || less == .max) {
+        let gone = min(less, abs(cents))
+        if less != .max { less -= gone }
+        part[event] = gone == abs(cents) ? nil : cents - gone * sign
+      }
+      self[keyPath: path] = part.isEmpty ? nil : part
+    }
+    amount = final
+    if let only, home != 0 { events = (events ?? [:]).merging([only: home], uniquingKeysWith: +) }
+  }
+
   func valid(_ ids: Set<Int>) -> Bool {
     member != Member.owner && ids.contains(member) && Limits.money.contains(amount) && !isEmpty
       && Limits.holds(date) && Limits.holds(leftChecking) && Limits.holds(note)

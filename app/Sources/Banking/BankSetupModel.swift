@@ -751,15 +751,16 @@ struct SelectionIssue: Equatable {
       }
       let rows = activity.rows.filter { selected.contains($0.account) }
 
-      // Only the current budget period counts as a live sync. Feeding even an
+      // Only days this budget keeps count as a live sync. Feeding even an
       // empty 89-day window to receiveBank would advance old account cursors.
-      let start = max(plan.periodStart, read.addingTimeInterval(Self.reach))
+      let start = max(
+        plan.feed.firstDay(period: plan.periodStart), read.addingTimeInterval(Self.reach))
       let end = min(plan.end.plus(1), read)
       guard start <= end else { throw BankFailure.response }
       var live = batch
       live.transactions = rows.filter {
-        plan.feed.mapping[$0.account] != nil && $0.date >= start && $0.date <= plan.end
-          && $0.date <= plan.today
+        plan.feed.mapping[$0.account] != nil && ($0.date >= start || $0.pending)
+          && $0.date <= plan.end && $0.date <= plan.today
       }
       // Balance-only discovery can return a later timestamp than the first
       // transaction snapshot. Protect previously saved balances, not previews.

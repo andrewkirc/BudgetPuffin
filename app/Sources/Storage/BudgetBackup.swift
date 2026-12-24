@@ -150,6 +150,8 @@ extension BudgetBackup {
       p.ledgerMonths.map(Plan.lookAheads.contains) != false,
       p.laterSpending.map(input.contains) != false,
       p.feed.lastChecking.map({ $0.count <= 1024 && !$0.contains("") }) != false,
+      distinct(p.feed.cardBills ?? []),
+      (p.feed.cardBills ?? []).allSatisfy({ date($0.date) && amount.contains($0.amount) }),
       p.manualOpening.values.allSatisfy(amount.contains),
       distinct(p.settlements),
       p.settlements.allSatisfy({ $0.valid(ids) }),
