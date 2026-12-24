@@ -552,9 +552,13 @@ extension Plan {
     let rows = listed.filter {
       $0.rule.active && $0.rule.frequency != .once && ($0.rule.amount > 0) == income
     }
-    let ids = Set(rows.map(\.id))
-    return rows.filter { row in !lineage(of: row).dropFirst().contains { ids.contains($0.id) } }
-      .reduce(0) { $0 + $1.rule.frequency.perMonth(abs($1.rule.amount)) }
+    return current(rows).reduce(0) { $0 + $1.rule.frequency.perMonth(abs($1.rule.amount)) }
+  }
+
+  // One part of each series. The earliest one listed is the one that applies now.
+  func current(_ listed: [CashSchedule]) -> [CashSchedule] {
+    let ids = Set(listed.map(\.id))
+    return listed.filter { row in !lineage(of: row).dropFirst().contains { ids.contains($0.id) } }
   }
 
   // Payments someone can still put back: ones skipped this period or later, and changed

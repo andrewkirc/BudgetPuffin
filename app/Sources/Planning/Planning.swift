@@ -73,8 +73,10 @@ struct Debt: Identifiable, Codable, Equatable {
   var bill: UUID?  // The repeating bill that pays it, which sets the payment.
   // The payment the bank last showed. While `payment` still matches, nobody changed it.
   var bankPayment: Int?
-  // True once someone enters their own amount. No bill or bank changes it then.
+  // True once someone enters their own amount. No bill or bank changes it then. False when
+  // it's left over from a bill that's gone. Older budgets don't say.
   var ownPayment: Bool?
+  var hasOwnPayment: Bool { ownPayment ?? (bill == nil && payment != bankPayment ?? 0) }
   var otherBills: Set<UUID>?  // Bills someone said don't pay it.
   var rate: Int? {
     get { rateUnknown == true ? nil : apr }

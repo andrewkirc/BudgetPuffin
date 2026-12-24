@@ -745,12 +745,15 @@ extension Plan {
   }
 
   // Repeating bills from checking, without money that goes into savings. A bill that changes
-  // later counts once, for the new amount.
+  // later counts once, for what it costs until then.
   var repeatingBills: [CashSchedule] {
-    schedules.filter {
-      $0.rule.monthlyAmount < 0 && $0.rule.active && $0.rule.until >= today && $0.saveTo == nil
-        && $0.saveToBank == nil && !$0.soundsLikeSaving && follower(of: $0.id) == nil
-    }
+    lazy var status = paymentStatus
+    return current(
+      schedules.filter {
+        $0.rule.monthlyAmount < 0 && $0.rule.active && $0.rule.until >= today && $0.saveTo == nil
+          && $0.saveToBank == nil && !$0.soundsLikeSaving
+          && (follower(of: $0.id) == nil || nextOpen($0, status) != nil)
+      })
   }
 
   // What those come to in an average month.

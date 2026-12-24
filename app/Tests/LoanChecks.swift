@@ -619,7 +619,10 @@ import Foundation
         // Choosing the bill again follows it again.
         after(&again) { $0.finances[$0.finances.loanPlaces.last!]?.bill = paid }
         after(&again) { $0.plan.changeLater(paid, from: day(2, 10), date: nil, amount: -46_000) }
-        precondition(again.finances[again.finances.loanPlaces.last!]?.payment == 46_000)
+        for (date, payment) in [(day(1, 8), 41_000), (day(2, 12), 46_000)] {
+          after(&again) { $0.plan.advance(to: date) }
+          precondition(again.finances[again.finances.loanPlaces.last!]?.payment == payment)
+        }
       }
       // The editor saves both at once. The Mortgage page saves each as it's entered.
       after(&book) {
@@ -627,6 +630,10 @@ import Foundation
         $0.finances[place]?.payment = 50_000
       }
       try check(book, 50_000)
+      // One saved before budgets noted whose payment it is.
+      var saved = book
+      saved.finances[place]?.ownPayment = nil
+      try check(saved, 50_000)
       var steps = linkedBook
       after(&steps) { $0.finances[place]?.bill = nil }
       try check(steps, 41_000)
@@ -637,7 +644,7 @@ import Foundation
       // Undo puts the bill back, and it's followed as before.
       var undone = linkedBook
       precondition(!undone.settleSavings(after: linkedBook))
-      after(&undone) { $0.plan.changeLater(paid, from: day(2, 10), date: nil, amount: -45_000) }
+      after(&undone) { $0.plan.changeLater(paid, from: day(1, 10), date: nil, amount: -45_000) }
       precondition(undone.finances[place]?.payment == 45_000)
       // A bill that's gone wasn't turned down, so the next one seen paying it is followed.
       var next = linkedBook
@@ -678,6 +685,26 @@ import Foundation
       sync(&book, 50_000, 1)
       sync(&book, 42_000, 2)
       precondition(book.finances.debts.map(\.payment) == [50_000])
+    }
+    // Nor does linking it, when a bill lands there too, whatever the bank says about it.
+    for sent in [nil, 41_000, 50_000] {
+      var book = linked([loan(41_000, day(1, 4))])
+      book.plan.feed.accounts[1].loanPayment = sent
+      book.finances.debts = [
+        Debt(name: "Truck Loan", owner: 0, amount: 1_500_000, apr: 0, payment: 0)
+      ]
+      book.settleSavings(after: nil)
+      after(&book) { $0.finances.debts[0].payment = 50_000 }
+      after(&book) {
+        $0.plan.schedules = [bill("SAMPLE PMT", 41_000)]
+        $0.plan.schedules[0].paysLoan = "c"
+      }
+      after(&book) {
+        let offer = $0.finances.loanOffers($0.plan.feed)[0]
+        $0.finances.trackLoan(offer.bank, linking: offer.likely, $0.plan.feed)
+      }
+      precondition(book.finances.debts.map(\.payment) == [50_000], "\(sent ?? 0)")
+      precondition(book.finances.debts[0].bill == nil)
     }
     // A bill found while the editor is open isn't turned down by saving something else.
     let opened = typed.finances.debts[0]
@@ -859,7 +886,7 @@ import Foundation
 
   // A bill that changes later counts once until then, and it still is the same bill.
   static func changedBill() {
-    var book = BudgetBook.personal(on: day(1, 12))
+    var book = BudgetBook.personal(on: day(1, 4))
     book.finances.home.loan.amount = 20_000_000
     book.finances.home.loan.rate = 600
     book.finances.home.term = 360
@@ -869,9 +896,50 @@ import Foundation
       $0.plan.changeLater($0.plan.schedules[1].id, from: day(2, 10), date: nil, amount: -225_000)
     }
     precondition(book.plan.schedules.count == 3, "The change starts a new series")
-    precondition(book.finances.essentials(book.plan).map(\.cents) == [10_000, 225_000])
-    precondition(book.plan.monthlyBills == 235_000)
-    precondition(book.finances.mortgageBill(book.plan) == .paid([book.plan.schedules[2]]))
+    func check(_ book: BudgetBook, _ part: Int?, _ cents: Int, _ step: String) {
+      let plan = book.plan
+      let each = book.finances.essentials(plan).map(\.cents)
+      precondition(each == [10_000, cents], "\(step): \(each)")
+      // The Spending plan counts the same bills, and money going into savings.
+      let listed = plan.schedules.filter { plan.nextOpen($0, plan.paymentStatus) != nil }
+      let average = plan.averageMonth(income: false, of: listed.filter { $0.saveTo == nil })
+      precondition(plan.monthlyBills == (part == nil ? 10_000 : 10_000 + cents), step)
+      precondition(plan.monthlyBills == average, "\(step): \(plan.monthlyBills), not \(average)")
+      guard let part else { return }
+      precondition(book.finances.mortgageBill(plan) == .paid([plan.schedules[part]]), step)
+    }
+    check(book, 1, 220_000, "until then")
+    // Whatever comes after, this month's bill is still due. Choosing it means the whole series.
+    var chosen = book
+    after(&chosen) { $0.finances.home.loan.bill = $0.plan.schedules[1].id }
+    let terms = book.finances.home.payment
+    let account = Account(name: "House fund", owner: 0, kind: .cash)
+    let nexts: [(String, (inout CashSchedule) -> Void, Bool)] = [
+      ("changed", { _ in }, true),
+      ("paused", { $0.rule.active = false }, false),
+      ("once", { $0.rule.frequency = .once }, false),
+      ("savings", { $0.saveTo = account.id }, false),
+    ]
+    for (step, change, goesOn) in nexts {
+      for var next in [book, chosen] {
+        let picked = next.finances.home.loan.bill != nil
+        after(&next) {
+          $0.finances.accounts.append(account)
+          change(&$0.plan.schedules[2])
+        }
+        check(next, 1, 220_000, step)
+        if picked { precondition(next.finances.home.loan.payment == 220_000, step) }
+        after(&next) { $0.plan.advance(to: day(2, 12)) }
+        after(&next) {
+          for part in $0.plan.schedules {
+            for date in part.dates(through: day(2, 12)) { $0.plan.clearCash(part, date: date) }
+          }
+        }
+        check(
+          next, goesOn ? 2 : nil, goesOn ? 225_000 : picked ? 220_000 : terms, step + " later")
+        if picked { precondition(next.finances.home.loan.payment == (goesOn ? 225_000 : 220_000)) }
+      }
+    }
   }
 
   // Stopping the bank's updates changes who keeps the balance, not what's owed each month.
@@ -918,7 +986,7 @@ import Foundation
     var book = paying([bill("Rent", 120_000), bill("SAMPLE MOTORS PMT", 41_000)])
     precondition(book.finances.debts[0].bill == book.plan.schedules[1].id)
     precondition(essentials(book) == 161_000 && essentials(book) == book.plan.monthlyBills)
-    // Changing the bill changes the payment, even when the change starts a new series.
+    // Changing the bill changes the payment once the change starts, even as a new series.
     let old = book.plan.schedules[1]
     after(&book) {
       var next = old
@@ -930,6 +998,9 @@ import Foundation
       $0.plan.schedules[1].rule.ends = true
       $0.plan.schedules.append(next)
     }
+    precondition(book.finances.debts[0].bill == book.plan.schedules[1].id)
+    precondition(book.finances.debts[0].payment == 41_000)
+    after(&book) { $0.plan.advance(to: day(2, 12)) }
     precondition(book.finances.debts[0].bill == book.plan.schedules[2].id)
     precondition(book.finances.debts[0].payment == 45_000)
     // Someone who enters their own amount instead isn't overruled later.
