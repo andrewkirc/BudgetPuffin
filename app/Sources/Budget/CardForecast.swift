@@ -25,7 +25,7 @@ struct CardForecast {
   private let first: Date
   private let statement: Int?  // What is left of the last statement. Nil when nobody knows.
   let repeated: Int?  // The same amount every month.
-  private let skipsFirst: Bool  // This month's is already paid.
+  private let given: Int  // Paid of this month's, when it's the same amount every month.
 
   // Card activity for the statement estimate. Positive lowers what you owe.
   fileprivate struct Row {
@@ -35,17 +35,18 @@ struct CardForecast {
   }
 
   // One forecast for every card whose payment you don't schedule yourself.
-  static func all(_ plan: Plan, early: [Card: Int] = [:]) -> [Card: CardForecast] {
+  static func all(_ plan: Plan, early: [CardCash.Payment] = []) -> [Card: CardForecast] {
     var rows = [Card: [Row]]()
     for payment in plan.payments where !plan.feed.linkedCards.contains(payment.card) {
       rows[payment.card, default: []].append(
         Row(day: cal.startOfDay(for: payment.date), amount: payment.amount, payment: true))
     }
     let accounts = plan.feed.linked ? plan.feed.mapping : [:]
+    let facts = ReviewFacts(plan)
     for record in plan.feed.records.values where !record.transaction.pending {
       let row = record.transaction
       guard case .card(let card) = accounts[row.account] else { continue }
-      var paid = false
+      var paid = plan.isWaitingPayment(record, facts)
       if case .payment = record.status { paid = true }
       rows[card, default: []].append(
         Row(day: cal.startOfDay(for: row.date), amount: row.amount, payment: paid))
@@ -56,26 +57,34 @@ struct CardForecast {
         Row(day: cal.startOfDay(for: row.date), amount: row.amount, payment: row.payment))
     }
     return plan.cards.filter { !plan.manualSchedules.contains($0) }.reduce(into: [:]) {
-      $0[$1] = CardForecast(plan, $1, rows: rows[$1] ?? [], early: early[$1, default: 0])
+      let card = $1
+      $0[card] = CardForecast(
+        plan, card, rows: rows[card] ?? [], early: early.filter { $0.card == card })
     }
   }
 
-  private init(_ plan: Plan, _ card: Card, rows: [Row], early: Int) {
+  private init(_ plan: Plan, _ card: Card, rows: [Row], early: [CardCash.Payment]) {
     let today = cal.startOfDay(for: plan.today)
     let posted = plan.posted(card)
-    let owed = posted - early
+    let owed = posted - early.reduce(0) { $0 + $1.amount }
     var next = plan.payment(for: card, monthsLater: 0, from: today)
     if next < today { next = plan.payment(for: card, monthsLater: 1, from: today) }
     let choice = plan.cardPayoffs?[card]
     let payments = rows.filter(\.payment).sorted { $0.day > $1.day }
+    // Paid toward one month's payment, even if the card doesn't show it yet.
+    func given(toward due: Date) -> Int {
+      (payments.map { ($0.day, $0.amount) } + early.map { ($0.day, $0.amount) })
+        .filter { $0.0 > due.plus(-20) }.reduce(0) { $0 + $1.1 }
+    }
 
     // A payment due in the last few days can still be on its way with nothing to show for it.
     let last = plan.payment(for: card, monthsLater: -1, from: next)
-    let recent = early > 0 || payments.contains { $0.day > last.plus(-20) }
+    var expected = 1
+    if case .fixed(let cents) = choice { expected = cents }
     let since = plan.feed.knownSince(card).map { cal.startOfDay(for: $0) }
     let late =
       choice != .full && since.map { $0 <= last.plus(-Self.statementDays) } == true
-      && CardCash.days(last, today) <= 5 && !recent
+      && CardCash.days(last, today) <= 5 && given(toward: last) < expected
     var first = late ? last : next
     let closed = first.plus(-Self.statementDays)
 
@@ -86,10 +95,8 @@ struct CardForecast {
     }
 
     var repeated: Int?
-    var paid = false
     if case .fixed(let cents) = choice {
       repeated = cents
-      paid = payments.contains { $0.day > first.plus(-20) }
     } else if let statement, let since, payments.count > 1,
       case let (a, b) = (payments[0], payments[1]), a.amount == b.amount,
       (20...45).contains(CardCash.days(b.day, a.day)), CardCash.days(a.day, today) <= 45,
@@ -104,10 +111,7 @@ struct CardForecast {
         }.reduce(0) { $0 + $1.amount }
         return balance + bought >= max(2_500, payment.amount / 4)
       }
-      if left {
-        paid = a.day > first.plus(-20)
-        if paid || statement > a.amount { repeated = a.amount }
-      }
+      if left, statement > a.amount || given(toward: first) >= a.amount { repeated = a.amount }
     }
     // Without a statement to go by, one payment near the due date covers the month.
     if statement == nil, repeated == nil { first = cal.startOfDay(for: plan.nextPayment(for: card)) }
@@ -118,7 +122,7 @@ struct CardForecast {
     self.first = first
     self.statement = statement
     self.repeated = repeated
-    self.skipsFirst = repeated != nil && paid
+    self.given = repeated.map { min($0, given(toward: first)) } ?? 0
   }
 
   // `spent` leaves out purchases from today, to compare with this morning.
@@ -135,11 +139,13 @@ struct CardForecast {
     if let repeated {
       let chosen = plan.cardPayoffs?[card] != nil
       let note = chosen ? "The amount you set" : "Estimate. Same as your last two payments"
-      var month = skipsFirst ? 1 : 0
+      let rest = chosen ? "The rest of the amount you set" : "Estimate. The rest of your usual payment"
+      var month = 0
       while left > 0, repeated > 0, month < 1200,
         plan.payment(for: card, monthsLater: month, from: first) <= end
       {
-        add(month, min(repeated, left), note)
+        let part = month == 0 && given > 0
+        add(month, min(part ? repeated - given : repeated, left), part ? rest : note)
         month += 1
       }
     } else if let statement {

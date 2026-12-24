@@ -48,9 +48,13 @@ struct PaymentSuggestion: Identifiable {
     // What the bank calls it, and what to ask when nobody can be sure.
     let found: String
     let question: String
+    // Another planned payment fits too, so this could be that one's.
+    var rival: String? = nil
   }
   fileprivate(set) var twin: Twin? = nil
   fileprivate(set) var follows = false
+  // Someone said it isn't the planned payment.
+  var isAnother = false
 
   func following(_ on: Bool) -> PaymentSuggestion {
     guard let twin else { return self }
@@ -451,8 +455,10 @@ extension Plan {
         }
 
       case .income, .bill, .savings:
-        // The planned one stays as it is, but the bank's payments are still this one.
-        if !suggestion.included, !suggestion.uncertain, let twin = suggestion.twin,
+        // The planned one stays as it is, but the bank's payments are still this one. Unless
+        // they could be another one's, which would give it the wrong name.
+        if !suggestion.included, !suggestion.uncertain, !suggestion.isAnother,
+          let twin = suggestion.twin, twin.rival == nil,
           let i = schedules.firstIndex(where: { $0.id == twin.id })
         {
           schedules[i].rule.merchant = suggestion.merchant
@@ -642,7 +648,7 @@ extension CashSchedule {
 }
 
 extension PaymentSuggestion {
-  private mutating func pair(with rule: Rule) {
+  private mutating func pair(with rule: Rule, or rival: String? = nil) {
     let what =
       switch kind {
       case .income: ownRows.contains { isPayrollDescription($0.wording) } ? "a paycheck" : "income"
@@ -655,8 +661,10 @@ extension PaymentSuggestion {
     let doubt = included || needsDates ? nil : note
     twin = Twin(
       id: rule.id, name: rule.name, amount: amount, found: name,
-      question: ["You already have \(what) like this: \(planned).", doubt].compactMap { $0 }
-        .joined(separator: " "))
+      question: [
+        "You already have \(what) like this: \(planned).",
+        rival.map { "It could also be \($0)." }, doubt,
+      ].compactMap { $0 }.joined(separator: " "), rival: rival)
   }
 
   // Surely the planned payment, so the plan's one follows the bank.
@@ -675,12 +683,17 @@ extension PaymentSuggestion {
   }
 
   // Maybe the planned payment. Counting both would be worse than asking.
-  fileprivate mutating func ask(about rule: Rule) {
-    pair(with: rule)
+  fileprivate mutating func ask(about rule: Rule, or rival: String? = nil) {
+    pair(with: rule, or: rival)
     self = following(false)
     included = false
     uncertain = true
   }
+}
+
+// How well a planned payment fits one found at the bank.
+private enum Fit: Int {
+  case sure, likely, possible
 }
 
 private enum SavingsSeriesOutcome {
@@ -1410,33 +1423,49 @@ extension Plan {
     struct Pair {
       let item: Int
       let plan: Int
-      let clear: Bool
+      let fit: Fit
       let gap: Double
+      var order: (Int, Double) { (fit == .sure ? 0 : 1, gap) }
     }
     var pairs = [Pair]()
     for i in found.indices where found[i].twin == nil && found[i].kind != .payoff {
       for (j, plan) in plans.enumerated() {
-        guard let clear = isSame(plan, found[i]) else { continue }
+        guard let fit = isSame(plan, found[i]) else { continue }
         let amount = Double(safeMagnitude(plan.rule.amount) ?? 0)
         pairs.append(
-          Pair(item: i, plan: j, clear: clear, gap: abs(amount - Double(found[i].amount)) / amount))
+          Pair(item: i, plan: j, fit: fit, gap: abs(amount - Double(found[i].amount)) / amount))
       }
     }
+    // Another plan this could be, when nothing else at the bank fits that plan better.
+    func rival(of pair: Pair) -> String? {
+      pairs.first { other in
+        other.item == pair.item && other.plan != pair.plan
+          && other.fit.rawValue <= max(pair.fit.rawValue, Fit.likely.rawValue)
+          && !pairs.contains {
+            $0.plan == other.plan && $0.item != other.item && $0.order < other.order
+          }
+      }.map { plans[$0.plan].rule.name }
+    }
     let clear = pairs.filter { pair in
-      pair.clear && pairs.filter { $0.clear && ($0.item == pair.item || $0.plan == pair.plan) }.count == 1
+      pair.fit == .sure
+        && pairs.filter {
+          $0.fit == .sure && ($0.item == pair.item || $0.plan == pair.plan)
+        }.count == 1
+        // Pay that's only close to one plan can be someone else's.
+        && (pair.gap == 0 || rival(of: pair) == nil)
     }
     for pair in clear { found[pair.item].follow(plans[pair.plan].rule, today: today) }
     let done = (Set(clear.map(\.item)), Set(clear.map(\.plan)))
     var open = pairs.filter { !done.0.contains($0.item) && !done.1.contains($0.plan) }
-      .sorted { ($0.clear ? 0 : 1, $0.gap) < ($1.clear ? 0 : 1, $1.gap) }
+      .sorted { $0.order < $1.order }
     while let pair = open.first {
-      found[pair.item].ask(about: plans[pair.plan].rule)
+      found[pair.item].ask(about: plans[pair.plan].rule, or: rival(of: pair))
       open.removeAll { $0.item == pair.item || $0.plan == pair.plan }
     }
   }
 
-  // Whether a planned payment is surely (true) or maybe (false) the one found at the bank.
-  private func isSame(_ plan: PlannedPayment, _ item: PaymentSuggestion) -> Bool? {
+  // Whether a planned payment can be the one found at the bank. Nil when it can't.
+  private func isSame(_ plan: PlannedPayment, _ item: PaymentSuggestion) -> Fit? {
     let rule = plan.rule
     let income = item.kind == .income
     guard let amount = safeMagnitude(rule.amount), amount > 0, (rule.amount > 0) == (income || plan.onCard),
@@ -1448,7 +1477,7 @@ extension Plan {
       guard item.kind != .savings else { return nil }
       return isPlanned(rule, as: item.ownRows, named: item.name)
         || (exact && cadenceAligned(existing: rule, with: item.date, frequency: item.frequency))
-        ? false : nil
+        ? .possible : nil
     }
     func isNear(_ a: Int, _ b: Int, _ percent: Int) -> Bool {
       abs(a - b) <= max(a, b) / 100 * percent
@@ -1464,14 +1493,14 @@ extension Plan {
       exact || (income && isNear(amount, item.amount, 5)),
       item.included || item.needsDates, plan.saves == (item.kind == .savings)
     {
-      return true
+      return .sure
     }
     let rhythm = single || isSameRhythm(rule.frequency, found: item.frequency)
-    if rhythm && (exact || (timed && isNear(amount, item.amount, 10))) { return false }
+    if rhythm && (exact || (timed && isNear(amount, item.amount, 10))) { return .likely }
     // Few people have two paychecks, and many know theirs by the month or before taxes.
     let monthly = (rule.frequency.perMonth(amount), item.frequency.perMonth(item.amount))
     return income && ((rhythm && isSimilar(amount, item.amount)) || isNear(monthly.0, monthly.1, 25))
-      ? false : nil
+      ? .possible : nil
   }
 
   // Pay on the 1st and the 15th looks like two monthly deposits. Planned as twice a month,
@@ -2956,8 +2985,10 @@ private func containsPhrase(_ normalizedText: String, _ phrase: String) -> Bool 
 }
 
 private func merchantsRelated(_ a: String, _ b: String) -> Bool {
-  let keyA = normalizedRecurringName(a)
-  let keyB = normalizedRecurringName(b)
+  let usesApp = paymentAppName(a) != nil || paymentAppName(b) != nil
+  // This keeps the shop in "PayPal *Shop".
+  let keyA = usesApp ? BankName.key(a, payee: nil) : normalizedRecurringName(a)
+  let keyB = usesApp ? BankName.key(b, payee: nil) : normalizedRecurringName(b)
   if !keyA.isEmpty && keyA == keyB { return true }
   var stopWords: Set<String> = [
     "refund", "refunded", "return", "returned", "reversal", "reversed", "credit",
@@ -2965,7 +2996,7 @@ private func merchantsRelated(_ a: String, _ b: String) -> Bool {
     "payment", "store", "shop", "online", "card", "bank", "charge", "from", "for", "and",
   ]
   // How it was paid isn't who it's from. Money from one person doesn't undo a payment to another.
-  if paymentAppName(a) != nil {
+  if usesApp {
     stopWords.formUnion([
       "zelle", "paypal", "venmo", "cash", "app", "cashapp", "transfer", "xfer", "inst",
     ])
@@ -2975,6 +3006,8 @@ private func merchantsRelated(_ a: String, _ b: String) -> Bool {
   if !tokensA.isEmpty && !tokensB.isEmpty {
     return !tokensA.isDisjoint(with: tokensB)
   }
+  // "Zelle payment" names nobody, so it could be from anyone unless it says it came back.
+  guard !usesApp || isRefundDescription(b) else { return false }
   return !keyA.isEmpty && !keyB.isEmpty && (keyA.contains(keyB) || keyB.contains(keyA))
 }
 

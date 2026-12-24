@@ -1575,6 +1575,13 @@ import Foundation
     // Another name for nearly the same amount. The page can't be sure, so it asks.
     precondition(book.finances.bankOffers(book.plan.feed).allSatisfy { $0.likely == nil })
     precondition(familiar() == [true, false, false])
+    // An overdrawn account isn't the one with that much in it. It could be the overdrawn one.
+    let rainy = book.plan.feed.accounts[1]
+    book.plan.feed.accounts[1] = bank("b1", "Harbor · Rainy Day Savings", -510_000)
+    precondition(familiar() == [false, false, false])
+    book.finances.accounts[0].balance = -500_000
+    precondition(familiar() == [true, false, false])
+    book.plan.feed.accounts[1] = rainy
     // An old balance with part of the same name.
     book.finances.accounts[0].name = "Travel fund"
     book.finances.accounts[0].balance = 5_000

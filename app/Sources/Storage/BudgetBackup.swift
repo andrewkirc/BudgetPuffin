@@ -142,6 +142,7 @@ extension BudgetBackup {
         if case .fixed(let cents) = $0 { return cents > 0 && input.contains(cents) }
         return true
       }),
+      p.feed.savedStarts.count <= 2048, p.feed.savedStarts.allSatisfy(date),
       (p.feed.earlier ?? [:]).count <= 10_000,
       (p.feed.earlier ?? [:]).allSatisfy({ id, row in
         !id.isEmpty && date(row.date) && amount.contains(row.amount) && row.amount != 0

@@ -165,23 +165,13 @@ struct BankReviewList: View {
 
   var body: some View {
     let reviews = plan.feed.reviews
-    let safe = plan.safeReviews.count
+    let facts = ReviewFacts(plan)
     VStack(alignment: .leading, spacing: 14) {
-      Label("To review · \(reviews.count)", systemImage: "arrow.triangle.merge")
-        .font(.headline).foregroundStyle(Color.coral).accessibilityAddTraits(.isHeader)
-      if safe > 0 && reviews.count > 1 {
-        VStack(alignment: .leading, spacing: 6) {
-          Button(safe == 1 ? "Accept 1 suggestion" : "Accept \(safe) suggestions") {
-            change("\(plural(safe, "entry", "entries")) sorted.") { plan.acceptSafeReviews() }
-          }.buttonStyle(.primary)
-          Text("Uses the first answer wherever it’s a clear fit.")
-            .font(.callout).foregroundStyle(Color.subtle)
-        }
-      }
+      BankReviewHeader(plan: plan, accept: acceptSafe).equatable()
       LazyVStack(alignment: .leading, spacing: 14) {
         ForEach(showsAll ? reviews : Array(reviews.prefix(Self.few))) { record in
           Divider()
-          BankReview(plan: $plan, record: record, alone: reviews.count == 1)
+          BankReview(plan: $plan, record: record, facts: facts, alone: reviews.count == 1)
         }
       }
       if reviews.count > Self.few && !showsAll {
@@ -189,18 +179,51 @@ struct BankReviewList: View {
       }
     }.folio()
   }
+
+  // One answer can settle or change the next, so count what was sorted.
+  private func acceptSafe() {
+    var next = plan
+    let count = next.acceptSafeReviews()
+    change("\(plural(count, "entry", "entries")) sorted.") { plan = next }
+  }
+}
+
+// Counting the clear fits reads the whole list, so only do it again when the plan changes.
+private struct BankReviewHeader: View, Equatable {
+  let plan: Plan
+  let accept: () -> Void
+
+  static func == (a: Self, b: Self) -> Bool { a.plan == b.plan }
+
+  var body: some View {
+    let count = plan.feed.reviewCount
+    let safe = count > 1 ? plan.safeReviews.count : 0
+    VStack(alignment: .leading, spacing: 14) {
+      Label("To review · \(count)", systemImage: "arrow.triangle.merge")
+        .font(.headline).foregroundStyle(Color.coral).accessibilityAddTraits(.isHeader)
+      if safe > 0 {
+        VStack(alignment: .leading, spacing: 6) {
+          Button(safe == 1 ? "Accept 1 suggestion" : "Accept \(safe) suggestions", action: accept)
+            .buttonStyle(.primary)
+          Text("Uses the first answer wherever it’s a clear fit.")
+            .font(.callout).foregroundStyle(Color.subtle)
+        }
+      }
+    }
+  }
 }
 
 private struct BankReview: View {
   @Binding var plan: Plan
   let record: BankRecord
+  let facts: ReviewFacts
   let alone: Bool
   @State private var reason: String?
   @Environment(\.change) private var change
 
   var body: some View {
     let row = record.transaction
-    let question = plan.question(for: record)
+    let question = plan.question(for: record, facts)
     VStack(alignment: .leading, spacing: 8) {
       LabeledContent(row.title, value: (-row.amount).usd).font(.headline).monospacedDigit()
       Text(

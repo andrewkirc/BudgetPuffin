@@ -82,12 +82,31 @@ import Foundation
     // Also check authenticated but malformed documents before any UI arithmetic.
     let header = Data("BudgetPuffin/1\n".utf8)
     let key = SymmetricKey(data: Data(base64Encoded: first.code)!)
+    func seal(_ data: Data) throws -> Data {
+      header + (try AES.GCM.seal(data, using: key, authenticating: header)).combined!
+    }
     func reject(_ change: (inout BudgetBook) -> Void) throws {
       var bad = restored
       change(&bad)
-      let data = try JSONEncoder().encode(bad)
-      let box = try AES.GCM.seal(data, using: key, authenticating: header)
-      fails(header + box.combined!, first.code)
+      fails(try seal(JSONEncoder().encode(bad)), first.code)
+    }
+    // The first days a feed remembers can't be set from here. A date no calendar holds would
+    // stop the app once a bank is connected again.
+    func opens(_ name: String, _ value: Any) throws -> Bool {
+      let data = try JSONEncoder().encode(restored)
+      var file = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+      var plan = file["plan"] as! [String: Any]
+      var feed = plan["feed"] as! [String: Any]
+      feed[name] = value
+      plan["feed"] = feed
+      file["plan"] = plan
+      let sealed = try seal(JSONSerialization.data(withJSONObject: file))
+      return (try? BudgetBackup.open(sealed, code: first.code)) != nil
+    }
+    for (time, sound) in [(date.timeIntervalSinceReferenceDate, true), (1e300, false), (-1e300, false)] {
+      let starts = try opens("importStarts", ["bank": time])
+      let earlier = try opens("earlierSince", [["id": Card.primary.id.uuidString], time])
+      precondition(starts == sound && earlier == sound, "\(time): \(starts), \(earlier)")
     }
     try reject { $0.version += 1 }
     try reject { $0.plan.minimumChecking = -1 }

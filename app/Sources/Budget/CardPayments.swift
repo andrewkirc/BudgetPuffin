@@ -229,7 +229,7 @@ struct CardOnItsWay: View {
 
   private var page: some View {
     VStack(alignment: .leading, spacing: 16) {
-      if let payment = plan.payments.first(where: { $0.id == id }) {
+      if let payment = plan.cardPayment(id) {
         Text("On its way to \(plan.shortCardName(payment.card))").font(.editorial(26))
           .accessibilityAddTraits(.isHeader)
         Text(

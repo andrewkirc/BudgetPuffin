@@ -70,8 +70,8 @@ Limits:
 - If a loan you typed in could be the same one, the page asks before adding it. Until you choose, the bank’s balance isn’t counted.
 - Banks don’t send the interest rate. Add it from your statement to see when the loan will be paid off. For a mortgage, add the months left and what your home is worth too.
 - If a repeating bill pays the loan, choose it under **Paid by**, in the loan or on **Mortgage**. The loan’s monthly payment then follows that bill, and **Emergency fund** counts it once.
-- **Emergency fund** counts your mortgage even if you typed it in or stopped its bank updates. Until its payment is known, it uses the principal and interest from the rate and months left. If one of your bills could already be the payment, it asks before counting both.
-- A loan’s payment follows the one your bank shows, even after you reconnect. A payment you type or clear stays as you left it.
+- **Emergency fund** counts your mortgage even if you typed it in or stopped its bank updates. Until its payment is known, it uses the principal and interest from the rate and months left. If one of your bills could already be the payment, it asks before counting both. Mortgage insurance on its own isn’t the payment.
+- A loan’s payment follows the one your bank shows, even after you reconnect. A payment you type or clear stays as you left it, even if a bill pays the loan. To follow the bill again, choose it under **Paid by**.
 - If a loan is on the wrong page, open it and choose **This is my home’s mortgage**, or on **Mortgage** choose **Change this loan → Not for this home. Move it to Debt payoff**.
 - In a new budget, credit cards count as paid in full. To plan a payoff for one, choose **Include a card balance** on **Debt payoff**. That page uses final balances. It says how much isn’t final yet, which **Activity** already counts.
 

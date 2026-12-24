@@ -583,6 +583,7 @@ extension Workspace {
   @ViewBuilder var reservePage: some View {
     let s = statement
     let safety = finances.safety(s, owner: owner)
+    let moving = s.moving(afterCards: finances.holdCards)
     let basic = safety.runway(benefits: false)
     let full = safety.runway(benefits: true)
     let bills = finances.essentials(p)
@@ -609,7 +610,10 @@ extension Workspace {
           scope("If income stops")
           Divider()
           WealthMetrics(
-            (safety.cash.usd, "Cash you could use", "After card balances"),
+            (
+              safety.cash.usd, "Cash you could use",
+              finances.holdCards ? "After card balances" : "Before card balances"
+            ),
             (length(basic), "Would last", "Without benefits"),
             (length(full), "With benefits", "While they last"),
             warning: safety.cash < 0)
@@ -631,7 +635,7 @@ extension Workspace {
           Divider()
           line("Checking and cash accounts", s.cash.usd)
           line("Kept out of the emergency fund", (s.cash - s.available).usd)
-          if s.moving != 0 { line(s.movingTitle, s.moving.usd) }
+          if moving != 0 { line(Statement.movingTitle(moving), moving.usd) }
           Toggle(
             "Pay off cards first (\((s.cards + s.pending).usd))", isOn: $finances.holdCards
           ).toggleStyle(.row)
@@ -703,11 +707,11 @@ extension Workspace {
   // The mortgage isn't counted while one of the bills could already be it.
   @ViewBuilder private var mortgageChoice: some View {
     let payment = finances.monthlyPayment(.home)
-    if case .unsure(let bills) = finances.mortgageBill(p), payment > 0,
-      finances.home.loan.amount > 0
-    {
+    if case .unsure(let bills) = finances.mortgageBill(p), finances.home.loan.amount > 0 {
       hint(
-        "Your mortgage, \(payment.usd) a month, isn’t counted yet. One of your bills may already pay it."
+        (payment > 0
+          ? "Your mortgage, \(payment.usd) a month, isn’t counted yet."
+          : "Your mortgage’s payment isn’t known yet.") + " One of your bills may already pay it."
       )
       Menu("Choose the bill") {
         ForEach(bills) { bill in
@@ -716,8 +720,10 @@ extension Workspace {
           }
         }
         Divider()
-        Button("None of these. Count it too") {
-          change("Your mortgage counts too.") {
+        Button(payment > 0 ? "None of these. Count it too" : "None of these") {
+          change(
+            payment > 0 ? "Your mortgage counts too." : "Add your mortgage’s payment on Mortgage."
+          ) {
             finances.home.loan.otherBills = (finances.home.loan.otherBills ?? []).union(
               bills.map(\.id))
           }
@@ -728,7 +734,7 @@ extension Workspace {
 
   // Exactly what the recurring bills figure counts, so a missing one is easy to spot.
   private func billList(_ bills: [Essential]) -> some View {
-    let missing = finances.loansWithoutPayment
+    let missing = finances.loansWithoutPayment(p)
     let home = missing.contains("your mortgage")
     let place = !home ? "Debt payoff" : missing.count == 1 ? "Mortgage" : "Mortgage or Debt payoff"
     return DisclosureGroup {
@@ -889,7 +895,9 @@ extension Workspace {
 
   // What's known about a home whose loan terms nobody has entered yet.
   private func unfinishedHome(_ h: Home) -> some View {
-    VStack(alignment: .leading, spacing: 16) {
+    let bills = secondHome ? nil : finances.mortgageBill(p).paying?.monthly
+    let paid = h.loan.payment > 0 ? h.loan.payment : bills ?? 0
+    return VStack(alignment: .leading, spacing: 16) {
       WealthPair {
         Text("Property equity").font(.editorial(21)).accessibilityAddTraits(.isHeader)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -899,8 +907,8 @@ extension Workspace {
       WealthMetrics(
         (h.loan.amount.usd, "You owe", "On this home"),
         (
-          h.loan.payment > 0 ? h.loan.payment.usd : "—", "Paid each month",
-          h.loan.payment > 0 ? "May include taxes and insurance" : "Not known yet"
+          paid > 0 ? paid.usd : "—", "Paid each month",
+          paid > 0 ? "May include taxes and insurance" : "Not known yet"
         ),
         (
           h.value > 0 ? h.equity.usd : "—", "Equity today",
@@ -926,7 +934,7 @@ extension Workspace {
     }
     if h.loan.amount > 0 {
       LoanPayment(debt: $finances.home.loan, bills: p.loanBills)
-      hint(paymentNote(h))
+      hint(finances.mortgageNote(p))
     }
     if p.feed.supplies(h.loan) {
       Menu {
@@ -944,23 +952,6 @@ extension Workspace {
       } label: {
         Text("Change this loan").tappable()
       }.fixedSize().closeTargetGap()
-    }
-  }
-
-  // How Emergency fund counts the payment.
-  private func paymentNote(_ h: Home) -> String {
-    switch finances.mortgageBill(p) {
-    case .paid:
-      "One of your bills pays this, so Emergency fund counts it once."
-        + (h.ready && h.loan.payment > h.payment ? " It can include taxes and insurance." : "")
-    case .unsure where h.loan.payment > 0 || h.ready:
-      "One of your bills may already pay this. Choose it here or on Emergency fund."
-    default:
-      h.loan.payment > 0
-        ? "Emergency fund uses this. It can include taxes and insurance."
-        : h.ready
-          ? "Until you add it, Emergency fund uses \(h.payment.usd), your principal and interest."
-          : "Emergency fund uses this once you add it."
     }
   }
 
